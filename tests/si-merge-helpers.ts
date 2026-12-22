@@ -1,9 +1,10 @@
 // People changing one SI project apart, for the tests of src/si/merge.
 
 import { expect } from 'vitest';
-import { decisionOn, viewOf, type Conflict } from '../src/si/merge/engine';
+import { viewOf, type Conflict } from '../src/si/merge/engine';
 import { addEntry, combine, historyFiles, openHistory, rankAll, record, withoutHistory, type History } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Blobs, type Files, type Items } from '../src/si/merge/items';
+import { decisionOn } from '../src/si/merge/record';
 import { fixture } from './si-merge-fixture';
 
 export const enc = (s: string) => new TextEncoder().encode(s);
@@ -80,7 +81,7 @@ export const trash = (id: string, entry = `20260101-${id}`) => (p: Person) => {
 /** The shared project's files as they are written, history included. */
 export const reopen = (p: Person): Files => new Map([...withoutHistory(shared(p)), ...historyFiles(p.h, p.blobs)]);
 /** A person's own working copy, history included. */
-export const ownCopy = (p: Person): Files => new Map([...withoutHistory(p.files), ...historyFiles(p.h, p.blobs)]);
+export const ownCopy = (p: Person): Files => new Map([...withoutHistory(p.files), ...historyFiles(p.h, p.blobs, p.who)]);
 /** Empty Trash. */
 export const emptyTrash = (p: Person): void => { for (const k of [...p.files.keys()]) if (k.startsWith('trash/')) p.files.delete(k); };
 /** A generator of numbers that is the same every run (mulberry32). */

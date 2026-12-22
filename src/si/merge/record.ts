@@ -1,0 +1,477 @@
+// What one person does to an SI project, as changes to its registers (engine.ts): a save, a
+// decision, a step back, and putting the whole project back to an earlier version.
+
+import { dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type Blobs, type BlobValue, type Items } from './items';
+import { differences, filesOfForm, goesWith, gridOf, idOf, isEmptyList, isWhole, names, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
+import { parseAnchor } from '../flag-threads';
+import { SNAPSHOTS_DIR } from '../snapshot';
+import { HOLDERS, hashText, inTrash, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
+import { alikeRow, alikeText, movedIn, splitText, stretches, type Alike } from './values';
+
+/** What an entry does, before it is one. */
+export interface Draft { changes: Change[]; deletions: Deletion[] }
+const BLANK = oneText([{ text: '' }], 0);
+const refOf = (v: Ver | undefined): string | undefined => (v?.value ? v.value.slice(v.value.indexOf('|') + 1) : undefined);
+const isThere = (r: Reg, v: string | null): boolean => v !== null && (r.type !== 'in' || !inTrash(placeOf(v)));
+/** The versions nobody replaced, also the ones that count for nothing now. */
+function loose(s: State, key: string): Ver[] {
+  const out: Ver[] = [], all = s.versions(key), gone = new Set<Ver>();
+  for (let i = all.length - 1; i >= 0; i--) {
+    const v = all[i];
+    if (!v.undo && !gone.has(v)) out.unshift(v);
+    if (v.undo) continue;
+    for (const left = [...v.over]; left.length;) { const x = left.pop()!; if (gone.has(x)) continue; gone.add(x); left.push(...x.over); }
+  }
+  return out;
+}
+
+class Writer {
+  changes = new Map<string, Change>();
+  deletions: Deletion[] = [];
+  readonly all: View;
+  constructor(readonly s: State, readonly view: View) { this.all = s.view(null); }
+  /** Put a value in a register, in place of the versions of it that were before them. */
+  write(key: string, after: string | null, more: Partial<Change> = {}): void {
+    const r = regOf(key);
+    if (!r) throw new Error(`Not a register: ${key}`);
+    let over: Ver[];
+    const container = r.type === 'in' || r.type === 'file' || r.type === 'row' || r.type === 'col';
+    const shown = this.view.shown(key);
+    if (more.over) over = [];
+    else if (container && (!isThere(r, after) || !isThere(r, shown?.value ?? null))) over = loose(this.s, key);
+    else {
+      const now = this.view.val(key);
+      over = this.view.heads(key).filter((v) => !shown || v.value === shown.value || (now !== null && v.value === now));
+      if (r.type === 'pos' && !r.file) {
+        // (a place in a list it was not in before them says nothing to them)
+        const at = this.view.shown(`${r.owner}@in`)?.value, list = at ? placeOf(at).list : null;
+        for (const v of this.view.heads(key)) if (!over.includes(v) && v.value?.slice(0, v.value.indexOf('|')) !== list) over.push(v);
+      }
+    }
+    this.changes.set(key, { key, after, over: over.map(idOf), ...more });
+  }
+  get draft(): Draft { return { changes: [...this.changes.values()], deletions: this.deletions }; }
+}
+
+/** What someone changed: `now` is the project as they have it. */
+export function changesOf(s: State, who: string, now: Items): Draft {
+  const view = s.view(who), w = new Writer(s, view), ord = s.entries.length;
+  const formIn = (items: Items): Map<string, string> => { const m = new Map<string, string>(); for (const [k, it] of items) { const f = fileKeyOf(k); if (f) m.set(f, it.kind === 'blob' ? it.value : it.kind === 'text' ? 'text' : 'json'); } return m; };
+  const forms = formIn(now), shownForms = formIn(view.items);
+  // what comes back is what it was, changed
+  const back = new Map<string, string>();
+  for (const k of now.keys()) if (k.endsWith('@at') && !view.items.has(k)) { const id = ownerOf(k); if (s.owned(id).length) back.set(id, ''); }
+  for (const [f, form] of forms) if (shownForms.get(f) !== form && s.file(f)) back.set(f, form);
+  const base = back.size ? view.build(back) : view.items;
+  const changed = differences(base, now);
+
+  // folders, and the lists they are in
+  const lists = listsIn(now), shownLists = view.lists(), listOf = new Map<string, string>();
+  const spaceOf = (id: string, list: string): string => (id.startsWith('s-') ? `tree/${list}` : list);
+  for (const [space, ids] of shownLists) for (const id of ids) listOf.set(id, space.startsWith('tree/') ? space.slice(5) : space);
+  const gone = new Set<string>();
+  for (const [k, it] of now) {
+    if (it.kind !== 'at') continue;
+    const id = ownerOf(k), { dir, name } = splitAt(it.value), to = `${dir}|${lists.list.get(id) ?? '-'}`;
+    const at = view.shown(`${id}@in`)?.value, p = at ? placeOf(at) : null;
+    if (!p || !view.items.has(k) || `${p.up}:${p.dir}|${listOf.get(id) ?? '-'}` !== to) w.write(`${id}@in`, to);
+    if ((view.shown(`${id}@name`)?.value ?? null) !== name) w.write(`${id}@name`, name);
+    const own = lists.nodes.get(id) ?? null;
+    if (id.startsWith('s-') && view.val(`${id}@node`) !== own) w.write(`${id}@node`, own);
+  }
+  for (const [k, it] of view.items) if (it.kind === 'at' && !now.has(k)) { gone.add(ownerOf(k)); w.write(k.replace(/@at$/, '@in'), null); }
+  /** Things with IDs of their own in a list, as they are ordered now. */
+  const arrange = (space: string, had: readonly string[], keys: readonly string[], refIn: (key: string) => string | undefined, put: (key: string, ref: string, at: [string, 'L' | 'R']) => void): void => {
+    const tree = s.tree(space), refs = new Map<string, string>();
+    for (const k of keys) { const r = refIn(k); if (r !== undefined) refs.set(k, r); }
+    const placed = keys.filter((k) => refs.has(k)).sort((a, b) => tree.at(refs.get(a)) - tree.at(refs.get(b)));
+    if (had.length === keys.length && had.every((k, i) => k === keys[i])) return;
+    const moved = movedIn(placed, keys);
+    let prev = '';
+    for (const k of keys) {
+      if (refs.has(k) && !moved.has(k)) { prev = refs.get(k)!; continue; }
+      prev = hang(space, prev, k, (ref, at) => put(k, ref, at));
+    }
+  };
+  /** A new node after another one. */
+  const hang = (space: string, prev: string, what: string, put: (ref: string, at: [string, 'L' | 'R']) => void): string => {
+    const tree = s.tree(space), { parent, side } = tree.after(prev), ref = `n${hashText(JSON.stringify([space, parent, side, what]))}`;
+    tree.add(ref, parent, side, ord);
+    put(ref, [parent, side]);
+    return ref;
+  };
+  for (const [list, ids] of lists.orders) {
+    for (const group of [ids.filter((x) => x.startsWith('s-')), ids.filter((x) => !x.startsWith('s-'))]) {
+      if (!group.length) continue;
+      const space = spaceOf(group[0], list);
+      arrange(space, shownLists.get(space) ?? [], group, (id) => {
+        const here = view.heads(`${id}@pos`).filter((v) => v.value?.slice(0, v.value.indexOf('|')) === list);
+        return refOf(here.filter((v) => v.entry?.who === who).at(-1) ?? here[0]);
+      }, (id, ref, at) => w.write(`${id}@pos`, `${list}|${ref}`, { at }));
+    }
+  }
+
+  // files
+  const dropped: string[] = [];
+  for (const [f, form] of forms) {
+    const had = view.form(f);
+    if (had === form) continue;
+    w.write(`${f}@file`, form);
+    if (had === 'text' || had === 'json') w.deletions.push({ of: [`${f}@file`], with: [], ids: [] });
+  }
+  for (const f of shownForms.keys()) if (!forms.has(f)) {
+    const id = ownerOf(`${f}#`);
+    if (id && gone.has(id)) continue;
+    w.write(`${f}@file`, null);
+    dropped.push(f);
+  }
+
+  // what is in them
+  /** Texts without IDs: which became which is told once, here. */
+  const align = (space: string, had: readonly { key: string; text: string }[], after: readonly string[], alike: Alike | undefined, change: (key: string, i: number) => void, make: (id: string, i: number) => string, remove: (key: string) => void): (string | null)[] => {
+    const from = had.map((x) => x.text), kept = new Array<string | null>(after.length).fill(null), out: number[] = [];
+    for (const x of stretches(from, after, alike)) {
+      const n = x.b1 - x.b0, m = x.x1 - x.x0;
+      if (n === 1 && m === 1 && fits(from[x.b0], after[x.x0])) kept[x.x0] = had[x.b0].key; else for (let i = x.b0; i < x.b1; i++) out.push(i);
+    }
+    // (taken out in one place and put in another)
+    const moved = new Set<string>();
+    for (const i of out) {
+      const j = from[i].trim() ? after.findIndex((t, k) => !kept[k] && t === from[i]) : -1;
+      if (j < 0) { remove(had[i].key); continue; }
+      kept[j] = had[i].key; moved.add(had[i].key);
+    }
+    let prev = '';
+    after.forEach((t, i) => {
+      const key = kept[i], ref = key && !moved.has(key) ? refOf(view.shown(`${key}@pos`)) : undefined;
+      if (key && ref) { prev = ref; if (had.find((x) => x.key === key)!.text !== t) change(key, i); return; }
+      if (key) { prev = hang(space, prev, key, (r, at) => w.write(`${key}@pos`, r, { at })); return; }
+      const tree = s.tree(space), { parent, side } = tree.after(prev);
+      let id = hashText(JSON.stringify([space, parent, side, t]));
+      for (let salt = 1; used.has(`${space}/${id}`) || view.val(`${space}/${id}`) !== null; salt++) id = hashText(JSON.stringify([space, parent, side, t, salt]));
+      used.add(`${space}/${id}`);
+      tree.add(`n${id}`, parent, side, ord);
+      const made = make(id, i);
+      w.write(`${made}@pos`, `n${id}`, { at: [parent, side] });
+      kept[i] = made;
+      prev = `n${id}`;
+    });
+    return kept;
+  };
+  const used = new Set<string>();
+  const text = (f: string, t: string): void => {
+    if (isWhole(f)) { if (view.val(`${f}@p/w`) !== t) w.write(`${f}@p/w`, t); return; }
+    const l = splitText(t), had = view.there(s.file(f)?.paras).map((key) => ({ key, text: view.val(key)! }));
+    align(`${f}@p`, had, l, alikeText, (key, i) => w.write(key, l[i]), (id, i) => { w.write(`${f}@p/${id}`, l[i]); return `${f}@p/${id}`; }, (key) => w.write(key, null));
+  };
+  const lines = (item: string, list: readonly unknown[]): void => {
+    const l = list.map((_, i) => oneText(list, i)), had = view.there(s.file(fileKeyOf(item))?.parts.get(item)?.line).map((key) => ({ key, text: view.val(key)! }));
+    align(`${item}@l`, had, l, undefined, (key, i) => w.write(key, l[i]), (id, i) => { w.write(`${item}@l/${id}`, l[i]); return `${item}@l/${id}`; }, (key) => w.write(key, null));
+  };
+  const thread = (item: string, t: NonNullable<ReturnType<typeof threadOf>>): void => {
+    const keys = replyIds(t.replies).map((id) => `${item}@y/${id}`), had = view.there(s.file(fileKeyOf(item))?.parts.get(item)?.reply);
+    keys.forEach((k, i) => { if (view.val(k) !== t.replies[i]) w.write(k, t.replies[i]); });
+    for (const k of had) if (!keys.includes(k)) w.write(k, null);
+    arrange(`${item}@y`, had, keys, (k) => refOf(view.shown(`${k}@pos`)), (k, ref, at) => w.write(`${k}@pos`, ref, { at }));
+    for (const part of ['resolved', 'rest'] as const) if (view.val(`${item}@${part}`) !== t[part]) {
+      w.write(`${item}@${part}`, t[part]);
+      if (part === 'resolved' && t.resolved !== null) w.deletions.push({ of: [`${item}@resolved`], with: [], ids: [] });
+    }
+  };
+  const table = (item: string, t: string): void => {
+    const g = gridOf(t)!, cur = view.grid(item);
+    if (view.val(`${item}@cols`) !== g.head) w.write(`${item}@cols`, g.head);
+    // its columns
+    const colKeys: (string | null)[] = cur.cols.length === g.cols.length ? [...cur.cols] : columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length).map((i) => (i === null ? null : cur.cols[i]));
+    const column = (key: string): number => cur.cols.indexOf(key);
+    let prev = '';
+    const oldCols = colKeys.map((k) => (k ? column(k) : -1));
+    colKeys.forEach((k, j) => {
+      if (k) { prev = refOf(view.shown(`${k}@pos`)) ?? prev; if (view.val(k) !== g.cols[j]) w.write(k, g.cols[j]); return; }
+      const { parent, side } = s.tree(`${item}@c`).after(prev), id = hashText(JSON.stringify([item, 'c', parent, side, g.cols[j], g.rows.map((r) => r[j])]));
+      s.tree(`${item}@c`).add(`n${id}`, parent, side, ord);
+      const key = (colKeys[j] = `${item}@c/${id}`);
+      w.write(key, g.cols[j]); w.write(`${key}@pos`, `n${id}`, { at: [parent, side] });
+      prev = `n${id}`;
+    });
+    for (const k of cur.cols) if (!colKeys.includes(k)) { w.write(k, null); w.deletions.push({ of: [k], with: [], ids: [] }); }
+    // its rows, by the columns there were
+    const both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const])), row = (r: readonly string[], n: 0 | 1): string => JSON.stringify(both.map((x) => r[x[n]]));
+    const had = cur.rows.map((key, i) => ({ key, text: row(cur.cells[i], 0) })), after = g.rows.map((r) => row(r, 1));
+    const rowKeys = align(`${item}@r`, had, after, alikeRow, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); });
+    rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
+      const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = cur.rows.indexOf(rk!), c = oldCols[j];
+      const was = r >= 0 && c >= 0 ? cur.cells[r][c] : (view.val(key) ?? BLANK);
+      if (g.rows[i][j] !== was) w.write(key, g.rows[i][j]);
+    }));
+  };
+  /** One JSON piece: what kind of holder it is, and what is in it. */
+  const piece = (item: string): void => {
+    const it = now.get(item), cur = view.val(item);
+    const want = now.has(`${item}@order`) ? '@list' : now.has(`${item}@obj`) ? '@obj' : !it ? null
+      : it.kind === 'order' && LISTS.test(item) ? '@order' : it.kind === 'tree' && item === TREE ? '@tree' : it.kind === 'lines' ? '@lines'
+      : it.kind === 'rows' && gridOf(it.value) ? '@rows' : it.kind === 'thread' && threadOf(it.value) ? '@thread' : isEmptyList(it.value) ? '@list'
+      : it.kind === 'order' ? jsonText({}, pathOf(item).at(-1) ?? '', JSON.parse(it.value)) : it.value;
+    if (want !== cur) {
+      w.write(item, want);
+      if (cur && (WHOLE.has(cur) || (HOLDERS.includes(cur) && want !== null))) w.deletions.push({ of: [item], with: [], ids: [] });
+    }
+    if (!it) { if (want === '@list') order(item); return; }
+    if (want === '@lines') lines(item, jsonValue(it.value).v as unknown[]);
+    else if (want === '@rows') table(item, it.value);
+    else if (want === '@thread') thread(item, threadOf(it.value)!);
+  };
+  const order = (item: string): void => {
+    const keys = (JSON.parse(now.get(`${item}@order`)!.value) as string[]).map((id) => `${item}/${enc(id)}`);
+    arrange(item, view.there(s.file(fileKeyOf(item))?.kids.get(item)), keys, (k) => refOf(view.shown(`${k}@pos`)), (k, ref, at) => w.write(`${k}@pos`, ref, { at }));
+  };
+  const done = new Set<string>();
+  for (const key of changed) {
+    const f = fileKeyOf(key);
+    if (!f || !forms.has(f)) continue;
+    const it = now.get(key) ?? base.get(key)!;
+    if (it.kind === 'blob') continue;
+    if (forms.get(f) === 'text') { if (it.kind === 'text' && now.has(key)) text(f, it.value); continue; }
+    if (it.kind === 'text') continue;
+    const item = key.replace(/@(order|obj)$/, '');
+    if (!done.has(item)) { done.add(item); piece(item); }
+  }
+  together(w, now, view, gone, dropped);
+  mergedReferences(w);
+  for (const c of w.changes.values()) { const on = c.after === null ? undefined : goesWith(view, c.key); if (on) c.on = withNew(w, c.key, on); }
+  return w.draft;
+}
+
+/** Two paragraphs with different tables, figures… in them are not one, changed. */
+function fits(a: string, b: string): boolean { const m = (t: string): string => /^!\w+\{([^}]*)\}/.exec(t)?.[1] ?? ''; return m(a) === m(b); }
+
+/** Which of a table's columns each one is now, by their cells. */
+function columnsOf(from: readonly string[][], to: readonly string[][], n: number, m: number): (number | null)[] {
+  const same = from.length === to.length;
+  const like = (i: number, j: number): number => {
+    let got = 0;
+    if (same) { for (let r = 0; r < from.length; r++) if (from[r][i] === to[r][j]) got += from[r][i] === BLANK ? 0.1 : 1; } else { const all = new Set(from.map((r) => r[i])); for (const r of to) if (all.has(r[j])) got += r[j] === BLANK ? 0.1 : 1; }
+    return got + 0.01;
+  };
+  const best = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) best[i][j] = Math.max(best[i + 1][j], best[i][j + 1], like(i, j) + best[i + 1][j + 1]);
+  const out = new Array<number | null>(m).fill(null);
+  for (let i = 0, j = 0; i < n && j < m;) if (best[i][j] === like(i, j) + best[i + 1][j + 1]) out[j++] = i++; else if (best[i][j] === best[i + 1][j]) i++; else j++;
+  return out;
+}
+
+/** What was deleted together, and what went with it: its copy in the Trash, and what says it is there. */
+function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, dropped: readonly string[]): void {
+  const trashOf = (key: string): string | null => /^:trash\/([^/]+)\//.exec(key)?.[1] ?? null;
+  const inEntry = new Map<string, string[]>();
+  for (const key of w.changes.keys()) { const e = trashOf(key); if (e) inEntry.set(e, [...(inEntry.get(e) ?? []), key]); }
+  const folders = new Map<string, string[]>();
+  const add = (k: string, id: string): void => { folders.set(k, [...(folders.get(k) ?? []), id]); };
+  for (const c of w.changes.values()) {
+    const r = regOf(c.key)!;
+    if (r.type !== 'in') continue;
+    const was = view.where(r.owner), at = view.shown(c.key)?.value;
+    if (c.after === null) {
+      let root = r.owner;
+      for (let up = at ? placeOf(at).up : ''; up && gone.has(up); up = placeOf(view.shown(`${up}@in`)!.value!).up) root = up;
+      add(`gone ${root}`, r.owner);
+    } else if (inTrash(placeOf(c.after)) && was === 'live') add(`trash ${placeOf(c.after).dir.split('/')[1]}`, r.owner);
+  }
+  for (const [name, ids] of folders) {
+    // (what they deleted before and everyone else still has in it goes too)
+    for (const id of inside(w, now, ids)) if (view.where(id) === 'gone' && !w.changes.has(`${id}@in`)) { w.write(`${id}@in`, null); ids.push(id); }
+    const e = name.startsWith('trash ') ? name.slice(6) : null, from = new Set(ids.flatMap((id) => { const at = view.shown(`${id}@in`)?.value, p = at ? placeOf(at) : null; return p && inTrash(p) ? [p.dir.split('/')[1]] : []; }));
+    w.deletions.push({ of: ids.map((id) => `${id}@in`), with: [...(e ? (inEntry.get(e) ?? []) : []), ...[...from].flatMap((x) => inEntry.get(x) ?? [])], ids: inside(w, now, ids) });
+  }
+  // files, each with the entry of the Trash that has it
+  const left = new Set(dropped.filter((f) => !trashOf(f))), groups: { files: string[]; entry: string | null }[] = [];
+  const contents = (f: string): string => { const form = view.form(f); return form === 'text' ? view.text(f) : (form ?? ''); };
+  for (const [e, keys] of inEntry) {
+    const files = keys.filter((k) => k.endsWith('@file') && w.changes.get(k)!.after !== null).map((k) => k.slice(0, -5)).filter((f) => !f.endsWith('/entry.json'));
+    const got: string[] = [];
+    for (const t of files) {
+      const name = filesOfForm(t, now.get(t)?.kind === 'blob' ? now.get(t)!.value : 'text')[0];
+      const from = [...left].filter((f) => filesOfForm(f, view.form(f)).includes(name)), same = now.get(t)?.value ?? '';
+      const f = from.find((x) => (view.form(x)!.startsWith('[') ? view.form(x) === same : contents(x) === same)) ?? from[0];
+      if (f) { left.delete(f); got.push(f); }
+    }
+    if (got.length) groups.push({ files: got, entry: e });
+  }
+  for (const f of left) groups.push({ files: [f], entry: null });
+  for (const { files, entry } of groups) w.deletions.push({ of: files.map((f) => `${f}@file`), with: [...(entry ? inEntry.get(entry)! : []), ...files.flatMap((f) => naming(w, view, f, (c) => c.after === null))], ids: [] });
+  // a thread, or its being resolved, with the flag it is about
+  for (const d of w.deletions) {
+    const r = regOf(d.of[0])!;
+    if (!r.item.startsWith(':chemweave-flags.json#/threads/')) continue;
+    const a = pathOf(r.item)[1], at = parseAnchor(a);
+    const flag = at?.kind === 'compound' ? `${at.id}:compound.json#/flags/${enc(at.field)}` : `:chemweave-flags.json#/notes/${enc(a)}`;
+    if (w.changes.get(flag)?.after === null) d.with.push(flag);
+  }
+}
+/** The changes of the entries of lists, and paragraphs, that say a file is there. */
+function naming(w: Writer, view: View, file: string, which: (c: Change) => boolean): string[] {
+  const owner = ownerOf(`${file}#`), all = filesOfForm(file, view.form(file) ?? w.changes.get(`${file}@file`)?.after ?? null), stems = all.map((n) => n.replace(/\.[^.]*$/, ''));
+  return [...w.changes.values()].filter((c) => {
+    const r = regOf(c.key)!;
+    if (r.owner !== owner || !which(c)) return false;
+    const t = view.val(c.key) ?? c.after ?? '';
+    if (r.type === 'para') return stems.some((x) => t.includes(`{${x}}`));
+    if (r.type !== 'value' || !r.item.includes('/')) return false;
+    const last = pathOf(c.key).at(-1)!;
+    return stems.includes(last) || all.includes(last) || all.some((n) => names(t, n)) || stems.some((x) => t.includes(`"${x}"`));
+  }).map((c) => c.key);
+}
+/** Everything in some folders, as the one who deletes them has it or as everyone does. */
+function inside(w: Writer, now: Items | null, ids: readonly string[]): string[] {
+  const out = new Set(ids);
+  for (const view of [w.view, w.all]) for (let more = true; more;) {
+    more = false;
+    for (const id of w.s.owners()) {
+      if (!id || out.has(id)) continue;
+      const at = view.shown(`${id}@in`)?.value;
+      if (!at || !out.has(placeOf(at).up)) continue;
+      // (taken out of it in the same save)
+      const to = w.changes.get(`${id}@in`)?.after;
+      if (now && to && !out.has(placeOf(to).up)) continue;
+      out.add(id); more = true;
+    }
+  }
+  return [...out].sort();
+}
+/** Several references that are one, changed: that is the only one from now on (what one of them says otherwise still waits). */
+function mergedReferences(w: Writer): void {
+  for (const [lead, all] of w.s.aliases) {
+    if (!w.changes.has(lead)) continue;
+    const waits = new Set(w.view.reference(all)?.clash.map((v) => v.key));
+    for (const k of all.slice(1)) if (!waits.has(k) && w.view.shown(k)?.value?.startsWith('{')) w.write(k, `=${dec(lead.slice(lead.indexOf('/') + 1))}`);
+  }
+}
+/** What a structure goes with, counting what is saved with it. */
+function withNew(w: Writer, key: string, on: string[]): string[] {
+  const id = ownerOf(key);
+  if (key !== `${id}:structure.*@file`) return on;
+  return on.filter((x) => !w.changes.has(x.slice(0, x.lastIndexOf(' '))));
+}
+
+/** A decision about a conflict, with what it does. */
+export type DecisionDraft = Decision & Draft;
+export function decisionOn(s: State, c: Conflict, choice: 'accept' | 'reject', note = ''): DecisionDraft {
+  const all = s.view(null), w = new Writer(s, all);
+  const { state, decisions: _, ...was } = c;
+  const puts = c[choice], both = [...c.accept, ...c.reject];
+  const valueOf = ([key, entry, text]: Put): string | null => (text !== undefined ? text : entry === null ? null : (s.version(key, entry)?.value ?? null));
+  const decided = (v: Ver): boolean => !!v.entry?.decisions?.some((d) => d.conflict === c.id);
+  const isContainer = (key: string): boolean => { const r = regOf(key)!; return ['in', 'file', 'row', 'col'].includes(r.type) || WHOLE.has(all.val(key) ?? ''); };
+  const deletion = both.some((p) => { const r = regOf(p[0])!; return isContainer(p[0]) && !isThere(r, valueOf(p)); }) || c.kind === 'deleted' || c.id.endsWith('|deleted');
+  const goes = deletion && c.id.endsWith('|deleted') && both.length > 0 && !(regOf(c.accept[0][0])!.type === 'row' || regOf(c.accept[0][0])!.type === 'col' ? valueOf(puts[0]) !== null : choice === 'reject');
+  if (c.id.endsWith('|deleted')) {
+    const first = puts[0]?.[0], now = first ? all.shown(first) : undefined, there = !!first && isThere(regOf(first)!, now?.value ?? null);
+    // (it is there already, wherever it was put since)
+    if (goes || state === 'open' || !there) {
+      for (const p of puts) {
+        const [key, entry] = p, l = loose(s, key);
+        if (state !== 'open' && !isContainer(key) && !l.some(decided)) continue;
+        if (!isContainer(key) && l.length === 1 && l[0].value === valueOf(p) && all.shown(key) === l[0]) continue;
+        w.write(key, valueOf(p), { over: l.map(idOf), ...(entry === null ? {} : { origin: entry }) });
+      }
+      if (goes) {
+        const of = puts.map(([k]) => k).filter((k) => w.changes.has(k) && k !== undefined && (regOf(k)!.type === regOf(puts[0][0])!.type && !k.startsWith(':trash/')));
+        const ids = of.filter((k) => regOf(k)!.type === 'in').map((k) => regOf(k)!.owner);
+        if (of.length) w.deletions.push({ of, with: [...w.changes.keys()].filter((k) => !of.includes(k)), ids: ids.length ? inside(w, null, ids) : [], decided: true });
+      }
+    }
+  } else for (const p of puts) {
+    const [key, entry, text] = p, values = new Set(both.filter((x) => x[0] === key).map(valueOf));
+    const over = all.heads(key).filter((v) => (state === 'open' ? values.has(v.value) || text !== undefined || both.some((x) => x[0] === key && x[1] === idOf(v)) : decided(v)));
+    w.write(key, valueOf(p), { over: over.map(idOf), ...(entry === null ? {} : { origin: entry }) });
+  }
+  return { conflict: c.id, choice, ...(note ? { note } : {}), was, ...w.draft };
+}
+
+/**
+ * Taking back what one save (or decision) did, or only some of it (`which`): each thing is again
+ * what it was before, unless something was made of it since. Those stay, and are in `stuck`.
+ */
+export function undoing(s: State, who: string, e: Entry, which: readonly Change[] = e.changes): Draft & { stuck: string[] } {
+  const view = s.view(who), w = new Writer(s, view), stuck = new Set<string>();
+  const all = which.flatMap((c) => { const v = s.version(c.key, e.id); return v ? [v] : []; });
+  const holders = all.filter((v) => !v.undo && ['in', 'file', 'row', 'col'].includes(v.reg.type));
+  const before = (v: Ver): Ver | undefined => v.over[0];
+  /** Whether a part belongs to a holder. */
+  const partOf = (k: string, h: Reg): boolean => {
+    const r = regOf(k)!;
+    if (h.type === 'in') { for (let up = r.owner, n = 0; up && n < 99; n++) { if (up === h.owner) return true; const at = view.shown(`${up}@in`)?.value; up = at ? placeOf(at).up : ''; } return false; }
+    if (h.type === 'file') return r.file === h.file;
+    return r.item === h.item && (h.type === 'row' ? r.part === h.part && (r.type === 'cell' || r.type === 'pos') : r.type === 'cell' ? r.col === h.part : r.part === h.part && r.type === 'pos');
+  };
+  // what was made then goes whole, or stays whole
+  const stays = new Set<Ver>(), goes = new Set<Ver>(), left = new Set<string>();
+  const made = holders.filter((v) => isThere(v.reg, v.value) && !isThere(v.reg, before(v)?.value ?? null));
+  for (const v of made) {
+    if (view.shown(v.key) !== v) { stays.add(v); stuck.add(v.key); continue; }
+    const since: string[] = [];
+    for (const k of s.regs()) { const x = view.shown(k); if (x && x !== v && x.ord > v.ord && partOf(k, v.reg)) since.push(k); }
+    if (since.length) { stays.add(v); for (const k of since) stuck.add(k); } else goes.add(v);
+  }
+  for (const v of stays) {
+    left.add(v.key);
+    for (const x of all) if (partOf(x.key, v.reg)) left.add(x.key);
+    if (v.reg.type === 'file') { const names = new Writer(s, view); for (const x of all) names.changes.set(x.key, { key: x.key, after: x.value, over: [] }); for (const k of naming(names, view, v.reg.file, (c) => c.after !== null)) left.add(k); }
+  }
+  const under = (k: string): boolean => [...goes].some((g) => g.key !== k && partOf(k, g.reg));
+  for (const v of all) {
+    if (left.has(v.key) || (under(v.key) && !v.undo)) continue;
+    const { reg, key } = v;
+    if (v.undo) {
+      // (taking back what was taken back: when nothing was made of it since)
+      if (s.versions(key).some((x) => x.ord > v.ord)) stuck.add(key); else w.changes.set(key, { key, after: null, over: [], undo: e.id });
+      continue;
+    }
+    const isIn = reg.type === 'in' || (reg.type === 'pos' && !reg.file);
+    if (!isIn && ((reg.owner && view.where(reg.owner) === 'gone' && !holders.some((h) => h.reg.type === 'in' && h.reg.owner === reg.owner)) || (reg.file && reg.type !== 'file' && view.form(reg.file) === null && !holders.some((h) => h.key === `${reg.file}@file`)))) { stuck.add(key); continue; }
+    if (goes.has(v)) {
+      const to = before(v)?.value ?? null;
+      w.write(key, to);
+      w.deletions.push({ of: [key], with: [], ids: reg.type === 'in' ? inside(w, null, [reg.owner]) : [] });
+      continue;
+    }
+    if (reg.type === 'in' && before(v)?.value && !before(v)!.group) {
+      const up = placeOf(before(v)!.value!).up;
+      if (view.shown(key) !== v || (up && view.where(up) === 'gone' && !which.some((c) => c.key === `${up}@in`))) { stuck.add(key); continue; }
+      w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who).map(idOf), weak: true });
+      continue;
+    }
+    if (view.heads(key).includes(v)) w.changes.set(key, { key, after: null, over: [], undo: e.id });
+    else if (reg.type === 'pos' ? !reg.file : view.val(key) !== (before(v)?.value ?? null)) stuck.add(key);
+  }
+  return { ...w.draft, stuck: [...stuck].sort() };
+}
+
+const hashesIn = (v: string | null): BlobValue => (v?.startsWith('[') ? (JSON.parse(v) as BlobValue) : []);
+/**
+ * Putting the whole project back to its version `count` (after that many entries), as `who` has
+ * it. `missing`: files that were not kept, which stay as they are now. Zipped snapshots stay too.
+ */
+export function restoring(s: State, who: string, was: State, blobs: Blobs): Draft & { missing: string[] } {
+  const view = s.view(who), all = s.view(null), to = was.view(null), w = new Writer(s, view), missing: string[] = [];
+  const old = (key: string): Ver | undefined => to.shown(key);
+  for (const key of s.regs()) {
+    const r = regOf(key)!;
+    if (key.startsWith(`:${SNAPSHOTS_DIR}/`)) continue;
+    const v = old(key), value = v?.value ?? null;
+    // (what was not there is as good as gone with what it was in)
+    if (r.type !== 'in' && r.owner && to.where(r.owner) === 'gone') continue;
+    if (r.file && r.type !== 'file' && to.form(r.file) === null) continue;
+    if (r.type === 'pos' && (value === null || (r.file && to.val(r.of!) === null))) continue;
+    if (r.part && r.type !== 'row' && r.type !== 'col' && value === null && ((r.type === 'cell' && (to.val(`${r.item}@r/${r.part}`) === null || to.val(`${r.item}@c/${r.col}`) === null)) || (r.type !== 'para' && r.type !== 'pos' && to.val(r.item) === null))) continue;
+    if (view.shown(key)?.value === value && all.shown(key)?.value === value && view.heads(key).length < 2) continue;
+    if ((view.shown(key)?.value ?? null) === value && (all.shown(key)?.value ?? null) === value) continue;
+    const gone = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
+    if (gone.length) { missing.push(...gone.map(([n]) => n)); continue; }
+    const now = view.shown(key)?.value ?? all.shown(key)?.value ?? null;
+    w.write(key, value, { over: loose(s, key).map(idOf) });
+    if ((r.type === 'in' || r.type === 'row' || r.type === 'col' || r.type === 'file') && isThere(r, now) && !isThere(r, value)) w.deletions.push({ of: [key], with: [], ids: r.type === 'in' ? inside(w, null, [r.owner]) : [] });
+  }
+  for (const c of w.changes.values()) { const on = c.after === null ? undefined : goesWith(to, c.key); if (on) c.on = on; }
+  return { ...w.draft, missing };
+}

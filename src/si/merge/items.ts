@@ -52,10 +52,12 @@ type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const nameOf = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 
-const enc = (s: string): string => s.replace(/~/g, '~0').replace(/\//g, '~1').replace(/@/g, '~2').replace(/#/g, '~3');
-const dec = (s: string): string => s.replace(/~3/g, '#').replace(/~2/g, '@').replace(/~1/g, '/').replace(/~0/g, '~');
-const encPath = (p: string): string => p.split('/').map(enc).join('/');
-const decPath = (p: string): string => p.split('/').map(dec).join('/');
+const DOTS = new Map(Object.entries({ '': '~4', '.': '~5', '..': '~6' }));
+/** A name as one part of a key: no "/", "@" or "#", and never empty, "." or "..". */
+export const enc = (s: string): string => DOTS.get(s) ?? s.replace(/~/g, '~0').replace(/\//g, '~1').replace(/@/g, '~2').replace(/#/g, '~3');
+export const dec = (s: string): string => (s === '~4' ? '' : s === '~5' ? '.' : s === '~6' ? '..' : s.replace(/~3/g, '#').replace(/~2/g, '@').replace(/~1/g, '/').replace(/~0/g, '~'));
+export const encPath = (p: string): string => p.split('/').map(enc).join('/');
+export const decPath = (p: string): string => p.split('/').map(dec).join('/');
 
 /** Hashes already worked out (bytes are replaced, never changed in place, so a file is hashed once while it is held). */
 const hashes = new WeakMap<Uint8Array, string>();
@@ -115,7 +117,7 @@ function ownedFolders(paths: readonly string[]): Map<string, string> {
 }
 
 /** Whether a path is one a project's piece can have: inside the project, and nothing that is left out of it. */
-const isContent = (p: string): boolean => !!p && !p.split(/[\\/]/).some((x) => !x || x === '.' || x === '..') && !skipped(p);
+export const isContent = (p: string): boolean => !!p && !p.split(/[\\/]/).some((x) => !x || x === '.' || x === '..') && !skipped(p);
 /** Whether a piece read from a history is one that itemsOf could have made (an entry is another person's, and names files that are written). */
 export function isPiece(key: string, kind: Kind, values: readonly (string | null)[]): boolean {
   const id = ownerOf(key);
@@ -151,12 +153,14 @@ const DEEP: Record<string, readonly string[]> = {
   'front.json': ['figures'],
   'chemweave-flags.json': ['threads', 'notes'],
 };
+/** Whether an entry of a list can go by this ID (one that is no name is only text). */
+export const isListId = (x: string): boolean => /^[^/\\\u0000-\u001f]+$/.test(x) && x !== '.' && x !== '..';
 const LIST_IDS = ['id', 'file', 'key'] as const;
 const listId = (v: readonly unknown[]): (typeof LIST_IDS)[number] | null => {
   if (!v.length || !v.every(isObj)) return null;
   return LIST_IDS.find((k) => {
     const ids = v.map((x) => (x as Json)[k]);
-    return ids.every((x) => typeof x === 'string' && x) && new Set(ids).size === ids.length;
+    return ids.every((x) => typeof x === 'string' && isListId(x)) && new Set(ids).size === ids.length;
   }) ?? null;
 };
 const isOrder = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string') && new Set(v).size === v.length;
@@ -276,8 +280,8 @@ export function folderOf(items: Items, id: string): string | null {
   return parts.join('/');
 }
 
-/** The list or object at a place in a JSON file, from its pieces. */
-function joinJson(base: string, items: readonly [string, Item][]): unknown {
+/** The list or object at a place in a JSON file, from its pieces. `whole`: gets the objects that are one piece's. */
+function joinJson(base: string, items: readonly [string, Item][], whole: WeakSet<object>): unknown {
   // (the pieces under each place, in the order they are held)
   const byKey = new Map(items);
   const under = new Map<string, string[]>();
@@ -302,7 +306,9 @@ function joinJson(base: string, items: readonly [string, Item][]): unknown {
     const own = byKey.get(prefix);
     if (own && !byKey.has(`${prefix}@obj`)) {
       if (own.kind === 'order') return { v: JSON.parse(own.value) };
-      return jsonValue(own.value);
+      const got = jsonValue(own.value);
+      if (got.v && typeof got.v === 'object') whole.add(got.v);
+      return got;
     }
     const o: Json = {};
     for (const k of kids) {
@@ -316,12 +322,12 @@ function joinJson(base: string, items: readonly [string, Item][]): unknown {
   return at(`${base}#`).v;
 }
 
-/** An object's keys in the order the file had them, new ones after. */
-function inOrder(v: unknown, was: unknown): unknown {
-  if (!isObj(v) || !isObj(was)) return v;
+/** An object's keys in the order the file had them, new ones after (what is in a piece is in the piece's own order). */
+function inOrder(v: unknown, was: unknown, whole: WeakSet<object>): unknown {
+  if (!isObj(v) || !isObj(was) || whole.has(v)) return v;
   const out: Json = {};
   const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
-  for (const k of [...Object.keys(was).filter((x) => own(v, x)), ...Object.keys(v).filter((x) => !own(was, x))]) define(out, k, inOrder(v[k], own(was, k) ? was[k] : undefined));
+  for (const k of [...Object.keys(was).filter((x) => own(v, x)), ...Object.keys(v).filter((x) => !own(was, x))]) define(out, k, inOrder(v[k], own(was, k) ? was[k] : undefined, whole));
   copyFloats(v, out);
   return out;
 }
@@ -329,11 +335,11 @@ function inOrder(v: unknown, was: unknown): unknown {
 /** Files Chemweave writes with one space to each level. */
 const ONE_SPACE = new Set(['chemweave-preview-format.json', 'chemweave-styles.json']);
 
-function jsonBytes(name: string, v: unknown, before: Uint8Array | undefined): Uint8Array {
+function jsonBytes(name: string, key: string, items: readonly [string, Item][], before: Uint8Array | undefined): Uint8Array {
   const text = before ? utf8(before) : null;
   let was: unknown;
   try { was = text === null ? undefined : parsePyJson(text); } catch { was = undefined; }
-  const value = inOrder(v, was);
+  const whole = new WeakSet<object>(), value = inOrder(joinJson(key, items, whole), was, whole);
   return new TextEncoder().encode(ONE_SPACE.has(name) ? JSON.stringify(value, null, 1) + '\n' : dumpPyJson(value));
 }
 
@@ -378,7 +384,7 @@ export function filesOf(items: Items, blobs: Blobs, before: Files): { files: Fil
       }
     } else if (same && before.has(oldPath)) files.set(path, before.get(oldPath)!);
     else if (!key.includes('#') && first.kind === 'text' && list.length === 1) files.set(path, new TextEncoder().encode(first.value));
-    else files.set(path, jsonBytes(nameOf(path), joinJson(key, list), before.get(oldPath)));
+    else files.set(path, jsonBytes(nameOf(path), key, list, before.get(oldPath)));
   }
   return { files, missing };
 }

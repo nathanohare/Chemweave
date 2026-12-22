@@ -11,8 +11,9 @@
 //   SI_MERGE_RUNS=200 SI_MERGE_FROM=1000 npx vitest run tests/si-merge-random
 
 import { describe, expect, it } from 'vitest';
-import { undoing, viewOf, type Conflict } from '../src/si/merge/engine';
-import { addEntry, combine, openHistory, restoring, type History } from '../src/si/merge/history';
+import { viewOf, type Conflict } from '../src/si/merge/engine';
+import { restoring, undoing } from '../src/si/merge/record';
+import { addEntry, combine, openHistory, stateAt, type History } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
 import { C, C2, dec, dice, enc, GP, ownCopy, Person, read, reopen, S, sameItems, shared } from './si-merge-helpers';
@@ -41,8 +42,12 @@ class Run {
   /** Words that someone who had them before them took away, and who wrote each, knowing which. */
   removed = new Set<string>(); written = new Map<string, Written>();
   seen = new Map<string, Set<string>>();
+  /** The words each entry put in the project of the one who made it. */
+  made = new Map<string, Set<string>>();
   people: Person[]; file: Person;
   r: () => number;
+  /** The references each one was added beside. */
+  refs = new Map<string, Set<string>>();
   log: string[] = [];
   constructor(readonly seed: number, base: Files) {
     this.r = dice(seed);
@@ -52,15 +57,21 @@ class Run {
   }
   pick<X>(l: readonly X[]): X { return l[Math.floor(this.r() * l.length)]; }
   word(): string { return `w${++this.count}w`; }
-  waits(p: Person): string[] { return words(JSON.stringify(p.open)); }
-  /** What someone has before them: their files, and what the conflicts say. */
-  has(p: Person): Set<string> { return new Set([...wordsIn(p.files), ...this.waits(p)]); }
+  /** What some text says, and the files it names by their hashes. */
+  saidBy(p: Person, t: string): string[] { return [...words(t), ...[...p.blobs].filter(([h]) => t.includes(h)).flatMap(([, b]) => words(dec(b)))]; }
+  waits(p: Person): string[] { return this.saidBy(p, JSON.stringify(p.open)); }
+  /** What someone has before them: their files, and what the conflicts say, which are shown beside what everyone else has. */
+  has(p: Person): Set<string> { return new Set([...wordsIn(p.files), ...this.waits(p), ...wordsIn(shared(p))]); }
   look(p: Person): void { const s = this.seen.get(p.who); if (s) for (const w of this.has(p)) s.add(w); }
 
+  madeBy(p: Person, before: Set<string>, after: Set<string>): void {
+    const id = p.h.state.entries.filter((e) => e.who === p.who).at(-1)?.id;
+    if (id && !this.made.has(id)) this.made.set(id, new Set([...after].filter((w) => !before.has(w))));
+  }
   /** One person changes their files and saves. */
   save(p: Person, act: () => string | void): void {
     p.save();
-    const files = wordsIn(p.files), waits = this.waits(p);
+    const files = wordsIn(p.files), waits = this.waits(p), other = shared(p);
     const what = act();
     if (!what) return;
     this.log.push(`${p.who}: ${what}`);
@@ -69,7 +80,11 @@ class Run {
     for (const w of now) if (!files.has(w) && !this.written.has(w) && Number(w.slice(1, -1)) > 100) this.written.set(w, { by: p.who, knew });
     p.save();
     expect([...now].filter((w) => !wordsIn(p.files).has(w)), 'what was typed is there after saving').toEqual([]);
+    this.madeBy(p, files, now);
     const all = this.has(p);
+    // (who takes something out as a whole takes out both versions of what waited in it)
+    const whole = /^deletes ([cs]-\w+)/.exec(what)?.[1] ?? (/^(deletes the table|rows|columns)/.test(what) ? TABLE : /^deletes the procedure/.test(what) ? GP : null);
+    if (whole) for (const w of wordsIn(new Map([...other].filter(([k]) => k.includes(whole))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);
   }
@@ -80,8 +95,9 @@ class Run {
     const before = this.has(p);
     make();
     const after = this.has(p), gone = [...before].filter((w) => !after.has(w));
-    expect(gone.filter((w) => !about.has(w)), `${what} touches only what it is about`).toEqual([]);
+    expect(gone.filter((w) => !about.has(w) && !this.removed.has(w)), `${what} touches only what it is about`).toEqual([]);
     for (const w of gone) this.removed.add(w);
+    this.madeBy(p, before, after);
     this.look(p);
   }
   get(p: Person, from: Person): void {
@@ -94,13 +110,12 @@ class Run {
     this.look(p);
   }
   wordsOfConflict(p: Person, c: Conflict): Set<string> {
-    const out = new Set(words(JSON.stringify(c)));
+    const out = new Set(this.saidBy(p, JSON.stringify(c)));
     // (a deletion is about all that is in what was deleted)
     for (const id of c.ids ?? []) for (const [k, b] of [...p.files, ...shared(p)]) if (isText(k) && k.includes(id)) for (const w of words(dec(b))) out.add(w);
     if (c.kind === 'deleted') { const f = shared(p); for (const [k, b] of f) if (k.endsWith('/content.txt') || k.endsWith('/section.json') || k === 'references.json') for (const line of dec(b).split('\n')) if ((c.ids ?? []).some((id) => line.includes(id))) for (const w of words(line)) out.add(w); }
-    // (whatever of it is there now)
-    const it = p.h.state.items.get(c.key);
-    if (it && c.kind === 'value') for (const w of words(it.value)) out.add(w);
+    // (and the versions it is between)
+    for (const [key, entry, text] of [...c.accept, ...c.reject]) for (const w of this.saidBy(p, text ?? (entry === null ? '' : p.h.state.version(key, entry)?.value) ?? '')) out.add(w);
     return out;
   }
 
@@ -128,17 +143,20 @@ class Run {
       [2, () => { if (!there) return; const v = this.word(); p.compound(id, (o) => { o.values.hrms = { found: v }; }); return `hrms ${id} ${v}`; }],
       [2, () => { if (!there) return; const v = this.word(); p.files.set(`${dir(id)}/structure.mol`, enc(v)); return `structure ${id} ${v}`; }],
       [2, () => { if (!there) return; const v = this.word(), x = r(); p.compound(id, (o) => { const l = (o.values.nmr = o.values.nmr ?? []); if (x < 0.3) l.pop(); else if (x < 0.6 && l.length) l[0].text = v; else l.push({ id: `r-${v}`, text: v }); }); return `nmr ${id} ${x < 0.3 ? 'less' : v}`; }],
-      [4, () => { const v = this.word(); lines((l) => { const i = this.pick(free(l)); l[i] = r() < 0.5 ? `${l[i]} ${v}` : `Typed anew ${v}`; }); return `edits a line ${v}`; }],
+      [4, () => { const v = this.word(); lines((l) => { const f = free(l), i = this.pick(f); if (f.length) l[i] = r() < 0.5 ? `${l[i]} ${v}` : `Typed anew ${v}`; }); return `edits a line ${v}`; }],
       [2, () => { const v = this.word(); lines((l) => l.splice(Math.floor(r() * (l.length + 1)), 0, `A new line ${v}`)); return `adds a line ${v}`; }],
       [2, () => { lines((l) => { const f = free(l), i = this.pick(f); if (f.length > 1) l.splice(i, r() < 0.5 && f.includes(i + 1) ? 2 : 1); }); return 'takes lines out'; }],
-      [2, () => { const v = this.word(), u = this.word(); lines((l) => { const f = free(l), i = this.pick(f); l.splice(i, f.includes(i + 1) ? 2 : 1, `Rewritten ${v}`, ...(r() < 0.5 ? [`and more ${u}`] : [])); }); return `rewrites lines ${v} ${u}`; }],
-      [1, () => { lines((l) => { const f = free(l); l.push(...l.splice(this.pick(f), 1)); }); return 'moves a line'; }],
+      [2, () => { const v = this.word(), u = this.word(); lines((l) => { const f = free(l), i = f.length ? this.pick(f) : l.length; l.splice(i, f.includes(i + 1) ? 2 : 1, `Rewritten ${v}`, ...(r() < 0.5 ? [`and more ${u}`] : [])); }); return `rewrites lines ${v} ${u}`; }],
+      [1, () => { lines((l) => { const f = free(l); if (f.length) l.push(...l.splice(this.pick(f), 1)); }); return 'moves a line'; }],
       [4, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const row = this.pick(o.rows as any[][]), i = Math.floor(r() * row.length); if (row[i]) row[i].text = r() < 0.5 ? `${row[i].text} ${v}` : v; }); return `types a cell ${v}`; }],
       [1, () => { if (!tab) return; const v = this.word(), x = r(); p.json(tab, (o) => { const l = o.rows as any[][], i = 1 + Math.floor(r() * (l.length - 1)); if (x < 0.5 || l.length < 3) l.splice(i, 0, l[0].map(() => ({ text: v }))); else if (x < 0.8) l.splice(i, 1); else l.push(...l.splice(i, 1)); }); return `rows ${v}`; }],
       [1, () => { if (!tab) return; const v = this.word(), x = r(); p.json(tab, (o) => { if ((o.rows as any[][]).some((w) => w.some((k) => !k))) return; const at = Math.floor(r() * o.columns.length); if (x < 0.6 || o.columns.length < 3) { o.columns.splice(at, 0, 'left'); for (const w of o.rows) w.splice(at, 0, { text: v }); } else { o.columns.splice(at, 1); for (const w of o.rows) w.splice(at, 1); } }); return `columns ${v}`; }],
       [1, () => { if (!tab) return; p.json(tab, (o) => { const w = this.pick(o.rows as any[][]); if (w.length > 1 && w[0] && w[1] && !w[0].colspan && !w[1].colspan) { w[0].colspan = 2; w[0].text += ` ${w[1].text}`; w[1] = null; } else if (w[0]?.colspan === 2) { delete w[0].colspan; w[1] = { text: '' }; } }); return 'joins or splits cells'; }],
       [1, () => { if (!tab || !content) return; toTrash(tab, `${T}.json`); lines((l) => { const i = l.findIndex((x) => x.startsWith('!table{')); if (i >= 0) l.splice(i, 1); }); return 'deletes the table'; }],
-      [2, () => { const v = this.word(), x = r(); p.files.set('references.json', enc(JSON.stringify([...JSON.parse(dec(p.files.get('references.json')) || '[]'), { id: `r-${v}`, title: x < 0.5 ? 'T' : v, doi: x < 0.7 ? '10.1000/two' : `10.1000/${v}` }], null, 2) + '\n')); return `adds a reference ${v}`; }],
+      [2, () => { const v = this.word(), x = r(), l = JSON.parse(dec(p.files.get('references.json')) || '[]') as any[], ref = `r-0000${this.count}`;
+        // (two added apart with one DOI are one, with what each says; a word of its own in a field of its own)
+        this.refs.set(ref, new Set(l.map((o) => o.id))); l.push({ id: ref, ...(x < 0.5 ? { title: 'T', [`field-${this.count}`]: v } : { title: v }), doi: x < 0.7 ? '10.1000/two' : `10.1000/${v}` });
+        p.files.set('references.json', enc(JSON.stringify(l, null, 2) + '\n')); return `adds a reference ${v}`; }],
       [2, () => { const l = JSON.parse(dec(p.files.get('references.json')) || '[]') as any[]; if (!l.length) return; if (r() < 0.6) l.splice(Math.floor(r() * l.length), 1); else this.pick(l).title = this.word(); p.files.set('references.json', enc(JSON.stringify(l, null, 2) + '\n')); return 'changes the references'; }],
       [1, () => { if (!there) return; const l = JSON.parse(dec(p.files.get('references.json')) || '[]') as any[]; if (!l.length) return; const x = this.pick(l).id, v = this.word(); p.compound(id, (o) => { o.values.notes = { text: `${v}\n${x} cited` }; }); return `cites ${x} ${v}`; }],
       [3, () => { const from = dir(id); if (!from) return; toTrash(from, from.split('/')[3]); unlist(id); return `deletes ${id}`; }],
@@ -188,19 +206,16 @@ class Run {
     const mine = p.h.state.entries.filter((e) => e.who === p.who && e.changes.length);
     if (!mine.length) return;
     const e = this.pick(mine.slice(-3));
-    const u = undoing(p.h.state, p.who, e.changes);
+    const u = undoing(p.h.state, p.who, e);
     if (!u.changes.length) return;
-    const text = JSON.stringify(e.changes);
-    this.entry(p, `goes back on ${e.id}`, new Set([...words(text), ...words(JSON.stringify(u.changes))]), () => { addEntry(p.h.state, p.me, { changes: u.changes }); p.show(); });
-    // what others typed since stays
-    const others = [...this.written].filter(([w, x]) => x.by !== p.who && !text.includes(w)).map(([w]) => w);
-    expect(others.filter((w) => u.changes.some((c) => c.before?.includes(w) && !c.after?.includes(w)) && !this.has(p).has(w)), 'going back leaves what others typed').toEqual([]);
+    // (only what that save itself wrote may go: what others typed since stays)
+    this.entry(p, `goes back on ${e.id}`, new Set([...words(JSON.stringify(e.changes)), ...(this.made.get(e.id) ?? [])]), () => { addEntry(p.h.state, p.me, u); p.show(); });
   }
   restore(p: Person): void {
     p.save();
     const n = p.h.state.entries.length, to = Math.floor(this.r() * (n + 1));
-    const { changes } = restoring(p.h.state, to, p.blobs);
-    this.entry(p, `restores version ${to}`, this.has(p), () => { addEntry(p.h.state, p.me, { changes, restored: p.h.state.entries[to - 1]?.id ?? '' }); p.show(); });
+    const back = restoring(p.h.state, p.who, stateAt(p.h.state, to), p.blobs);
+    this.entry(p, `restores version ${to}`, this.has(p), () => { addEntry(p.h.state, p.me, { ...back, restored: p.h.state.entries[to - 1]?.id ?? '' }); p.show(); });
   }
 
   /** What must hold for one computer's copy. */
@@ -224,7 +239,9 @@ class Run {
       }
     }
     const refs = JSON.parse(dec(f.get('references.json')) || '[]') as any[];
-    expect(new Set(refs.map((x) => x.doi)).size, `${name}: a reference is there once`).toBe(refs.length);
+    // (twice only when the one who added the second had the first)
+    const knew = (x: any, z: any): boolean => !!this.refs.get(x.id)?.has(z.id);
+    expect(refs.filter((x, i) => refs.some((z, j) => j < i && z.doi === x.doi && !knew(x, z) && !knew(z, x))), `${name}: a reference is there once`).toEqual([]);
     // each compound is in one list, of the section it is in
     const lists = [...f].filter(([k]) => /^sections\/.*\/(section|scheme)\.json$/.test(k)).flatMap(([k, b]) => { const o = JSON.parse(dec(b)); return ((o.compound_order ?? o.children ?? []) as string[]).map((x) => [x, k.split('/')[1]]); });
     for (const id of [C, C2]) expect(lists.filter(([x]) => x === id).length, `${name}: ${id} is listed`).toBe(has(id) ? 1 : 0);
@@ -236,6 +253,8 @@ class Run {
     }
   }
   finish(): void {
+    // (a piece that is kept as it was written, as the engine would not write it, would hide what goes wrong)
+    for (const p of this.people) for (const e of p.h.state.entries) expect(e.exact, `${e.id} says all there is`).toBeUndefined();
     const before = this.people.map((p) => { p.save(); return p.files; });
     const blobs = new Map(this.people.flatMap((p) => [...p.blobs]));
     const copies = [...this.people.map((p) => p.h), this.file.h];

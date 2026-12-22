@@ -2,7 +2,8 @@
 // would do it, checked on the project's files (src/si/merge).
 
 import { describe, expect, it } from 'vitest';
-import { undoing, viewOf, type Conflict } from '../src/si/merge/engine';
+import { viewOf, type Conflict } from '../src/si/merge/engine';
+import { undoing } from '../src/si/merge/record';
 import { addEntry, historyFiles, openHistory } from '../src/si/merge/history';
 import { filesOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
@@ -27,7 +28,7 @@ const kinds = (p: Person) => p.open.map((c) => c.kind);
 const waiting = (p: Person) => JSON.stringify(p.open);
 const team = (...names: string[]) => (base: Files) => names.map((n) => new Person(n, base));
 /** Going back on one's last save. */
-const undo = (p: Person, n = -1) => { const e = p.h.state.entries.filter((x) => x.who === p.who).at(n)!; addEntry(p.h.state, p.me, { changes: undoing(p.h.state, p.who, e.changes).changes }); p.show(); };
+const undo = (p: Person, n = -1) => { const e = p.h.state.entries.filter((x) => x.who === p.who).at(n)!; addEntry(p.h.state, p.me, undoing(p.h.state, p.who, e)); p.show(); };
 const has = (p: Person, c: Conflict) => p.h.state.conflicts.find((x) => x.id === c.id)!;
 
 describe('nothing is taken away that someone else did', () => {

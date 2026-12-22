@@ -2,8 +2,9 @@
 // be lost, or two computers could end up with different projects (src/si/merge).
 
 import { describe, expect, it } from 'vitest';
-import { undoing, viewOf } from '../src/si/merge/engine';
-import { addEntries, addEntry, combine, historyFiles, missingFor, openHistory, rankAll, readEntry, restoring, SameEntryError, stateAt } from '../src/si/merge/history';
+import { viewOf } from '../src/si/merge/engine';
+import { restoring, undoing } from '../src/si/merge/record';
+import { addEntries, addEntry, combine, historyFiles, missingFor, openHistory, rankAll, readEntry, SameEntryError, stateAt } from '../src/si/merge/history';
 import { printedIds } from '../src/si/merge/id-changes';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { fixture } from './si-merge-fixture';
@@ -176,8 +177,8 @@ describe('going back', () => {
     for (const how of ['restore', 'undo']) {
       const a = new Person('a', fixture());
       trash(C)(a); a.save(); emptyTrash(a); a.save();
-      if (how === 'restore') addEntry(a.h.state, a.me, { changes: restoring(a.h.state, 1, a.blobs).changes, restored: 'a.1' });
-      else addEntry(a.h.state, a.me, { changes: undoing(a.h.state, 'a', a.h.state.entries[1].changes).changes });
+      if (how === 'restore') addEntry(a.h.state, a.me, { ...restoring(a.h.state, 'a', stateAt(a.h.state, 1), a.blobs), restored: 'a.1' });
+      else addEntry(a.h.state, a.me, undoing(a.h.state, 'a', a.h.state.entries[1]));
       a.show();
       sameItems(a.h.state.items, stateAt(a.h.state, 1).items);
       expect([...a.files.keys()].filter((k) => k.startsWith('recovered'))).toEqual([]);
@@ -186,11 +187,11 @@ describe('going back', () => {
   it('restores the project for everyone, whatever of one’s own waited', () => {
     const { a, s } = apart(trash(C), y('1'));
     a.get(s);
-    addEntry(a.h.state, a.me, { changes: restoring(a.h.state, 0, a.blobs).changes, restored: '' }); a.show(); s.get(a);
+    addEntry(a.h.state, a.me, { ...restoring(a.h.state, 'a', stateAt(a.h.state, 0), a.blobs), restored: '' }); a.show(); s.get(a);
     sameItems(s.h.state.items, itemsOf(fixture()).items);
     sameItems(viewOf(a.h.state, 'a'), itemsOf(fixture()).items);
     const two = apart(y('90'), y('80')), b = two.b.get(two.s);
-    addEntry(b.h.state, b.me, { changes: restoring(b.h.state, 0, b.blobs).changes, restored: '' }); b.show();
+    addEntry(b.h.state, b.me, { ...restoring(b.h.state, 'b', stateAt(b.h.state, 0), b.blobs), restored: '' }); b.show();
     expect(yieldOf(b.files)).toBe('96');
     // the version that waited can be taken up again
     b.decide(b.h.state.conflicts[0], 'accept');
@@ -198,7 +199,7 @@ describe('going back', () => {
   });
   it('keeps the zipped snapshots', () => {
     const p = new Person('a', fixture()); y('1')(p); p.save(); p.files.set('snapshots/one.zip', new Uint8Array([1])); p.save();
-    expect(restoring(p.h.state, 0, p.blobs).changes.map((c) => c.key)).toEqual([expect.stringContaining('/values/yield')]);
+    expect(restoring(p.h.state, 'a', stateAt(p.h.state, 0), p.blobs).changes.map((c) => c.key)).toEqual([expect.stringContaining('/values/yield')]);
   });
   it('says when a large file it needs was not kept', () => {
     const add = (n: number) => (p: Person) => { const b = new Uint8Array(1024 * 1024 + 9); b[0] = n; p.files.set('front/logo.png', b); };
@@ -210,8 +211,8 @@ describe('going back', () => {
   });
   it('a deletion undone by the one who made it is no deletion any more', () => {
     const { a, b, s } = apart(y('1'), trash(C));
-    b.get(s); const back = undoing(b.h.state, 'b', b.h.state.entries.find((e) => e.who === 'b')!.changes);
-    addEntry(b.h.state, b.me, { changes: back.changes }); b.show(); s.get(b); a.get(s);
+    b.get(s); const back = undoing(b.h.state, 'b', b.h.state.entries.find((e) => e.who === 'b')!);
+    addEntry(b.h.state, b.me, back); b.show(); s.get(b); a.get(s);
     expect(live(b.files)).toBe(true);
     expect(kinds(s)).not.toContain('deleted');
     expect(yieldOf(a.files)).toBe('1');
@@ -223,7 +224,7 @@ describe('deleted by two people', () => {
     const gone = (p: Person) => { trash(C)(p); emptyTrash(p); }, base = fixture();
     const a = new Person('a', base), b = new Person('b', base), s = new Person('s', base);
     gone(a); a.save(); y('typed')(b); trash(C)(b); b.save();
-    addEntry(b.h.state, b.me, { changes: undoing(b.h.state, 'b', b.h.state.entries[0].changes.filter((c) => !c.key.includes('yield'))).changes }); b.show();
+    addEntry(b.h.state, b.me, undoing(b.h.state, 'b', b.h.state.entries[0], b.h.state.entries[0].changes.filter((c) => !c.key.includes('yield')))); b.show();
     s.get(a, b);
     expect([live(shared(s)), yieldOf(shared(s))]).toEqual([true, 'typed']);
   });
@@ -409,8 +410,8 @@ describe('pieces', () => {
 
 describe('taking back something one added that someone else changed since', () => {
   const back = (p: Person, n = 0) => {
-    const u = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who)[n].changes);
-    addEntry(p.h.state, p.me, { changes: u.changes }); p.show();
+    const u = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who)[n]);
+    addEntry(p.h.state, p.me, u); p.show();
     return u.stuck;
   };
   const N = 'c-00000001';
@@ -561,7 +562,7 @@ describe('a compound brought back or moved by the one whose deletion or order wa
     expect(kinds(s)).toEqual(['deleted']);
     expect(live(b.files)).toBe(false);
     const e = b.h.state.entries.find((x) => x.who === 'b')!;
-    addEntry(b.h.state, b.me, { changes: undoing(b.h.state, 'b', e.changes).changes }); b.show();
+    addEntry(b.h.state, b.me, undoing(b.h.state, 'b', e)); b.show();
     expect(live(b.files)).toBe(true);
     return { b, s };
   };

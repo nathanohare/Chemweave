@@ -2,8 +2,9 @@
 // the plan's conflict table, in both orders of arrival.
 
 import { describe, expect, it } from 'vitest';
-import { hasSeen, undoing, viewOf, type Conflict, type Entry } from '../src/si/merge/engine';
-import { addEntries, addEntry, combine, historyFiles, keptFiles, newHistory, openHistory, restoring, stateAt, withoutHistory } from '../src/si/merge/history';
+import { hasSeen, viewOf, type Conflict, type Entry } from '../src/si/merge/engine';
+import { restoring, undoing } from '../src/si/merge/record';
+import { addEntries, addEntry, combine, historyFiles, keptFiles, newHistory, openHistory, stateAt, withoutHistory } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
 import { idChanges } from '../src/si/merge/id-changes';
 import { MemoryFolder } from '../src/si/folder';
@@ -304,15 +305,15 @@ describe('the history', () => {
     p.files.set(pic, new Uint8Array([1])); p.files.set('front/small.png', new Uint8Array([8])); y('1')(p); p.save();
     expect(keptFiles(p.h.state).size).toBe(1);
     const q = new Person('b', reopen(p));
-    const back = restoring(q.h.state, 1, q.blobs);
+    const back = restoring(q.h.state, q.who, stateAt(q.h.state, 1), q.blobs);
     expect(back.missing).toEqual(['logo.png']);
-    addEntry(q.h.state, q.me, { changes: back.changes, restored: 'a.1' });
+    addEntry(q.h.state, q.me, { ...back, restored: 'a.1' });
     q.show();
     expect(read(q.files, C).values.yield.percent).toBe('96');
     expect([...q.files.get('front/small.png')!]).toEqual([7]);
     expect([...q.files.get(pic)!]).toEqual([1]);
-    const again = restoring(q.h.state, 2, q.blobs);
-    addEntry(q.h.state, q.me, { changes: again.changes, restored: 'a.2' });
+    const again = restoring(q.h.state, q.who, stateAt(q.h.state, 2), q.blobs);
+    addEntry(q.h.state, q.me, { ...again, restored: 'a.2' });
     expect(q.h.state.items).toEqual(stateAt(q.h.state, 2).items);
   });
   it('keeps a large picture that waits in a conflict', () => {
@@ -327,12 +328,12 @@ describe('the history', () => {
     const p = new Person('a', fixture());
     y('1')(p); p.save(); p.compound(C, (o) => { o.id_override = 'q'; }); p.save();
     const first = p.h.state.entries[0];
-    const un = undoing(p.h.state, 'a', first.changes);
+    const un = undoing(p.h.state, 'a', first);
     expect(un.stuck).toEqual([]);
-    addEntry(p.h.state, p.me, { changes: un.changes }); p.show();
+    addEntry(p.h.state, p.me, un); p.show();
     expect([read(p.files, C).values.yield.percent, read(p.files, C).id_override]).toEqual(['96', 'q']);
     y('3')(p); p.save();
-    expect(undoing(p.h.state, 'a', first.changes).stuck).toHaveLength(1);
+    expect(undoing(p.h.state, 'a', first).stuck).toHaveLength(1);
   });
   it('sees what was changed without it, as one change with no name', () => {
     const p = new Person('a', fixture()); y('1')(p); p.save();
@@ -414,8 +415,8 @@ describe('three people at random', () => {
       else if (kind === 13) p.text(p.path('s-c1aa3466', 'content.txt'), (t) => { const l = t.split('\n'), i = Math.floor(r() * l.length); l.splice(i, r() < 0.5 ? 1 : 2, ...(r() < 0.5 ? [`${v}0 new`] : []), `${l[i]} ${v}`); return l.join('\n'); });
       else if (kind === 14) p.json(p.path('s-c1aa3466', 'tables/t-1ece4eb2.json'), (o) => { if (r() < 0.5) { const at = Math.floor(r() * (o.columns.length + 1)); o.columns.splice(at, 0, 'center'); for (const row of o.rows) row.splice(at, 0, { text: v }); } else if (o.columns.length > 2) { o.columns.pop(); for (const row of o.rows) row.pop(); } });
       // going back: to a version, or on one save of one's own
-      else if (kind === 15 && r() < 0.3) { const n = p.h.state.entries.length, to = Math.floor(r() * (n + 1)); p.save(); addEntry(p.h.state, p.me, { changes: restoring(p.h.state, to, p.blobs).changes, restored: p.h.state.entries[to - 1]?.id ?? '' }); p.show(); sameItems(viewOf(p.h.state, p.who), p.h.state.items); }
-      else if (kind === 16) { p.save(); const e = p.h.state.entries.filter((x) => x.who === p.who).at(-1); if (e?.changes.length) { addEntry(p.h.state, p.me, { changes: undoing(p.h.state, p.who, e.changes).changes }); p.show(); } }
+      else if (kind === 15 && r() < 0.3) { const n = p.h.state.entries.length, to = Math.floor(r() * (n + 1)); p.save(); addEntry(p.h.state, p.me, { ...restoring(p.h.state, p.who, stateAt(p.h.state, to), p.blobs), restored: p.h.state.entries[to - 1]?.id ?? '' }); p.show(); sameItems(viewOf(p.h.state, p.who), p.h.state.items); }
+      else if (kind === 16) { p.save(); const e = p.h.state.entries.filter((x) => x.who === p.who).at(-1); if (e?.changes.length) { addEntry(p.h.state, p.me, undoing(p.h.state, p.who, e)); p.show(); } }
       // deleted for good at once
       else if (kind === 17 && there && sec && r() < 0.5) { for (const k of [...p.files.keys()]) if (k.includes(`/${id}_`)) p.files.delete(k); unlist(p, sec, id); }
       // put in a scheme, or moved to another
@@ -429,8 +430,8 @@ describe('three people at random', () => {
         p.save();
         const e = pick(p.h.state.entries.filter((x) => x.who === p.who && x.changes.length));
         if (!e) return;
-        const was = viewOf(p.h.state, p.who), u = undoing(p.h.state, p.who, e.changes);
-        addEntry(p.h.state, p.me, { changes: u.changes }); p.show();
+        const was = viewOf(p.h.state, p.who), u = undoing(p.h.state, p.who, e);
+        addEntry(p.h.state, p.me, u); p.show();
         const now = viewOf(p.h.state, p.who);
         for (const k of u.stuck) if (/@at$|#\/values\/[^/]*$|\.txt$/.test(k) && was.has(k)) expect(now.has(k), k).toBe(true);
       }
