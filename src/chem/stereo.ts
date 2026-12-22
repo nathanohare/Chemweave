@@ -7,7 +7,7 @@
 // that can't be read rank above every real atom.
 
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { implicitHydrogens } from './elements';
+import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
 import { drawnAxes } from './axis-keep';
@@ -45,13 +45,50 @@ export function stereoSense(b: Bond): StereoSense | null {
  * The atom a stereo bond describes, or null for an ordinary bond. A wedge describes the atom at
  * its narrow end (where it starts). Plain bold, hashed and dashed bonds have no narrow end, so,
  * as in ChemDraw, they describe whichever end can be a stereocentre: where the bond starts,
- * unless only the other end has three or more bonds.
+ * unless only the other end has three or more bonds. An end that has them only by the hydrogens drawn
+ * on it gives way to one that has them without, so the bond says the same with them shown or hidden. An end with an
+ * H-Dot has its configuration from the dot, so a bond that starts at another with three bonds is never taken for it.
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
   if (isWedge(b.display) || b.display === 'wavy') return b.a1;
-  return doc.degree(b.a1) < 3 && doc.degree(b.a2) >= 3 ? b.a2 : b.a1;
+  const start = centreRank(doc, b.a1);
+  return centreRank(doc, b.a2) > start && !(start && doc.atoms.get(b.a2)?.hDot) ? b.a2 : b.a1;
 }
+
+/**
+ * How far an atom's bonds make it a stereocentre: 0 fewer than three, 1 three or more only with the hydrogens
+ * drawn on it (a CH2, CHO or NH) or with two of one isotope alike (CD3), 2 three or more besides. One
+ * hydrogen counts on a phosphorus, sulfur and the like, which keep their shape (a P–H phosphine), and at the end of
+ * an allene; a metal's hydrides are ligands like any other. Hydrogen and ionic bonds are not among its bonds.
+ */
+function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
+  const joined = (x: number) => (doc.adj.get(x) ?? []).filter((bid) => { const d = doc.bonds.get(bid)!.display; return d !== 'hydrogen' && d !== 'ionic'; });
+  const adj = joined(id), a = doc.atoms.get(id)!;
+  if (adj.length < 3) return 0;
+  if (!hasImplicitH(a.z)) return 2;
+  // (a D or T typed in the atom's own label, CD or CHT, is one of its groups)
+  let others = /^[A-Z][a-z]?H?[DT]$/.test(a.label ?? '') ? 1 : 0, h = 0, alike = false;
+  const masses = new Set<number>();
+  for (const bid of adj) {
+    const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1, n = doc.atoms.get(o)!;
+    const typed = n.label === 'D' ? 2 : n.label === 'T' ? 3 : 0;
+    const mass = typed || n.isotope || 0;
+    if (!typed && (n.z !== 1 || (n.label && n.label !== 'H')) || n.charge || joined(o).length !== 1) others++;
+    else if (!mass) h++;
+    else if (masses.has(mass)) alike = true;
+    else masses.add(mass);
+  }
+  if (h === 1 && (PYRAMIDAL.has(a.z) || endsAllene(doc, id))) others++;
+  return others + masses.size >= 3 && !alike ? 2 : 1;
+}
+/** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
+const PYRAMIDAL = new Set([15, 16, 33, 34, 51, 52]);
+/** Whether an atom's double bond goes on to another at its far end, as an allene's. */
+const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
+  const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
+  return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
+});
 
 /**
  * The atoms the chemistry engine can read a configuration for, from the structure's graph alone:
@@ -259,9 +296,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   };
   const partner = (i: number): boolean => {
     const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
-    if (blocks[i].some((block) => block.some(other))) return true;
+    // (a spiro atom: in the ring its two like branches are of, not its other one, whose center it is no partner of)
+    const own = blocks[i].length > 1 ? blocks[i].filter((block) => likePair(i, block)) : blocks[i];
+    if (own.some((block) => block.some(other))) return true;
     const seen = new Set(blocks[i]);
-    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    const todo = own.map((block) => ({ block, turns: 0 }));
     for (const { block, turns } of todo) for (const s of block) {
       if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
       const next = blocks[s].find((b) => b !== block)!;
@@ -278,7 +317,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
     const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
-    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    // (not a spiro atom, whose ring bonds are two in each of its ring systems: 8-methyl-1-oxaspiro[4.5]decane's C5)
+    if (blocks[i].some((block) => ringNbrs.filter((j) => block.includes(j)).length >= 3) && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
     out.add(ids[i]);
   }
   return out;
