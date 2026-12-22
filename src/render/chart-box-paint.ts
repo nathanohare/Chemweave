@@ -87,6 +87,16 @@ export function chartPictureNow(b: ChartBox, w: number, h: number, stored: strin
 
 const drawn = new WeakMap<ChartBox, Map<string, string>>();
 
+/**
+ * What chartPictureNow gives, as the fields of the picture it stands in for: the whole chart is drawn
+ * into the box it has now, so what the page doesn't use on a chart either (a crop, Picture Format settings)
+ * and the pixel size of the picture kept with it don't go along: the new picture is not cropped again.
+ */
+export function chartPictureAs(b: ChartBox, w: number, h: number, stored: string): { src: string; crop: undefined; fx: undefined; px?: { w: number; h: number } } {
+  const src = chartPictureNow(b, w, h, stored);
+  return { src, crop: undefined, fx: undefined, px: pngDataUrlPixels(src) ?? undefined };
+}
+
 /** A PNG data URL's size in pixels, from its header (null when it is not a PNG). */
 export function pngDataUrlPixels(url: string): { w: number; h: number } | null {
   const m = /^data:image\/png;base64,([A-Za-z0-9+/]{32})/.exec(url);

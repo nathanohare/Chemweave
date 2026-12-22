@@ -8,6 +8,7 @@ import { logRequest } from '../ai/assistant';
 import { arrowInk, arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, missedItems, replacedInk, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
 import { drawThings, unsureCharges, type InkThing } from '../ai/ink-draw';
 import { checkRead, type Engine } from '../recognise/check';
+import { canvasPngUrl } from '../render/canvas-url';
 import { resultPicture } from './import-review';
 import { Doc, type Contents } from '../model';
 import type { DocStyle } from '../style';
@@ -91,7 +92,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   }
 
   async function send(): Promise<void> {
-    const png = [false, true].map((numbered) => inkPicture(marks, { numbered })?.toDataURL('image/png').split(',')[1] ?? '');
+    const png = [false, true].map((numbered) => { const c = inkPicture(marks, { numbered }); return (c && canvasPngUrl(c))?.split(',')[1] ?? ''; });
     if (png.some((p) => !p)) { before('The ink could not be made into a picture.'); return; }
     const q = inkQuestion(png[0], png[1]), mine = ++asked;
     logRequest({ time: Date.now(), service: who, local, sent: 'a picture of the selected ink, plain and with its marks numbered', text: q.text, images: 2 });

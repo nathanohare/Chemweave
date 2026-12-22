@@ -58,11 +58,27 @@ export function wellFormed(text: string): string {
 }
 
 /**
+ * Text for an XML or SVG file without the characters XML 1.0 can't write at all, escaped or not (its Char
+ * production, section 2.2): one anywhere makes strict readers refuse the whole file. A vertical tab (a line
+ * break in text from some programs) becomes a space and the others go, or all become `instead`, for a text
+ * that gives a place for each of its characters.
+ */
+export function xmlChars(text: string, instead?: string): string {
+  return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, (c) => instead ?? (c === '\u000B' ? ' ' : ''));
+}
+
+/** Whether XML 1.0 allows the character of this number (section 2.2, Char). */
+const xmlCode = (c: number): boolean => c === 9 || c === 10 || c === 13 || (c >= 0x20 && c <= 0xd7ff) || (c >= 0xe000 && c <= 0xfffd) || (c >= 0x10000 && c <= 0x10ffff);
+
+/**
  * An SVG picture as a data: address for an <img>. encodeURIComponent throws on a lone surrogate half
- * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first.
+ * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first;
+ * and so is a control character XML 1.0 doesn't allow (section 2.2, Char), which made the browser refuse
+ * the whole picture (a tab and line ends stay), written as itself or as a number (&#1;, which section 4.1 doesn't
+ * allow either).
  */
 export function svgDataUrl(svg: string): string {
-  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(wellFormed(svg));
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xmlChars(svg, '\ufffd').replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (ref, hex?: string, dec?: string) => (xmlCode(hex ? parseInt(hex, 16) : Number(dec)) ? ref : '\ufffd')));
 }
 
 /**
