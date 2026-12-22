@@ -2,13 +2,13 @@
 // ready-made rules and looks, a window for any rule, a list to reorder and change the rules,
 // and the Table Design settings (header row, totals row, bands, first and last column).
 
-import { dismissPopupMenu } from './popup-menu';
+import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ask, Field } from './ask';
 import type { Cell, Sheet } from '../sheet/workbook';
-import { cellHoldsContent } from '../sheet/cell-holds';
+import { calculatedAt, cellHoldsContent } from '../sheet/cell-holds';
 import { criteriaNumber } from '../sheet/fn-criteria';
 import { readTyped } from '../sheet/values';
 import { pickedCells } from './picked-cells';
@@ -30,6 +30,15 @@ export interface FormatHost {
 }
 
 const LOOK_OPTIONS = [...PRESET_LOOKS.map((p, i) => ({ value: String(i), label: p.name })), { value: 'custom', label: 'Custom Format…' }];
+
+/** A highlight's bold, italic and underline boxes: each left as the cell has it, turned on, or turned off over a cell that has it. */
+const FONT_LOOKS = [['bold', 'Bold'], ['italic', 'Italic'], ['underline', 'Underline']] as const;
+export const fontFields = (l?: CfLook): Field[] => FONT_LOOKS.map(([name, label]) => ({
+  name, label, value: l?.[name] === undefined ? 'same' : l[name] ? 'on' : 'off',
+  options: [{ value: 'same', label: 'As the cell' }, { value: 'on', label: 'On' }, { value: 'off', label: 'Off' }],
+}));
+/** What those boxes say, as part of a highlight. */
+export const fontLook = (g: Record<string, string>): CfLook => Object.fromEntries(FONT_LOOKS.flatMap(([name]) => (g[name] === 'on' ? [[name, true]] : g[name] === 'off' ? [[name, false]] : [])));
 
 /** What a rule compares with: a number when the text is one (a date, a percentage or 1,000 too), else the text. */
 export const numOrText = (s: string): number | string => criteriaNumber(s) ?? s.trim();
@@ -200,11 +209,10 @@ export class SheetFormatting {
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: 'false' },
       { name: 'color', label: 'Text color', type: 'color', value: '#9c5700' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: 'false' },
-      { name: 'bold', label: 'Bold', type: 'checkbox', value: 'false' },
-      { name: 'italic', label: 'Italic', type: 'checkbox', value: 'false' },
+      ...fontFields(),
     ]);
     if (!got) return null;
-    return { ...(got.nofill === 'true' ? {} : { fill: got.fill }), ...(got.nocolor === 'true' ? {} : { color: got.color }), ...(got.bold === 'true' ? { bold: true } : {}), ...(got.italic === 'true' ? { italic: true } : {}) };
+    return { ...(got.nofill === 'true' ? {} : { fill: got.fill }), ...(got.nocolor === 'true' ? {} : { color: got.color }), ...fontLook(got) };
   }
 
   private async highlight(kind: CfOp | 'text' | 'duplicates' | 'blank'): Promise<void> {
@@ -314,12 +322,9 @@ export class SheetFormatting {
       { name: 'nofill', label: 'No fill', type: 'checkbox', value: String(!!l && !l.fill) },
       { name: 'color', label: 'Text color', type: 'color', value: l?.color ?? '#9c0006' },
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: String(!!l && !l.color) },
-      { name: 'bold', label: 'Bold', type: 'checkbox', value: String(!!l?.bold) },
-      { name: 'italic', label: 'Italic', type: 'checkbox', value: String(!!l?.italic) },
+      ...fontFields(l),
     ];
-    // (what the window doesn't set, an underline, stays as the rule had it)
-    const oldLook = (existing?.rule as { look?: CfLook } | undefined)?.look;
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...(oldLook?.underline ? { underline: true } : {}), ...(g.bold === 'true' ? { bold: true } : {}), ...(g.italic === 'true' ? { italic: true } : {}) });
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -562,15 +567,9 @@ export class SheetFormatting {
   tableMenu(x: number, y: number, onPick?: (style: string) => void): void {
     dismissPopupMenu();
     const m = document.createElement('div');
-    let gone = false;
-    /** Take the gallery away with its listeners, so the next Esc or click goes on to what is there. */
-    const shut = () => {
-      gone = true;
-      m.remove();
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('keydown', close, true);
-    };
-    const pick = (style: string) => { shut(); (onPick ?? ((n) => this.formatAsTable(n)))(style); };
+    // (taken away with its listeners, so the next Esc or click goes on to what is there)
+    let off = () => { /* (nothing listens yet) */ };
+    const pick = (style: string) => { off(); m.remove(); (onPick ?? ((n) => this.formatAsTable(n)))(style); };
     m.className = 'menu popup-menu table-gallery';
     m.setAttribute('role', 'menu');
     for (const group of ['Light', 'Medium', 'Dark']) {
@@ -600,15 +599,9 @@ export class SheetFormatting {
     const r = m.getBoundingClientRect();
     m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
-      if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
-      shut();
-      // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
-      // copied cells' moving border or let go of a picked chart)
-      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
-    };
-    setTimeout(() => { if (gone) return; document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
+    // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
+    // copied cells' moving border or let go of a picked chart)
+    off = closeOutside(m);
   }
 
   /** Format the selection (or the table around the cell) as a table; a cell already in one changes its look. */
@@ -671,6 +664,9 @@ export class SheetFormatting {
     this.host.edit(label, (s) => s.setTables(s.tables.map((x) => (x.id === t.id ? { ...x, ...patch } : x))));
   }
 
+  /** The tables whose totals row was put in as a whole sheet row since the workbook was opened, so taking it out puts everything back. */
+  private rowPutIn = new WeakMap<Sheet, Set<number>>();
+
   /**
    * Turn the totals row on or off: a row under the table with a sum for each column of numbers.
    * When the row under the table is free, the totals go there and nothing moves. Otherwise a
@@ -679,6 +675,7 @@ export class SheetFormatting {
    * beside it, turning on changes nothing (a message says why) and turning off only clears the row.
    */
   toggleTotals(t: TableDef): void {
+    const moved = (s: Sheet) => { let of = this.rowPutIn.get(s); if (!of) this.rowPutIn.set(s, (of = new Set())); return of; };
     const s = this.host.view.sheet;
     if (!s) return;
     const cur0 = s.tables.find((x) => x.id === t.id);
@@ -690,8 +687,10 @@ export class SheetFormatting {
       const row = R0.r2 + 1;
       if (row >= MAX_ROWS) { this.host.flash('There is no room under the table for a totals row.'); return; }
       const free = { r1: row, c1: R0.c1, r2: row, c2: R0.c2 };
+      // (an array spilled down through that row: a row put in would only move its lower cells, and the totals would break it)
+      const through = [...s.spills.values()].some((x) => x.r1 < row && rangesOverlap(x, free));
       if (!holdsAnything(s, free, t.id)) mode = 'place';
-      else if (!besideTable(s, row, R0.c1, R0.c2)) mode = 'shift';
+      else if (!through && !besideTable(s, row, R0.c1, R0.c2)) mode = 'shift';
       else {
         this.host.flash('The totals row has no room: the row under the table is in use, and cells beside the table would move too. Clear that row or move the cells under the table first.', 6000);
         return;
@@ -700,10 +699,12 @@ export class SheetFormatting {
       const row = R0.r2;
       // (a note counts here: deleting the row would take a note beside the table with it)
       if (!holdsAnything(s, { r1: row + 1, c1: R0.c1, r2: row + 1, c2: R0.c2 }, t.id, true)) mode = 'clear';
-      else if (!besideTable(s, row, R0.c1, R0.c2, true)) mode = 'delete';
+      // (nor formatting, rules and sparklines, which would shift up from their cells, unless turning the row on moved them down)
+      else if (!besideTable(s, row, R0.c1, R0.c2, true) && (moved(s).has(t.id) || !looksBeside(s, row, R0.c1, R0.c2))) mode = 'delete';
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    if (mode === 'shift') moved(s).add(t.id); else moved(s).delete(t.id);
     this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const x0 = sh.tables.find((x) => x.id === t.id)!, R = x0.range;
       if (on) {
@@ -725,7 +726,7 @@ export class SheetFormatting {
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
     });
-    if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data.', 6000);
+    if (mode === 'gap') this.host.flash('The totals row is cleared. The cells below it were not shifted up because adjacent cells contain data or formatting.', 6000);
   }
 
   /** Make the table plain cells again, keeping its look as ordinary formatting (Excel's Convert to Range). */
@@ -751,27 +752,49 @@ export class SheetFormatting {
 /** Whether a cell holds something of its own: an entry, a drawn structure, a link, a compound card or an array formula. */
 const holdsContent = (c: Cell): boolean => cellHoldsContent(c);
 
-/** Whether the cells of a range hold anything: an entry, a drawing, a merged block or another table (and, with `notes`, a note). */
+/** Whether the cells of a range hold anything: an entry, a drawing, a calculated value (a property column's, a spilled array's), a merged block or another table (and, with `notes`, a note). */
 export function holdsAnything(s: Sheet, r: Range, ownTable: number, notes = false): boolean {
   if (s.merges.some((m) => rangesOverlap(m, r))) return true;
   if (s.tables.some((x) => x.id !== ownTable && rangesOverlap(x.range, r))) return true;
   for (const [k, c] of s.cells) if (holdsContent(c) && inRange(r, rowOf(k), colOf(k))) return true;
+  // (the table's own property columns aside: they go on down beside whatever else is on the sheet)
+  const own = s.tables.find((x) => x.id === ownTable)?.range;
+  const ownColumn = (k: number) => {
+    const def = own && colOf(k) >= own.c1 && colOf(k) <= own.c2 && !s.spillOwner.has(k) ? s.colDefs.get(colOf(k)) : undefined;
+    return !!def && !!own && def.firstRow <= own.r2;
+  };
+  for (const k of s.values.keys()) if (inRange(r, rowOf(k), colOf(k)) && calculatedAt(s, k) && !ownColumn(k)) return true;
   if (notes) for (const k of s.notes.keys()) if (inRange(r, rowOf(k), colOf(k))) return true;
   return false;
 }
 
-/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, or a merged block reaching out of them (and, with `notes`, a note). */
+/** Whether anything sits beside the columns c1 to c2 from a row down: an entry, a calculated value, or a merged block reaching out of them (and, with `notes`, a note). */
 function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = false): boolean {
   if (s.merges.some((m) => m.r2 >= from && (m.c1 < c1 || m.c2 > c2))) return true;
   for (const [k, c] of s.cells) {
     if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && holdsContent(c)) return true;
   }
+  for (const k of s.values.keys()) if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2) && calculatedAt(s, k)) return true;
   if (notes) {
     for (const k of s.notes.keys()) {
       if (rowOf(k) >= from && (colOf(k) < c1 || colOf(k) > c2)) return true;
     }
   }
   return false;
+}
+
+/**
+ * Whether cells beside the columns c1 to c2 from a row down (or whole rows there) have a format, a data validation or conditional
+ * formatting rule, or a sparkline of their own, which taking a row out would shift. (A block that reaches
+ * the sheet's last row covers whole columns: it stays over its cells.)
+ */
+function looksBeside(s: Sheet, from: number, c1: number, c2: number): boolean {
+  const out = (c: number) => c < c1 || c > c2;
+  const beside = (r: Range) => r.r2 >= from && r.r2 < MAX_ROWS - 1 && (out(r.c1) || out(r.c2));
+  for (const [k, c] of s.cells) if (c.style && rowOf(k) >= from && out(colOf(k))) return true;
+  for (const r of s.rowStyles.keys()) if (r >= from) return true;
+  return s.rangeStyles.some((x) => beside(x.range)) || s.validations.some((v) => v.ranges.some(beside)) || s.condFormats.some((cf) => cf.ranges.some(beside))
+    || s.sparklines.some((g) => g.items.some((it) => it.row >= from && out(it.col)));
 }
 
 /** The parts of range a outside range b. */
@@ -788,6 +811,8 @@ function paintSwatch(el: HTMLElement, rule: CfRule): void {
     el.style.background = safeColor(rule.look.fill) ?? 'transparent';
     el.style.color = safeColor(rule.look.color) ?? 'inherit';
     el.style.fontWeight = rule.look.bold ? '700' : '400';
+    el.style.fontStyle = rule.look.italic ? 'italic' : 'normal';
+    el.style.textDecoration = rule.look.underline ? 'underline' : 'none';
     el.textContent = 'Ab';
   }
 }

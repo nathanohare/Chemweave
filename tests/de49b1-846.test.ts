@@ -427,15 +427,17 @@ describe('sheets renamed in a chain in Excel (A to B, B to C), a column put in o
 });
 
 describe('an XLS workbook with very many formatted empty cells', () => {
-  it('keeps the formatting of the first million only, and says so', () => {
-    // MULBLANK records ([MS-XLS] 2.4.175) of 4,000 cells each, 2 bytes a cell: 251 rows make 1,004,000
-    const row = (r: number) => rec(0x00be, [...u16(r), ...u16(0), ...Array.from({ length: 4000 }, () => u16(0)).flat(), ...u16(3999)]);
+  it('keeps the formatting of the first million outside large blocks only, and says so', () => {
+    // MULBLANK records ([MS-XLS] 2.4.175) of 4,000 cells each, 2 bytes a cell: 251 rows make 1,004,000. Every other row
+    // starts a column further right in runs of 500, so no two rows make a block (of 1,000 cells or more)
+    const row = (r: number) => Array.from({ length: 8 }, (_, i) => rec(0x00be, [...u16(r), ...u16(500 * i + i + (r % 2)), ...new Array(1000).fill(0), ...u16(500 * i + i + (r % 2) + 499)])).flat();
     const recs: number[] = [];
     for (let r = 0; r < 251; r++) for (const b of row(r)) recs.push(b);
     const { book, warnings } = readXls(xls(recs));
     expect(book.sheet.cell(0, 0)?.style?.bold).toBe(true);
     // (the last row's: past the first million)
     expect(book.sheet.cell(250, 3999)).toBeUndefined();
+    expect(book.sheet.rangeStyles.length).toBe(0);
     expect(warnings.some((w) => /4,000 empty cells/.test(w))).toBe(true);
   }, 30_000);
 });

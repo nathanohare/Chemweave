@@ -517,6 +517,18 @@ export function percentAxis(a: ChartAxis): ChartAxis {
 }
 
 /**
+ * A log axis's range with room at its ends: a share of the decades the data spans, divided off and multiplied on, so
+ * the bounds stay above zero (taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides
+ * points under 1). Bounds a log axis can't have (zero or less, not finite) are given back as they are, and so is an
+ * end whose room would take it past the largest or smallest number: never infinite, zero or not-a-number ones.
+ */
+export function padLog(lo: number, hi: number, share: number): [number, number] {
+  if (!(lo > 0) || !(hi > 0) || !Number.isFinite(lo) || !Number.isFinite(hi)) return [lo, hi];
+  const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
+  return [lo / f > 0 ? lo / f : lo, Number.isFinite(hi * f) ? hi * f : hi];
+}
+
+/**
  * Draw a chart, and say where its parts went. On a dashboard, `shown` is the same chart's data
  * with its own pick applied: the bars, slices, nodes and bands the pick leaves out are faded, the
  * rest drawn as usual, so the pick stands out as it does in PowerBI.
@@ -626,7 +638,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const horizontal = kind === 'bar';
   const xy = isXY(kind);
   const combo = kind === 'combo';
-  const boxes = kind === 'box' ? boxGroups(data, chart.series.some((s) => !!s.x), chart.boxes) : null;
+  const boxes = kind === 'box' ? boxGroups(data.map((d) => (d.levels?.length ? { cats: oneLineCats(d.cats, d.levels), ys: d.ys } : d)), chart.series.some((s) => !!s.x), chart.boxes) : null;
   /** Series drawn as columns (or bars), and which of them each is. */
   const isBar = (i: number) => kind === 'column' || kind === 'bar' || kind === 'histogram' || (combo && comboAs(chart.series[i], i) === 'column');
   const barNo = data.map((_, i) => data.slice(0, i).filter((__, k) => isBar(k)).length);
@@ -684,12 +696,6 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
-  // (on a log axis the padding is a share of the decades the data spans, divided off and multiplied on, so the bounds
-  // stay above zero: taken off linearly, a lower bound at or below zero sends the axis back to 1 and hides points under 1)
-  const padLog = (lo: number, hi: number, share: number): [number, number] => {
-    const f = Math.pow(10, (Math.log10(hi) - Math.log10(lo) || 1) * share);
-    return [lo / f, hi * f];
-  };
   const anySticks = kind === 'scatter' && chart.series.some((s) => s.sticks);
   if (anySticks) {
     growY(0);
@@ -1209,7 +1215,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 
 /**
  * Category labels with their outer levels' labels in front of them on one line, the outermost first and a space between
- * (the labels of an axis set to show one level, c:noMultiLvlLbl). A group's label, given where the group starts, is
+ * (the labels of an axis set to show one level, c:noMultiLvlLbl, and those of a box and whisker chart, so equal labels
+ * in different groups make a box each). A group's label, given where the group starts, is
  * carried over the categories it covers; a level with no label there adds nothing.
  */
 function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {

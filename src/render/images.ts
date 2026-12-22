@@ -5,7 +5,7 @@
 
 import { emfToSvg, emfSize } from './emf-read';
 import { startsAsSvg } from '../io/cdxml-sniff';
-import { rasterSize } from './image-header';
+import { dibAsBmp, rasterSize, shownJpegSize } from './image-header';
 
 interface Entry { img: HTMLImageElement; ready: boolean; failed: boolean; /** The turn it was last asked for in (see `paintTurn`). */ used?: number }
 
@@ -248,10 +248,11 @@ export function fromDataUrl(src: string): { mime: string; bytes: Uint8Array; ext
 
 /**
  * A picture's data URL that also names the extension it had in the file it came from (a kind
- * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name.
+ * Office's usual list lacks, such as HEIC or HD Photo), so it is saved back under that name. A packed
+ * DIB (no file header, as Office files save a .dib) gets one, as a page shows no other.
  */
 export function pictureDataUrl(bytes: Uint8Array, mime: string, ext: string | undefined): string {
-  const url = dataUrl(bytes, mime);
+  const url = dataUrl(mime === 'image/bmp' && !(bytes[0] === 0x42 && bytes[1] === 0x4d) ? dibAsBmp(bytes) ?? bytes : bytes, mime);
   return ext && /^[a-z0-9]{1,12}$/i.test(ext) ? url.replace(';base64,', `;ext=${ext.toLowerCase()};base64,`) : url;
 }
 
@@ -341,7 +342,8 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
   if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'image/x-emf';
   const head = new TextDecoder().decode(b.subarray(0, 65536));
-  if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head)) return 'image/svg+xml';
+  // (<svg as its root: a web page or text with a drawing in it is no picture; a damaged .svg goes by its name)
+  if (startsAsSvg(head)) return 'image/svg+xml';
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 
@@ -356,11 +358,11 @@ export function believableDpi(dpi: number): number | null {
   return dpi >= DPI_LEAST && dpi <= DPI_MOST ? dpi : null;
 }
 
-/** A picture's size in pixels, from its header. */
+/** A picture's size in pixels as it is shown, from its header (a photo turned by its Exif orientation: its size upright). */
 export function imageSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   try {
-    const raster = rasterSize(b, mime);
+    const raster = mime === 'image/jpeg' ? shownJpegSize(b) : rasterSize(b, mime);
     if (raster) return raster;
     if (mime === 'image/x-emf' && b.length > 40) {
       // its intended size (the frame, in hundredths of a millimetre), as pixels at 96 per inch

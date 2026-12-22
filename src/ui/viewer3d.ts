@@ -8,6 +8,7 @@
 // points, ranked with populations), Refine with xTB (the desktop app runs the person's own xtb),
 // and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
 
+import { trimChars } from '../text/space-runs';
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
 import { SYMBOLS } from '../chem/elements';
@@ -728,7 +729,7 @@ export class Viewer3d {
   private async exportAll(kind: 'xyz' | 'sdf'): Promise<void> {
     const t = this.tools, m = this.model;
     if (!t || !m) return;
-    const base = (this.box.title || 'conformers').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformers';
+    const base = trimChars((this.box.title || 'conformers').replace(/[^\w-]+/g, '_'), '_') || 'conformers';
     const e0 = m.conformers[0]?.energy ?? null;
     const method = m.method ?? 'MMFF94s+';
     const de = (i: number) => { const e = m.conformers[i].energy; return e !== null && e0 !== null ? (e - e0).toFixed(3) : ''; };
@@ -877,7 +878,7 @@ export class Viewer3d {
     o.multiplicity = spin.multiplicity;
     const impossible = chargeProblem(m, o.charge, o.multiplicity);
     if (impossible) { this.flash(`${impossible} No file was written. Change Charge or Multiplicity and save again; the other settings were kept.`); return; }
-    const base = (this.box.title || 'conformer').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformer';
+    const base = trimChars((this.box.title || 'conformer').replace(/[^\w-]+/g, '_'), '_') || 'conformer';
     const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
     const files = which.map((i) => {
       const name = `${base}_conf${i + 1}`;

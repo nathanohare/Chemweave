@@ -8,6 +8,18 @@ export const cellHoldsContent = (c: Cell | undefined): boolean =>
   !!c && (!!c.input || !!c.structure || !!c.link || !!c.compound || !!c.array || !!c.rich);
 
 /**
+ * Whether a cell shows something it holds nothing for: a property column's value (not the blank one
+ * it has beside a row with no structure), or a cell of an array spilled from another, which can't be
+ * written in without breaking the array.
+ */
+export function calculatedAt(s: Sheet, key: number): boolean {
+  if (s.spillOwner.has(key)) return true;
+  if (!s.formulas.has(key) || s.cells.get(key)?.input) return false;
+  const v = s.values.get(key);
+  return v !== undefined && v !== null && v !== '';
+}
+
+/**
  * Whether cells of `area` show something worked out with no input of their own, which a block of
  * results written there would replace: a property column's values, or an array's spilled ones.
  */

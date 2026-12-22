@@ -3,15 +3,15 @@
 // document/index-toa.ts for what they do to the document).
 
 import type { DocFile } from '../document/doc-file';
-import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { paraAt, paraRange } from '../text/paragraphs';
+import { paraAt } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
-import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, usedObjects, type DocObject, type DocText, type FormType } from '../document/document';
+import { nextObjectId, objectOffsets, runStyleOf, styleOf, usedObjects, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
 import { decideEverywhere, parseRev } from '../document/revisions';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
+import { insertTitledBlock } from '../document/insert-block';
 import { itemsFromText } from '../document/form-items';
 import { ask } from './ask';
 
@@ -226,7 +226,8 @@ export class DocIndexUI {
     if (got.remove === 'true') {
       let t = f.t;
       for (const x of here) t = unmark(t, para, { xe: x });
-      f.ed.update(t, 'Remove Index Entries');
+      // (a protected document can refuse the change: it says so itself, and nothing was done; so below)
+      if (!f.ed.update(t, 'Remove Index Entries')) return;
       this.host.flash(`${here.length} index entr${here.length === 1 ? 'y' : 'ies'} removed from this paragraph.`);
       return;
     }
@@ -237,8 +238,8 @@ export class DocIndexUI {
     const m = { main, ...(got.sub.trim() ? { sub: got.sub.trim() } : {}), ...(see ? { see } : {}), ...(got.bold === 'true' ? { bold: true } : {}), ...(got.italic === 'true' ? { italic: true } : {}) };
     const out = markIndex(f.t, para, m, got.all === 'true', text && got.all === 'true' && main.toLowerCase() !== text.toLowerCase() ? text : main);
     if (!out.count) { this.host.flash(got.all === 'true' ? `No paragraph with "${main}" that isn't marked already.` : 'This paragraph has that entry already.'); return; }
-    f.ed.update(out.t, 'Mark Index Entry');
-    const indexed = Object.values(f.t.objects).some((o) => o.kind === 'index');
+    if (!f.ed.update(out.t, 'Mark Index Entry')) return;
+    const indexed = [...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'index');
     this.host.flash(`Marked ${out.count === 1 ? 'here' : `in ${out.count} paragraphs`}.${indexed ? '' : ' Insert the index with References ▸ Insert Index.'}`, 6000);
   }
 
@@ -264,36 +265,19 @@ export class DocIndexUI {
     let t = ed.t as unknown as DocText;
     if (kind === 'xe') for (const x of ps?.xe ?? []) t = unmark(t, para, { xe: x });
     else for (const x of ps?.ta ?? []) t = unmark(t, para, { ta: x.short });
-    const before = ed.t;
-    ed.update({ ...ed.t, paras: t.paras }, `Remove ${what}`);
     // (a protected document can refuse the change: it says so itself, and nothing was removed)
-    if (ed.t === before) return true;
+    if (!ed.update({ ...ed.t, paras: t.paras }, `Remove ${what}`)) return true;
     this.host.flash(`${names.length} ${kind === 'xe' ? `index entr${names.length === 1 ? 'y' : 'ies'}` : `citation${names.length === 1 ? '' : 's'}`} removed from this paragraph.`);
     return true;
   }
 
-  /** The heading and the object's paragraph after the caret's, as Insert Table of Contents puts them; gives the object's paragraph. */
-  private insertBlock(f: DocFile, o: DocObject, title: string, kind: string, after = false): number {
+  /** The heading and the object's paragraph after the caret's (or before it), as Insert Table of Contents puts them; gives the object's paragraph (null: a protected document refused it). */
+  private insertBlock(f: DocFile, o: DocObject, title: string, kind: string, after = false): number | null {
     const ed = f.ed;
     const id = nextObjectId(f.t);
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: o } } as DocText, kind);
-    const text = ed.text;
-    const p = paraAt(text, ed.focus);
-    const r = paraRange(text, p);
-    const head = { ...runStyleOf(f.t.styles.Heading1 ?? styleOf(f.t, undefined)) };
-    const normal = runStyleOf(styleOf(f.t, undefined));
-    const empty = r.start === r.end;
-    const runs: TextRun[] = [...(empty ? [] : [{ ...normal, text: '\n' }]), { ...head, text: title }, { ...head, text: '\n' }, objectRun(id, normal), ...(after ? [{ ...normal, text: '\n' }] : [])];
-    ed.replace(empty ? r.start : r.end, empty ? r.start : r.end, runs, undefined, null);
-    const h = empty ? p : p + 1;
-    // the heading looks like a heading but is in Normal, so the contents leave it out
-    let t = setParaStyle(f.t, h, h + 1, 'Normal');
-    const hr = paraRange(rt.plainText(t.runs), h);
-    t = { ...t, runs: rt.applyStyle(t.runs, hr.start, hr.end, head), paras: t.paras.map((x, i) => (i === h ? { ...x, keepNext: true, spaceBefore: 0, spaceAfter: 8 } : x)) };
-    ed.update(t, null);
-    const at = objectOffsets(f.t.runs).get(id);
-    if (at !== undefined) ed.setCaret(at + 1);
-    return h + 1;
+    const h = insertTitledBlock(ed, id, title, after);
+    return h === null ? null : h + 1;
   }
 
   private async askIndex(now: Extract<DocObject, { kind: 'index' }>, ok: string): Promise<Extract<DocObject, { kind: 'index' }> | null> {
@@ -320,6 +304,7 @@ export class DocIndexUI {
     this.host.focus();
     if (!o || this.host.file() !== f) return;
     const para = this.insertBlock(f, o, 'Index', 'Insert index', (o.cols ?? 1) > 1);
+    if (para === null) return;
     if ((o.cols ?? 1) > 1) this.setColumns(f, para, o.cols!);
     if (!indexItems(f.t, () => '').length) this.host.flash('The index lists the entries marked with References ▸ Mark Entry (Alt+Shift+X). Mark some and they appear here with their page numbers.', 9000);
   }
@@ -423,8 +408,8 @@ export class DocIndexUI {
     if (had && (got.long.trim() !== had.long || cat !== had.cat)) t = setAuthority(t, had.short, { long: got.long.trim() || undefined, cat });
     const out = markAuthority(t, para, { short, long: got.long.trim(), cat }, got.all === 'true');
     if (!out.count && t === f.t) { this.host.flash('This paragraph has that citation marked already.'); return; }
-    f.ed.update(out.t, 'Mark Citation');
-    const listed = Object.values(f.t.objects).some((o) => o.kind === 'toa');
+    if (!f.ed.update(out.t, 'Mark Citation')) return;
+    const listed = [...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'toa');
     // nothing newly marked: only the citation's long form or category was changed
     this.host.flash(`${out.count > 1 ? `Marked in ${out.count} paragraphs under` : out.count ? 'Marked under' : 'Updated the citation under'} ${categoryName(cat)}.${listed ? '' : ' Insert the table with References ▸ Insert Table of Authorities.'}`, 6000);
   }
@@ -446,7 +431,7 @@ export class DocIndexUI {
     const o = await this.askToa({ kind: 'toa', cat: 0 }, 'Insert');
     this.host.focus();
     if (!o || this.host.file() !== f) return;
-    this.insertBlock(f, o, 'Table of Authorities', 'Insert table of authorities');
+    if (this.insertBlock(f, o, 'Table of Authorities', 'Insert table of authorities') === null) return;
     if (!toaItems(f.t, o.cat, () => '').some((i) => i.level)) this.host.flash('The table lists the citations marked with References ▸ Mark Citation (Alt+Shift+I). Mark some and they appear here with their pages.', 9000);
   }
 

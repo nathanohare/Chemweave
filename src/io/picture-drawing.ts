@@ -15,6 +15,7 @@ import { crc32 } from '../render/emf-read';
 import { isBmp, looksLikeMolfile } from '../render/images';
 import { drawingInEmf, withDrawing } from '../render/emf';
 import { pdfAttachments } from './pdf-attached';
+import { pushAll } from './min-max';
 
 /** Whether a drawing is small enough to go inside a picture (and be read back: inflate-capped.ts). */
 export const fitsInside = (cdxml: string) => cdxml.length * 3 <= MOST_UNPACKED || new TextEncoder().encode(cdxml).length <= MOST_UNPACKED;
@@ -144,41 +145,102 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
   // (a picture that already holds one, as when an exported SVG is exported again, keeps only the new one)
   svg = withoutDrawing(svg);
   // the root's start tag, with any ">" inside quoted attribute values skipped
-  const open = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/.exec(svg);
-  if (!open) return svg;
+  const root = svgStartTag(svg);
+  if (!root) return svg;
   const data = base64(zlibSync(new TextEncoder().encode(cdxml), { level: 6 }));
   // (wrapped at 76 characters, as MIME's base64 is, so editors that show the text stay quick)
   const lines = data.match(/.{1,76}/g) ?? [];
   const meta = `<metadata><cw:drawing xmlns:cw="${SVG_NS}" id="${SVG_ID}" encoding="zlib-base64">\n${lines.join('\n')}\n</cw:drawing></metadata>`;
-  const at = open.index + open[0].length;
+  const at = root.end;
   // an empty root written <svg …/>: opened and closed around the metadata
-  if (open[0].endsWith('/>')) return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
+  if (svg[at - 2] === '/') return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
   return svg.slice(0, at) + meta + svg.slice(at);
+}
+
+/** How many "<svg" with no end are passed over in looking for the root's start tag (one in a comment before it, say). */
+const MOST_STARTS = 16;
+
+/** Where the root's start tag starts and ends (past its ">"), any ">" inside quoted attribute values skipped; null when there is none. */
+export function svgStartTag(svg: string): { start: number; end: number } | null {
+  const start = /<svg\b/g;
+  for (let n = 0; n < MOST_STARTS; n++) {
+    const m = start.exec(svg);
+    if (!m) return null;
+    for (let i = start.lastIndex; i < svg.length; i++) {
+      const c = svg[i];
+      if (c === '>') return { start: m.index, end: i + 1 };
+      if (c !== '"' && c !== "'") continue;
+      i = svg.indexOf(c, i + 1);
+      if (i < 0) break;
+    }
+  }
+  return null;
+}
+
+/** A metadata element's text without the drawing elements of ours in it. Reads it once, whatever it holds. */
+function withoutOurs(inner: string): string {
+  const name = /<(?:[\w.-]+:)?drawing\b/y, end = /<\/(?:[\w.-]+:)?drawing>/y;
+  let out = '', from = 0;
+  // the last "<" and ">" before the id looked at, brought forward from id to id (never looked back for twice)
+  let lt = -1, gt = -1, seen = 0, named = false;
+  for (let at = inner.indexOf(SVG_ID); at >= 0; at = inner.indexOf(SVG_ID, at)) {
+    const since = inner.slice(seen, at), l = since.lastIndexOf('<'), g = since.lastIndexOf('>');
+    if (g >= 0) gt = seen + g;
+    if (l >= 0) {
+      lt = name.lastIndex = seen + l;
+      named = name.test(inner);
+    }
+    seen = at;
+    const q = inner[at - 1], after = at + SVG_ID.length;
+    const isId = (q === '"' || q === "'") && inner[after] === q && /(?:^|\W)id=$/.test(inner.slice(Math.max(0, at - 5), at - 1));
+    at = after;
+    if (!isId || !named || gt > lt) continue;
+    const tagEnd = inner.indexOf('>', after);
+    const close = tagEnd < 0 ? -1 : inner.indexOf('<', tagEnd);
+    if (close < 0) break;
+    end.lastIndex = close;
+    if (end.test(inner)) {
+      out += inner.slice(from, lt);
+      from = end.lastIndex;
+      at = from;
+    } else at = tagEnd;
+  }
+  return out + inner.slice(from);
 }
 
 /** The SVG without the drawing element of ours, wherever it sits in a <metadata> element (the other things in it stay; one left empty goes). */
 export function withoutDrawing(svg: string): string {
   if (!svg.includes(SVG_ID)) return svg;
-  const ours = /<(?:[\w.-]+:)?drawing\b[^>]*\bid=(["'])chemweave-drawing\1[^>]*>[^<]*<\/(?:[\w.-]+:)?drawing>/g;
-  // (each <metadata> or <svg:metadata> found once, and its end looked for once: the text is read
-  // through once however many openings it has with no end, as a hostile file could)
+  // (each <metadata> or <svg:metadata> found once, and the end tags all found in one pass: the text is read
+  // through once however many openings it has with no end, and however many prefixes, as a hostile file could)
+  const ends = new Map<string, number[]>();
+  const lastGt = svg.lastIndexOf('>');
+  for (const m of svg.matchAll(/<\/([\w.-]+:)?metadata/g)) {
+    if (m.index > lastGt) break;
+    const list = ends.get(m[1] ?? '');
+    if (list) list.push(m.index); else ends.set(m[1] ?? '', [m.index]);
+  }
+  // (how many of each prefix's ends are behind the opening looked at)
+  const passed = new Map<string, number>();
   const opening = /<([\w.-]+:)?metadata(?=[\s>/])/g;
-  const noEnd = new Set<string>();
-  let out = '', from = 0;
+  let out = '', from = 0, openEnd = -1;
   for (let m = opening.exec(svg); m; m = opening.exec(svg)) {
     const prefix = m[1] ?? '';
-    const openEnd = svg.indexOf('>', m.index);
+    if (openEnd < m.index) openEnd = svg.indexOf('>', m.index);
     if (openEnd < 0) break;
     // (<metadata/> holds nothing)
     if (svg[openEnd - 1] === '/') { opening.lastIndex = openEnd + 1; continue; }
-    if (noEnd.has(prefix)) continue;
-    const close = svg.indexOf(`</${prefix}metadata`, openEnd);
-    const closeEnd = close < 0 ? -1 : svg.indexOf('>', close);
-    if (closeEnd < 0) { noEnd.add(prefix); continue; }
+    const list = ends.get(prefix);
+    if (!list) continue;
+    let i = passed.get(prefix) ?? 0;
+    while (i < list.length && list[i] < openEnd) i++;
+    passed.set(prefix, i);
+    if (i === list.length) continue;
+    const close = list[i], closeEnd = svg.indexOf('>', close);
     opening.lastIndex = closeEnd + 1;
     const inner = svg.slice(openEnd + 1, close);
     if (!inner.includes(SVG_ID)) continue;
-    const left = inner.replace(ours, '');
+    const left = withoutOurs(inner);
     out += svg.slice(from, m.index) + (left.trim() ? svg.slice(m.index, openEnd + 1) + left + svg.slice(close, closeEnd + 1) : '');
     from = closeEnd + 1;
   }
@@ -265,7 +327,7 @@ function pdfDrawing(pdf: Uint8Array): string | null {
   for (let m = listed ? null : ef.exec(text), n = 0; m && n < MOST_CANDIDATES * 32; m = ef.exec(text), n++) wanted.push(`${Number(m[1])} ${Number(m[2])}`);
   if (wanted.length && !listed) {
     const objects = objectsIn(text, new Set(wanted));
-    for (const key of new Set(wanted)) starts.push(...objects.get(key) ?? []);
+    for (const key of new Set(wanted)) pushAll(starts, objects.get(key) ?? []);
   }
   // (the latest first: a PDF saved again incrementally appends a changed attachment after the old
   // one; and the earliest few too, so one in the original file is still tried behind many others)

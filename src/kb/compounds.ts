@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { GAS_TAG, unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownPart, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, isBulk, num, ownFlash, ownPart, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -182,7 +182,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   const t = text.replace(/\s+/g, ' ').trim();
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
-  const own = withoutSolutions(t);
+  const own = kind === 'flash' ? ownFlash(t) : withoutSolutions(t);
   const p = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca ');
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean };
   const hits: Hit[] = [];
@@ -306,7 +306,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
 function links(r: CompoundRecord): KbSource[] {
   return [
     { label: 'PubChem', url: `https://pubchem.ncbi.nlm.nih.gov/compound/${r.cid}` },
-    { label: 'EROS', url: `https://onlinelibrary.wiley.com/action/doSearch?AllField=${encodeURIComponent(r.name)}&SeriesKey=10.1002%2F047084289X` },
+    { label: 'EROS', url: `https://onlinelibrary.wiley.com/action/doSearch?AllField=${encodeURIComponent(r.name.replace(/ \([^()]*\)$/, ''))}&SeriesKey=10.1002%2F047084289X` },
   ];
 }
 

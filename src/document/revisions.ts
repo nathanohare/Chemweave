@@ -9,7 +9,8 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cleanPara, editParas, fitParas, paraCount } from '../text/paragraphs';
+import { editParas, fitParas, paraAfterDeleted, withMarksOf, paraCount } from '../text/paragraphs';
+import { pushAll } from '../io/min-max';
 
 export type RevKind = 'ins' | 'del';
 
@@ -83,6 +84,11 @@ export function proofedRuns(runs: TextRun[], skip?: ((r: TextRun) => boolean) | 
 /** A place [start, end) in the text `proofedRuns` made, as a place in the full text. */
 export function proofedPlace(at: number[] | null, start: number, end: number): [number, number] {
   return at ? [at[start], end > start ? at[end - 1] + 1 : at[start]] : [start, end];
+}
+
+/** The text between two places as it reads: without the text tracked as deleted (or ink's anchors, `isAnchor`). */
+export function readsAs(runs: TextRun[], start: number, end: number, isAnchor?: Parameters<typeof proofedRuns>[1]): string {
+  return rt.plainText(proofedRuns(rt.sliceRuns(runs, start, end), isAnchor).runs);
 }
 
 /**
@@ -175,8 +181,13 @@ function pieces(runs: TextRun[], start: number, end: number): { start: number; e
 export function trackedReplace<T extends Revisable>(t: T, start: number, end: number, runs: TextRun[], paras: ParaStyle[] | undefined, who: { author: string; date: string }): { t: T; caret: number; kept: number } {
   t = { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) };
   const ps = pieces(t.runs, start, end);
-  // inserted text goes for real (from the end back, so earlier places stay put)
-  for (const p of [...ps].reverse()) if (p.rev?.kind === 'ins') t = cut(t, p.start, p.end);
+  // inserted text goes for real (from the end back, so earlier places stay put; runs side by side as one)
+  for (let i = ps.length - 1; i >= 0; i--) {
+    if (ps[i].rev?.kind !== 'ins') continue;
+    const to = ps[i].end;
+    while (i > 0 && ps[i - 1].rev?.kind === 'ins') i--;
+    t = cut(t, ps[i].start, to);
+  }
   const kept = ps.filter((p) => p.rev?.kind !== 'ins').reduce((a, p) => a + p.end - p.start, 0);
   // the rest is marked deleted, keeping the marks of text deleted before
   if (kept) {
@@ -242,7 +253,7 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   // when accepting, inserted text when rejecting); a change only partly inside is cut at the edge
   const lo = Math.max(0, start), hi = Math.min(text.length, end);
   const out: TextRun[] = [];
-  const gone: [number, number][] = [];
+  const gone: Cut[] = [];
   let at = 0;
   for (const r of runs) {
     const len = r.text.length;
@@ -250,7 +261,7 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
     const rev = b > a ? parseRev(r.rev) : null;
     if (!rev) { out.push(r); at += len; continue; }
     if (a > at) out.push({ ...r, text: r.text.slice(0, a - at) });
-    if ((rev.kind === 'del') === accept) gone.push([a, b]);
+    if ((rev.kind === 'del') === accept) gone.push([a, b, !accept]);
     else { const { rev: _r, ...rest } = r; out.push({ ...rest, text: r.text.slice(a - at, b - at) }); }
     if (at + len > b) out.push({ ...r, text: r.text.slice(b - at) });
     at += len;
@@ -258,14 +269,24 @@ export function decide<T extends Revisable>(t: T, accept: boolean, start = 0, en
   return { ...t, runs: rt.normalizeRuns(out), paras: joinCutParas(paras, text, gone) };
 }
 
+/** A stretch of text taken away, and whether it was put in with Track Changes (not text the document had). */
+type Cut = [from: number, to: number, put: boolean];
+
 /**
  * The paragraphs' styles once the text in each of `gone` (in order, not overlapping) is taken
  * away, as cutting each from the end back does (text/paragraphs.ts editParas): paragraphs that a
  * cut joins take the style of the first, which also takes the index entries and marked citations
- * of the last.
+ * of the last; one left whole after paragraphs cut whole keeps its own, with the marks of those that
+ * were empty or put in (text typed before a marked paragraph, and Enter, leave its marks on the text typed).
  */
-function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]): ParaStyle[] {
+function joinCutParas(paras: ParaStyle[], text: string, gone: Cut[]): ParaStyle[] {
   if (!gone.length) return paras;
+  // (runs side by side, a line and its line break in another look, are one cut)
+  gone = gone.reduce<Cut[]>((out, [a, b, put]) => {
+    const last = out[out.length - 1];
+    if (last && last[1] === a) { last[1] = b; last[2] &&= put; } else out.push([a, b, put]);
+    return out;
+  }, []);
   // each cut's first and last paragraph, in one walk over the line breaks
   const ends: [number, number][] = [];
   let para = 0, nl = text.indexOf('\n');
@@ -276,7 +297,9 @@ function joinCutParas(paras: ParaStyle[], text: string, gone: [number, number][]
     const [a, b] = ends[i];
     if (b <= a) continue;
     const base = ps[a]!, last = ps[b];
-    ps[a] = last && (last.marks || last.xe || last.ta) ? cleanPara({ ...base, marks: [...new Set([...(base.marks ?? []), ...(last.marks ?? [])])], xe: [...(base.xe ?? []), ...(last.xe ?? [])], ta: [...(base.ta ?? []), ...(last.ta ?? [])] }) : base;
+    const whole = last && (gone[i][0] === 0 || text[gone[i][0] - 1] === '\n') && text[gone[i][1] - 1] === '\n';
+    const marked = whole && (gone[i][2] || b - a === gone[i][1] - gone[i][0]) ? ps.slice(a, b) : [];
+    ps[a] = whole ? withMarksOf(paraAfterDeleted(base, last), ...marked) : withMarksOf(base, last);
     for (let q = a + 1; q <= b; q++) ps[q] = null;
   }
   return ps.filter((p): p is ParaStyle => p !== null);
@@ -303,7 +326,7 @@ function innerTexts(t: WithObjects): InnerText[] {
   for (const o of Object.values(t.objects)) {
     // (footnotes and endnotes are tracked like the text: editNote)
     if ((o.kind === 'textbox' || o.kind === 'note') && o.runs) out.push(o as InnerText);
-    else if (o.kind === 'table' && o.table) for (const row of o.table.rows) out.push(...row);
+    else if (o.kind === 'table' && o.table) for (const row of o.table.rows) pushAll(out, row);
   }
   return out;
 }
@@ -404,13 +427,19 @@ export const hasChanges = (runs: TextRun[]): boolean => runs.some((r) => r.rev |
 export const REVIEW_COLOURS = ['#c00000', '#1f5fbf', '#2e7d32', '#8e24aa', '#ef6c00', '#00838f', '#ad1457', '#5d4037'];
 
 /** Each author's colour, in the order they first appear in the text. */
-export function authorColours(runs: TextRun[]): Map<string, string> {
-  const out = new Map<string, string>();
+export function authorColours(runs: TextRun[], out = new Map<string, string>()): Map<string, string> {
   for (const r of runs) {
     for (const who of [parseRev(r.rev)?.author, parseFmt(r.fmt)?.author]) {
       if (who !== undefined && !out.has(who)) out.set(who, REVIEW_COLOURS[out.size % REVIEW_COLOURS.length]);
     }
   }
+  return out;
+}
+
+/** Each author's colour in a whole document: those in its text first, then those only in its text boxes, notes, table cells, headers and footers, so a person has one colour everywhere. */
+export function documentColours(t: WithObjects): Map<string, string> {
+  const out = authorColours(t.runs);
+  for (const x of [...innerTexts(t), ...hfTexts(t)]) if (hasChanges(x.runs)) authorColours(x.runs, out);
   return out;
 }
 
@@ -600,15 +629,18 @@ export function showChanges(runs: TextRun[], view: ReviewView = ALL_MARKUP, colo
   });
 }
 
-/** Every reviewer with changes in the runs, in the order they first appear. */
-export const reviewers = (runs: TextRun[]): string[] => [...authorColours(runs).keys()];
+/** Every reviewer with changes in the document (its table cells, text boxes, notes, headers and footers too), those in its text first. */
+export const reviewers = (t: WithObjects): string[] => [...documentColours(t).keys()];
 
 /**
  * The text as a markup view shows it (for copying it to other programs): what the view hides
  * taken out, and the paragraphs a hidden paragraph mark joins taking the first one's style, as
- * cutting that text would.
+ * cutting that text would; in Original, with the look each word had before its formatting was changed.
  */
-export const shownOnly = <T extends Revisable>(t: T, view: ReviewView): T => cutGone(t, (r) => goneInView(r, view));
+export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
+  if (view.mode === 'original' && t.runs.some((r) => r.fmt)) t = { ...t, runs: rt.normalizeRuns(t.runs.map((r) => { const f = parseFmt(r.fmt); return f ? revertFmt(r, f.old) : r; })) };
+  return cutGone(t, (r) => goneInView(r, view));
+}
 
 /** The same with every text in it (text boxes, notes, table cells, headers and footers), without what the view leaves out (`gone`). */
 export const withoutGone = <T extends WithObjects>(t: T, gone: (r: TextRun) => boolean): T => everywhere(t, (x) => cutGone(x, gone));
@@ -617,11 +649,11 @@ function cutGone<T extends Revisable>(t: T, left: (r: TextRun) => boolean): T {
   if (!t.runs.some((r) => r.rev)) return t;
   const text = rt.plainText(t.runs);
   const out: TextRun[] = [];
-  const gone: [number, number][] = [];
+  const gone: Cut[] = [];
   let at = 0;
   for (const r of t.runs) {
     const len = r.text.length;
-    if (r.rev && left(r)) gone.push([at, at + len]);
+    if (r.rev && left(r)) gone.push([at, at + len, parseRev(r.rev)?.kind === 'ins']);
     else out.push(r);
     at += len;
   }

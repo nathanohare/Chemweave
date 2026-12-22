@@ -13,6 +13,7 @@ import { fitParas, paraCount } from '../text/paragraphs';
 import type { DocText, NamedStyle } from './document';
 import { parseRev } from './revisions';
 import { notAfter } from '../regex-behind';
+import { pushAll } from '../io/min-max';
 
 /** Word's categories of authorities, numbered from 1 as in its Mark Citation window (Word's own 8 to 16 have no names). */
 export const TOA_CATEGORIES = ['Cases', 'Statutes', 'Other Authorities', 'Rules', 'Treatises', 'Regulations', 'Constitutional Provisions'];
@@ -48,18 +49,25 @@ interface MarkPlace { para: number; end?: number; ps: ParaStyle; /** The documen
 
 /**
  * The paragraphs `gone` text takes away whole, with their marks: those strictly inside one deletion. Its first and last are joined into
- * one that keeps the marks of both, as accepting it does (revisions.ts joinCutParas).
+ * one that keeps the marks of both, but where only whole paragraphs go its first goes too, as accepting it does (revisions.ts joinCutParas).
  */
 function goneParas(runs: TextRun[], gone: Gone | undefined): Set<number> {
   const out = new Set<number>();
   if (!gone) return out;
-  let p = 0;
+  // (the deletion being read, runs side by side as one: the paragraph it starts in, and whether at its start)
+  let p = 0, from = -1, whole = false, ended = true;
+  const close = () => {
+    if (from >= 0) for (let q = whole && ended ? from : from + 1; q < p; q++) out.add(q);
+    from = -1;
+  };
   for (const r of runs) {
-    let n = 0;
-    if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') n++;
-    if (n > 1 && gone(r)) for (let q = p + 1; q < p + n; q++) out.add(q);
-    p += n;
+    if (!r.text) continue;
+    if (!gone(r)) close();
+    else if (from < 0) { from = p; whole = ended; }
+    if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') p++;
+    ended = r.obj === undefined && r.text.endsWith('\n');
   }
+  close();
   return out;
 }
 
@@ -232,9 +240,22 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
   if (!items.length) {
     return layoutText({ runs: [{ ...base, italic: true, color: '#8a8f98', text: empty }], paras: [{ line }], justify: 'left', wrap, boxes: true }, st.size, measure).lines;
   }
-  const pageText = (it: ListItem) => it.pages.map((p) => p.label).join(', ');
-  const labels = items.map((it) => (right && it.level ? [pageText(it), it.see ?? ''].filter(Boolean).join('; ') : ''));
-  const numW = right ? Math.max(0, ...labels.map((l) => measure(l, st.size, family, l === 'passim' ? 'italic ' : ''))) : 0;
+  // a cross-reference's See is in italics
+  const seeRuns = (see: string): TextRun[] => { const first = see.split(/\s+/)[0]; return [{ ...base, italic: true, text: first }, { ...base, text: see.slice(first.length) }]; };
+  const pageRuns = (it: ListItem): TextRun[] => it.pages.flatMap((p, i) => [...(i ? [{ ...base, text: ', ' }] : []), { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }]);
+  // what stands at the right of an entry, in pieces of one look each: its pages, each as it was marked, and its cross-reference
+  type Piece = { text: string; style: string; w: number };
+  const labels = items.map((it): Piece[] => {
+    if (!right || !it.level) return [];
+    const pages = pageRuns(it), see = it.see ? seeRuns(it.see) : [];
+    return rt.normalizeRuns([...pages, ...(pages.length && see.length ? [{ ...base, text: '; ' }] : []), ...see].filter((r) => r.text)).map((r) => {
+      // (as the layout writes a run's style for measuring)
+      const style = `${r.italic ? 'italic ' : ''}${r.bold ? 'bold ' : ''}`;
+      return { text: r.text, style, w: measure(r.text, st.size, family, style) };
+    });
+  });
+  const widthOf = (label: Piece[]) => label.reduce((w, p) => w + p.w, 0);
+  const numW = labels.reduce((w, l) => Math.max(w, widthOf(l)), 0);
   const keep = right ? numW + 2 * st.size : 0;
   const runs: TextRun[] = [];
   const paras: ParaStyle[] = [];
@@ -247,8 +268,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
     }
     runs.push({ ...base, text: it.text });
     if (!right) {
-      it.pages.forEach((p) => runs.push({ ...base, text: ', ' }, { ...base, text: p.label, ...(p.bold ? { bold: true } : {}), ...(p.italic ? { italic: true } : {}) }));
-      if (it.see) runs.push({ ...base, text: '. ' }, { ...base, italic: true, text: it.see.split(/\s+/)[0] }, { ...base, text: it.see.slice(it.see.split(/\s+/)[0].length) });
+      if (it.pages.length) { runs.push({ ...base, text: ', ' }); pushAll(runs, pageRuns(it)); }
+      if (it.see) { runs.push({ ...base, text: '. ' }); pushAll(runs, seeRuns(it.see)); }
     }
     const indent = (it.level - 1) * INDEX_INDENT + INDEX_INDENT;
     paras.push({ line, indent, firstLine: -INDEX_INDENT, indentRight: keep || undefined });
@@ -260,10 +281,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
   const lines = lay.lines.map((l) => ({ ...l, pieces: [...l.pieces] }));
   for (const l of lines) {
     if (!l.last || !items[l.para]?.level) continue;
-    const label = labels[l.para] ?? '';
-    const style = label === 'passim' ? 'italic ' : '';
-    const w = measure(label, st.size, family, style);
-    const numX = wrap - w;
+    const label = labels[l.para] ?? [];
+    const numX = wrap - widthOf(label);
     const from = l.x + l.width + 0.4 * st.size;
     const to = numX - 0.3 * st.size;
     const n = unitW > 0 ? Math.floor((to - from) / unitW) : 0;
@@ -273,7 +292,8 @@ export function listLines(items: ListItem[], st: NamedStyle, line: number | unde
       const dw = measure(dots, st.size, family, '');
       l.pieces.push(piece(dots, to - dw, dw));
     }
-    if (label) l.pieces.push(piece(label, numX, w, style));
+    let x = numX;
+    for (const p of label) { l.pieces.push(piece(p.text, x, p.w, p.style)); x += p.w; }
     l.width = wrap - l.x;
   }
   return lines;
@@ -306,14 +326,14 @@ export function markIndex(t: DocText, para: number, m: IndexMark, all = false, f
   return { t: { ...t, paras }, count };
 }
 
-/** Mark a citation for the table of authorities (Mark All: wherever its short form comes up). */
+/** Mark a citation for the table of authorities (Mark All: in the paragraph given, whose full citation may not hold the short form, and wherever the short form comes up). */
 export function markAuthority(t: DocText, para: number, m: AuthorityMark, all = false, find = m.short): { t: DocText; count: number } {
   const n = paraCount(rt.plainText(t.runs));
   const paras = fitParas(t.paras, n);
   // (one marked only in deleted text is as good as not marked: its long form goes with that text)
   const first = !authorities(t, deleted).some((a) => key(a.short) === key(m.short));
   const targets = all ? paragraphsWith(t, find) : [para];
-  if (!targets.includes(para) && !all) targets.push(para);
+  if (!targets.includes(para)) targets.unshift(para);
   let count = 0;
   for (const p of targets) {
     const have = paras[p].ta ?? [];
@@ -377,6 +397,15 @@ export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[]
 /** Text in a field's quotes: quotes and backslashes escaped (and, in an entry, colons, which split levels). */
 const quoted = (s: string, colons = false) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, colons ? '\\:' : ':')}"`;
 
+/** The paragraphs of a table's first cell with the index entries and marked citations of the table's own paragraph, which Word and RTF files have no paragraph for. */
+export function withTableMarks(paras: ParaStyle[], of: Pick<ParaStyle, 'xe' | 'ta'> | undefined): ParaStyle[] {
+  if (!paras.length || (!of?.xe?.length && !of?.ta?.length)) return paras;
+  const first = { ...paras[0] };
+  if (of.xe?.length) first.xe = [...of.xe, ...(first.xe ?? [])];
+  if (of.ta?.length) first.ta = [...of.ta, ...(first.ta ?? [])];
+  return [first, ...paras.slice(1)];
+}
+
 /** An index entry as Word's XE field instruction. */
 export function xeInstr(m: IndexMark): string {
   const entry = m.main.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') + (m.sub ? ':' + m.sub.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') : '');
@@ -436,16 +465,19 @@ function switchArg(words: { text: string; quoted: boolean }[], name: string): st
 export function parseXe(instr: string): IndexMark | null {
   const w = fieldWords(instr);
   if (w[0]?.text.toUpperCase() !== 'XE' || !w[1]) return null;
-  // levels are split at colons not escaped (\:)
-  const levels = w[1].text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
-  if (!levels[0]) return null;
   const see = switchArg(w, 't');
+  return indexMark(w[1].text, { ...(typeof see === 'string' && see ? { see } : {}), ...(switchArg(w, 'b') ? { bold: true } : {}), ...(switchArg(w, 'i') ? { italic: true } : {}) });
+}
+
+/** An index entry from its text as Word has it ("main:sub"), or null for an empty one. */
+export function indexMark(text: string, more: Omit<IndexMark, 'main' | 'sub'> = {}): IndexMark | null {
+  // levels are split at colons not escaped (\:)
+  const levels = text.split(notAfter(/:/, /\\/)).map((x) => x.replace(/\\:/g, ':').trim());
+  if (!levels[0]) return null;
   return {
     main: levels[0],
     ...(levels.length > 1 && levels.slice(1).join(', ') ? { sub: levels.slice(1).join(', ') } : {}),
-    ...(typeof see === 'string' && see ? { see } : {}),
-    ...(switchArg(w, 'b') ? { bold: true } : {}),
-    ...(switchArg(w, 'i') ? { italic: true } : {}),
+    ...more,
   };
 }
 

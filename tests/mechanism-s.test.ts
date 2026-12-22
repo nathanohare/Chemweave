@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
+import { RADICAL_DOT } from '../src/render/radical-dots';
 import { arrowGaps, cleanUpArrow, gapAt, pathClash, pushArrow, pushEndAt, pushPins, type PushArrow, type PushEnd } from '../src/chem/mechanism';
 import { followPins, makePin, pinPoint } from '../src/chem/pins';
 import { arrowHit, arrowPoints, bezPoints, chordLocal, chordPoint, headBend, arrowHandles, dragArrowHandle } from '../src/objects';
@@ -162,10 +163,11 @@ describe('where mechanism arrows start and end', () => {
       for (const g of [1, 4]) {
         arrowGaps.start = g; arrowGaps.end = g;
         const p = pushArrow(doc, m, { kind: 'atom', id: o }, { kind: 'atom', id: c }, { side: 1 })!;
-        expect(dist(p.tail, at)).toBeCloseTo(g, 6);
-        // a bare carbon: the gap beyond the room its corner always has (the head stops in small steps round its curve)
-        expect(dist(p.head, carbon)).toBeGreaterThanOrEqual(0.1 * L + g - 1e-6);
-        expect(dist(p.head, carbon)).toBeLessThan(0.1 * L + g + 0.1 * L);
+        // from the dot's edge, not its middle, which a small gap would leave under the line
+        expect(dist(p.tail, at)).toBeCloseTo(RADICAL_DOT + g, 6);
+        // a bare carbon: the gap from its corner, or a little more to clear its bond's line by as much
+        expect(dist(p.head, carbon)).toBeGreaterThanOrEqual(g - 1e-6);
+        expect(dist(p.head, carbon)).toBeLessThan((g + doc.style.lineWidth / 2) / 0.6 + 1e-6);
       }
     } finally {
       arrowGaps.start = null; arrowGaps.end = null;
@@ -400,7 +402,8 @@ describe('the mechanism test set', () => {
     const bond = { kind: 'bond', id: bondId(doc, a, b) } as const;
     for (const atom of [a, b]) {
       const p = pushArrow(doc, m(doc), bond, { kind: 'atom', id: atom }, { side: atom === a ? 1 : -1 })!;
-      expect(p.small).toBe(true);
+      // (short, or it would not be a loop beside its bond)
+      expect(dist(p.tail, p.head)).toBeLessThan(L);
       expect(dist(p.head, at(doc, atom))).toBeLessThan(0.75 * L);
     }
   });

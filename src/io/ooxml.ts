@@ -34,7 +34,9 @@ export function emuOf(v: string | number | null | undefined): number {
   const t = (v ?? '0').trim();
   // (a leading plus is allowed: xsd:long and xsd:decimal, which these lengths are of, take one)
   const m = /^([+-]?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
-  return fin(m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t));
+  if (m) return fin(Math.round(Number(m[1]) * PER_UNIT[m[2]]));
+  // (not every way JavaScript writes a number: 0x1F and 1e5 are no xsd:long; a decimal one, which some programs write, is still read)
+  return t === '' || /^[+-]?\d+(?:\.\d+)?$/.test(t) ? fin(Number(t)) : NaN;
 }
 
 export const NS = {
@@ -616,6 +618,9 @@ export function kids(el: Element | null | undefined, name?: string): Element[] {
   for (let c = el.firstElementChild; c; c = c.nextElementSibling) if (!name || c.localName === name) out.push(c);
   return out;
 }
+
+/** A formula's or reference's text in a file, without a leading = (Excel writes none; some other programs do: ECMA-376 part 1, 18.3.1.40). */
+export const bareFormula = (text: string | null | undefined): string => (text ?? '').replace(/^\s*=/, '');
 
 /** The first child element with a local name, following a path of names. */
 export function kid(el: Element | null | undefined, ...path: string[]): Element | null {

@@ -18,7 +18,7 @@
 // An object of a kind not known here is kept the same way, in an element of ours (CDX_OBJECT).
 // A CDXML file leaves both out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
-import { withoutDoctype, MAX_NESTING } from './xml';
+import { withoutDoctype, MAX_NESTING, MAX_OBJECT_ID } from './xml';
 import { pushAll } from './min-max';
 import { addCount, CDX_OBJECT, skippedText } from './chemdraw-names';
 
@@ -637,7 +637,8 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
       else return null;
       break;
     case 'deg65536': if (!Number.isFinite(n[0])) return null; b.i32(angle(n[0])); break;
-    // (a length or a box stops at the edge too, but only positions are counted: a box round a far structure is that structure's, said once by its atoms)
+    // (a length or a box stops at the edge too, but only positions are counted: a box round a far structure is that structure's,
+    // said once by its atoms; one that is all the place a graphic, picture or table has is counted by writeAttributes)
     case 'coord': if (!Number.isFinite(n[0])) return null; b.i32(fix(n[0])); edged = false; break;
     case 'pt2': if (n.length < 2) return null; position(b, n[1], n[0]); break;
     // unlike 2D points, ChemDraw stores 3D points x first (the documentation says z first)
@@ -730,6 +731,15 @@ const kids = (e: Element) => {
   return out;
 };
 
+/** Give an element's references to other objects (every property that holds object ids: an id, a list, a counted list) their new ids. */
+export function renameObjectRefs(e: Element, renamed: ReadonlyMap<string, string>): void {
+  for (const a of Array.from(e.attributes)) {
+    const kind = Object.hasOwn(P, a.name) ? P[a.name].kind : undefined;
+    if (kind !== 'id' && kind !== 'ids' && kind !== 'idsCounted' && !(e.nodeName === 'represent' && a.name === 'object')) continue;
+    a.value = a.value.trim().split(/\s+/).map((x) => renamed.get(x) ?? x).join(' ');
+  }
+}
+
 /** A font style: font id, face bits, size in twentieths of a point, colour index. */
 function fontStyle(font: string | null, face: string | null, size: string | null, color: string | null): Uint8Array {
   const b = new Bytes();
@@ -741,8 +751,12 @@ function fontStyle(font: string | null, face: string | null, size: string | null
   return b.done();
 }
 
+/** Objects a BoundingBox places by itself: a graphic (a box, a line, a bracket), a picture, a table, a TLC plate, a spectrum. */
+const BOX_PLACED = new Set(['graphic', 'embeddedobject', 'table', 'tlcplate', 'spectrum']);
+
 /** The properties of one CDXML element. */
 function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()): void {
+  const before = clamped;
   for (const a of Array.from(e.attributes)) {
     if (a.name === 'id' || skip.has(a.name)) continue;
     const kept = KEEP_RE.exec(a.name);
@@ -772,6 +786,15 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
     // (a nickname, a comment, an annotation or the value of an object tag; the file's own name, the program's and people's, and a page's header are nothing drawn)
     else if (((p.kind === 'str' && a.name !== 'AtomNumber' && !/^(?:Creation|Modification)/.test(a.name) && !/^(?:CDXML|page)$/.test(e.nodeName) && !tagNumber(tagType)) || p.kind === 'genlist') && loses(v)) lostNotes++;
     if (data) writeProp(out, a.name === 'Formula' && e.nodeName === 'fragment' ? TAG_MOLE_FORMULA : p.tag, data);
+  }
+  // (once for the object: not again where another position of its own, a circle's center, stopped too,
+  // nor for the copy of an arrow kept for older ChemDraw versions, whose arrow says it)
+  if (clamped === before && BOX_PLACED.has(e.nodeName) && !e.hasAttribute('SupersededBy')) {
+    edged = false;
+    const bb = nums(e.getAttribute('BoundingBox') ?? '');
+    if (bb.length >= 4) for (const x of bb.slice(0, 4)) fix(x);
+    if (edged) clamped++;
+    edged = false;
   }
 }
 
@@ -936,6 +959,40 @@ function writeObject(out: Bytes, e: Element, depth: number): void {
 /** The most levels of objects inside objects a CDX file is read or written with: as many as a CDXML file is read with (MAX_NESTING), so a drawing that opens can be saved as CDX. */
 export const MAX_CDX_DEPTH = MAX_NESTING;
 
+/**
+ * Give each object whose id is past MAX_OBJECT_ID (a CDX id is a UINT32: a larger one would wrap round
+ * to another object's) a free one, with everything in the document that names it; the other ids stay.
+ * Returns what was changed, old id to new, for the caller's own lists.
+ */
+export function fitObjectIds(root: Element): Map<string, string> {
+  const used = new Set<number>();
+  const large = new Set<string>();
+  const holders: Attr[] = [];
+  const todo = [root];
+  for (let e = todo.pop(); e; e = todo.pop()) {
+    for (const k of kids(e)) todo.push(k);
+    for (const a of Array.from(e.attributes)) {
+      const own = a.name === 'id' && e.nodeName !== 'font';
+      const kind = Object.hasOwn(P, a.name) ? P[a.name].kind : undefined;
+      if (!own && kind !== 'id' && kind !== 'ids' && kind !== 'idsCounted' && !(e.nodeName === 'represent' && a.name === 'object')) continue;
+      holders.push(a);
+      for (const t of a.value.split(/[\s,]+/)) {
+        if (!/^\d+$/.test(t)) continue;
+        if (Number(t) <= MAX_OBJECT_ID) used.add(Number(t));
+        else if (own) large.add(t);
+      }
+    }
+  }
+  const renamed = new Map<string, string>();
+  let next = 1;
+  for (const t of large) {
+    while (used.has(next)) next++;
+    renamed.set(t, String(next++));
+  }
+  if (renamed.size) for (const a of holders) if (/\d{10}/.test(a.value)) a.value = a.value.replace(/\d+/g, (t) => renamed.get(t) ?? t);
+  return renamed;
+}
+
 /** A CDXML document as CDX. With `notes`, what had to be changed to fit CDX is said in it. */
 export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   clamped = 0;
@@ -943,6 +1000,7 @@ export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   lostText = lostNotes = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
+  if (/\d{10}/.test(xml)) fitObjectIds(root);
   const out = new Bytes(1 << 16);
   out.bytes(HEADER);
   // the document's own properties follow the header directly

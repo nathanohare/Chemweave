@@ -50,7 +50,7 @@ export class NameDialog {
     foldIntoInfo(note, h);
     if (!input.placeholder) input.placeholder = 'Name, SMILES, CAS RN, or molfile';
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && input.value.trim() && !input.value.trimEnd().includes('\n')) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && input.value.trim() && !input.value.trim().includes('\n')) {
         e.preventDefault();
         ok.click();
       }

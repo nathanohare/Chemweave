@@ -44,6 +44,8 @@ export interface TableTag {
   look?: TableData['look'];
   /** The width of its lines, when not the drawing's (TableData.lineW). */
   lineW?: number;
+  /** The table's own line color (Shape.color), over its style's. */
+  color?: string;
   /**
    * The highlights and languages of its text (runMarks): each cell (row, column) or the title or
    * notes, the print of its text, used only while the text is still the same, and its marks.
@@ -306,6 +308,8 @@ function soundTag(v: TableTag): TableTag {
   if (marks) out.marks = marks as NonNullable<TableTag['marks']>;
   if (size(o.size, 1000)) out.size = o.size;
   if (size(o.lineW, 20)) out.lineW = o.lineW;
+  const color = typeof o.color === 'string' ? safeColor(o.color) : null;
+  if (color) out.color = color;
   if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
   if (typeof o.styleColor === 'string' && /^#[0-9a-f]{6}$/i.test(o.styleColor)) out.styleColor = o.styleColor;
   if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {

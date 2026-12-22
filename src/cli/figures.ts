@@ -10,6 +10,7 @@
 // the app, worked out in a worker thread with a time limit (model3d-node.ts). What needs the
 // desktop app (xTB) is refused with a plain reason.
 
+import { labelLetters } from '../chem/label-ink';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Doc, type Shape, type ShapeMath, type EnhancedStereo } from '../model';
@@ -49,6 +50,7 @@ import { colorChannels } from '../render/css-color';
 import { mathProblems } from '../document/math';
 import { modelInWorker, scanInWorker, deadline, MODEL3D_MAX_HEAVY } from './model3d-node';
 import type { Model3d } from '../chem/model3d-build';
+import { trimEndChars } from '../text/space-runs';
 
 type Args = Record<string, unknown>;
 
@@ -103,7 +105,7 @@ export function withHeadlessMeasure<T>(doc: Doc, fn: (m: Measure) => T): T {
   r.showWarnings = false;
   return withMeasure(cliMeasure, () => {
     r.invalidate(doc);
-    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, captionBox: (c) => r.captionBox(c), bondSide: (b) => r.doubleSide(doc, b) };
+    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, atomInk: (a) => labelLetters(r.atomInfo(doc, a), a), captionBox: (c) => r.captionBox(c), bondSide: (b) => r.doubleSide(doc, b) };
     return fn(m);
   });
 }
@@ -379,7 +381,7 @@ export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
     // such as Me, Et or Ph its atoms; a lone element (Cl, Br) nothing; an unlabeled atom, the
     // hydrogens its valence leaves)
     const h = label
-      ? (/H(?![a-z])/.test(label) || elementNumber(label.replace(/[+\-−\d]+$/, '')) === undefined ? 1 : 0)
+      ? (/H(?![a-z])/.test(label) || elementNumber(trimEndChars(label, '+-−0123456789')) === undefined ? 1 : 0)
       : hasImplicitH(at.z) ? implicitHydrogens(at.z, doc.valenceSum(a), at.charge) : 0;
     return degree(a) + h;
   };
