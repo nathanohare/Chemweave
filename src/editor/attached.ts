@@ -3,7 +3,7 @@
 // the end of every change, inside the same undo step, as frames are. Moving one by hand keeps
 // the new place (as a gap and a shift from the middle of its side), so it follows from there.
 
-import { minOf } from '../io/min-max';
+import { maxOf, minOf } from '../io/min-max';
 import type { AttachSide, Attachment, Bond, Caption, Doc, Entity } from '../model';
 import type { Rect, Vec } from '../geom';
 import { POINTS, rememberingMeasure, selectionBox, type Measure, type Selection } from './arrange';
@@ -744,6 +744,23 @@ export function placeAttached(doc: Doc, c: Caption, m: Measure): void {
   if (!box) return;
   const d = attachOffset(box, m.captionBox(c), c.attach, middleFor(doc, atoms, m));
   if (Math.abs(d.x) > 1e-6 || Math.abs(d.y) > 1e-6) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
+}
+
+/**
+ * Puts a new text box under other text (the Analysis panel's captions for a text box read as
+ * chemistry, which has no atoms to tie one to), lined up with its left edge and below any text
+ * already there.
+ */
+export function placeUnderText(doc: Doc, c: Caption, texts: readonly Caption[], m: Measure): void {
+  const boxes = texts.map((t) => m.captionBox(t));
+  if (!boxes.length) return;
+  const own = m.captionBox(c), gap = doc.style.bondLength * 0.3;
+  const x1 = minOf(boxes.map((b) => b.x1)), w = own.x2 - own.x1, h = own.y2 - own.y1;
+  let y1 = maxOf(boxes.map((b) => b.y2)) + gap;
+  // (down past each text in the way, from the top: once through them is enough)
+  const others = [...doc.captions.values()].filter((o) => o.id !== c.id).map((o) => m.captionBox(o)).sort((p, q) => p.y1 - q.y1);
+  for (const o of others) if (o.x1 < x1 + w && o.x2 > x1 && o.y1 < y1 + h && o.y2 > y1) y1 = o.y2 + gap;
+  doc.updateCaption(c.id, { x: c.x + x1 - own.x1, y: c.y + y1 - own.y1 });
 }
 
 const sameList = (a: number[], b: Set<number>) => a.length === b.size && a.every((x) => b.has(x));
