@@ -13,11 +13,11 @@ const END = String.raw`(?!\.?\d|(?!d\.?r)[A-Za-zα-ωµ]|-[A-Za-z(]|${UNIT})`;
 /** A footnote's letter, or letters, right after a number in a cell ("90:5:5a", "90:5:5b,c"). */
 export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
 
-/** Three parts or more, every colon spaced the same way (or, in a cell, which holds the ratio alone, any way); `num` is the pattern of one part. */
+/** Three parts or more, every colon spaced the same way, or the first set apart ("90 : 5:5"; not the last, "dr 10:1 : 5 examples"), or, in a cell, which holds the ratio alone, any way; `num` is the pattern of one part. */
 const partsOf = (num: string, cell: boolean): string => {
   const end = cell ? `(?:(?=${CELL_NOTE})|${END})` : END;
   const more = (colon: string): string => String.raw`${num}(?:${colon}${num}){2,6}${end}`;
-  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
+  return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
 };
 
 /** The pattern of a dr: all its parts, else its two. `cell`: in a table's cell or a value of its own, where a letter after it is a footnote's, not a unit. */
@@ -44,6 +44,8 @@ export function drBeforeLabel(text: string, at: number, end: number, value: stri
   // (no label has a sign: "compound >20:1:1 dr")
   if (/^[<>≥≤]/.test(value)) return true;
   const [a, b] = parts.map((p) => parseFloat(p));
+  // (a first number set apart from the rest, "product 12 : 10:1 dr", is a label unless the parts add up to 100, "90 : 5:5 dr")
+  if (/^[\d.]+\s+:\s+[\d.]+:[\d.]/.test(value) && Math.abs(parts.reduce((t, p) => t + parseFloat(p), 0) - 100) > 1) return false;
   // (a first number smaller than the next is a label where the text says or spaces it so: "product 12:90:10 dr", "3: 10: 1 dr", "12 : 95 : 5 dr")
   return !(LABELLED.test(before) || (a < b && (PRODUCT.test(before) || /^[\d.]+\s*:\s/.test(value))));
 }
