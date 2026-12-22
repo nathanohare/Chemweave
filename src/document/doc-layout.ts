@@ -235,8 +235,8 @@ export function docCellAlign(t: TableData, r: number, c: number): Justify {
 /** Room a floating figure keeps clear on its page, from the top left of the margins (gap included). */
 export interface WrapRect { x1: number; y1: number; x2: number; y2: number; wrap: WrapKind; /** The side the text goes (see Float.side). */ side?: Float['side']; /** Known before its paragraph is set (see AheadFloat). */ ahead?: boolean }
 
-/** A figure that reaches above the paragraph it floats from, over lines set before it: its page, its box's corner there, and the room those lines leave for it. */
-interface AheadFloat { id: number; page: number; x: number; y: number; rect: WrapRect }
+/** A figure that reaches above the paragraph it floats from, over lines set before it: the paragraph, its page, its box's corner there, and the room those lines leave for it. */
+interface AheadFloat { id: number; para: number; page: number; x: number; y: number; rect: WrapRect }
 
 /** A part of a paragraph beside figures: its lines from `line` on (to the next part), from `y` down, with the figures measured from that part's left and top. */
 interface WrapPart { line: number; y: number; near: WrapRect[] }
@@ -294,7 +294,7 @@ export interface DocLayout {
   maths: Map<number, PlacedMath>;
   /** The top of each paragraph (after its space above), in the document's coordinates, and its page. */
   paraTops: { y: number; page: number }[];
-  /** The tops floating figures are measured from (Float.y from a paragraph): paraTops, but where the room made for a figure moved its own paragraph (layoutRound). */
+  /** The tops floating figures are measured from (Float.y from a paragraph): paraTops, but for the paragraph of a figure whose own room moved it (layoutRound). */
   floatTops: { y: number; page: number }[];
   /** The page size, and the width of the text between the margins. */
   pageW: number;
@@ -624,11 +624,14 @@ export class DocLayouter {
    */
   private layoutRound(t: DocText, only?: ShownParas): DocLayout {
     let lay = this.layoutOnce(t, only);
-    const { paraTops } = lay;
     const known: AheadFloat[] = [];
+    // (the tops of the paragraphs of figures placed by an earlier layout; any other figure is measured from the last one's)
+    const placed = new Map<number, DocLayout['floatTops'][number]>();
     for (let pass = 0; pass < AHEAD_PASSES && this.ahead.length; pass++) {
       known.push(...this.ahead);
-      lay = { ...this.layoutOnce(t, only, known), floatTops: paraTops };
+      for (const a of this.ahead) if (!placed.has(a.para)) placed.set(a.para, lay.paraTops[a.para]);
+      const next = this.layoutOnce(t, only, known);
+      lay = { ...next, floatTops: next.paraTops.map((top, i) => placed.get(i) ?? top) };
     }
     return lay;
   }
@@ -1331,7 +1334,7 @@ export class DocLayouter {
           const rect: WrapRect = { x1: bx - page.left - g.l - fx.l, y1: by - page.top - g.t - fx.t, x2: bx + bw - page.left + g.r + fx.r, y2: by + bh - page.top + g.b + fx.b, wrap: fl.wrap, ...(fl.side ? { side: fl.side } : {}) };
           rects.push(rect);
           // (one as tall as the page leaves no room to go round it)
-          if ((fl.wrap === 'square' || fl.wrap === 'topBottom') && bh < 0.9 * textH && !known.some((x) => x.id === r.obj) && covers(bx, by, bw, bh)) found.push({ id: r.obj!, page: pageIdx, x: bx, y: by, rect });
+          if ((fl.wrap === 'square' || fl.wrap === 'topBottom') && bh < 0.9 * textH && !known.some((x) => x.id === r.obj) && covers(bx, by, bw, bh)) found.push({ id: r.obj!, para: p, page: pageIdx, x: bx, y: by, rect });
         }
         parts = [partAt(0, cursor, rects, colX[col])];
         const wl = rects.length ? wrapped(p, parts).lines : own;

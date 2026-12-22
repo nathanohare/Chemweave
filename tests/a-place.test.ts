@@ -354,6 +354,19 @@ describe('Text carried over from the page before goes round a figure beside it',
     expect(under(f, 5)).toBe(0);
     expect(at(f, 5).y).toBeCloseTo(f.t.page.top, 0);
   }, 60000);
+  it('another figure further down keeps its own place: In Line and back on the page, and its panel numbers', async () => {
+    // (picture 5 is measured from the page and lies over the first paragraph; 6 floats from the third)
+    const { dm, f } = await start([{ text: `${long(12)}\n` }, objectRun(5, {}), { text: `${long(3)}\n` }, objectRun(6, {}), { text: long(3) }], { 5: pic({ yFrom: 'margin', x: 60, y: 30 }), 6: pic({ x: 200, y: 0 }) }, 3);
+    const lay = f.layout(), was = at(f, 6);
+    expect(lay.paraTops[2]).toEqual(lay.floatTops[2]);
+    expect(was.y).toBeCloseTo(lay.floatTops[2].y, 1);
+    pick(f, 6);
+    inner(dm).setWrap(6, 'inline');
+    const inLine = at(f, 6);
+    inner(dm).setWrap(6, 'square');
+    expect(at(f, 6).page).toBe(was.page);
+    expect(at(f, 6).y).toBeCloseTo(inLine.y, 0);
+  }, 60000);
   it('a document without such a figure is laid out once, one with it twice, wherever it lies', async () => {
     const { DocLayouter } = await import('../src/document/doc-layout');
     const plain = await start([objectRun(5, {}), { text: carried }], { 5: pic({}) }, 3);

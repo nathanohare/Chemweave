@@ -331,7 +331,6 @@ export const WRAPS: [WrapKind | 'inline', string, string][] = [
 ];
 
 const lookExtentOf = (o: DocObject) => lookExtent(lookOf(o));
-/** A figure's width with its frame and shadow, as it is lined up in the margins (the layout's). */
 /** A floating figure's box (its frame and shadow included) from its top left corner, in the layout's coordinates; `unseen` for one not shown. */
 interface FloatBoxAt { id: number; x: number; y: number; unseen?: boolean }
 
@@ -353,6 +352,7 @@ const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): F
 /** The page a point is on (the one above, between two pages). */
 const pageAtY = (lay: DocLayout, y: number): number => lay.pages.reduce((at, p, i) => (p.top <= y ? i : at), 0);
 
+/** A figure's width with its frame and shadow, as it is lined up in the margins (the layout's). */
 const boxWidth = (o: DocObject | undefined, w: number): number => { const [l, , r] = lookExtent(lookOf(o)); return w + l + r; };
 
 /** A document tab's place while another tab shows: zoom and scroll, its view (View > Views), and the split pane's. */
@@ -839,9 +839,7 @@ export class DocumentMode {
     if (!f || id === null || this.reading) return false;
     const next = withObjectLook(f.t.objects[id], look);
     if (!next) return false;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, `Format Favorite “${name}”`);
-    this.typingAgain();
-    return true;
+    return this.putObject(id, next, `Format Favorite “${name}”`);
   }
 
   /** Insert > Symbol: type a character where the caret is. False when the text can't be typed in (Read Mode). */
@@ -4978,8 +4976,7 @@ export class DocumentMode {
     const o = f.t.objects[id];
     if (!o || (o.kind !== 'drawing' && o.kind !== 'picture')) return;
     const next: DocObject = { ...o, scale: Math.abs(scale - 1) < 1e-6 ? undefined : pictureScale(scale) };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, record ? 'Resize' : null);
-    if (record) this.typingAgain();
+    this.putObject(id, next, record ? 'Resize' : null);
   }
 
   /** Change a figure's or picture's frame and shadow (undefined values take them off). */
@@ -4990,8 +4987,7 @@ export class DocumentMode {
     const look: FigureLook = { ...o.look, ...patch };
     for (const k of Object.keys(look) as (keyof FigureLook)[]) if (look[k] === undefined) delete look[k];
     const next: DocObject = { ...o, look: Object.keys(look).length ? look : undefined };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
-    this.typingAgain();
+    this.putObject(id, next, 'Picture Format');
   }
 
   /** The frame and shadow of the figure picked. */
@@ -5004,8 +5000,7 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'textbox') return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, w } } } as DocText, record ? 'Resize' : null);
-    if (record) this.typingAgain();
+    this.putObject(id, { ...o, w }, record ? 'Resize' : null);
   }
 
   /** Change a figure's or text box's background colour (text boxes only). */
@@ -5013,8 +5008,7 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'textbox') return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, fill } } } as DocText, 'Fill');
-    this.typingAgain();
+    this.putObject(id, { ...o, fill }, 'Fill');
   }
 
   /** Put a figure on the page at a place (or back in its line with null). Text boxes always float. */
@@ -5118,7 +5112,7 @@ export class DocumentMode {
     const was = f.t, sel = [f.ed.start, f.ed.end] as const;
     const lay0 = f.layout();
     const pg = lay0.pages[page];
-    if (!pg || !boxes.length) return false;
+    if (!pg || !boxes.some((b) => f.t.objects[b.id])) return false;
     // the whole group is kept on the page (text goes round figures only above the bottom margin)
     const fromPara = (fl: Float) => !fl.yFrom || fl.yFrom === 'para';
     const all = boxes.flatMap((b) => {
@@ -6711,8 +6705,10 @@ export class DocumentMode {
     const objects: Record<number, DocObject> = { ...f.t.objects };
     let failed = 0, changed = false;
     const notes = new ObjectNotes();
-    for (const [k, o] of Object.entries(objects)) {
-      const id = Number(k);
+    // (those still in the text, as chemdrawObjectCount counts them)
+    for (const id of usedObjects(f.t)) {
+      const o = objects[id];
+      if (!o) continue;
       if (o.kind === 'drawing' && o.ole) {
         const next = { ...o };
         delete next.ole;
@@ -6723,8 +6719,7 @@ export class DocumentMode {
         if (d) { objects[id] = d; changed = true; } else failed++;
       }
     }
-    if (changed) f.ed.update({ ...f.t, objects } as DocText, 'Convert ChemDraw Objects to Pictures');
-    if (changed && this.file === f) this.typingAgain();
+    if (changed && f.ed.update({ ...f.t, objects } as DocText, 'Convert ChemDraw Objects to Pictures') && this.file === f) this.typingAgain();
     return [...(failed ? [`${failed} ChemDraw object${failed === 1 ? '' : 's'} couldn't be read and stay${failed === 1 ? 's' : ''} unchanged.`] : []), ...notes.texts()];
   }
 
@@ -6770,8 +6765,7 @@ export class DocumentMode {
     if (icon) embed.icon = true; else delete embed.icon;
     const next: DocObject = { ...cur, embed, src: pic.src, w: pic.w, h: pic.h, scale: undefined };
     if (pic.px) next.px = pic.px; else delete next.px;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, icon ? 'Display as Icon' : 'Show Contents');
-    this.typingAgain();
+    this.putObject(id, next, icon ? 'Display as Icon' : 'Show Contents');
     this.focus();
   }
 
@@ -7324,8 +7318,7 @@ export class DocumentMode {
     const got = await askEquation({ tex: o.tex, font: run?.font ?? styleOf(f.t, undefined).font, ok: 'Apply' });
     // (another document shown, or the equation taken out, while the window was open: nothing to change here)
     if (!got || got.tex === o.tex || this.file !== f || f.t.objects[id] !== o) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Change Equation');
-    this.typingAgain();
+    this.putObject(id, { kind: 'math', tex: got.tex }, 'Change Equation');
   }
 
   // ---------------------------------------------------------------- tracked changes

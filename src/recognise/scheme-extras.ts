@@ -395,11 +395,13 @@ const NEEDS_3 = /(^|[^A-Za-z0-9)])(CrO|PPh|(Li|Na|K|Rb|Cs|Ag|Tl|\(NH4\))2CO|(Li|
  * A word read as a chemist wrote it. The text reader knows English, not formulas: it reads a
  * subscript as a comma (CO,Me, Et,O), chlorine's l as I (HCI, CICO,Et) and O beside a subscript as
  * a nought (H,0), and sometimes a subscript 3 as a semicolon (Ph;P, CrO;). A comma inside a word, or ending a formula's group, is its subscript: 4 after BH
- * and AlH, 3 for Ph3P, Et3N and CrO3, else 2 (the commonest; any of them can be typed over).
+ * and AlH, 3 for NaBH3CN, Ph3P, Et3N and CrO3, else 2 (the commonest; any of them can be typed over).
  */
 export function chemWord(w: string): string {
   if (!/[A-Za-z]/.test(w)) return w;
   const sub = (before: string, after: string) => {
+    // (a cyanoborohydride has three H: NaBH3CN)
+    if (/BH$/.test(before) && /^CN(?![a-z])/.test(after)) return '3';
     if (/(BH|AlH)$/.test(before)) return '4';
     if ((/Ph$/.test(before) && /^P/.test(after)) || (/Et$/.test(before) && /^N/.test(after)) || /CrO$/.test(before) || /\((OMe|OEt)\)$/.test(before)) return '3';
     return '2';

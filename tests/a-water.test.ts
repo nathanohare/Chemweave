@@ -11,6 +11,8 @@ describe('a semicolon in the conditions read from a picture', () => {
   });
 
   it('stays between two solvents or reagents with no space after it', () => {
+    // (a cyanoborohydride has three H and a CN)
+    for (const w of ['NaBH;CN', 'NaBH,CN']) expect(chemWord(w)).toBe('NaBH3CN');
     for (const w of ['THF;H2O', 'MeOH;H2O', 'DMF;K2CO3', 'EtOH;(Boc)2O']) expect(chemWord(w)).toBe(w);
     // (the carbonate's 3, not a 2: PubChem CID 11430, potassium carbonate, CK2O3)
     expect(chemWord('K2CO;H2O')).toBe('K2CO3H2O');
