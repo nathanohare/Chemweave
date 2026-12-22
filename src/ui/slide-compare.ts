@@ -271,10 +271,13 @@ export class SlideComparePane {
     return true;
   }
 
-  /** Accept one change; false when it could not be made. `ids`: numbers set aside for the other version's slides going in with it (Accept All: `all`). */
-  private accept(it: Item, ids?: Map<number, number>, all = false): boolean {
+  /**
+   * Where links to the other version's slides go here now (their numbers to this deck's). `coming`: a change being
+   * accepted now, counted as accepted. `all`: Accept All, every open change counted so.
+   */
+  private linksNow(coming?: Item, all = false): Map<number, number> {
     const mine = this.mine!, theirs = this.theirs!;
-    const c = it.change;
+    const going = coming && coming.change.kind !== 'inserted' ? mine.slides[this.where(coming.slide!)] : undefined;
     // (each deck numbers its slides by their places when it is opened, so another version's numbers are this deck's
     // only by chance: a link to one of its slides goes to the slide here matched with it, where that is now, and
     // to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
@@ -284,15 +287,45 @@ export class SlideComparePane {
     // slide went in, or goes in with this one (Accept All), at the place it is matched with)
     for (const [t, m] of this.titled) {
       const o = this.items.find((x) => x.change.kind !== 'deleted' && theirs.slides[x.change.theirs] === t);
-      const state = o ? this.stateOf(o) : 'open';
+      const state = !o ? 'open' : o === coming ? 'accepted' : this.stateOf(o);
       if (state === 'accepted' || (all && state === 'open')) continue;
-      if (mine.slides.includes(m)) links.set(t.id, m.id);
+      if (m !== going && mine.slides.includes(m)) links.set(t.id, m.id);
     }
     for (const o of this.items) {
       if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
       const t = theirs.slides[o.change.theirs];
       if (t) links.set(t.id, o.made.id);
     }
+    return links;
+  }
+
+  /**
+   * After an Accept: links in the slides accepted before (`earlier`) that went to where a slide of the other version was
+   * (`before`, from linksNow) go to where it is now, so accepting in stages links as accepting all at once does.
+   */
+  private relinkEarlier(earlier: Slide[], before: ReadonlyMap<number, number>): void {
+    const mine = this.mine!, now = this.linksNow();
+    const to = new Map<number, number>(), unsure = new Set<number>();
+    for (const [t, k] of before) {
+      const n = now.get(t) ?? k;
+      if (to.has(k) && to.get(k) !== n) unsure.add(k);
+      to.set(k, n);
+    }
+    // (two of theirs that both went to one slide here and now go to two: which a link meant isn't known, so it stays)
+    for (const [k, n] of [...to]) if (unsure.has(k) || k === n) to.delete(k);
+    if (to.size) mine.relinkTo(earlier.filter((s) => mine.slides.includes(s)), to);
+  }
+
+  /** The slides accepted from the other version so far that are still in the deck. */
+  private taken(): Slide[] {
+    return this.items.flatMap((it) => (it.change.kind !== 'deleted' && it.made && this.stateOf(it) === 'accepted' ? [it.made] : []));
+  }
+
+  /** Accept one change; false when it could not be made. `ids`: numbers set aside for the other version's slides going in with it (Accept All: `all`). */
+  private accept(it: Item, ids?: Map<number, number>, all = false): boolean {
+    const mine = this.mine!, theirs = this.theirs!;
+    const c = it.change;
+    const links = this.linksNow(it, all);
     const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
@@ -319,7 +352,11 @@ export class SlideComparePane {
   private decide(it: Item, yes: boolean): void {
     if (this.stateOf(it) !== 'open') return;
     if (yes) {
-      if (!this.ready() || !this.accept(it)) return;
+      if (!this.ready()) return;
+      const earlier = this.taken(), before = this.linksNow();
+      let done = false;
+      this.mine!.group('Accept Change', () => { done = this.accept(it); if (done) this.relinkEarlier(earlier, before); });
+      if (!done) return;
       this.host.changed();
     } else it.state = 'rejected';
     this.render();
@@ -332,11 +369,13 @@ export class SlideComparePane {
     const coming = yes ? this.items.filter((it) => this.stateOf(it) === 'open' && it.change.kind === 'inserted').map((it) => this.theirs!.slides[(it.change as { theirs: number }).theirs]?.id).filter((x): x is number => x !== undefined) : [];
     const fresh = coming.length ? this.mine!.reserveSlideIds(coming.length) : [];
     const ids = new Map(coming.map((id, k) => [id, fresh[k]]));
+    const earlier = yes ? this.taken() : [], before = yes ? this.linksNow() : new Map<number, number>();
     const each = () => {
       for (const it of this.items) {
         if (this.stateOf(it) !== 'open') continue;
         if (!yes) { it.state = 'rejected'; n++; } else if (this.accept(it, ids, true)) n++;
       }
+      if (yes && n) this.relinkEarlier(earlier, before);
     };
     // Accept All is one step: one Undo takes every accepted change back (F183)
     if (yes) this.mine!.group('Accept All Changes', each); else each();

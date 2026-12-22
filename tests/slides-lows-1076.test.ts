@@ -199,6 +199,38 @@ describe('Compare for slides: Accept', () => {
     all.close();
   });
 
+  it('accepted one at a time in any order, points a link where accepting them all does', () => {
+    // (Alpha and Beta swapped, and links to each on two slides that were accepted before, between or after them)
+    const titles = ['Alpha', 'Methods', 'Results', 'Beta'];
+    const theirs = () => { const b = deckOf(titles, { Results: 'Alpha', Methods: 'Beta' }); [b.slides[0], b.slides[3]] = [b.slides[3], b.slides[0]]; return otherVersionOfDeck(b); };
+    const rows = ['Alpha', 'Methods', 'Results', 'Beta'];
+    const orders = rows.flatMap((a) => rows.filter((x) => x !== a).flatMap((b) => rows.filter((x) => x !== a && x !== b).map((c) => [a, b, c, rows.find((x) => ![a, b, c].includes(x))!])));
+    for (const order of orders) for (const last of [false, true]) {
+      const a = deckOf(titles, {}, true), pane = paneOn(a);
+      pane.start(a, theirs(), 'Reviewer.pptx');
+      for (const t of last ? order.slice(0, 2) : order) acceptOn(`Changed slide: ${t}`);
+      if (last) acceptAll();
+      expect(a.slides.map((_, i) => titleOf(a, i)), order.join()).toEqual(['Beta', 'Methods', 'Results', 'Alpha']);
+      expect([linkOn(a, 'Results'), linkOn(a, 'Methods')], order.join()).toEqual(['Alpha', 'Beta']);
+      pane.close();
+    }
+    // (one Undo takes the last Accept back with the links it moved, and Redo makes both again)
+    const a = deckOf(titles, {}, true), pane = paneOn(a);
+    pane.start(a, theirs(), 'Reviewer.pptx');
+    acceptOn('Changed slide: Results');
+    acceptOn('Changed slide: Alpha');
+    const linkTo = () => { const d = a.docOf(2); return [...d.captions.values()].flatMap((c) => c.runs.map((r) => r.link)).concat([...d.shapes.values()].map((s) => s.link)).find((l) => !!l); };
+    const now = linkTo();
+    expect(now).toBe(`#slide=${a.slides[3].id}`);
+    a.undo();
+    expect(titleOf(a, 3)).toBe('Beta');
+    expect(linkTo()).toBe(`#slide=${a.slides[0].id}`);
+    a.redo();
+    expect(titleOf(a, 3)).toBe('Alpha');
+    expect(linkTo()).toBe(now);
+    pane.close();
+  });
+
   it('on a References slide that lists them all, takes out the references the other version took out', () => {
     // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012; Fulmer et al., Organometallics 2010, 29, 2176
     const book = { id: 'r-aaaaaa', type: 'book', authors: ['Clayden, Jonathan'], title: 'Organic Chemistry', journal: '', year: '2012', volume: '', issue: '', pages: '', doi: '', url: '', publisher: 'Oxford University Press', note: '' } as Reference;
@@ -220,6 +252,17 @@ describe('Compare for slides: Accept', () => {
     const c = make([book, paper], true, ['r-aaaaaa']);
     accept(c, make([paper]));
     expect(c.references.map((r) => r.id)).toEqual(['r-aaaaaa', 'r-bbbbbb']);
+  });
+
+  it('on such a References slide, keeps a reference with no title or DOI that both versions have', () => {
+    const ref = (id: string, title: string, more = {}) => ({ id, type: 'article', authors: ['Researcher, A.'], title, journal: 'Org. Synth.', year: '2020', volume: '', issue: '', pages: '1', doi: '', url: '', publisher: '', note: '', ...more }) as Reference;
+    const make = (refs: Reference[], attach = false) => { const d = deckOf(['Intro'], {}, attach); d.setRefs({ list: refs }); d.insertRefsSlide(1, { which: 'all' }); return d; };
+    const one = ref('r-aaaaaa', 'First'), bare = ref('r-bbbbbb', ''), added = ref('r-cccccc', 'Third');
+    const a = make([one, bare], true), pane = paneOn(a);
+    pane.start(a, make([one, bare, added]), 'Reviewer.pptx');
+    acceptOn('Changed slide: References');
+    expect(a.references.map((r) => r.id)).toEqual(['r-aaaaaa', 'r-bbbbbb', 'r-cccccc']);
+    pane.close();
   });
 
   it('on such a References slide, keeps a reference added here since and one another such slide here lists', () => {

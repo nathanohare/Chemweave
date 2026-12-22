@@ -1438,7 +1438,14 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         // (one at least half of atoms the drawing didn't make is the species' only while it has most of what is left
         // of the species and is still at the plot, where you may have added to it, turned or moved it: a species' atom
         // put on your own molecule elsewhere doesn't make that molecule the species)
-        for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && (2 * n <= h.size || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
+        // (or while it holds a whole separate molecule of the species, one water of two molecules: atoms added to it
+        // don't take it off the species, as an atom torn off one of its molecules is)
+        const pieceOf = new Map(drawnPieces(drew[i].q.drawn!).flatMap((ps, k) => ps.map((a) => [a.id, k] as const)));
+        const whole = (g: (typeof frags)[number]) => {
+          const inG = new Set(g.atoms.flatMap((x) => (h.has(x) ? [pieceOf.get(h.get(x)!)] : [])));
+          return [...h].every(([x, id]) => fragOf.get(x) === g || !inG.has(pieceOf.get(id)));
+        };
+        for (const [g, n] of [...count]) if (2 * n <= g.atoms.length && ((2 * n <= h.size && !whole(g)) || !g.atoms.some((x) => h.has(x) && atPlot(doc.atoms.get(x)!)))) count.delete(g);
         for (const [g, n] of count) if (n > (most.get(g)?.n ?? 0)) most.set(g, { i, n });
       });
       drew.forEach(({ q, k, pi }, i) => {
@@ -1557,13 +1564,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       const atoms = byAtoms ? atomsAsEdited(doc, c, toDrawn, off, atomGrp) : c.atoms.map((a) => {
         const live = fromDrawn.has(a.id) ? doc.atoms.get(fromDrawn.get(a.id)!) : undefined;
         if (!live) return a;
-        // (its color, font, size and the rest of its look as they now are)
-        const kept = withLook(a, live, ATOM_LOOK);
+        // (everything about it as it now is: its label, charge, H mark, color, highlight and the rest)
+        const kept = asLive(a, live, ATOM_OWN);
         if (kept !== a) changed = true;
-        if (live.charge === a.charge && !!live.hideCharge === !!a.hideCharge && live.radical === a.radical && (live.isotope ?? 0) === (a.isotope ?? 0)) return kept;
-        changed = true;
-        const { hideCharge: _h, radical: _r, ...was } = kept;
-        return { ...was, charge: live.charge, isotope: live.isotope, ...(live.hideCharge ? { hideCharge: true } : {}), ...(live.radical ? { radical: live.radical } : {}) };
+        return kept;
       });
       let bonds = c.bonds;
       if (edited) {
@@ -1578,16 +1582,16 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         });
         changed = true;
       } else {
-        // (the same bonds, their color, thickness, dashes or second line's side changed by hand)
+        // (the same bonds, their color, thickness, second line, highlight or labels changed by hand)
         const liveAt = new Map<string, Bond>();
         for (const bd of found.flatMap((g) => g.bonds)) {
           const u = toDrawn.get(bd.a1), v = toDrawn.get(bd.a2);
           if (u === undefined || v === undefined) continue;
           liveAt.set(`${u},${v}`, bd);
           // (found from its other end too, where its second line is on the other hand)
-          liveAt.set(`${v},${u}`, bd.dpos === 'left' || bd.dpos === 'right' ? { ...bd, dpos: bd.dpos === 'left' ? 'right' : 'left' } : bd);
+          liveAt.set(`${v},${u}`, { ...bd, dpos: bd.dpos === 'left' ? 'right' : bd.dpos === 'right' ? 'left' : bd.dpos, beginAttach: bd.endAttach, endAttach: bd.beginAttach });
         }
-        bonds = c.bonds.map((b) => { const live = liveAt.get(`${b.a1},${b.a2}`); return live ? withLook(b, live, BOND_LOOK) : b; });
+        bonds = c.bonds.map((b) => { const live = liveAt.get(`${b.a1},${b.a2}`); return live ? asLive(b, live, BOND_OWN) : b; });
         if (bonds.some((b, i) => b !== c.bonds[i])) changed = true; else bonds = c.bonds;
       }
       // (what placing renumbered goes back to the stored structure's own numbers)
@@ -2375,18 +2379,27 @@ function byMostAtoms<F extends { atoms: number[]; first: number; sig: string; co
   return { off, found, map, n: best.n, far: best.far };
 }
 
-/** What an atom's label and a bond look like: kept on a species' structure when changed by hand on the diagram. */
-const ATOM_LOOK = ['color', 'face', 'font', 's', 'just', 'showCarbon', 'marginWidth'] as const;
-const BOND_LOOK = ['color', 's', 'boldWidth', 'hashSpacing', 'marginWidth', 'bondSpacing', 'dpos', 'circle', 'plain', 'line2'] as const;
+/**
+ * What of an atom and a bond is not taken as it now is on the diagram: where it is, the numbers placing it
+ * gave it (put back by ownNumbers and the group maps), and a turn step's pairing. Everything else is, also
+ * a setting added to Atom or Bond later: what was changed by hand must never go when the diagram is redrawn.
+ */
+const ATOM_OWN: ReadonlySet<string> = new Set<keyof Atom>(['id', 'x', 'y', 'grp', 'grpPath', 'multi', 'ringOf', 'enhStereo', 'turnMorph']);
+const BOND_OWN: ReadonlySet<string> = new Set<keyof Bond>(['id', 'a1', 'a2', 'crossing']);
 
-/** `stored` with the look (`fields`) of its copy on the diagram: itself when they look the same. */
-function withLook<T extends object, K extends keyof T>(stored: T, live: T, fields: readonly K[]): T {
-  const flat = (v: unknown) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v || undefined);
-  const other = fields.filter((k) => flat(stored[k]) !== flat(live[k]));
+/** `stored` with every setting of its copy on the diagram but its own (`own`): itself when they are the same. */
+function asLive<T extends object>(stored: T, live: T, own: ReadonlySet<string>): T {
+  // (0, false, '' and null read as not set; numbers to a thousandth, as files keep them)
+  const flat = (v: unknown): string => (v ? JSON.stringify(v, (_k, x: unknown) => (typeof x === 'number' ? Math.round(x * 1000) / 1000 : x)) : '');
+  const was = stored as Record<string, unknown>, now = live as Record<string, unknown>;
+  // (a size of 1 is the drawing's own; what a label stands for, as ChemDraw keeps it, goes with a changed label only)
+  const set = (k: string, v: unknown): string => (k === 's' && v === 1 ? '' : flat(v));
+  const other = [...new Set([...Object.keys(stored), ...Object.keys(live)])].filter((k) => !own.has(k) && set(k, was[k]) !== set(k, now[k]));
+  if (!other.includes('label')) other.splice(0, other.length, ...other.filter((k) => k !== 'cdxInner'));
   if (!other.length) return stored;
-  const out = { ...stored };
-  for (const k of other) { if (live[k] === undefined) delete out[k]; else out[k] = live[k]; }
-  return out;
+  const out: Record<string, unknown> = { ...was };
+  for (const k of other) { if (now[k] === undefined) delete out[k]; else out[k] = structuredClone(now[k]); }
+  return out as T;
 }
 
 /**
@@ -2411,8 +2424,7 @@ function atomsAsEdited(doc: Doc, c: Contents, toDrawn: Map<number, number>, off:
     const live = doc.atoms.get(x);
     if (!live) return [];
     const a = was.get(id);
-    if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && (a.label ?? '') === (live.label ?? '') && (a.charge ?? 0) === (live.charge ?? 0)
-      && !!a.hideCharge === !!live.hideCharge && (a.radical ?? '') === (live.radical ?? '') && (a.isotope ?? 0) === (live.isotope ?? 0)) return [withLook(a, live, ATOM_LOOK)];
+    if (a && a.z === live.z && near(a.x + off.x, live.x) && near(a.y + off.y, live.y) && asLive(a, live, ATOM_OWN) === a) return [a];
     const { id: _id, turnMorph: _t, grp, ...rest } = structuredClone(live);
     // (its stereo group, and the atoms a multicentre point names: ownNumbers)
     return [{ ...rest, id, x: live.x - off.x, y: live.y - off.y, ...(grp !== undefined ? { grp: grpOf(grp) } : {}), ...(a?.turnMorph ? { turnMorph: a.turnMorph } : {}) } as Contents['atoms'][number]];
