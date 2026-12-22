@@ -222,7 +222,7 @@ describe('NMR panel: the spectrometer frequency chosen', () => {
     // (one made-up signal of each nucleus: a nucleus with none is left out)
     const hit = { value: 1, spread: 0.1, radius: 3, n: 12 };
     expect(siText([{ atoms: [0], numbers: [1], label: '1', c13: hit, h1: hit, hCount: 3 }], 'CDCl3')).toMatch(/^¹H NMR \(300 MHz.*¹³C NMR \(75 MHz/);
-    expect(nmrReportHtml([], 'CDCl3')).toContain('H NMR (300 MHz');
+    expect(nmrReportHtml([{ atoms: [0], numbers: [1], label: '1', h1: hit, hCount: 3 }], 'CDCl3')).toContain('H NMR (300 MHz');
   });
 });
 
