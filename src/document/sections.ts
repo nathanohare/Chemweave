@@ -9,7 +9,8 @@
 import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
-import { noteLabel, type BreakKind, type DocText, type HeaderFooter, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
+import { contentKey } from './hf-bodies';
+import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
 
 /** A section as laid out: its paragraphs and its settings, with those it takes from the section before filled in. */
 export interface Section {
@@ -25,6 +26,8 @@ export interface Section {
   linked: boolean;
   /** A linked section's own Different First Page (see SectionBreak.titlePg). */
   titlePg?: boolean;
+  /** A linked section's own Number the First Page (see SectionBreak.firstNumber). */
+  firstNumber?: boolean;
   /** Its own page border, or null for none, where it isn't the document's (see SectionBreak.pageBorder). */
   ownBorder?: PageBorder | null;
   /** The border round its pages: its own, or the document's. */
@@ -53,11 +56,12 @@ export function sectionsOf(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'> & 
     const prev = out[out.length - 1];
     if (s.hf) owner = s.hf;
     prev.end = p;
-    const titlePg = !s.hf ? s.titlePg : undefined;
+    const titlePg = !s.hf ? s.titlePg : undefined, firstNumber = !s.hf ? s.firstNumber : undefined;
     out.push({
-      index: out.length, first: p, end: n, kind: s.kind, page: s.page ?? prev.page, hf: s.hf ?? linkedHf(owner, titlePg), linked: !s.hf,
+      index: out.length, first: p, end: n, kind: s.kind, page: s.page ?? prev.page, hf: s.hf ?? linkedHf(owner, titlePg, firstNumber), linked: !s.hf,
       restart: s.restart, format: s.format ?? 'decimal', lines: s.lines,
       ...(titlePg !== undefined ? { titlePg } : {}),
+      ...(firstNumber !== undefined ? { firstNumber } : {}),
       ...(s.pageBorder !== undefined ? { ownBorder: s.pageBorder } : {}),
       border: s.pageBorder !== undefined ? s.pageBorder : t.pageBorder ?? null,
     });
@@ -90,9 +94,15 @@ export function hasTitlePg(hf: HeaderFooter): boolean {
  * the last of them with its own, with its own Different First Page (`titlePg`, left out: the
  * owner's). Without it, its first page shows the usual header and footer, page number and all;
  * with it, the owner's first page header and footer (which Word keeps even where the owner has no
- * first page of its own), or none where there are none.
+ * first page of its own), or none where there are none. `firstNumber`: the section's own Number
+ * the First Page, over what that gives.
  */
-export function linkedHf(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
+export function linkedHf(owner: HeaderFooter, titlePg?: boolean, firstNumber?: boolean): HeaderFooter {
+  const hf = linkedFirstPage(owner, titlePg);
+  return firstNumber === undefined || firstNumber === hf.onFirst ? hf : { ...hf, onFirst: firstNumber };
+}
+
+function linkedFirstPage(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
   if (titlePg === undefined) return owner;
   if (!titlePg) {
     if (!hasTitlePg(owner)) return owner;
@@ -102,6 +112,92 @@ export function linkedHf(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
   // (an owner whose first page only leaves off its number has no first page header of its own: the linked section's first page shows the owner's kept one, or none)
   if (owner.firstPage) return owner;
   return { ...owner, firstPage: true, first: owner.first ?? { header: ['', '', ''], footer: ['', '', ''] }, onFirst: false };
+}
+
+/** Do two headers and footers show the same (a setting left out and one that is off are the same)? With `objects`, the same picture or field read twice from a file is the same too. */
+export function sameHf(a: HeaderFooter, b: HeaderFooter, objects?: Record<number, DocObject | undefined>): boolean {
+  if (a === b) return true;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof HeaderFooter>;
+  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || JSON.stringify(a[k]) === JSON.stringify(b[k])
+    || (!!objects && k === 'bodies' && contentKey(a[k], objects) === contentKey(b[k], objects)));
+}
+
+/** Whether a header and footer have text or anything else of their own for a first page (Word keeps it with Different First Page off too). */
+export const hasFirst = (hf: HeaderFooter): boolean =>
+  !!hf.bodies?.firstHeader || !!hf.bodies?.firstFooter || [...(hf.first?.header ?? []), ...(hf.first?.footer ?? [])].some(Boolean);
+
+/** The first page settings of a section linked to the one before that shows its first page as `hf` does: with one of its own, or only without its number. */
+export const firstPageOf = (hf: HeaderFooter): { titlePg: boolean; firstNumber?: boolean } =>
+  ({ titlePg: !!hf.firstPage, ...(!hf.firstPage && hasTitlePg(hf) ? { firstNumber: false } : {}) });
+
+/**
+ * How a section linked to `owner` shows `hf`: the Different First Page and Number the First Page
+ * that say so (the ones given first, when they do), or null where a linked section can't. `file`:
+ * `hf` is as a Word or RTF file has it, which leaves out what the section doesn't show; its `objects`.
+ */
+export function asLinked(owner: HeaderFooter, hf: HeaderFooter, titlePg?: boolean, firstNumber?: boolean, file?: Record<number, DocObject | undefined>): { titlePg?: boolean; firstNumber?: boolean } | null {
+  // (its first page's number is the section's, not its header and footer's; the owner's first page header and
+  // footer, kept without Different First Page, are not something the section shows; nor is a number there is none of)
+  const shown = (h: HeaderFooter): HeaderFooter => {
+    const out = { ...h, start: owner.start, onFirst: h.numbers === 'none' || h.onFirst };
+    if (h.firstPage || hasFirst(hf)) return out;
+    delete out.first;
+    if (out.bodies) {
+      const { firstHeader: _h, firstFooter: _f, ...rest } = out.bodies;
+      if (Object.keys(rest).length) out.bodies = rest; else delete out.bodies;
+    }
+    return out;
+  };
+  const tries: [boolean | undefined, boolean | undefined][] = [[titlePg, firstNumber]];
+  // (from a file, one that says it has no first page of its own before one that says nothing: it stays without
+  // when the section before is given one, as Word's does)
+  for (const n of [undefined, true, false]) for (const t of file ? [titlePg, false, undefined, true] : [titlePg, undefined, true, false]) tries.push([t, n]);
+  // (the one that says all of it first)
+  const same = [(h: HeaderFooter) => sameHf(h, { ...hf, start: owner.start }, file), (h: HeaderFooter) => sameHf(shown(h), shown(hf), file)];
+  for (const is of file ? same : same.slice(0, 1)) for (const [t, n] of tries) {
+    if (is(linkedHf(owner, t, n))) return { ...(t !== undefined ? { titlePg: t } : {}), ...(n !== undefined ? { firstNumber: n } : {}) };
+  }
+  return null;
+}
+
+/**
+ * A section of a Word or RTF file with no header or footer of its own, linked to `owner`: its first
+ * page shows the last first page header and footer written before it, those of a section that looks
+ * like `last` (the owner, or a linked one between them with only a first page of its own).
+ */
+export function linkedInFile(owner: HeaderFooter, last: HeaderFooter, titlePg: boolean, objects: Record<number, DocObject | undefined>): { titlePg?: boolean; firstNumber?: boolean } {
+  return (titlePg && hasTitlePg(last) ? asLinked(owner, last, true, undefined, objects) : null) ?? { titlePg };
+}
+
+/**
+ * The header and footer `owner` of a file's section whose first page goes only without its number, with the
+ * first page header and footer that `hf`, a section after it with only those of its own, has: kept from
+ * before, which the file has room for only where a section shows it. Null where `owner` can't have kept them.
+ */
+export function withKeptFirst(owner: HeaderFooter, hf: HeaderFooter): HeaderFooter | null {
+  if (owner.firstPage || !hasTitlePg(owner) || hasFirst(owner) || !hf.firstPage || !hasFirst(hf)) return null;
+  const { firstHeader, firstFooter } = hf.bodies ?? {};
+  return { ...owner, ...(hf.first ? { first: hf.first } : {}), ...(firstHeader || firstFooter ? { bodies: { ...owner.bodies, ...(firstHeader ? { firstHeader } : {}), ...(firstFooter ? { firstFooter } : {}) } } : {}) };
+}
+
+/**
+ * Whether a linked section's first page needs a header and footer written for it alone in a Word
+ * or RTF file, which has no number on the first page to turn on or off apart from its text: where
+ * the first page it is linked to (the owner's, or one written for a section between them) shows
+ * something else there.
+ */
+export function ownFirstPage(secs: Section[], sec: Section): boolean {
+  if (!sec.linked || !hasTitlePg(sec.hf)) return false;
+  let own = false;
+  const at = secs.slice(0, sec.index).reverse().find((s) => !s.linked)!;
+  for (const s of secs.slice(at.index + 1, sec.index + 1)) {
+    if (own || !hasTitlePg(s.hf)) continue;
+    const a = at.hf, h = s.hf;
+    own = a.firstPage ? !h.firstPage || (h.numbers !== 'none' && h.onFirst !== a.onFirst)
+      : hasTitlePg(a) ? !!h.firstPage
+        : !h.firstPage || (h.numbers !== 'none' && h.onFirst);
+  }
+  return own;
 }
 
 /** The section a paragraph is in. */
@@ -119,17 +215,39 @@ export function sectionOfParas(secs: Section[]): number[] {
 }
 
 /** What can be changed about a section (`restart: undefined` makes its numbers carry on from the section before). */
-export type SectionPatch = Partial<Pick<Section, 'kind' | 'page' | 'hf' | 'linked' | 'restart' | 'format' | 'lines' | 'titlePg' | 'ownBorder'>>;
+export type SectionPatch = Partial<Pick<Section, 'kind' | 'page' | 'hf' | 'linked' | 'restart' | 'format' | 'lines' | 'titlePg' | 'firstNumber' | 'ownBorder'>>;
 
 /** The section break that gives a section (after the first) these settings. */
 function breakOf(s: Section): SectionBreak {
   const out: SectionBreak = { kind: s.kind, page: s.page };
   if (!s.linked) out.hf = s.hf;
-  else if (s.titlePg !== undefined) out.titlePg = s.titlePg;
+  else {
+    if (s.titlePg !== undefined) out.titlePg = s.titlePg;
+    if (s.firstNumber !== undefined) out.firstNumber = s.firstNumber;
+  }
   if (s.ownBorder !== undefined) out.pageBorder = s.ownBorder;
   if (s.restart !== undefined) out.restart = s.restart;
   if (s.format !== 'decimal') out.format = s.format;
   if (s.lines) out.lines = s.lines;
+  return out;
+}
+
+/** Different First Page turned on or off in a section: only there, and one linked to the section before stays linked, as in Word. */
+export const differentFirstPage = (s: Section, on: boolean): SectionPatch =>
+  s.linked ? { titlePg: on } : { hf: { ...s.hf, firstPage: on || undefined, first: s.hf.first ?? blankZones() } };
+
+/** Number the First Page turned on or off in a section: only there, and one linked to the section before stays linked. */
+export const numberFirstPage = (s: Section, on: boolean): SectionPatch => (s.linked ? { firstNumber: on } : { hf: { ...s.hf, onFirst: on } });
+
+const blankZones = (): HfZones => ({ header: ['', '', ''], footer: ['', '', ''] });
+
+/** Whether a document has Different Odd & Even Pages: one setting for every section, as in Word (on where any section has it). */
+export const hasOddEven = (t: Pick<DocText, 'hf' | 'paras'>): boolean => !!t.hf.oddEven || t.paras.some((p) => !!p?.section?.hf?.oddEven);
+
+/** Different Odd & Even Pages turned on or off in every section, as in Word (sections linked to the one before stay linked). */
+export function setOddEven(t: DocText, on: boolean): DocText {
+  let out = t;
+  for (const s of sectionsOf(t)) if (!s.linked) out = changeSection(out, s.index, { hf: { ...s.hf, oddEven: on || undefined, even: s.hf.even ?? blankZones() } });
   return out;
 }
 
@@ -164,10 +282,13 @@ export function changeAllSections(t: DocText, patch: (s: Section) => SectionPatc
 /**
  * The section break a new section starts with, after the section `s`: the same page setup,
  * page number format and line numbers (as Word copies them), its header and footer linked to
- * the one before, its numbers carrying on.
+ * the one before, first page and all, its numbers carrying on.
  */
 export function newBreak(s: Section, kind: BreakKind): SectionBreak {
-  const out: SectionBreak = { kind, page: s.page, titlePg: hasTitlePg(s.hf) };
+  const out: SectionBreak = {
+    kind, page: s.page, ...firstPageOf(s.hf),
+    ...(s.linked && s.titlePg !== undefined ? { titlePg: s.titlePg } : {}), ...(s.linked && s.firstNumber !== undefined ? { firstNumber: s.firstNumber } : {}),
+  };
   if (s.ownBorder !== undefined) out.pageBorder = s.ownBorder;
   if (s.format !== 'decimal') out.format = s.format;
   if (s.lines) out.lines = s.lines;
