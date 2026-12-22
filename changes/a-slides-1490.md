@@ -3,7 +3,7 @@ Fixed: Slides: a file's name typed as a link in Action Settings or for an action
 Fixed: Slides: Apply in Action Settings with nothing changed leaves the button's link to a file as it was, and a file's name changed to another with the same ending is still a file.
 Fixed: Spreadsheet: a HYPERLINK formula with a file's name (=HYPERLINK("Budget.xlsx")) opens that file beside the workbook, as in Excel, rather than a web address made from it. As in Excel, a web site needs https:// or www. there.
 Fixed: Slides: words typed right before or after a citation in Outline View, or on the line after it, are ordinary text, not raised, and are no longer lost when slides are added, deleted or moved.
-Fixed: Slides and Document: words typed right after a link, a slide field (a slide number or date) or a tracked change in Outline View are no longer part of it.
+Fixed: Slides: words typed right after a link, a slide field (a slide number or date) or a tracked change in Outline View are no longer part of it.
 Fixed: Slides and Design: the labels of a locked or hidden energy diagram or other figure can no longer be picked by their border, which moved or deleted the figure.
 Fixed: Slides: Check Accessibility judges text with no size of its own, in shapes and text boxes, at the size it is drawn, so large text is no longer held to the rule for small text.
 Fixed: Slides, Canvas and Design: Check Accessibility lists tables with no header row, and table text that is hard to read on its cell's color.
@@ -16,5 +16,5 @@ Fixed: Slides, Canvas and Document text boxes: Clear All Formatting also takes o
 Fixed: Slides: with objects put in order (Bring to Front and the like), an equation set in the blank room of a text box's line can be clicked again.
 Fixed: Design and Canvas: Reverse Arrow on a curved arrow stuck to shapes keeps each end on its shape when a shape is moved.
 Fixed: Slides: text typed or pasted inside a citation or a date goes after it, so the number no longer shows twice, and typing over part of one replaces all of it.
-Fixed: All modes: Format Painter copies an underline's style and color, double strikethrough, and raised or lowered text.
+Fixed: Slides, Canvas, Design and Document: Format Painter copies an underline's style and color, double strikethrough, and raised or lowered text.
 Fixed: Slides: a link in a hidden figure's text can no longer be clicked in a slide show.

@@ -17,6 +17,7 @@ import { paraAt, paraRange } from './text/paragraphs';
 // ------------------------------------------------------------------ text
 
 /** What of a run is its look (not its words, figures, links, comments or tracked changes). */
+// duplicate-ok: the looks the brush copies, not every key of a run (richtext.ts KEYS), most of the rest being what the text is
 export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
 /** What of a paragraph is its look (not its breaks, section or bookmarks). */
 // duplicate-ok: what the brush copies, not what the SI preview's Format compares, which has other keys
