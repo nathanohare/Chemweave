@@ -390,6 +390,8 @@ export class State {
         for (const k of p.cell ?? []) { const c = regOf(k)!; if ((reg.type === 'row' ? c.part : c.col) === reg.part) look(k, (x) => !isBlank(x.value)); }
       } else {
         look(v.key, (x) => x.value !== null);
+        // (a thread that goes as its comment is put back in the field, which was flagged again)
+        if (reg.item.startsWith(':chemweave-flags.json#/threads/')) { const at = flagOf(reg.item); if (g.entry.changes.some((c) => c.key === at && c.undo !== undefined)) look(at, (x) => x.value !== null); }
         const inside = (k: string): boolean => reg.type === 'file' || k.startsWith(`${reg.item}/`) || k.startsWith(`${reg.item}@`);
         for (const l of [f.paras, f.values, ...[...f.parts.values()].flatMap((x) => Object.values(x))]) for (const k of l) if (k !== v.key && inside(k)) { const t = regOf(k)!.type; look(k, t === 'row' || t === 'col' ? (x) => x.value !== null : undefined); }
       }

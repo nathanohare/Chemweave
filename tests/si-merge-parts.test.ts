@@ -333,3 +333,118 @@ describe('a history made to harm', () => {
     expect(readEntry(e)).toBeNull();
   });
 });
+
+// What the simulation (si-merge-random) found, made small.
+describe('rare orders of doing and going back', () => {
+  const flag = (t: string) => ({ comment: t, by: 'X', at: '1' });
+  const flagged = (p: Person, t: string) => p.compound(C, (o) => { (o.flags ??= {}).yield = flag(t); });
+  const resolve = (p: Person) => { const f = read(p.files, C).flags.yield; p.json(FLAGS, (o) => { (o.threads[ON] ??= { replies: [] }).resolved = { by: p.who, at: p.who, flag: f }; }).compound(C, (o) => { delete o.flags.yield; }).save(); };
+  const noThread = (p: Person) => p.json(FLAGS, (o) => { delete o.threads[ON]; }).save();
+  /** Whether a text is in the project, or waits. */
+  const holds = (p: Person, t: string) => [...shared(p)].some(([k, x]) => !k.startsWith('trash/') && dec(x).includes(t)) || JSON.stringify(p.open).includes(t);
+  const yieldIs = (v: string, id = C) => (p: Person) => p.compound(id, (o) => { o.values.yield = { percent: v }; });
+  const yieldIn = (f: Files, id = C) => read(f, id).values.yield?.percent;
+  const inTrash = (p: Person, id: string) => [...p.files.keys()].some((k) => k.startsWith('trash/') && k.includes(`/${id}_`));
+  const isLive = (p: Person, id: string) => [...p.files.keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`));
+  /** A compound into another section. */
+  const move = (id: string, to: string) => (p: Person) => {
+    const from = p.path(id, 'compound.json').replace(/\/compound\.json$/, ''), sec = p.path(to, 'section.json');
+    for (const [k, b] of [...p.files]) if (k.startsWith(`${from}/`)) { p.files.delete(k); p.files.set(`${sec.replace(/section\.json$/, 'compounds/')}${from.split('/')[3]}${k.slice(from.length)}`, b); }
+    p.json(`${from.split('/').slice(0, 2).join('/')}/section.json`, (o) => { o.compound_order = o.compound_order.filter((x: string) => x !== id); });
+    p.json(sec, (o) => { o.compound_order = [...(o.compound_order ?? []), id]; });
+  };
+  const sectionToTrash = (id: string, entry: string) => (p: Person) => {
+    const from = p.path(id, 'section.json').replace(/\/section\.json$/, '');
+    for (const [k, b] of [...p.files]) if (k.startsWith(`${from}/`)) { p.files.delete(k); p.files.set(`trash/${entry}/${from.split('/')[1]}${k.slice(from.length)}`, b); }
+    p.files.set(`trash/${entry}/entry.json`, enc('{}'));
+    p.json('project.json', (o) => { o.section_tree = o.section_tree.filter((x: { id: string }) => x.id !== id); });
+  };
+
+  it('a thread deleted and begun again keeps the answer its author had not seen', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    flagged(a, 'OPEN'); reply('first')(a); a.save(); sync(s, a, b);
+    reply('unseen')(b); b.save(); s.get(b);
+    noThread(a); s.get(a); a.get(s);
+    reply('anew')(a); a.save(); sync(s, a, b);
+    expect([holds(s, 'unseen'), holds(s, 'anew'), lostIn(s.h.state)]).toEqual([true, true, []]);
+  });
+  it('both comments stay when one goes back on resolving and the other flagged it again', () => {
+    for (const first of [0, 1]) {
+      const [a, b, s] = team('a', 'b', 's');
+      flagged(a, 'ONE'); a.save(); sync(s, a, b);
+      resolve(a); sync(s, a, b);
+      flagged(b, 'TWO').save(); undo(a);
+      const two = [a, b]; s.get(two[first]).get(two[1 - first]); a.get(s); b.get(s);
+      expect([holds(s, 'ONE'), holds(s, 'TWO'), lostIn(s.h.state)]).toEqual([true, true, []]);
+    }
+  });
+  it('a comment resolved, then flagged again, does not lose the first one when that is taken back', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    flagged(a, 'ONE'); a.save(); sync(s, a, b);
+    resolve(b); flagged(a, 'TWO').save(); sync(s, a, b);
+    undo(a); sync(s, a, b);
+    expect([holds(s, 'ONE'), lostIn(s.h.state)]).toEqual([true, []]);
+  });
+  it('what someone did in a compound while its deletion waited keeps it from being deleted', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    yieldIs('50')(a); trash(C)(b); a.save(); b.save(); s.get(a).get(b); a.get(s);
+    expect([isLive(a, C), kinds(s)]).toEqual([true, ['deleted']]);
+    a.compound(C, (o) => { o.values.hrms = { found: 'TYPED LATER' }; }).save();
+    undo(a, 0); sync(s, a, b);
+    expect([isLive(a, C), holds(s, 'TYPED LATER'), kinds(s), lostIn(s.h.state)]).toEqual([true, true, ['deleted'], []]);
+  });
+  it('going back on a move does not put the compound in a section that is in the Trash', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    move(C2, OTHER)(b); b.save(); sync(s, a, b);
+    sectionToTrash(S, 't1')(a); a.save(); sync(s, a, b);
+    const { stuck } = undo(b); sync(s, a, b);
+    expect([stuck.includes(`${C2}@in`), isLive(a, C2), inTrash(a, C2)]).toEqual([true, true, false]);
+  });
+  it('a compound moved out of a section and back is where they had it, for who deleted the section', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    move(C, OTHER)(b); b.save(); undo(b);
+    move(C, OTHER)(b); b.save(); move(C, S)(b); b.save();
+    sectionToTrash(S, 't1')(a); a.save(); sync(s, a, b);
+    expect([kinds(s), isLive(a, C), isLive(b, C)]).toEqual([['deleted'], false, true]);
+  });
+  it('a table and the line that shows it go and stay together, however often that is taken back', () => {
+    const [a] = team('a'), line = `!table{${TABLE.slice(7, -5)}}`, content = a.path(TEXT, 'content.txt');
+    const both = () => [[...a.files.keys()].some((k) => k.startsWith('sections/') && k.endsWith(TABLE)), dec(a.files.get(content)).includes(line)];
+    if (!both()[1]) a.text(content, (t) => `${t}\n${line}`).save();
+    const file = a.path(TEXT, TABLE);
+    a.files.set(`trash/t1/${TABLE.slice(7)}`, a.files.get(file)!); a.files.set('trash/t1/entry.json', enc('{}')); a.files.delete(file);
+    a.text(content, (t) => t.split('\n').filter((l) => !l.startsWith(line)).join('\n')).save();
+    expect(both()).toEqual([false, false]);
+    undo(a); expect(both()).toEqual([true, true]);
+    table((o) => { o.rows.push(o.rows[0].map(() => ({ text: 'NEW ROW' }))); })(a); a.save();
+    undo(a, -2); expect([both(), has(a.files, 'NEW ROW')]).toEqual([[true, true], true]);
+  });
+  it('restoring a version without the comments, that a colleague answered since', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    flagged(a, 'OPEN'); reply('first')(a); a.save(); sync(s, a, b);
+    noThread(a); s.get(a); const at = s.h.state.entries.length;
+    reply('second')(b); b.save(); sync(s, a, b);
+    restore(a, at); sync(s, a, b);
+    expect([replies(shared(s)), lostIn(s.h.state)]).toEqual([[], []]);
+  });
+  it('a compound put back by a decision is not in the deletion that still waits', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    for (const id of [C, C2]) yieldIs('50', id)(b);
+    b.save();
+    const from = (id: string) => a.path(id, 'compound.json').replace(/\/compound\.json$/, '');
+    for (const id of [C, C2]) for (const [k, x] of [...a.files]) { const f = a.files.has(k) && k.includes(`/${id}_`) && k.startsWith('sections/') ? k : null; if (f) { a.files.delete(k); a.files.set(`trash/t1/${k.split('/').slice(3).join('/')}`, x); } }
+    a.files.set('trash/t1/entry.json', enc('{}'));
+    a.json(a.path(S, 'section.json'), (o) => { o.compound_order = o.compound_order.filter((x: string) => x !== C && x !== C2); }).save();
+    sync(s, a, b);
+    expect(s.open.flatMap((c) => c.ids ?? []).sort()).toEqual([C2, C].sort());
+    // (put back by hand, one of them)
+    const home = b.path(C2, 'compound.json').replace(/\/compound\.json$/, '');
+    for (const [k, x] of [...a.files]) if (k.startsWith('trash/') && k.includes(`/${C2}_`)) { a.files.delete(k); a.files.set(`${home}/${k.split('/').slice(3).join('/')}`, x); }
+    a.json(a.path(S, 'section.json'), (o) => { o.compound_order = [...o.compound_order, C2]; }).save();
+    sync(s, a, b);
+    expect(s.open.filter((c) => c.kind === 'deleted').map((c) => c.ids)).toEqual([[C]]);
+    const gone = after(s, s.open.find((c) => c.kind === 'deleted')!, 'accept');
+    expect([yieldIn(shared(gone), C2), [...shared(gone).keys()].some((k) => k.startsWith('sections/') && k.includes(`/${C}_`))]).toEqual(['50', false]);
+    expect(from(C2)).toBe(home);
+  });
+});
