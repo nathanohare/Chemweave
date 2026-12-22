@@ -154,13 +154,22 @@ function rawItems(answer: string): Record<string, unknown>[] {
   return at < 0 ? [] : jsonObjects(s.slice(at)).map(parse).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && 'type' in x);
 }
 
+/** An item's marks, those there are. */
+const marksOf = (r: Record<string, unknown>, known: ReadonlySet<number>) => [...new Set((Array.isArray(r.marks) ? r.marks : [r.marks]).map(Number))].filter((n) => known.has(n));
+
+/** How many things an answer names that go with none of the ink: they can't be placed, so the window says they were left out. */
+export function strayItems(answer: string, marks: InkMark[]): number {
+  const known = new Set(marks.map((m) => m.n));
+  return rawItems(answer).filter((r) => r.type !== 'other' && !marksOf(r, known).length).length;
+}
+
 /** The model's answer as items, each with marks there are; whatever it left out is added as unread. Null when it isn't an answer at all. */
 export function readInkAnswer(answer: string, marks: InkMark[]): InkItem[] | null {
   const raw = rawItems(answer);
   if (!raw.length) return null;
   const known = new Set(marks.map((m) => m.n)), told = new Set<number>(), out: InkItem[] = [];
   for (const r of raw) {
-    const its = [...new Set((Array.isArray(r.marks) ? r.marks : [r.marks]).map(Number))].filter((n) => known.has(n));
+    const its = marksOf(r, known);
     // (with no mark of its own there is nowhere to put it, and nothing it would replace)
     if (!its.length) continue;
     const read: Read = { marks: its, note: text(r.note), sure: r.sure !== false };

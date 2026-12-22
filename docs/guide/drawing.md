@@ -40,7 +40,7 @@ The drawing tools run down the left side, in groups. A button with a small arrow
 
 <!-- index: Pen, Highlighter, Ink, Handwriting, Draw tab, Stylus -->
 
-The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger (until a stylus is used: then fingers and the palm only move the page), in a canvas, a presentation, a document, a spreadsheet and a design. What you draw is ink: it stays as you drew it, and is never read as chemistry. (To draw structures, use the drawing tools; they work with a stylus too.)
+The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger (until a stylus is used: then fingers and the palm only move the page), in a canvas, a presentation, a document, a spreadsheet and a design. What you draw is ink: it stays as you drew it until you ask for it to be read with [Convert Ink with AI](#convert-ink-with-ai). (To draw structures, use the drawing tools; they work with a stylus too.)
 
 - **Pen** and **Highlighter** draw as you drag. Each keeps its own color, thickness and transparency, set in the **Ink** group. Esc, or the button again, puts the pen down.
 - **Snap to Text** (the **ab** button beside the Highlighter's colors) makes the Highlighter color what it passes over, the same as selecting it and choosing Text Highlight Color: the words of a text box, a shape, a document or a table cell, the fill of a spreadsheet's cells that hold something, or the atoms and bonds of a structure in a canvas, a slide or a design (unless **Lock Structures** is on). That color goes with the text or the structure when it moves. Where a stroke is over none of these, it is drawn as ink. It is off to start with. The Ink Eraser leaves this color alone: use Undo, or select the text and choose **No Color**.
@@ -54,6 +54,20 @@ Pen ink goes in front of everything there. Highlighter ink goes in front of pict
 In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. It goes to another page only when the paragraph beside it does. To mark words so that the mark goes with them, turn on **Snap to Text**, or use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
 
 Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
+
+#### Convert Ink with AI
+
+<!-- index: Convert Ink with AI, Handwritten structures, Hand-drawn schemes -->
+
+With an AI model linked in **Edit ▸ Settings ▸ AI and Online**, handwritten structures, reaction arrows, curved arrows, conditions and notes can be turned into real ones. Nothing is read until you ask, and there is no reader for handwriting without an AI model.
+
+1. Select the ink with **Lasso Select** or **Select**.
+2. Choose **Draw ▸ Convert with AI…** (also **Insert ▸ Ink ▸ Convert Ink with AI…** and the right-click menu). It shows only when a model is linked and pen ink is selected. Highlighter ink is never read.
+3. The window shows the picture that will be sent and where to. Click **Send**. Only the selected ink is sent, never the rest of the page.
+4. Each thing read is shown beside the ink it was read from. Check each one: the chemistry engine checks every structure, and those it can't read or the model was unsure of are marked ⚠ and left unchecked. Correct a SMILES, an arrow's type or its text in place.
+5. Check the ones you want and click **Replace**. Only their ink is replaced, and one Undo brings it back.
+
+In a canvas, a slide or a design you get structures, arrows and text as if you had drawn them, in the file's drawing style. In a document they are one drawing in front of the text, where the ink was. In a spreadsheet each structure or text goes in the cell under its ink; an arrow stays as ink, since a cell can't hold one. With **Local only** on, only a model on this computer is asked.
 
 ### Bonds and chains
 
@@ -890,6 +904,8 @@ Pick the mass fragmentation tool (the dashed line through a bond) and drag a lin
 **File ▸ Import ▸ Import Structures from Picture…** reads the structures in a picture and places them as real, editable structures: a photo or scan of a hand drawing, a screenshot, or a figure saved from a paper. With a picture selected on the drawing, it reads that picture instead (also on the picture's right-click menu: **Read Structure from Picture…**). **File ▸ Import ▸ Paste Picture as Structure** reads a picture on the clipboard, such as a screenshot of a paper.
 
 A window shows each picture beside the structure read from it and its SMILES. Check each one: the chemistry engine checks every structure, and ones it can't read, ones with groups the app doesn't know, and ones the reader was unsure of are marked ⚠. Type a correction into the SMILES box and press Enter, clear ones you don't want, then **Place**.
+
+To convert what you drew in Chemweave with the Pen, see [Convert Ink with AI](#convert-ink-with-ai).
 
 Two readers can read pictures:
 

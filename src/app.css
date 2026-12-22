@@ -1471,9 +1471,9 @@ html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [d
 .ink-snap .hl-ab { padding: 0 2px; background: var(--hl); color: #111111; }
 .ink-snap[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* Convert Ink with AI, beside the options while ink is selected */
-.ribbon .rb-row.ink-options:has(> .ink-convert:not([hidden])) { display: grid; grid-template-columns: auto auto; align-content: center; }
-.ribbon .ink-options > .ink-convert { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; justify-content: flex-start; width: 62px; padding: 3px 4px; line-height: 1.15; white-space: normal; }
-.ribbon .ink-convert svg { width: 26px; height: 26px; }
+.ribbon:not(.cr-simple) .rb-row.ink-options:has(> .ink-convert:not([hidden])) { display: grid; grid-template-columns: auto auto; align-content: center; }
+.ribbon:not(.cr-simple) .ink-options > .ink-convert { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; justify-content: flex-start; width: 62px; padding: 3px 4px; line-height: 1.15; white-space: normal; }
+.ribbon:not(.cr-simple) .ink-convert svg { width: 26px; height: 26px; }
 .ink-convert { display: inline-flex; align-items: center; gap: 4px; }
 .ink-convert[hidden] { display: none; }
 .ink-convert svg { width: 18px; height: 18px; flex: none; color: var(--accent); }

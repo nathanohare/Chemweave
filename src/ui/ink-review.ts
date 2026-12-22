@@ -4,7 +4,7 @@
 
 import { aiAsk, aiBase, aiName, isLocalAddress, localOnlyBlock, type AiPrefs } from '../ai/link';
 import { logRequest } from '../ai/assistant';
-import { arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, replacedInk, type InkArrow, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
+import { arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, replacedInk, strayItems, type InkArrow, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
 import { drawThings, type InkThing } from '../ai/ink-draw';
 import { checkRead, type Engine } from '../recognise/check';
 import { recordPicture, pictureSvg } from '../render/picture';
@@ -74,10 +74,10 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     status.textContent = `${who} is reading the ink…`;
     go.disabled = true;
     try {
-      const items = readInkAnswer(await aiAsk(h.prefs, q), marks);
+      const answer = await aiAsk(h.prefs, q), items = readInkAnswer(answer, marks);
       if (mine !== asked) return;
       if (!items) before('The AI model\'s answer could not be used. Try again, or link a model that reads pictures.');
-      else show(items);
+      else show(items, strayItems(answer, marks));
     } catch (e) {
       if (mine === asked) before(e instanceof Error ? e.message : String(e));
     }
@@ -122,7 +122,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     go.title = waiting ? 'Waiting for a structure to be checked' : n ? '' : 'Check what should replace its ink';
   }
 
-  function show(items: InkItem[]): void {
+  function show(items: InkItem[], stray: number): void {
     rows = items.map((item) => {
       const tick = el('input', { type: 'checkbox', title: 'Replace its ink' }), ink = inkPicture(marksOf(item), { most: 480 });
       if (ink) ink.className = 'import-picture';
@@ -150,7 +150,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     list.replaceChildren(...rows.map((r) => r.el));
     all.hidden = none.hidden = false;
     const unsure = rows.filter((r) => r.item.kind !== 'other' && !r.item.sure).length;
-    status.textContent = `${who} read ${count(items.filter((i) => i.kind !== 'other').length, 'item')}.${unsure ? ` ${unsure} marked ⚠ need a closer look.` : ''}`;
+    status.textContent = `${who} read ${count(items.filter((i) => i.kind !== 'other').length, 'item')}.${unsure ? ` ${unsure} marked ⚠ need a closer look.` : ''}${stray ? ` ${count(stray, 'more item')} matched none of the ink and ${stray === 1 ? 'was' : 'were'} left out.` : ''}`;
     for (const r of rows) void check(r);
   }
 

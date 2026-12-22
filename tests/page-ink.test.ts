@@ -303,6 +303,15 @@ describe('the pen, eraser and lasso on a page', () => {
     return { host, pens, ink, send, drag, el };
   };
 
+  it('has a menu of its own for a right-click on the ink selected, and leaves any other to the page', () => {
+    const { ink, pens, send } = setup('lasso'), menu = vi.fn();
+    Object.assign(pens, { menu });
+    expect(send('contextmenu', 30, 10)).toBe(false);
+    ink.selected.add(1);
+    expect([send('contextmenu', 30, 200), send('contextmenu', 30, 10)]).toEqual([false, true]);
+    expect(menu.mock.calls).toEqual([[30, 10]]);
+  });
+
   it('draws one line for each stroke', () => {
     const { host, drag } = setup('pen');
     drag([[10, 10], [40, 30], [80, 10]]);

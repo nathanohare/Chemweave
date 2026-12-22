@@ -1143,6 +1143,10 @@ const pagePens: InkPens = {
   snap: () => editor.inkSnap,
   stop: () => pickTool('select'),
   changed: () => showInk(),
+  menu: (x, y) => void popupMenu(x, y, [
+    ...(inkHost.canConvert() ? [['Convert Ink with AI…', inkHost.convert] as [string, () => void], null] : []),
+    ...(['cut', 'copy', 'delete'] as const).map((c) => [{ cut: 'Cut', copy: 'Copy', delete: 'Delete' }[c], () => void command(c)] as [string, () => void]),
+  ]),
   write: async (html) => {
     forgetCopy();
     try {
@@ -19970,6 +19974,7 @@ function drawingMenu(): MenuItem[] {
     ...(focal.length ? [...focal, null] : []),
     ...(focus === 'bond' && s.bonds.size <= 2 && !s.arrows.size ? [{ cmd: 'homolysis-arrows' }] : []),
     ...arrows,
+    ...(inkHost.canConvert() ? [{ cmd: 'ink-convert' }, null] : []),
     ...(editor.selectedEnergy() !== null ? [{ cmd: 'edit-energy' }, null] : []),
     ...(editor.selectedTorsion() !== null ? [{ cmd: 'edit-torsion' }, { cmd: 'copy-torsion-data' }, null] : []),
     ...(editor.selectedNewman() !== null ? [{ cmd: 'edit-newman' }, ...(doc.shapes.get(editor.selectedNewman()!)?.newman?.link ? [{ cmd: 'unlink-newman' }] : []), null] : []),

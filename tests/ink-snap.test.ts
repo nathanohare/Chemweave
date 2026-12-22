@@ -323,7 +323,7 @@ describe('the Snap to Text button', () => {
   it('shows for the Highlighter only, says whether it is on, and is kept with the settings', () => {
     let pen: 'pen' | 'highlighter' = 'highlighter', on = false;
     const row = document.createElement('div');
-    const show = inkOptions(row, { now: () => ({ pen, look: defaultInkLooks()[pen] }), set: () => {}, snap: () => on, setSnap: (v) => { on = v; } });
+    const show = inkOptions(row, { now: () => ({ pen, look: defaultInkLooks()[pen] }), set: () => {}, snap: () => on, setSnap: (v) => { on = v; }, canConvert: () => false, convert: () => {} });
     const b = () => row.querySelector<HTMLButtonElement>('.ink-snap');
     expect(b()!.getAttribute('aria-pressed')).toBe('false');
     b()!.click();
