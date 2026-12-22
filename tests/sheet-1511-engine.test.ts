@@ -290,7 +290,7 @@ describe('taking a rule off its first cells', () => {
       s.setCondFormats([formulaRule('A2:A5', '=$B2>5')]);
       s.setValidations([newValidation([R('A2:A5')], { kind: 'custom', value1: '=$B2>5' })]);
     });
-    const host = { view: { sel: { range: R('A2:A3') }, sheet: s }, edit: (label: string, fn: (x: Sheet) => void) => { wb.edit(label, () => fn(s)); }, flash: () => {} };
+    const host = { view: { sel: { range: R('A2:A3') }, areas: () => [R('A2:A3')], sheet: s }, edit: (label: string, fn: (x: Sheet) => void) => { wb.edit(label, () => fn(s)); }, flash: () => {} };
     (new SheetFormatting(host as unknown as ConstructorParameters<typeof SheetFormatting>[0]) as unknown as { clear(w: string): void }).clear('selection');
     expect(s.condFormats).toMatchObject([{ ranges: [R('A4:A5')], rule: { formula: '=$B4>5' } }]);
     expect(marked(s, 'A2', 'A3', 'A4', 'A5')).toEqual(['A4']);

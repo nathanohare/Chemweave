@@ -99,6 +99,52 @@ describe('GRG Nonlinear says when it has not converged', () => {
   });
 });
 
+describe('an answer along a limit', () => {
+  // the point of the line x + y = s nearest to (a, b) is x = (s + a − b)/2, y = (s − a + b)/2
+  it('is found on an equal limit of any size, from off it or on it', () => {
+    for (const k of [1e-13, 1, 1e4]) for (const start of [{}, { A1: String(5e7 * k), A2: String(5e7 * k) }]) {
+      const run = solveOn({ ...start, B1: '=A1+A2', C1: `=(A1-${2e7 * k})^2+(A2-${1e7 * k})^2` }, { vars: '=$A$1:$A$2', constraints: [{ lhs: '=$B$1', rel: '=', rhs: String(1e8 * k) }] });
+      expect(run.result.status).toBe('optimal');
+      expect(run.result.x[0] / (5.5e7 * k)).toBeCloseTo(1, 5);
+      expect(run.result.x[1] / (4.5e7 * k)).toBeCloseTo(1, 5);
+    }
+  });
+
+  it('is not called found where the objective runs on for ever along it', () => {
+    // A1 = A2 with A1 as large as can be; −A1 as small as can be beside A2 = 5; −ln A1
+    const equal = solveOn({ B1: '=A1-A2', C1: '=A1' }, { goal: 'max', vars: '=$A$1:$A$2', constraints: [{ lhs: '=$B$1', rel: '=', rhs: '0' }] });
+    expect(equal.result.status).toBe('unbounded');
+    const beside = solveOn({ C1: '=-A1', B1: '=A2' }, { vars: '=$A$1:$A$2', constraints: [{ lhs: '=$B$1', rel: '=', rhs: '5' }] });
+    expect(beside.result.status).toBe('unbounded');
+    expect(solveOn({ A1: '1', C1: '=-LN(A1)' }, {}).result.status).toBe('unbounded');
+  });
+
+  it('is reached by an objective that grows faster than any limit pushes', () => {
+    // B1 = 2·A1 ≤ 20, ≤ 12, ≤ 200000: A1 = 10, 6, 100000
+    for (const [f, most, x] of [['=EXP(A1)', 20, 10], ['=10^A1', 12, 6], ['=A1^4', 200000, 100000]] as const) {
+      const run = solveOn({ A1: '1', B1: '=2*A1', C1: f }, { goal: 'max', constraints: [{ lhs: '=$B$1', rel: '<=', rhs: String(most) }] });
+      expect(run.result.status).toBe('optimal');
+      expect(run.result.x[0] / x).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('is found where a curved limit and an equal one meet', () => {
+    // Hock and Schittkowski, Test Examples for Nonlinear Programming Codes (Springer, 1981), problem 71:
+    // f = 17.0140173 at (1, 4.7429994, 3.8211503, 1.3794082)
+    const p = problem((x) => x[0] * x[3] * (x[0] + x[1] + x[2]) + x[2], [1, 5, 5, 1], { lower: [1, 1, 1, 1], upper: [5, 5, 5, 5], limits: [{ rel: '>=' }, { rel: '=' }] });
+    const f = p.evaluate;
+    const got = solve({ ...p, evaluate: (x) => ({ f: f(x).f, g: [x[0] * x[1] * x[2] * x[3] - 25, x.reduce((t, v) => t + v * v, 0) - 40] }) }, 'grg');
+    expect(got.status).toBe('optimal');
+    expect(got.f).toBeCloseTo(17.0140173, 5);
+    expect(got.x[1]).toBeCloseTo(4.7429994, 3);
+  });
+
+  it('does not run off to a number past any use where the objective only levels off', () => {
+    const run = solveOn({ A1: '1', C1: '=1/(1+A1^2)' }, {});
+    expect(run.result.x[0]).toBeLessThan(1e30);
+  });
+});
+
 describe('an objective with no limit', () => {
   it('is said not to converge, not to hold an error', () => {
     for (const [f, vars] of [['=2*A1+3*A2', '=$A$1:$A$2'], ['=A1+10', '=$A$1'], ['=A1^2+A1', '=$A$1'], ['=EXP(A1)', '=$A$1']]) {
@@ -125,6 +171,12 @@ describe('Goal Seek with small numbers', () => {
     const z = goalSeek((x) => 1e-5 * (x - 4), 0, 1);
     expect(z.found).toBe(true);
     expect(z.x).toBeCloseTo(4, 2);
+  });
+
+  it('calls a start that is 0 but for rounding an answer, and one step of a rounded formula', () => {
+    // 0.1·3·1 − 0.3 is 0; a balance reading in steps of 0.0016 comes to 0.4992 at the nearest to 0.5
+    expect(goalSeek((x) => (x + x + x) * 0.1 - 0.3, 0, 1)).toMatchObject({ x: 1, found: true });
+    expect(goalSeek((x) => 0.0016 * Math.round(x / 0.0016), 0.5, 0).found).toBe(true);
   });
 
   it('keeps to 0.001 for ordinary targets, and reaches very large ones', () => {
