@@ -26,12 +26,15 @@ const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|et al|vs|cf|approx|ca|Fig|Figs|Eq|E
 export function grammarIssues(text: string): GrammarIssue[] {
   const out: GrammarIssue[] = [];
   // a word twice ("the the"), not numbers ("10 10") or words that can be doubled ("had had", "that that")
-  // redos-ok: \1 is the word already read, one fixed text that starts with a letter, so the spaces before it end in one place
-  for (const m of text.matchAll(/\b(\p{L}+)(\s+)(\1)\b/giu)) {
-    const w = m[1].toLowerCase();
-    if (['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) || m[1].length < 2 && w !== 'a') continue;
-    const start = m.index! + m[1].length;
-    out.push({ start, end: start + m[2].length + m[3].length, message: `“${m[1]}” twice`, fix: '' });
+  // (read word by word, a word being its letters in any alphabet with their accents: \b knows only
+  // a to z, so "thé hé" had "hé" twice, and a pattern tried from every such place in a long word took minutes)
+  let was: { word: string; end: number } | null = null;
+  for (const m of text.matchAll(/[\p{L}\p{M}\d_]+/gu)) {
+    const word = m[0], w = word.toLowerCase(), end = m.index! + word.length;
+    if (!was || was.word.toLowerCase() !== w || /[\d_]/.test(word) || !/^\s+$/.test(text.slice(was.end, m.index!))) { was = { word, end }; continue; }
+    if (!['had', 'that', 'is', 'do', 'bye', 'very'].includes(w) && (word.length > 1 || w === 'a')) out.push({ start: was.end, end, message: `“${was.word}” twice`, fix: '' });
+    // (a word three times is one pair)
+    was = null;
   }
   // two or more spaces between words
   for (const m of text.matchAll(/(\S)( {2,})(?=\S)/g)) {

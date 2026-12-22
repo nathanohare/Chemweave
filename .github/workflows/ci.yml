@@ -125,10 +125,12 @@ jobs:
       # (scripts/duplicate-check.mjs; `// duplicate-ok: <why>` where the copy is meant)
       # (not on the staging-to-main pull request: each piece was checked when it came into staging)
       - if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
+        id: duplicates
         run: node scripts/duplicate-check.mjs HEAD^1
       # the frozen prints (tests/frozen-prints.test.ts) are only ever added to: they are what
       # people's saved files hold (scripts/frozen-check.mjs; it reads them with the typescript package)
-      - if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
+      # (also when the duplicate check failed, so one run shows both)
+      - if: (success() || steps.duplicates.outcome == 'failure') && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
         run: node scripts/frozen-check.mjs HEAD^1
       - run: npx vite build
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)

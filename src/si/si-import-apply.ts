@@ -313,7 +313,7 @@ function nearestMade(sections: ImportedSection[], key: string, made: Map<string,
   return null;
 }
 
-const PLACEHOLDER = /^(?<prefix>(?:!align\{\w+\}\s*)?)!(?<kind>figure|table)\{(?<key>\w+)\}(?<caption>.*)$/;
+const PLACEHOLDER = /^(?<prefix>(?:!align\{\w+\}\s*)?)!(?<kind>figure|table)\{(?<key>\w+)\}(?<caption>[^]*)$/;
 
 /** The figures a section's text places (as resolve() finds them). */
 function placedFigures(s: ImportedSection): ImportedFigure[] {

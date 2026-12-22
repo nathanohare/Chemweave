@@ -397,7 +397,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
     }
 
     function lineForReview(line: string, figures: Map<string, ImportedFigure>): string {
-      const m = /^!(figure|table)\{(\w+)\}\s*(.*)/.exec(line);
+      const m = /^!(figure|table)\{(\w+)\}\s*([^]*)/.exec(line);
       if (m && figures.has(m[2])) {
         const fig = figures.get(m[2])!;
         return `[${fig.label || m[1]}: ${plainMarkup(m[3])}]`;

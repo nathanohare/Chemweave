@@ -157,6 +157,21 @@ export function emptyTof(name: string): string {
 /** A caption label as a field switch's quoted text (TOC \\c "..."): without quotes or backslashes, which would end the text or escape its closing quote. */
 export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\u201d]/g, '');
 
+/**
+ * The label a Word TOC field lists the captions of, from its switches (\c "Figure"): '' when \c is
+ * there with only spaces after it (two or more, or in quotes), null when it names none.
+ */
+export function captionLabelOf(switches: string): string | null {
+  for (const m of switches.matchAll(/\\c\s([^"\\]*)(?:"([^"\\]*)("\s*)?)?(?=\\|$)/gi)) {
+    const [, bare, quoted, closed] = m;
+    // "Figure" (the closing quote may be missing)
+    if (quoted && !bare.trim()) return quoted.trim();
+    // Figure (or Figure", its opening quote missing)
+    if (bare && !quoted?.trim() && closed === undefined) return bare.trim();
+  }
+  return null;
+}
+
 export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 
 /**

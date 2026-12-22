@@ -60,6 +60,12 @@ function countersIn(e: ts.Expression): string[] {
   return ts.isNumericLiteral(e) ? [] : ts.isPrefixUnaryExpression(e) || ts.isPostfixUnaryExpression(e) ? [e.operand.getText()] : ts.isIdentifier(e) || ts.isPropertyAccessExpression(e) ? [e.getText()] : [];
 }
 
+/** Whether a for loop's last part makes a name larger: k++, ++k, k += 2 (also beside another, "k++, i--"). */
+function countsUp(e: ts.Expression, name: string): boolean {
+  if (ts.isBinaryExpression(e)) return e.operatorToken.kind === ts.SyntaxKind.CommaToken ? countsUp(e.left, name) || countsUp(e.right, name) : e.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken && e.left.getText() === name;
+  return (ts.isPostfixUnaryExpression(e) || ts.isPrefixUnaryExpression(e)) && e.operator === ts.SyntaxKind.PlusPlusToken && e.operand.getText() === name;
+}
+
 /** What one comparison of a loop's condition counts to, and the names it counts with, or null when it is no count. */
 function boundOf(n: ts.ForStatement | ts.WhileStatement | ts.DoStatement, cond: ts.Expression): { count: ts.Expression; of: string[] } | null {
   if (!ts.isBinaryExpression(cond)) return null;
@@ -69,8 +75,10 @@ function boundOf(n: ts.ForStatement | ts.WhileStatement | ts.DoStatement, cond: 
   if (k === ts.SyntaxKind.LessThanToken || k === ts.SyntaxKind.LessThanEqualsToken) return !ts.isForStatement(n) && !counter(cond.left) ? null : { count: cond.right, of: countersIn(cond.left) };
   if (k === ts.SyntaxKind.GreaterThanToken || k === ts.SyntaxKind.GreaterThanEqualsToken) {
     if (!ts.isNumericLiteral(cond.right)) return { count: cond.left, of: countersIn(cond.right) };
-    // counting down to a number: the count is where it starts
-    if (ts.isPostfixUnaryExpression(cond.left)) return { count: cond.left.operand, of: countersIn(cond.left) };
+    // counting down to a number: the count is where it starts (in a loop that counts up, "k >= 0" is a
+    // lower bound, no count and no cap)
+    if (ts.isPostfixUnaryExpression(cond.left)) return cond.left.operator === ts.SyntaxKind.MinusMinusToken ? { count: cond.left.operand, of: countersIn(cond.left) } : null;
+    if (ts.isForStatement(n) && n.incrementor && countsUp(n.incrementor, cond.left.getText())) return null;
     const start = ts.isForStatement(n) && n.initializer && ts.isVariableDeclarationList(n.initializer) ? n.initializer.declarations.find((d) => d.name.getText() === cond.left.getText())?.initializer : undefined;
     if (start) return { count: start, of: countersIn(cond.left) };
   }
@@ -114,15 +122,27 @@ function calleeText(n: ts.CallExpression): string {
 }
 
 /**
- * Whether an expression is itself a cap: Math.min(…), clamp(…), a MAX_ limit or a budget, or
- * "n > MAX_ROWS ? MAX_ROWS : n". A cap somewhere inside it, on another part, is not one.
+ * Whether an expression is itself a cap: Math.min(…), clamp(…), a MAX_ limit or a budget. A cap
+ * somewhere inside it, on another part, is not one.
  */
 function isCap(e: ts.Node): boolean {
   if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e)) return isCap(e.expression);
   if (ts.isCallExpression(e)) return CAPPED.test(calleeText(e));
-  if (ts.isConditionalExpression(e)) return CAPPED.test(e.condition.getText());
   if (ts.isIdentifier(e)) return CAPPED.test(e.text);
   return ts.isPropertyAccessExpression(e) && CAPPED.test(e.name.text);
+}
+
+/** What a condition says is no more than a cap when it is true (or, with `when` false, when it is not): the n of "n < MAX_ROWS", or of "n > MAX_ROWS" when that is false; as text. */
+function cappedWhen(cond: ts.Expression, when: boolean): string[] {
+  if (ts.isParenthesizedExpression(cond)) return cappedWhen(cond.expression, when);
+  if (ts.isPrefixUnaryExpression(cond) && cond.operator === ts.SyntaxKind.ExclamationToken) return cappedWhen(cond.operand, !when);
+  if (!ts.isBinaryExpression(cond)) return [];
+  const k = cond.operatorToken.kind;
+  if (k === (when ? ts.SyntaxKind.AmpersandAmpersandToken : ts.SyntaxKind.BarBarToken)) return [...cappedWhen(cond.left, when), ...cappedWhen(cond.right, when)];
+  const less = k === ts.SyntaxKind.LessThanToken || k === ts.SyntaxKind.LessThanEqualsToken, more = k === ts.SyntaxKind.GreaterThanToken || k === ts.SyntaxKind.GreaterThanEqualsToken;
+  if (!less && !more) return [];
+  const [small, large] = less === when ? [cond.left, cond.right] : [cond.right, cond.left];
+  return isCap(large) ? [small.getText()] : [];
 }
 
 /** The values given to each name under a node: its declarations' and those assigned to it later. */
@@ -161,8 +181,9 @@ function valuesOf(id: ts.Identifier): ts.Expression[] {
  * Whether a count reads a number from the file that nothing caps. Each part of it is looked at on
  * its own: a call that reads from the file, or a name whose value does (followed to its
  * declarations, a few levels deep). A capped part (isCap) is passed over, and only that part, so
- * a Math.min on one factor doesn't hide the other, here or in a name's value; a name capped by one
- * of its values ("n = Math.min(n, MAX_ROWS)" further on) is capped. A list's .length is bounded by
+ * a Math.min on one factor doesn't hide the other, here or in a name's value; a name capped before
+ * it is read ("n = Math.min(n, MAX_ROWS)") is capped until it is given another value. Of a choice
+ * ("n > MAX_ROWS ? 0 : n") each side is looked at, less what the choice itself caps there. A list's .length is bounded by
  * what was read and doesn't count.
  */
 function fromFileUncapped(count: ts.Node, depth = 0): boolean {
@@ -171,11 +192,15 @@ function fromFileUncapped(count: ts.Node, depth = 0): boolean {
   if (ts.isCallExpression(count) && FROM_FILE.test(calleeText(count))) return true;
   if (ts.isIdentifier(count)) {
     if (depth > 3) return false;
-    const values = valuesOf(count);
-    return !values.some(isCap) && values.some((v) => fromFileUncapped(v, depth + 1));
+    const values = [...valuesOf(count)].sort((a, b) => a.pos - b.pos);
+    const cap = values.findLastIndex((v) => isCap(v) && v.end <= count.pos);
+    return values.slice(cap + 1).some((v) => fromFileUncapped(v, depth + 1));
   }
   // (what a choice is made on is no part of its value)
-  if (ts.isConditionalExpression(count)) return fromFileUncapped(count.whenTrue, depth) || fromFileUncapped(count.whenFalse, depth);
+  if (ts.isConditionalExpression(count)) {
+    const side = (e: ts.Expression, when: boolean) => !cappedWhen(count.condition, when).includes(e.getText()) && fromFileUncapped(e, depth);
+    return side(count.whenTrue, true) || side(count.whenFalse, false);
+  }
   return ts.forEachChild(count, (c) => fromFileUncapped(c, depth) || undefined) ?? false;
 }
 
@@ -260,10 +285,18 @@ describe('readers cap what a number in the file can make', () => {
       'function f(el: Element) { let n = Number(el.getAttribute("n")); n = Math.min(n, MAX_ROWS); return new Array(n * 2); }',
       'function g(el: Element) { const n = Number(el.getAttribute("n")); return new Array(n > 0 ? Math.min(n, MAX_ROWS) : 1); }',
       'function h(el: Element) { const n = Number(el.getAttribute("n")); return new Array(n > MAX_ROWS ? MAX_ROWS : n); }',
+      // (a choice on a cap covers only what it is made on)
+      'function k1(el: Element) { const n = Number(el.getAttribute("n")), m = Number(el.getAttribute("m")); return new Array(m > MAX_COLS ? 1 : n); }',
+      'function k2(el: Element) { const n = Number(el.getAttribute("n")); return new Array(n > MAX_ROWS ? n : 1); }',
+      'function k3(el: Element) { const n = Number(el.getAttribute("n")); return new Array(n > 0 && n <= MAX_ROWS ? n : 0); }',
+      'function k4(el: Element) { const n = Number(el.getAttribute("n")), k = !(n < 0 || n > MAX_ROWS) ? n : 0; return new Array(k); }',
+      // (a name capped, then given another number; one capped only after it is used)
+      'function k5(el: Element) { let n = Math.min(Number(el.getAttribute("n")), MAX_ROWS); use(n); n = Number(el.getAttribute("m")); return new Array(n); }',
+      'function k6(el: Element) { let n = Number(el.getAttribute("n")); const a = new Array(n); n = Math.min(n, MAX_ROWS); return [a, n]; }',
       // (another n, with a cap of its own, in another block)
       'function i(el: Element) { if (el.id) { const n = Math.min(Number(el.id), 5); use(n); } else { const n = Number(el.getAttribute("n")); return new Array(n); } }',
     ].join('\n');
-    expect(uncappedCounts('a.ts', code)).toEqual([1, 2, 3, 9]);
+    expect(uncappedCounts('a.ts', code)).toEqual([1, 2, 3, 9, 10, 13, 14, 15]);
   });
 
   it('reads each part of a loop condition, and a while that tests a length', () => {
@@ -282,8 +315,13 @@ describe('readers cap what a number in the file can make', () => {
       // (one that caps something else, or an item rather than the counter, does not)
       'function k(v: DataView, b: number[]) { const n = v.getUint32(0); for (let k = 0; k < n && b[k] < 5; k++) use(k); }',
       'function l(v: DataView, depth: number) { const n = v.getUint32(0); for (let k = 0; k < n && depth < 5; k++) use(k); }',
+      // (a lower bound caps nothing)
+      'function n(v: DataView) { const n = v.getUint32(0); for (let k = 0; k < n && k >= 0; k++) use(k); }',
+      'function o(v: DataView) { const n = v.getUint32(0); for (let k = 0; k >= 0 && k < n; k += 2) use(k); }',
+      'function p(v: DataView) { const n = v.getUint32(0); let k = 0; while (k < n && k++ >= 0) use(k); }',
+      'function q(v: DataView) { for (let k = v.getUint32(0); k >= 0; k--) use(k); }',
       'function m(v: DataView) { let room = 100; const s = v.getUint32(0); for (let c = s; room > 0; c++) room--; }',
     ].join('\n');
-    expect(uncappedCounts('a.ts', code)).toEqual([1, 2, 3, 4, 5, 6, 11, 12]);
+    expect(uncappedCounts('a.ts', code)).toEqual([1, 2, 3, 4, 5, 6, 11, 12, 13, 14, 15, 16]);
   });
 });

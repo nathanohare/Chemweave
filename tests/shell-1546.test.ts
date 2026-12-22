@@ -5,16 +5,21 @@
 import { describe, expect, it } from 'vitest';
 import { querySmarts } from '../src/chem/props';
 import { splitCharge } from '../src/chem/species';
+import { slidePrintXml } from '../src/deck/canvas-export';
+import { rowFlowKind } from '../src/design/diagram-rows';
 import { laneSplit } from '../src/design/diagrams';
-import { splitSmilesList } from '../src/io/batch-convert';
-import { readableStart } from '../src/io/cdxml';
+import { captionLabelOf } from '../src/document/toc';
+import { fileLines, splitSmilesList } from '../src/io/batch-convert';
+import { readableStart, takeFrameTexts } from '../src/io/cdxml';
 import { TrueType } from '../src/io/pdf-fonts';
+import { Doc } from '../src/model';
 import { pubmedAuthor } from '../src/library/online';
 import { countOn } from '../src/sheet/workbook';
 import { typedFormulaRuns } from '../src/si/blocks';
 import { splitKey } from '../src/si/chem';
 import { adductText } from '../src/si/si-import';
 import { formulaWithCharge } from '../src/sheet/isotopes';
+import { grammarIssues } from '../src/text/grammar';
 
 const LONG = 100_000;
 const digits = '1'.repeat(LONG), spaces = ' '.repeat(LONG);
@@ -34,8 +39,32 @@ describe('a damaged CDXML file', () => {
     expect(got).toBe(`${sound}</page></CDXML>`);
   });
 
+  it.each([['tags never closed', '<a '], ['tags never closed, with values', '<a x="1" '], ['comments never closed', '<!--'], ['tags with a quote never closed', '<a "']])('that breaks off in many %s is read up to them, without a freeze', (_, piece) => {
+    const sound = '<CDXML><page id="1">';
+    let got: string | null = null;
+    expect(ms(() => { got = readableStart(sound + piece.repeat(50_000)); })).toBeLessThan(1500);
+    expect(got).toBe(`${sound}</page></CDXML>`);
+  });
+
+  it('that never begins a drawing takes no time to speak of', () => {
+    expect(ms(() => expect(readableStart('<a/>'.repeat(50_000))).toBeNull())).toBeLessThan(1500);
+  });
+
   it('keeps its tags whole: closed ones, ones with a / or > in a value, and ones with no space before the /', () => {
     expect(readableStart('<CDXML a="x>y"><page/><fragment id="1"\n><n p="1/2" /><b')).toBe('<CDXML a="x>y"><page/><fragment id="1"\n><n p="1/2" /></fragment></CDXML>');
+  });
+});
+
+describe('a frame whose texts were changed in ChemDraw', () => {
+  it('is left as it was, not an error, when its outline has Windows line ends', () => {
+    const d = new Doc();
+    let id = 0;
+    d.bulk(() => {
+      const c = d.addCaption({ x: 0, y: 0, runs: [{ text: 'Heat gently' }], justify: 'left' });
+      id = d.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, frame: { atoms: [], captions: [c.id], arrows: [], shapes: [], padX: 0, padY: 0, fit: false }, diagram: { layout: 'process', text: 'Stir\r\nHeat\r\nCool' } } as never).id;
+    });
+    d.bulk(() => { expect(takeFrameTexts(d, d.shapes.get(id)!, ['Heat'])).toBe(false); });
+    expect(d.shapes.get(id)!.diagram!.text).toBe('Stir\r\nHeat\r\nCool');
   });
 });
 
@@ -46,6 +75,12 @@ describe('a list of SMILES', () => {
       { smiles: 'C1CC1 |(0,0,;1,1,;2,0,)|', name: 'ring' },
       { smiles: 'O', name: '' },
     ]);
+  });
+
+  it.each([['Windows', '\r\n'], ['Unix', '\n'], ['old Mac', '\r']])('is read line by line with %s line ends', async (_, end) => {
+    const text = ['CCO ethanol', '# a note', 'C1CC1 ring', 'O'].join(end);
+    expect(splitSmilesList(text)).toEqual([{ smiles: 'CCO', name: 'ethanol' }, { smiles: 'C1CC1', name: 'ring' }, { smiles: 'O', name: '' }]);
+    expect(fileLines(text)).toHaveLength(4);
   });
 });
 
@@ -76,6 +111,41 @@ describe('a font whose character table names the same characters again and again
   });
 });
 
+describe('a Word table of figures field', () => {
+  it.each([
+    [' \\h \\z \\c "Figure"', 'Figure'], [' \\c Scheme \\h', 'Scheme'], [' \\c "Figure', 'Figure'], [' \\c " Chart 1 " \\z', 'Chart 1'],
+    // (a label of spaces only is still a table of figures; \c with nothing after it is not)
+    [' \\c  \\h', ''], [' \\c " " \\h', ''], [' \\c \\h', null], [' \\c "" \\h', null], [' \\o "1-3" \\h', null], [' \\c "a" b', null],
+  ])('%j lists %j', (switches, label) => {
+    expect(captionLabelOf(switches)).toBe(label);
+  });
+});
+
+describe('a typed formula with a number alone after a dot', () => {
+  it('shows that number as typed, and the counts of the rest lowered', () => {
+    expect(typedFormulaRuns('H1·3')).toEqual([{ text: 'H' }, { text: '1', valign: 'sub' }, { text: '·' }, { text: '3' }]);
+    expect(typedFormulaRuns('C6H6·0.25')).toEqual([{ text: 'C' }, { text: '6', valign: 'sub' }, { text: 'H' }, { text: '6', valign: 'sub' }, { text: '·' }, { text: '0.25' }]);
+  });
+});
+
+describe('a flowchart step in brackets', () => {
+  it('is Start or End whatever spaces are inside the brackets', () => {
+    for (const label of ['(Start)', '( End )', '(\nStart\n)']) expect(rowFlowKind({ level: 0, label })).toMatchObject({ kind: 'terminal', words: label.slice(1, -1).trim() });
+    for (const label of ['()', '(  )', '(', '(Start) x']) expect(rowFlowKind({ level: 0, label }).kind).toBe('step');
+  });
+});
+
+describe('a word written twice', () => {
+  const twice = (t: string) => grammarIssues(t).filter((g) => g.message.endsWith('twice')).map((g) => [t.slice(g.start, g.end), g.message]);
+  it('is found whole, in any alphabet, and not in the end or start of a longer word', () => {
+    expect(twice('Stir the the flask')).toEqual([[' the', '“the” twice']]);
+    expect(twice('The the the end')).toEqual([[' the', '“The” twice']]);
+    expect(twice('un état état stable')).toEqual([[' état', '“état” twice']]);
+    expect(twice('a thé hé, caf café, a aα')).toEqual([]);
+    expect(twice('it had had 10 10, H2O H2O, in, in')).toEqual([]);
+  });
+});
+
 describe('texts with a very long run of one character', () => {
   it.each<[string, () => unknown]>([
     ['a cell counted on', () => countOn(`${digits}x`, 1)],
@@ -85,6 +155,10 @@ describe('texts with a very long run of one character', () => {
     ['an imported adduct', () => adductText(`M+H${digits}!`)],
     ['an author’s name', () => pubmedAuthor(`Smith${spaces}x`)],
     ['a query', () => querySmarts(`[CH${digits}`)],
+    ['a flowchart step', () => rowFlowKind({ level: 0, label: `(${'x'.repeat(LONG)}` })],
+    ['a word of letters from two alphabets', () => grammarIssues('aα'.repeat(LONG / 2))],
+    ['a table of figures field', () => captionLabelOf(` \\c ${spaces}"x"${spaces}y`)],
+    ['a slide shape cut off in tags', () => slidePrintXml(`<p>${'<a '.repeat(LONG / 3)}`)],
     ['a lane and its step', () => laneSplit(`a:${spaces}b${spaces}c`)],
   ])('%s takes no time to speak of', (_, fn) => {
     expect(ms(fn)).toBeLessThan(1500);

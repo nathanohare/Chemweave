@@ -31,6 +31,8 @@ describe('the duplicate-code check', () => {
   it.each([
     ['a template string', 'const label = `${img.w} x ${img.h}`;'],
     ['a regular expression with a quote in it', 'const quoted = /^["\'`]/.test(String(img.w));'],
+    // (this one alone ran on to the end of the function when read as the start of a template string)
+    ['a regular expression with only a backquote in it', 'const quoted = /^[`]/.test(String(img.w));'],
   ])('finds a copy of a function that starts with %s', (_, first) => {
     const code = (name: string) => helper(name).replace('  const w = img.w', `  ${first}\n  const w = img.w`);
     const out = problems([pieces('src/a.ts', code('cropBox')), pieces('src/b.ts', code('clipRect'))], new Map([['src/b.ts', all(10)]]));

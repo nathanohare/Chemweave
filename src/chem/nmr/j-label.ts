@@ -28,7 +28,7 @@ export const J_VALUE = /\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![
  * "J1,2 3.6 Hz": a J after no letter, J_LABEL, an optional =, :, ≈ or ~, J_VALUE values joined by
  * a comma, "and" or "&", and Hz in any case.
  */
-// redos-ok: each further number of a label or a value starts with a comma, which the number after it can't
+// redos-ok: the lists of numbers split one way: a label's number ends only where no digit or point follows, and a value's comma with a digit after it is always its decimal comma
 export const J_READ = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑‒\/,]?[ \t\u00a0]{0,3}(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~][ \t\u00a0]{0,3})?(\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![a-zA-Z]))(?:[ \t\u00a0]{0,3}(?:,|and|&)[ \t\u00a0]{0,3}\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![a-zA-Z])))*)[ \t\u00a0]{0,3}[Hh][Zz]/g;
 
 /**

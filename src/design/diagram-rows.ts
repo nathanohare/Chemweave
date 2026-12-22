@@ -302,7 +302,7 @@ export function rowFlowKind(row: DiagramRow): { kind: FlowNodeKind; words: strin
   const stepPart = laneSplit(row.label)?.step ?? row.label;
   const stepShown = shownText(stepPart).trim();
   // Also recognize parenthesized `(Start)` / `(End)` if passed, while matching `diagrams.ts` Start/Begin/End/Finish/Stop/Done
-  const parenMatch = /^\((.*\S.*)\)$/.exec(stepPart)?.[1].trim();
+  const parenMatch = stepPart.startsWith('(') && stepPart.endsWith(')') ? stepPart.slice(1, -1).trim() : '';
   if (TERMINAL_RE.test(stepShown)) {
     const wordsRich = extractWordsRich(row, 0, row.label.length);
     return { kind: 'terminal', words: row.label, ...(wordsRich ? { wordsRich } : {}) };

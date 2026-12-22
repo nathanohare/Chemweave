@@ -47,6 +47,7 @@ import {
 } from '../document/document';
 import { linkedHf } from '../document/sections';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
+import { captionLabelOf } from '../document/toc';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
@@ -3222,9 +3223,9 @@ class DocxReader {
     // a table of contents: ours again, its lines (Word's last update) left out, as they are worked out here
     const toc = /^TOC\b(.*)$/i.exec(ins);
     // a table of figures: the captions of one label (\c "Figure"), or those in the Caption style
-    const fig = toc ? /\\c\s+(?:"\s*)?([^"\\\s][^"\\]*)(?:"\s*)?(\\|$)/i.exec(toc[1]) ?? (/\\t\s+"?caption\b/i.test(toc[1]) ? ['', ''] : null) : null;
-    if (toc && fig && !ctx.cell) {
-      const id = this.emitObject(ctx, { kind: 'tof', name: fig[1].trim() }, f.props);
+    const fig = toc ? captionLabelOf(toc[1]) ?? (/\\t\s+"?caption\b/i.test(toc[1]) ? '' : null) : null;
+    if (toc && fig !== null && !ctx.cell) {
+      const id = this.emitObject(ctx, { kind: 'tof', name: fig }, f.props);
       if (id !== null) { f.swallow = true; f.toc = true; }
       return;
     }

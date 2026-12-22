@@ -176,6 +176,8 @@ export function typedFormulaRuns(t: string): Run[] {
   const out: Run[] = [];
   for (let i = 0; i < pieces.length; i++) {
     if (i % 2) { out.push(R(pieces[i])); continue; }
+    // (a number alone, "H1·3", is no formula: that piece is as typed)
+    if (/^\d+(?:\.\d+)?$/.test(pieces[i])) { out.push(R(pieces[i])); continue; }
     const m = FORMULA_PIECE.exec(pieces[i]);
     if (!m) return [R(t.trim())];
     if (m[1]) out.push(R(m[1]));
