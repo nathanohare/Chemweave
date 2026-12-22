@@ -4,7 +4,7 @@ Fixed: Settings: with the Dark Gray theme, the check mark of a command that is o
 Fixed: Document and Spreadsheet: Format ▸ Favorites works there. Saving a format as a favorite and applying one did nothing.
 Fixed: Canvas: Import Structures from PDF says "Found 1 drawing" for one drawing, not "Found 1 drawings".
 Fixed: Files: in split screen, a file dropped on one side goes into that side. It went to the side you were typing in.
-Fixed: Settings: Import Settings takes away your own abbreviations that the imported file doesn't have at once. They kept working until the app was closed.
+Fixed: Settings: Import Settings takes away abbreviations you added that the imported file doesn't have at once. They kept working until the app was closed.
 Fixed: Copy and paste: Copy Reaction as SMILES, Copy Reaction as RXN and Go to Selection show only where they work. In documents and spreadsheets they were listed and did nothing.
 Fixed: Files: Round-Trip Check no longer lists reaction steps, glued connectors, reaction animations and frames as changed when nothing about them was lost.
 Fixed: Files: Work on a Copy makes every window of the file a window of the copy. The others stayed tied to the original, so opening the original only went to a window of the copy.
@@ -17,7 +17,7 @@ Fixed: Files: a file reopened after a crash keeps its own AutoSave switch. AutoS
 Fixed: Desktop app: switching recovery copies off no longer loses track of the lock files still in place, so they are cleaned up at the next start after a crash.
 Fixed: Files: the message that a file is open in Word, Excel or PowerPoint gives the person's name as they wrote it. It could show Chinese characters instead.
 Fixed: Web version: recovery copies and Version History go on working after the browser closes its storage or fails to open it once. They stopped until the page was reloaded.
-Fixed: Files: your own lock file that was deleted while you have the file open is written again within about 15 seconds, so others are told that you have it open.
+Fixed: Files: a lock file that was deleted while you still have its file open is written again within about 15 seconds, so others are told that you have it open.
 Fixed: Files: File ▸ AutoSave on a drawing saved as .sdf says what such a file leaves out of a drawing, and that saving as .cdxml turns AutoSave on. It spoke of a sheet's values and .xlsx.
 Fixed: Files: AutoSave held off for a document or spreadsheet (after a failed save, for example) stays held off when the first of its windows is closed.
 Fixed: Document and Spreadsheet: Shift+F6 (Go to Selection) says that it works on a drawing, a slide or a design. It did nothing and said nothing.

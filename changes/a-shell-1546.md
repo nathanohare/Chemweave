@@ -1,4 +1,3 @@
-Fixed: Files: opening a damaged ChemDraw XML (CDXML) file that breaks off in a very long run of letters, or in thousands of tags that never close, no longer freezes the program.
 Fixed: Batch Convert: a list of SMILES with a line separator character (U+2028) inside a name is read, instead of stopping with an error.
 Fixed: Files: a list of SMILES whose lines end the old Mac way (a carriage return alone) is read line by line, in Batch Convert and on the command line.
 Fixed: Slides: opening a damaged PowerPoint file whose table has a wide grid and thousands of empty rows no longer uses up the memory: the table is cut to its first rows, and the notes on opening say so.
