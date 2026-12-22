@@ -21,7 +21,7 @@ import { boxLendsTab } from './ui/drawing-box';
 import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
 import { answeredWithError } from './web-error';
 import { SI_FOLDER_IN_BROWSER, SI_NO_SAVE_WHY } from './si/messages';
-import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
+import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, tabMark, type Side as SplitSide } from './ui/split-screen';
 import './commands/menus';
 // every mode's Font group, the same controls in the same order (G5-26), before anything looks for them
 import './ui/font-groups-install';
@@ -37,12 +37,12 @@ import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { RETIRED_COMMANDS } from './retired';
-import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
+import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
-import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { readRibbons, ribbonContextMenu, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
@@ -116,6 +116,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
+import { moveStructure } from './chem/move-structure';
+import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
 import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
@@ -204,7 +206,7 @@ import type { PptxOptions } from './io/pptx-write';
 import { EFFECTS, animName, newAnim, highlightParts } from './deck/animation';
 import { askKeyViews } from './ui/key-views';
 import { SLIDE_TEMPLATES, applyTemplate, type SlideTemplate } from './deck/templates';
-import { showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
+import { leaveOutWebviewMenu, showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
 import { MasterPanel } from './ui/master-panel';
 import { PAGE_PROMPTS, refsCaption } from './deck/master-view';
 import { QuickBar } from './ui/quick-bar';
@@ -271,7 +273,7 @@ import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
-import { arrowKind, moveItemShape, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
+import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
@@ -380,7 +382,7 @@ import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawing
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
-import { StructurePictures } from './ui/structure-pictures';
+import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -1181,6 +1183,7 @@ const pagePens: InkPens = {
   tool: () => (onPageInk() ? PAGE_INK_TOOLS[editor.toolName] ?? null : null),
   always: () => (onPageInk() && editor.options.penInk ? editor.inkNow().pen : null),
   look: (pen) => editor.inkLooks[pen],
+  snap: () => editor.inkSnap,
   stop: () => pickTool('select'),
   changed: () => showInk(),
   write: async (html) => {
@@ -1199,6 +1202,8 @@ const pagePens: InkPens = {
 const inkHost: InkOptionsHost = {
   now: () => pageInkNow()?.now() ?? editor.inkNow(),
   set: (pen, patch) => { if (!pageInkNow()?.set(patch)) editor.setInkLook(pen, patch); showInk(); storeSettings(); },
+  snap: () => editor.inkSnap,
+  setSnap: (on) => { editor.inkSnap = on; showInk(); storeSettings(); },
 };
 const inkShown = inkRows.map((row) => inkOptions(row, inkHost));
 /** Shows the Ink toolbox's options as they are now (null until it is built). */
@@ -1208,7 +1213,7 @@ function showInk(): void {
   for (const f of inkShown) f();
   inkToolbox?.();
   for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`:is(.ribbon, .toolbox) button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
-  for (const b of document.querySelectorAll('[data-cmd="pen-draws-ink"]')) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(editor.options.penInk));
+  for (const [cmd, on] of [['pen-draws-ink', editor.options.penInk], ['ink-snap', editor.inkSnap]] as const) for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(on));
 }
 editor.onToolChange = (name) => {
   toolbar.setActive(name);
@@ -1477,17 +1482,8 @@ function previewStereo(on: boolean): void {
   editor.requestScene();
 }
 
-// The webview's own right-click menu (Back, Refresh, Save as, Inspect) is no use in the app, and
-// its Refresh reloads it: left out wherever the app gives no menu of its own, except in text boxes
-// (cut, copy, paste and spelling there). Caught on the way in, before anything over the slide
-// (a shape's own handler, say) can stop it reaching the window (laptop bench pp-effects-masters).
-if (isTauri()) {
-  window.addEventListener('contextmenu', (e) => {
-    const t = e.target as HTMLElement | null;
-    if (t?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
-    e.preventDefault();
-  }, true);
-}
+// (the webview's own right-click menu: left out of the desktop app)
+if (isTauri()) leaveOutWebviewMenu(window);
 
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
@@ -1825,16 +1821,21 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     const here = sameDrawing('The structure');
     // (an engine that stopped, or a structure too big for it, is said; the box is left as it was)
     let told = false;
-    const mb = chem.ready ? await molfileOrSmiles(got.text, (t) => chem.smilesToMol(t).catch((e: unknown) => {
+    let mb = chem.ready ? await molfileOrSmiles(got.text, (t) => chem.smilesToMol(t).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
       if (/chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     })).catch(() => null) : null;
+    // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+    const own = ownMolfile(got.text, mb);
+    // (a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+    let flatNote = '';
+    if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNote = flattenNote(1); }
     if (here.left()) return 'cancelled';
     if (told) return 'refused';
-    const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
+    const c = mb ? molContents(mb, [], doc.style, own) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = cxLeftOutNote(got.text);
+    if (c) leftOutNote = [flatNote, cxLeftOutNote(got.text)].filter(Boolean).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
@@ -2014,17 +2015,19 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (sdNote) notes.push(sdNote);
 
   let ids: number[] = [];
+  const brackets: number[] = [];
   try {
     // (atom lists and query bonds in a molfile, which a drawing can't hold, counted as it is read for the paste)
     const query: QueryCounts = {};
     doc.edit('Paste', () => {
-      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query });
-      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      // (with the repeat brackets drawn round them, which a paste moved clear or kept on the page takes along)
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query, shapes: brackets });
+      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
       editor.placeClear(placingPage());
     });
     // (a molfile with no atoms adds nothing: the text is pasted as text instead)
     if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
-    selectNewAtoms(ids);
+    selectNewAtoms(ids, brackets);
     const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
     if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
     if (notes.length) flash(notes.join(' '), 8000);
@@ -2965,9 +2968,9 @@ function selectPastedReaction(atoms: number[], captions: number[], arrows: numbe
   editor.changed();
 }
 
-/** Select just these (new) atoms and their bonds. */
-function selectNewAtoms(ids: number[]): void {
-  editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+/** Select just these (new) atoms and their bonds, with the repeat brackets drawn round them. */
+function selectNewAtoms(ids: number[], brackets: number[] = []): void {
+  editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
   for (const id of ids) for (const b of doc.adj.get(id) ?? []) editor.sel.bonds.add(b);
   editor.changed();
 }
@@ -4235,9 +4238,10 @@ async function casToMolfile(got: { smiles: string; note: string } | { error: str
 }
 
 /** Adds a named structure centred at (x, y), its attachment points drawn as wavy lines. Use inside doc.edit (or `to`'s bulk). */
-function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts): number[] {
-  // (`fromFile`: a molfile typed or pasted in, whose "either" double bonds are drawn crossed)
-  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(got.fromFile ? { fromFile: true } : {}) });
+function addNamed(got: { mb: string; attach: number[]; fromFile?: boolean }, x: number, y: number, to: Doc = doc, query?: QueryCounts, brackets?: number[]): number[] {
+  // (`fromFile`: a molfile typed or pasted in, whose "either" double bonds are drawn crossed; `brackets`: given,
+  // the repeat brackets drawn round it are added to it)
+  const ids = addMolfile(to, got.mb, x, y, { ...(query ? { query } : {}), ...(brackets ? { shapes: brackets } : {}), ...(got.fromFile ? { fromFile: true } : {}) });
   for (const i of got.attach) {
     if (ids[i] !== undefined) to.updateAtom(ids[i], { attach: 'Wavy', attachNum: undefined, z: 0, label: null, charge: 0 });
   }
@@ -4293,6 +4297,8 @@ interface StepSpecies {
   molblock?: string;
   /** Why its molfile can't go in an RXN V2000 file (and/or stereo groups, more than 999 atoms), when it can't (Copy Reaction as RXN). */
   v3000Because?: string;
+  /** What that molfile holds differently from the drawing (ionic, partial and quadruple bonds), for the message (molNoteSentences). */
+  molNotes?: MolNoteSource;
   /** Its molfile as V3000 with the drawn and/or stereo groups, made only when the RXN file is to be V3000. */
   molblockV3000?: () => string;
   formula?: string;
@@ -4440,7 +4446,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     if (!v3000) { rows.push({ role: w.role, name, atoms: w.atoms }); continue; }
     const ex = sm.file, because = ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, ...(because ? { v3000Because: because } : {}) });
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, molNotes: ex, ...(because ? { v3000Because: because } : {}) });
     v3Of.push([rows[rows.length - 1], () => savedMolfile(doc, [...group], title, { species: w.species, maps, v3000: true, groupsAcross: true }).molblock]);
   }
   // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
@@ -4891,20 +4897,16 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
       : why ? rxnBlockV3000(parts((r) => r.molblockV3000!())) : rxnBlock(parts((r) => r.molblock!));
   } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
+  // (bonds an RXN file has no type for, said as Save As RXN and Copy as Molfile Text say them; V3000 is said above)
+  const lost = as === 'rxn' ? molNoteSentences(rows.flatMap((r) => (r.molNotes ? [r.molNotes] : [])), { v3000: false }).map((s) => ` ${s}`).join('') : '';
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
-    : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${left}` : `Copied the reaction as an RXN file.${left}`);
+    : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${lost}${left}` : `Copied the reaction as an RXN file.${lost}${left}`);
 }
 
 /**
  * Paste a reaction (reaction SMILES or an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, and its products, tidied by Clean Up Reaction.
  */
-/** Move pasted atoms and the repeat brackets drawn round them by (dx, dy), in the open edit: the brackets stay round the atoms they enclose. */
-function moveWithBrackets(atoms: number[], shapes: number[], dx: number, dy: number): void {
-  doc.moveAtoms(atoms, dx, dy);
-  for (const id of shapes) moveItemShape(doc, id, { x: dx, y: dy });
-}
-
 async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
@@ -4987,7 +4989,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         const own: number[] = [];
         const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
-        moveWithBrackets(ids, own, at - b.x1, y - (b.y1 + b.y2) / 2);
+        moveStructure(doc, ids, own, { x: at - b.x1, y: y - (b.y1 + b.y2) / 2 });
         made.push(...ids);
         brackets.push(...own);
         return b.x2 - b.x1;
@@ -5010,7 +5012,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
         const own: number[] = [];
         const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext(), shapes: own });
         const b = boxOf(ids);
-        moveWithBrackets(ids, own, ax - b.x1, -bl * 0.6 - b.y2);
+        moveStructure(doc, ids, own, { x: ax - b.x1, y: -bl * 0.6 - b.y2 });
         made.push(...ids);
         brackets.push(...own);
         ax += b.x2 - b.x1 + gap * 0.5;
@@ -5024,7 +5026,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       });
       // the whole reaction where pasting goes
       const dx = c.x - x / 2, dy = c.y;
-      moveWithBrackets(made, brackets, dx, dy);
+      moveStructure(doc, made, brackets, { x: dx, y: dy });
       for (const id of arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
       for (const id of caps) { const k = doc.captions.get(id)!; doc.updateCaption(id, { x: k.x + dx, y: k.y + dy }); }
       editor.sel = { atoms: new Set(made), bonds: new Set(), captions: new Set(caps), arrows: new Set(arrows), shapes: new Set(brackets) };
@@ -5146,6 +5148,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
   return out;
 }
 
+/** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
+const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
+
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
@@ -5154,6 +5159,7 @@ async function cleanUpStructures(): Promise<void> {
   if (here.left()) return;
   const r = editor.cleanUp(seeds);
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
+  else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
 }
@@ -5204,18 +5210,22 @@ async function cleanUpChoices(): Promise<void> {
   const pickOf = (k: number, turn: number, mirror: boolean) => options[k].map((o) => turnOption(o, turn, mirror));
   const preview = (k: number, turn: number, mirror: boolean) => {
     const d = extractDrawing(doc, sel);
+    const laid = pickOf(k, turn, mirror).map((o): Relaid => ({
+      atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
+      bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
+    }));
+    // (its repeat brackets where they will go)
+    const fit = relaidWithBrackets(d, laid);
     d.bulk(() => {
-      for (const o of pickOf(k, turn, mirror)) {
-        for (const [id, p] of o.pos) if (d.atoms.has(id)) d.updateAtom(id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) });
-        for (const [id, look] of o.displays) if (d.bonds.has(id)) { const e = o.ends?.get(id); d.updateBond(id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }); }
-      }
+      for (const l of fit.layouts) { for (const [id, p] of l.atoms) d.updateAtom(id, p); for (const [id, p] of l.bonds) d.updateBond(id, p); }
+      for (const [id, at] of fit.brackets) d.updateShape(id, at);
     });
     const pic = recordPicture(d, 6);
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
   };
   const got = await askCleanUpOption(labels, preview);
   if (!got) return;
-  editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
+  if (!editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror)) && editor.bracketsHeld) flash(BRACKETS_HELD, 5000);
 }
 
 /**
@@ -5834,9 +5844,13 @@ async function clearAtomMapCommand(): Promise<void> {
 const nameDialog = new NameDialog(async (name, closed) => {
   // a SMILES string (or molfile) is drawn as it is; anything else is read as a name
   const here = sameDrawing('The structure');
-  const mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
+  let mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
   const note = mb ? cxLeftOutNote(name) : '';
-  const got = mb ? { mb, attach: [], warnings: note ? [note] : [], fromFile: ownMolfile(name, mb) } : await nameToMolfile(name);
+  // (the text's own molfile, also once laid out flat from 3-D, as a Canvas paste reads it)
+  const own = ownMolfile(name, mb);
+  const notes = note ? [note] : [];
+  if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
+  const got = mb ? { mb, attach: [], warnings: notes, fromFile: own } : await nameToMolfile(name);
   // (and not when the window was cancelled while the name was being read)
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
@@ -5845,12 +5859,13 @@ const nameDialog = new NameDialog(async (name, closed) => {
   const query: QueryCounts = {};
   try {
     let ids: number[] = [];
+    const brackets: number[] = [];
     doc.edit('Structure from Name or SMILES', () => {
-      ids = addNamed(got, c.x, c.y, doc, query);
-      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+      ids = addNamed(got, c.x, c.y, doc, query, brackets);
+      editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) };
       editor.placeClear(placingPage());
     });
-    selectNewAtoms(ids);
+    selectNewAtoms(ids, brackets);
   } catch (err) {
     return { error: String(err) };
   }
@@ -6354,14 +6369,6 @@ const modeTool: Record<Tab['mode'], string> = { ...START_TOOL };
 // (in the drawing style of the structure's own workbook: one read for a query, or a tab not showing, has its own)
 const sheetChem = new SheetChem(chem, (c, o, style) => structureMolfile(c, style ?? ws.active.book?.drawingStyle ?? ACS_1996, o));
 
-// Pictures of structures for Excel files, drawn in the workbook's drawing style
-const filePictures = new WeakMap<DocStyle, StructurePictures>();
-function picturesFor(style: DocStyle): StructurePictures {
-  let p = filePictures.get(style);
-  if (!p) { p = new StructurePictures(() => style); filePictures.set(style, p); }
-  return p;
-}
-
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
@@ -6426,7 +6433,9 @@ const sheetFiles: SheetFileDeps = {
     }
     return new Uint8Array(await (await canvasPng(canvas)).arrayBuffer());
   },
-  rowHeights: (s) => sheetMode?.view.autoHeights(s) ?? new Map(),
+  // (in the drawing style and theme of the workbook being written, which may not be the one showing:
+  // a recovery copy or AutoSave of a tab behind another)
+  rowHeights: fileRowHeights(() => sheetMode?.view),
   // structures as ChemDraw objects (Settings ▸ General): ChemDraw's data, and an EMF to show until opened
   // (the EMF with any photos in it, as for Word and PowerPoint objects: coordinators #866)
   chemdraw: async (s, style, notes) => {
@@ -8409,7 +8418,7 @@ function renderTabs(): void {
       if (to !== null) {
         e.preventDefault();
         const n = ws.tabs[(to + ws.tabs.length) % ws.tabs.length];
-        if (n !== ws.active) ws.activate(n);
+        if (n !== focusTab()) showTab(n);
         keepTabFocus();
       } else if (e.key === 'Delete') {
         e.preventDefault();
@@ -8485,7 +8494,7 @@ new ResizeObserver(() => showTabArrows()).observe(tabStrip);
 const menuAt = (b: HTMLElement) => { const r = b.getBoundingClientRect(); return [Math.max(4, r.right - 220), r.bottom + 2] as const; };
 tabList.addEventListener('click', () => {
   const [x, y] = menuAt(tabList);
-  showContextMenu(x, y, ws.tabs.map((t) => ({ cmd: `tab-show:${t.id}`, label: `${t === ws.active ? '✓ ' : ''}${ws.label(t)}${t.dirty ? ' •' : ''}` })), {
+  showContextMenu(x, y, ws.tabs.map((t) => ({ cmd: `tab-show:${t.id}`, label: `${ws.label(t)}${t.dirty ? ' •' : ''}`, checked: t === focusTab() })), {
     run: (cmd) => { const t = ws.tabs.find((x) => `tab-show:${x.id}` === cmd); if (t) showTab(t); },
     key: () => undefined,
   });
@@ -11903,6 +11912,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'ink-snap': () => COMMANDS['ink-snap'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -13863,6 +13873,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'ink-snap': () => COMMANDS['ink-snap'](),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -14920,6 +14931,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'ink-pen': () => pickTool(editor.toolName === 'ink-pen' ? 'select' : 'ink-pen'),
   'ink-highlighter': () => pickTool(editor.toolName === 'ink-highlighter' ? 'select' : 'ink-highlighter'),
   'ink-eraser': () => pickTool(editor.toolName === 'ink-eraser' ? 'select' : 'ink-eraser'),
+  'ink-snap': () => inkHost.setSnap(!editor.inkSnap),
   'pen-draws-ink': () => { editor.options.penInk = !editor.options.penInk; showInk(); storeSettings(); },
   'dark-page': () => { showDark(!dark.on); storeSettings(); },
   'dark-colours': () => settingsWindow.open('dark'),
@@ -15895,6 +15907,7 @@ function layoutSplit(): void {
   icon.className = 'tab-icon';
   icon.innerHTML = TAB_ICONS[st.other.mode][0];
   splitName.replaceChildren(icon, ws.label(st.other));
+  splitName.className = `tab-${st.other.mode}`; // (its icon in the color of its kind, as on its tab)
   splitName.title = `${ws.label(st.other)} (${TAB_ICONS[st.other.mode][1]})`;
   splitBody.title = live ? '' : `Click to work on ${ws.label(st.other)}`;
   const pair = insertPair(st);
@@ -15918,8 +15931,13 @@ function splitTabMark(el: HTMLElement): void {
   const sp = ws.split;
   const side = t && sp ? (sp.left === t ? 'left' : sp.right === t ? 'right' : null) : null;
   el.dataset.split = side ?? '';
-  // the tab on the other side of the split showing: shaded, between an active tab and the rest
-  el.classList.toggle('tab-beside', !!t && !!splitState() && ws.besideOf(ws.active) === t);
+  // the tab being worked on is the highlighted one (the canvas beside a document or sheet, while it has the keys),
+  // and the tab on the other side of the split showing is shaded, between an active tab and the rest
+  const m = tabMark(t, focusTab(), ws.active, splitState() ? ws.besideOf(ws.active) : null);
+  el.classList.toggle('active', m.on);
+  el.setAttribute('aria-selected', String(m.on));
+  el.tabIndex = m.on ? 0 : -1;
+  el.classList.toggle('tab-beside', m.beside);
 }
 
 /** What the picture side shows now, so it is drawn again only when that changes. */
@@ -17679,6 +17697,7 @@ function currentSettings(): Settings {
     touchMode: touchMode(),
     penInk: editor.options.penInk,
     inkLooks: editor.inkLooks,
+    inkSnap: editor.inkSnap,
     chemTyping: typingPrefs.chemistry,
     autoChemRules: { ...DEFAULT_SETTINGS.autoChemRules, ...typingPrefs.autoChemRules },
     stereoItalic: typingPrefs.stereoItalic,
@@ -17730,7 +17749,7 @@ function currentSettings(): Settings {
     slideThemes,
     askWholeDrawing,
     palettes: getPalettes(),
-    toolboxes: toolboxState,
+    toolboxes: withoutAuto(toolboxState, contextBoxes.auto),
     ribbons: ribbonPrefs,
     quickBar: quickPrefs,
     myStyles: ownStyles,
@@ -17970,6 +17989,7 @@ function applySettings(s: Settings): void {
   setTouchMode(s.touchMode);
   editor.options.penInk = s.penInk;
   editor.inkLooks = structuredClone(s.inkLooks);
+  editor.inkSnap = s.inkSnap;
   showInk();
   modeColours = s.modeColours;
   applyModeColours(ws.active.mode, modeColours);
@@ -18102,6 +18122,9 @@ function applySettings(s: Settings): void {
     editor.changed();
   }
   toolboxes.render();
+  // (one that came out for the selection isn't in the settings: out again while that is still selected)
+  contextBoxes.auto.clear();
+  contextBoxes.follow();
   tickToolboxes();
   placeSidePanel();
   tickMethylStyle();
@@ -19008,8 +19031,9 @@ async function runAnalysis(force: boolean): Promise<void> {
   const nmrOwners = nmrOn ? flagOwners(doc) : undefined;
   nmrPanel.attach(panel, results.map((r, i) => {
     if (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial) return null;
+    const notes = molNoteSentences([exports[i]], { v3000: false });
     // (the Compound Library keeps it as Add to Compound Library does: its labels, stereo groups and chiral flag too)
-    return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners) };
+    return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(notes.length ? { notes } : {}) };
   }));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
@@ -21437,17 +21461,10 @@ ribbonLive.install();
   canvasRibbon.tabEnd.after(gear);
 }
 // right-click a ribbon's tabs (or a group's name) to customize it
-function ribbonContextMenu(mode: string, el: HTMLElement): void {
-  el.addEventListener('contextmenu', (e) => {
-    if (!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn')) return;
-    e.preventDefault();
-    showContextMenu(e.clientX, e.clientY, [
-      { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
-      { cmd: 'collapse-ribbon', label: ribbonCollapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
-    ], { key: (c) => commandKey(c), run: (c) => (c === 'customize-ribbon' ? ribbonEditor.open(RIBBON_OF_MODE[mode]) : command(c)) });
-  });
-}
-for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonContextMenu(mode, $(id));
+const ribbonMenu = (mode: string, el: HTMLElement): void => ribbonContextMenu(el, {
+  collapsed: ribbonCollapsed, key: (c) => commandKey(c), customize: () => ribbonEditor.open(RIBBON_OF_MODE[mode]), run: (c) => { command(c); },
+});
+for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonMenu(mode, $(id));
 /** SI Project's ribbon, made when its mode is first opened: laid out with your changes, its gear and right-click menu added. */
 function siRibbonMade(el: HTMLElement): void {
   // (made after start-up: fitted on resizing, with its ▴, and its dropdowns marked, as the others are)
@@ -21456,7 +21473,7 @@ function siRibbonMade(el: HTMLElement): void {
   ribbonsNow();
   if (ribbonPrefs.si) applyRibbons();
   ribbonLive.install();
-  ribbonContextMenu('si', el);
+  ribbonMenu('si', el);
 }
 
 /** View > Toolboxes > Customize Toolboxes, at a toolbox (Custom Toolbox unless one is named). */
@@ -21674,7 +21691,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'toolboxes', group: 'Appearance and Workspace', title: 'Ribbon, Toolboxes and Bars',
     words: 'toolbox ribbon classic simplified one row two rows collapse auto fold menu bar file tabs title bar text formatting bar scroll bars icons icon set classic chemdraw color category shapes cells grid lines raised bevel button size tooltips touch mode stylus pen ink draw',
     open: toolboxPreferences,
-    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode', 'penInk', 'inkLooks']),
+    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode', 'penInk', 'inkLooks', 'inkSnap']),
   },
   {
     id: 'canvas-view', group: 'Appearance and Workspace', title: 'Canvas Page and Navigation',
@@ -21955,7 +21972,7 @@ function pageEdgesMenu(): MenuItem | null {
   if (!p || !p.grow) return null;
   const w = wallsOf(p);
   return { label: 'Page Edges', items: [
-    ...SIDES.map((s) => ({ cmd: `page-edge:${s}`, label: `${w[s] !== undefined ? '✓ ' : ''}Fix ${SIDE_NAMES[s][0].toUpperCase()}${SIDE_NAMES[s].slice(1)} Edge` })),
+    ...SIDES.map((s) => ({ cmd: `page-edge:${s}`, label: `Fix ${SIDE_NAMES[s][0].toUpperCase()}${SIDE_NAMES[s].slice(1)} Edge`, checked: w[s] !== undefined })),
     null, { cmd: 'page-setup' }, { cmd: 'page-grid-settings' },
   ] };
 }

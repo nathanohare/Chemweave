@@ -173,9 +173,24 @@ export function commonStyle(runs: TextRun[], start: number, end: number): RunSty
   return o as RunStyle;
 }
 
+/**
+ * A stretch widened to hold whole any slide citation or field it is partly on: each piece of one
+ * would be filled in again as all of it, so its number would show twice.
+ */
+function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
+  let at = 0, [a, b] = [start, end];
+  for (const r of runs) {
+    const to = at + r.text.length;
+    if ((r.cite !== undefined || r.field !== undefined) && at < end && to > start) { a = Math.min(a, at); b = Math.max(b, to); }
+    at = to;
+  }
+  return [a, b];
+}
+
 /** Change the style of the text between two offsets. A value of undefined or false removes it. */
 export function applyStyle(runs: TextRun[], start: number, end: number, patch: Partial<RunStyle>): TextRun[] {
   if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  [start, end] = wholeFields(runs, start, end);
   const n = plainText(runs).length;
   const mid = sliceRuns(runs, start, end).map((r) => ({ ...cleanStyle({ ...styleOf(r), ...patch }), text: r.text }));
   return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, n)]);
@@ -186,7 +201,8 @@ export function applyStyle(runs: TextRun[], start: number, end: number, patch: P
  * runs are cut at every stretch's ends once, so many stretches cost one pass, not one each.
  */
 export function applyStyles(runs: TextRun[], edits: readonly { start: number; end: number; patch: Partial<RunStyle> }[]): TextRun[] {
-  const todo = edits.filter((e) => e.end > e.start);
+  const fields = runs.some((r) => r.cite !== undefined || r.field !== undefined);
+  const todo = edits.filter((e) => e.end > e.start).map((e) => { if (!fields) return e; const [start, end] = wholeFields(runs, e.start, e.end); return { ...e, start, end }; });
   if (!todo.length) return runs;
   const cuts = [...new Set(todo.flatMap((e) => [e.start, e.end]))].sort((x, y) => x - y);
   const segs: TextRun[] = [];

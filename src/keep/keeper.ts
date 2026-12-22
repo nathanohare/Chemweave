@@ -14,7 +14,7 @@ import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
 import { sameStamp, savedOverCheck, lockPath, lockText, lockSession, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
-import { notice, closeNotice, choose, recoverDialog, versionDialog, optionsDialog, when } from '../ui/keep-ui';
+import { notice, closeNotice, hasNotice, choose, recoverDialog, versionDialog, optionsDialog, when } from '../ui/keep-ui';
 
 export interface KeeperHost {
   ws: Workspace;
@@ -38,6 +38,8 @@ const desktop = isTauri();
 const TICK_MS = 2000;
 /** The "told" mark for a tab whose file has gone missing. */
 const MISSING = 'missing';
+/** The notice about tabs with no recovery copy. */
+const UNCOPIED = 'recovery-uncopied';
 /** How often files are checked for changes made elsewhere, and for lock files. */
 const DISK_MS = 5000;
 const LOCK_MS = 15000;
@@ -296,7 +298,44 @@ export class Keeper {
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
       get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
     }));
-    return this.recovery.copy(tabs);
+    return this.recovery.copy(tabs).finally(() => this.tellUncopied());
+  }
+
+  /** The tabs with no recovery copy of their latest changes, as last told. */
+  private uncopied = new Set<number>();
+
+  /**
+   * After a round of copies: tabs that couldn't be copied are said once, in one notice, and not
+   * again each time they are tried (until one is copied, saved or closed, and fails anew).
+   */
+  private tellUncopied(): void {
+    if (this.ended) return;
+    const failed = [...this.recovery.failed].filter(([id]) => this.ws.fileTabs.some((t) => t.id === id && t.dirty));
+    const fresh = failed.some(([id]) => !this.uncopied.has(id));
+    const fewer = failed.length < this.uncopied.size;
+    this.uncopied = new Set(failed.map(([id]) => id));
+    if (!failed.length) { closeNotice(UNCOPIED); return; }
+    // (a notice still showing is made to name only the tabs it is still about)
+    if (!fresh && !(fewer && hasNotice(UNCOPIED))) return;
+    console.warn('A recovery copy could not be made', failed[0][1]);
+    this.sayUncopied();
+  }
+
+  /** Say which tabs have no recovery copy of their latest changes. */
+  private sayUncopied(): void {
+    const tabs = this.ws.fileTabs.filter((t) => this.uncopied.has(t.id));
+    if (!tabs.length) { closeNotice(UNCOPIED); return; }
+    const names = tabs.length < 3 ? tabs.map((t) => t.name).join(' and ') : `${tabs.length} files`;
+    // (Save leaves the notice until the file is saved: a canceled Save As settles nothing)
+    notice(UNCOPIED, `Couldn’t make a recovery copy of ${names}`, `${tabs.length < 3 ? '' : `${tabs.map((t) => t.name).join(', ')}.\n`}Your work is still here, but the latest changes couldn’t be recovered after a crash: save ${tabs.length > 1 ? 'these files' : 'this file'} now.`, [
+      ...(tabs.length === 1 ? [{ label: 'Save', run: () => void this.ws.save(tabs[0]), main: true, stay: true }] : []),
+      { label: 'Dismiss', run: () => {} },
+    ]);
+  }
+
+  /** A tab saved or closed needs no recovery copy: a notice still showing names only the others, or goes. */
+  private copyNotNeeded(tab: Tab): void {
+    if (this.uncopied.delete(tab.id) && hasNotice(UNCOPIED)) this.sayUncopied();
   }
 
   // ---------------------------------------------------------------- AutoSave
@@ -469,6 +508,8 @@ export class Keeper {
   saved(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void {
     const p = this.prefs;
     tab.stampUnknown = false;
+    // (changed again while it was written, it still needs one)
+    if (!tab.dirty) this.copyNotNeeded(tab);
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
     // until the file is seen back, or the tab is saved by hand)
     if (how === 'saved' || this.told.get(tab.id) !== MISSING) {
@@ -505,6 +546,7 @@ export class Keeper {
   }
 
   dropped(tab: Tab): void {
+    this.copyNotNeeded(tab);
     void this.unlock(tab, tab.ref);
     this.locks.delete(tab.id);
     this.holders.delete(tab.id);

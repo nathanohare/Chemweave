@@ -22,6 +22,8 @@ export const INK_WIDTH_MIN = 0.25, INK_WIDTH_MAX = INK_WIDEST;
 /** The transparency highlighter ink has unless set. */
 export const HIGHLIGHT_CLEAR = 0.5;
 
+export const SNAP_TIP = 'Snap to Text: the Highlighter colors the text, cells, or atoms and bonds in a drawing it is drawn over, as if you had selected and highlighted them. Anywhere else it draws freehand';
+
 export const defaultInkLooks = (): InkLooks => ({
   pen: { color: '#111111', width: 1.5, transparency: 0 },
   highlighter: { color: HIGHLIGHT_COLORS[0], width: 12, transparency: HIGHLIGHT_CLEAR },
