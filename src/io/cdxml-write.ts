@@ -150,6 +150,25 @@ export function chemDrawCurves(steps: GeoStep[]): { points: Vec[]; closed: boole
   return out;
 }
 
+/**
+ * Which step each arrow has its roles from, as the reader (readSteps, cdxml.ts) gives them out: a
+ * step's are its first arrow's that has none yet; the other arrows it names have them only when no
+ * step in the file is theirs that way. `arrowAt`: the arrow an id is of.
+ */
+function stepOwners(steps: Element[], arrowAt: (id: string) => Element | null): Map<Element, Element> {
+  const own = new Map<Element, Element>(), shared: [Element[], Element][] = [];
+  for (const st of steps) {
+    const named = new Set((st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean).map(arrowAt).filter((e): e is Element => !!e));
+    const free = [...named].filter((e) => !own.has(e)).slice(0, MAX_STEP_ARROWS);
+    if (!free.length) continue;
+    own.set(free[0], st);
+    if (free.length > 1) shared.push([free.slice(1), st]);
+  }
+  for (const [arrows, st] of shared) for (const e of arrows) if (!own.has(e)) own.set(e, st);
+  return own;
+}
+
+
 export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const w = new CdxmlWriter(doc, opts);
   const text = w.write();
@@ -3483,17 +3502,17 @@ class CdxmlWriter {
     if (src && this.all.some((e) => e.nodeName === 'step')) {
       // (fonts are numbered on their own: a font's id can be the same as an arrow's, as in readSteps)
       for (const e of this.all) { const id = e.getAttribute('id'); if (id && e.nodeName !== 'font' && !byId.has(id)) byId.set(id, e); }
-      for (const st of this.all) {
-        if (st.nodeName !== 'step') continue;
-        for (const id of (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean)) {
-          let e = byId.get(id);
-          const newer = e?.nodeName === 'graphic' ? e.getAttribute('SupersededBy') : null;
-          if (newer) e = byId.get(newer);
-          // (or an older ChemDraw's arrow kept as a line graphic while unchanged, legacyArrow)
-          if ((e?.nodeName === 'arrow' || e?.nodeName === 'curve' || e?.nodeName === 'graphic') && !stepOf.has(e)) stepOf.set(e, st);
-        }
-      }
+      const stepArrow = (id: string): Element | null => {
+        let e = byId.get(id);
+        const newer = e?.nodeName === 'graphic' ? e.getAttribute('SupersededBy') : null;
+        if (newer) e = byId.get(newer);
+        // (or an older ChemDraw's arrow kept as a line graphic while unchanged, legacyArrow)
+        return e && (e.nodeName === 'arrow' || e.nodeName === 'curve' || e.nodeName === 'graphic') ? e : null;
+      };
+      for (const [e, st] of stepOwners(this.all.filter((x) => x.nodeName === 'step'), stepArrow)) stepOf.set(e, st);
     }
+    /** The step each arrow is to be read back with (null: none), where the file's steps overlap on an arrow. */
+    const want = new Map<Element, Element | null>(stepOf);
     const rewriting = !src || this.changed;
     let items: Item[] | null = null;
     /** Every reaction arrow's roles as worked out, a row's first arrow going on from the row above. */
@@ -3528,7 +3547,7 @@ class CdxmlWriter {
         // (a reaction arrow made a plain or mechanism one here (Arrow Type), or put in a chart: it
         // leaves its step, so it doesn't read back as a reaction step; a file's step on an arrow that
         // was no step arrow when the file was opened, plain or in a chart already, is left)
-        if (old && o && this.wasStepArrow(o)) this.leaveStep(old, e, stepOf, byId, arrowEls());
+        if (old && o && this.wasStepArrow(o)) { this.leaveStep(old, e, stepOf, byId, arrowEls()); want.set(e, null); }
         continue;
       }
       if (old && !r.step && !o?.step && led.has(old)) continue;
@@ -3549,20 +3568,21 @@ class CdxmlWriter {
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
       if (!isStep(roles) && !r.step) {
-        if (old && this.stepMates(old, e, byId, arrowEls()).length) this.leaveStep(old, e, stepOf, byId, arrowEls());
+        if (old) want.set(e, null);
+        if (old && this.stepMates(old, e, stepOf, byId, arrowEls()).length) this.leaveStep(old, e, stepOf, byId, arrowEls());
         else if (old) { old.parentNode?.removeChild(old); this.changed = true; }
         continue;
       }
       if (old) {
         // (a step that names more than one arrow stays theirs together while their roles are the
         // same; an arrow given roles of its own takes a step of its own, and the others keep theirs)
-        const mates = this.stepMates(old, e, byId, arrowEls());
+        const mates = this.stepMates(old, e, stepOf, byId, arrowEls());
         if (mates.every((a) => deepEqual(worked(a), roles))) { this.fillStep(old, roles, e); continue; }
         this.leaveStep(old, e, stepOf, byId, arrowEls());
       }
       steps.push({ arrow: e, roles });
     }
-    if (!steps.length) return;
+    if (!steps.length) { this.partSteps(want, arrowEls); return; }
     // steps that share a structure (one's product is the next one's starting material) make one scheme
     const parent = steps.map((_, i) => i);
     const top = (i: number): number => (parent[i] === i ? i : (parent[i] = top(parent[i])));
@@ -3583,8 +3603,36 @@ class CdxmlWriter {
       const st = this.el('step', { id: this.id() });
       sc.appendChild(st);
       this.fillStep(st, roles, arrow);
+      want.set(arrow, st);
     });
     this.changed = true;
+    this.partSteps(want, arrowEls);
+  }
+
+  /**
+   * Steps of a file can overlap: two that name the same arrow, whose roles are then those of one of
+   * them (stepOwners). Where an arrow would now be read with another step than its own (`want`), as
+   * after one of its neighbors left a step or it was given roles of its own, it is taken off that
+   * step's arrows, and a step left with none goes.
+   */
+  private partSteps(want: Map<Element, Element | null>, arrowEls: () => Map<Element, Arrow>): void {
+    if (!want.size) return;
+    const idsOf = (st: Element) => (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
+    const steps = descendants(this.root).filter((e) => e.nodeName === 'step');
+    const named = steps.flatMap((st) => [...new Set(idsOf(st))]);
+    if (new Set(named).size === named.length) return;
+    const at = new Map<string, Element>();
+    for (const e of arrowEls().keys()) for (const x of [e, ...this.legacyOf(e)]) { const id = x.getAttribute('id'); if (id) at.set(id, e); }
+    for (let left = named.length; left > 0; left--) { // bounded: each pass but the last takes a name off a step
+      const wrong = [...stepOwners(steps.filter((st) => st.parentNode), (id) => at.get(id) ?? null)].find(([e, st]) => { const own = want.get(e); return own !== undefined && own !== st && (own === null || !!own.parentNode); });
+      if (!wrong) return;
+      const [e, st] = wrong, rest = idsOf(st).filter((id) => at.get(id) !== e);
+      this.changed = true;
+      if (rest.length) { this.set(st, 'ReactionStepArrows', rest.join(' ')); continue; }
+      const sc = st.parentElement;
+      st.parentNode?.removeChild(st);
+      if (sc?.nodeName === 'scheme' && !kids(sc).length) sc.parentNode?.removeChild(sc);
+    }
   }
 
   /** Was the arrow, as read from the file, a step arrow (isStepArrow): a reaction arrow in no chart's frame as read? */
@@ -3599,8 +3647,8 @@ class CdxmlWriter {
   /** The arrows in a chart's frame as read from the file (wasStepArrow), made once. */
   private origChartArrows: Set<number> | null = null;
 
-  /** The other arrows a file's step names that are still step arrows (ChemDraw's step can name more than one). */
-  private stepMates(st: Element, arrow: Element, byId: Map<string, Element>, arrowOf: Map<Element, Arrow>): Arrow[] {
+  /** The other arrows a file's step names that are still step arrows (ChemDraw's step can name more than one) and have their roles from it, not from a step of their own. */
+  private stepMates(st: Element, arrow: Element, stepOf: Map<Element, Element>, byId: Map<string, Element>, arrowOf: Map<Element, Arrow>): Arrow[] {
     const mine = new Set([arrow.getAttribute('id'), ...this.legacyOf(arrow).map((g) => g.getAttribute('id'))]);
     const mates = new Set<Arrow>();
     for (const x of (st.getAttribute('ReactionStepArrows') ?? '').trim().split(/\s+/, MAX_STEP_ARROWS)) {
@@ -3609,7 +3657,7 @@ class CdxmlWriter {
       const newer = el?.getAttribute('SupersededBy');
       if (el && !arrowOf.has(el) && newer) el = byId.get(newer);
       const a = el && el !== arrow ? arrowOf.get(el) : undefined;
-      if (a && isStepArrow(this.doc, a)) mates.add(a);
+      if (a && stepOf.get(el!) === st && isStepArrow(this.doc, a)) mates.add(a);
     }
     return [...mates];
   }
@@ -3623,7 +3671,7 @@ class CdxmlWriter {
     const mine = new Set([arrow.getAttribute('id'), ...this.legacyOf(arrow).map((g) => g.getAttribute('id'))]);
     const ids = (st.getAttribute('ReactionStepArrows') ?? '').split(/\s+/).filter(Boolean);
     const rest = ids.filter((x) => !mine.has(x));
-    const stillStep = this.stepMates(st, arrow, byId, arrowOf).length > 0;
+    const stillStep = this.stepMates(st, arrow, stepOf, byId, arrowOf).length > 0;
     this.changed = true;
     if (stillStep) {
       if (rest.length !== ids.length) this.set(st, 'ReactionStepArrows', rest.join(' '));
