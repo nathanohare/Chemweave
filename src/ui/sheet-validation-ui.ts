@@ -108,7 +108,7 @@ export class SheetValidation {
     // the cell's own value starts picked
     const own = [...m.querySelectorAll<HTMLButtonElement>('button')], v = s.value(r, c);
     const cur = own.find((b, i) => b.textContent === now && !!cells[i] && cells[i].sheet.value(cells[i].row, cells[i].col) === v) ?? own.find((b) => b.textContent === now);
-    if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView({ block: 'nearest' }); }
+    if (cur) { cur.classList.add('picked'); cur.focus(); cur.scrollIntoView?.({ block: 'nearest' }); }
   }
 
   /** The different text entries in a cell's column, in the block of filled cells around it (as Excel's Pick From Drop-down List). */
