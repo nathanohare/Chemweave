@@ -13,7 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
-import { defaultAdduct, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
+import { defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
 import { fp, pyF, pyG, pyRepr, PyTuple, pySigned1 } from './pyrepr';
@@ -98,9 +98,9 @@ export interface HrmsResult {
 export const monoisotopic = (r: HrmsResult): chem.Peak => r.peaks.find((p) => p.mono) ?? r.peaks[0];
 export const outOfTolerance = (r: HrmsResult): boolean => r.ppm !== null && Math.abs(r.ppm) > r.tolerance;
 
-/** A number typed in a box ("145,0625" and "−3" too); null when it isn't one. */
+/** A number typed in a box ("145,0625", "−3" and "–25.3" with an en dash too); null when it isn't one ("120–122", a range). */
 export function parseNumber(text: unknown): number | null {
-  const t = partText(text).trim().replace(/,/g, '.').replace(/−/g, '-');
+  const t = partText(text).trim().replace(/,/g, '.').replace(/−/g, '-').replace(/^[‐-–\uFE63\uFF0D]/, '-');
   if (!t || !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t.replace(/_/g, ''))) {
     return /^[+-]?(inf(inity)?|nan)$/i.test(t) ? null : null;
   }
@@ -462,13 +462,11 @@ function autoValues(c: SiCompound): Set<string> {
 }
 
 const SCALE = /^\s*(\d*[.,]?\d+)\s*(mmol|[µμu]mol|mol)\s*\.?\s*$/i;
-const TO_MMOL: Record<string, number> = { mmol: 1, 'µmol': 0.001, mol: 1000 };
 function parseScale(text: string): [string, string] | null {
   const m = SCALE.exec(text);
   if (!m) return null;
-  const u = m[2].toLowerCase().replace('μ', 'µ');
+  const u = unitKey(m[2].toLowerCase());
   const unit = u === 'umol' ? 'µmol' : u;
-  if (!(unit in TO_MMOL)) return null;
   let n = m[1].replace(',', '.');
   if (n.startsWith('.')) n = '0' + n;
   return [n, unit];
@@ -515,6 +513,14 @@ const hetero = (which: string): string => {
   for (const a of ['F', 'P']) if (l === 'H' + a || l === a + 'H') return a;
   return '';
 };
+
+/** What the checks read from one NMR report's text, each read at most once in a pass over the compound, and only when a check asks. */
+interface NmrReading { peaks: nmr.Peak[]; header: ReturnType<typeof nmr.headerSolvent>; frequency: number | null }
+function nmrReading(text: string): NmrReading {
+  const once = <T>(read: () => T): (() => T) => { let got: { v: T } | null = null; return () => (got ??= { v: read() }).v; };
+  const peaks = once(() => nmr.peaks(text)), header = once(() => nmr.headerSolvent(text)), frequency = once(() => nmr.frequency(text));
+  return { get peaks() { return peaks(); }, get header() { return header(); }, get frequency() { return frequency(); } };
+}
 
 function largeJMessage(r: Json, large: nmr.Coupling[], fpAtoms: string[]): string {
   const label = r.label ? ` (${r.label})` : '';
@@ -585,8 +591,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const f: Fp = salt === null ? base : (() => { let got: string | null = null; return () => (got ??= fp(base(), salt)); })();
     const old: Fp = salt === null ? later(smiles, value, tol) : '';
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
-    const [, problem] = compoundHrms(project, c, facts);
-    if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
+    const [hrms, problem] = compoundHrms(project, c, facts);
+    // (EI gives the radical ion: an [M+H]+ in the Adduct box is most often the one new pages used to come with)
+    const eiHint = hrms && outOfTolerance(hrms) && eiIonization(partText(value.ionization)) && partText(value.adduct).trim() === '[M+H]+'
+      ? ` The ionization is EI, which gives ${chem.adductDisplay(defaultAdduct(partText(value.ionization).trim()))}: clear the Adduct box to use it.` : '';
+    if (problem && !problem.startsWith('HRMS formula') && problem !== facts?.error) out.push(w('hrms', 'hrms', problem + eiHint, problem.startsWith(`${TYPED_CATION} (`) && problem.includes('Clear the M formula box') ? 'hrms:typed-cation' : 'hrms:ppm', f, old));
     const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
@@ -629,6 +638,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const lines = reports.map((r) => reportText(r, '\n'));
   const textOf = (_r: Json, i: number): string => texts[i] ?? '';
   const linesOf = (_r: Json, i: number): string => lines[i] ?? '';
+  const readings = lines.map(nmrReading);
 
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
@@ -638,7 +648,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const label = r.label ? ` (${r.label})` : '';
       // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
       if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
-        const n = nmr.carbonSignalCount(linesOf(r, i));
+        const n = nmr.carbonSignalCount(linesOf(r, i), readings[i].peaks);
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
@@ -648,7 +658,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         }
       }
       if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
-        const total = nmr.protonCount(linesOf(r, i));
+        const total = nmr.protonCount(linesOf(r, i), readings[i].peaks);
         if (total && Math.abs(total - facts.hTotal) > 0.05) {
           let note = '';
           if (facts.hExch && Math.abs(facts.hTotal - total - facts.hExch) <= 0.05) note = ` The difference matches the ${facts.hExch} NH/OH hydrogen${facts.hExch !== 1 ? 's' : ''}, which often exchange and are not seen.`;
@@ -661,23 +671,25 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   // 4. solvent and impurity peaks ("NMR Chemical Shifts of Trace Impurities: Common Laboratory
   // Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist",
   // Organometallics 2010, 29, 2176, doi:10.1021/om100106e)
-  const table = nmr.projectImpurityTable(project.settings);
+  let table: nmr.ImpurityRow[] | null = null;
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
     const rid = idOf(r, i), text = textOf(r, i);
-    const solvent = nmr.solventOf(linesOf(r, i));
+    const reading = readings[i], solvent = nmr.solventOf(linesOf(r, i), reading.header);
     const nucleus = String(r.nucleus ?? '');
     // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
     // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
     // none ("2D NMR"), the note stands without a label)
-    const assumed = isProtiatedReport(nucleus, text) ? null : nmr.solventAssumption(linesOf(r, i));
+    const assumed = isProtiatedReport(nucleus, text) ? null : reading.header?.note ?? null;
     const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(plainDigits(nucleus));
     if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
     const iso = leadingIsotope(nucleus);
     if (!solvent || (iso !== '1H' && iso !== '13C')) return;
-    for (const p of nmr.peaks(linesOf(r, i))) {
+    table ??= nmr.projectImpurityTable(project.settings);
+    for (const p of reading.peaks) {
       if (p.end !== null) continue;
-      const mult = nmr.multiplicity(p), singlet = mult === 's' || mult === 'br s';
+      // (a ¹³C peak matches whatever its multiplicity: impurityMatch)
+      const mult = iso === '1H' ? nmr.multiplicity(p) : '', singlet = mult === 's' || mult === 'br s';
       const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
       if (what) out.push(w('impurity', 'nmr', `${nucleusLabel(nucleus)} NMR: δ ${pyG(p.shift)}${iso === '1H' ? ' (s)' : ''} is where ${what} appears in ${nmr.prettySolvent(solvent)} — check it isn't a solvent or impurity peak.`, `impurity:${rid}:${pyG(p.shift)}`, later(text)));
     }
@@ -727,11 +739,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmr.frequency(linesOf(r, i))] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [readings[i].frequency] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
-      const f = nmr.frequency(linesOf(r, i));
+      const f = readings[i].frequency;
       // (the leading isotope: 13C{1H} is 13C)
       const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
       if (!(iso in NMR_RATIOS) || !f) return;
@@ -824,11 +836,15 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   return out;
 }
 
-/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box); no pages: the whole file. */
+/** The warning for pages of an attached PDF that could not be drawn (each printed as a gray box), or lack a picture (minus their number); no pages: the whole file. */
 export function undrawnPagesMessage(file: string, pages: readonly number[]): string {
   if (!pages.length) return `${file} could not be read as a PDF, so the compiled SI leaves it out. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
-  const one = pages.length === 1;
-  return `${one ? `Page ${pages[0]}` : `Pages ${pages.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${one ? 'its' : 'their'} place. Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
+  const lost = pages.filter((n) => n < 0).map((n) => -n), bad = pages.filter((n) => n > 0);
+  const said = [
+    bad.length === 0 ? '' : `${bad.length === 1 ? `Page ${bad[0]}` : `Pages ${bad.join(', ')}`} of ${file} could not be drawn, so the compiled SI prints a gray box saying so in ${bad.length === 1 ? 'its' : 'their'} place.`,
+    lost.length === 0 ? '' : `A picture on ${lost.length === 1 ? `page ${lost[0]}` : `pages ${lost.join(', ')}`} of ${file} could not be read, so it is missing from the compiled SI.`,
+  ].filter(Boolean).join(' ');
+  return `${said} Check the PDF (open it, or print it again to PDF from the instrument's software) and attach it again.`;
 }
 
 /** "compound", "figure", "table" or "scheme" for a mentioned id. */

@@ -10,7 +10,7 @@
 // notice says so. The desktop app has its own updates (src/updates.ts) and never runs this.
 
 import { isTauri } from '@tauri-apps/api/core';
-import { notice, closeNotice } from './keep-ui';
+import { notice, closeNotice, hasNotice, setNoticeText } from './keep-ui';
 
 export interface WebUpdateHost {
   /** Finish what is being typed, so it counts as a change. */
@@ -31,6 +31,8 @@ export interface WebUpdateHost {
 export const CHECK_MS = 15 * 60_000;
 /** Coming back to the page asks again once this long has passed since the last time. */
 export const RECHECK_MS = 5 * 60_000;
+/** How often a notice that is showing checks that its words still hold. */
+const REWORD_MS = 2000;
 const KEY = 'web-update';
 
 /**
@@ -97,20 +99,33 @@ export class WebUpdates {
     if (this.mine && worthTelling(this.mine, published, null)) this.offer(published!, true);
   }
 
-  private offer(build: string, failed: boolean): void {
+  /** Keeps the notice's words true while it shows. */
+  private rewording: ReturnType<typeof setInterval> | undefined;
+
+  /** What the notice says, with what becomes of the work unsaved now. */
+  private wording(failed: boolean): string {
     const work = !this.host.anyDirty() ? ''
       : !this.host.recoveryOn() ? ' Save your work first: recovery copies are switched off.'
       // (an SI project's unsaved changes can't be copied: the notice mustn't promise they are; the
       // other tabs still are)
       : this.host.uncopyable?.() ? ' Save your SI projects first: their unsaved changes can’t be copied. Other unsaved work is kept and offered again when the page reopens.'
       : ' Unsaved work is copied first and offered again when the page reopens.';
-    const text = failed
+    return failed
       ? `A newer version was published while this page was open, so part of Chemweave couldn’t load. Reload to use the new version.${work}`
       : `A newer version of Chemweave has been published. Reload to use it.${work}`;
-    notice(KEY, failed ? 'Chemweave Was Updated' : 'New Version Available', text, [
+  }
+
+  private offer(build: string, failed: boolean): void {
+    notice(KEY, failed ? 'Chemweave Was Updated' : 'New Version Available', this.wording(failed), [
       { label: 'Reload', main: true, run: () => void this.reload() },
       { label: 'Later', run: () => { this.dismissed = build; } },
     ]);
+    // (work begun, or an SI project changed, while the notice waits: it says what a reload would do now)
+    clearInterval(this.rewording);
+    this.rewording = setInterval(() => {
+      if (hasNotice(KEY)) setNoticeText(KEY, this.wording(failed));
+      else clearInterval(this.rewording);
+    }, REWORD_MS);
   }
 
   /** Reload for the new version, unsaved work copied first. */

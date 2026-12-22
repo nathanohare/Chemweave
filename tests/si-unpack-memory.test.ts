@@ -108,6 +108,29 @@ describe('opening a project file in memory (web version)', () => {
     expect(names).toEqual(['project.json', 'sections/a.txt', 'spectra/a.pdf']);
   });
 
+  it('gives a Build/ or Snapshots/ beside build/ or snapshots/ a name of its own, as the desktop app does', () => {
+    // (on Windows and macOS the two are one folder, and what was unpacked into build/ is left out of the next save)
+    const made = (names: string[]) => unpackToMemory(zipSync(Object.fromEntries(names.map((n) => [n, strToU8(n)]))), 'Example.chemsi');
+    for (const prefix of ['', 'My SI/']) {
+      const folder = made(['project.json', 'build/undo.json', 'Build/notes.txt', 'snapshots/x.zip', 'SNAPSHOTS/mine.zip'].map((n) => prefix + n));
+      expect(folder.renamed.sort()).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`, `${prefix}SNAPSHOTS/mine.zip → ${prefix}_SNAPSHOTS/mine.zip`]);
+      expect(Object.keys(unzipSync(packMemory(folder))).sort()).toEqual(['_Build/notes.txt', '_SNAPSHOTS/mine.zip', 'project.json', 'snapshots/x.zip']);
+    }
+    // (a zip tool's entry for an empty build/ is a build folder too, as it is in the desktop app; one deeper down, or that would leave the project, isn't)
+    for (const prefix of ['', 'My SI/']) {
+      expect(made(['project.json', 'build/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
+      expect(made(['project.json', 'build/old/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
+    }
+    for (const dir of ['sections/build/', '../build/', '/build/', 'build2/', 'Build/']) expect(made(['project.json', dir, 'Build/notes.txt']).renamed).toEqual([]);
+    // (alone, or deeper in the project, a Build/ keeps its name)
+    const alone = made(['project.json', 'Build/notes.txt', 'sections/build/a.txt', 'sections/Build/b.txt']);
+    expect(alone.renamed).toEqual([]);
+    expect(alone.files.has('Build/notes.txt')).toBe(true);
+    // (none lost when the new name is taken, or two are the person's own)
+    const many = made(['project.json', 'build/undo.json', 'Build/a.txt', 'BUILD/a.txt', '_build/a.txt']);
+    expect(Object.values(unzipSync(packMemory(many))).map((b) => new TextDecoder().decode(b)).sort()).toEqual(['BUILD/a.txt', 'Build/a.txt', '_build/a.txt', 'project.json']);
+  });
+
   it('refuses to pack a folder with no project.json', () => {
     const folder = new MemoryFolder('Empty');
     folder.files.set('a.txt', strToU8('x'));

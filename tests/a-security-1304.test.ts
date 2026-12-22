@@ -174,14 +174,16 @@ describe('an SI project whose build/ and snapshots/ folders are stored with capi
     expect(got).not.toContain('Snapshots/2026-01-01_120000 (2).zip');
   });
 
-  it('keeps JSON files in the person\'s own Build/ up to date when a file is renamed, on a disk that doesn\'t tell case apart', async () => {
+  it('leaves JSON files in the person\'s own Build/ as they are when a file is renamed, and those held for Undo, on a disk that doesn\'t tell case apart', async () => {
     const f = new CaseBlindFolder('P');
     await SiProject.create(f, 'P');
     f.files.set('data/new.txt', new TextEncoder().encode('x'));
     f.files.set('Build/list.json', new TextEncoder().encode('{"file":"data/old.txt"}'));
     f.files.set('Build/chemweave-undo/u1/held.json', new TextEncoder().encode('{"file":"data/old.txt"}'));
     const changed = await rewriteRenamedRefs(f, [['data/old.txt', 'data/new.txt']]);
-    expect(changed).toEqual(['Build/list.json']);
+    // (what the person keeps in the project's folder is theirs: only the project's own files are changed)
+    expect(changed).toEqual([]);
+    expect(await f.readText('Build/list.json')).toBe('{"file":"data/old.txt"}');
   });
 
   // (a disk that tells case apart, and the web's folder in memory: Chemweave writes build/ and

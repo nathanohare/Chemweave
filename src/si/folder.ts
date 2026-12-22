@@ -1,6 +1,8 @@
 // Where an SI project's files are: a folder on this computer (the desktop app), or, for the
 // tests, a folder kept in memory. Paths inside it are relative and use "/".
 
+import { decodeUnmarked } from '../text/code-page';
+
 export interface SiFolder {
   /** The folder's own path or name, as shown to the person. */
   readonly where: string;
@@ -96,49 +98,13 @@ export function isTrashPath(rel: string): boolean {
 
 /**
  * Project text is UTF-8, but a file saved by another editor (Notepad's "ANSI", Windows-1252)
- * is still read rather than failing: bytes that aren't UTF-8 are read as Windows-1252, as
- * SI Assistant reads them.
+ * is still read rather than failing (decodeUnmarked, as an instrument's report is read).
  */
 export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
   const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-  const body = bytes.subarray(start);
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(body);
-  } catch {
-    return decodeMixed(body);
-  }
-}
-
-/** How many bytes the UTF-8 character starting at `i` takes (0: the byte there is not the start of one). */
-function utf8Length(b: Uint8Array, i: number): number {
-  const c = b[i];
-  if (c < 0x80) return 1;
-  const cont = (k: number, lo = 0x80, hi = 0xbf): boolean => i + k < b.length && b[i + k] >= lo && b[i + k] <= hi;
-  if (c >= 0xc2 && c <= 0xdf) return cont(1) ? 2 : 0;
-  if (c === 0xe0) return cont(1, 0xa0) && cont(2) ? 3 : 0;
-  if (c === 0xed) return cont(1, 0x80, 0x9f) && cont(2) ? 3 : 0;
-  if (c >= 0xe1 && c <= 0xef) return cont(1) && cont(2) ? 3 : 0;
-  if (c === 0xf0) return cont(1, 0x90) && cont(2) && cont(3) ? 4 : 0;
-  if (c >= 0xf1 && c <= 0xf3) return cont(1) && cont(2) && cont(3) ? 4 : 0;
-  if (c === 0xf4) return cont(1, 0x80, 0x8f) && cont(2) && cont(3) ? 4 : 0;
-  return 0;
-}
-
-/** Text that is mostly UTF-8: only the bytes that are not are read as Windows-1252 (0xB0 → °), so a δ beside them stays a δ. */
-function decodeMixed(b: Uint8Array): string {
-  const utf8 = new TextDecoder('utf-8');
-  const cp1252 = new TextDecoder('windows-1252');
-  let out = '';
-  let good = 0;
-  for (let i = 0; i < b.length;) {
-    const n = utf8Length(b, i);
-    if (n) { i += n; continue; }
-    out += utf8.decode(b.subarray(good, i)) + cp1252.decode(b.subarray(i, i + 1));
-    good = ++i;
-  }
-  return out + utf8.decode(b.subarray(good));
+  return decodeUnmarked(bytes.subarray(start));
 }
 
 /** A text file as the program works with it: line ends are "\n" whatever editor saved it (as SI Assistant reads them). */

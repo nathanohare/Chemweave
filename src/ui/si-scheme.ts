@@ -8,11 +8,12 @@
 // scheme's Layout.
 
 import type { Contents, TextRun } from '../model';
-import type { Pasted } from '../io/clipboard';
+import { pastedElementLists, type Pasted } from '../io/clipboard';
+import { pastedDrawingRefusal } from '../si/live-si';
 import type { Json, SiCompound, SiProject, SiScheme } from '../si/project';
 import { fieldKeys, valuesOf, compoundName } from '../si/project';
 import { parseMarkup, MENTION, STRUCT } from '../si/markup';
-import { partText } from '../si/fields';
+import { partText, percentText } from '../si/fields';
 import { newId } from '../si/ids';
 import { siDrawingStyle } from '../si/drawing-style';
 import { textWidthOf } from '../si/page-setup';
@@ -230,7 +231,7 @@ export class SiSchemePage {
     const yl = el('input', 'si-scheme-yield');
     const auto = c && fieldKeys(c).includes('yield') ? partText((valuesOf(c).yield as Json | undefined)?.percent) : '';
     yl.value = 'yield' in box ? str(box.yield) : '';
-    yl.placeholder = auto ? `auto: ${auto}%` : 'yield';
+    yl.placeholder = auto ? `auto: ${percentText(auto)}` : 'yield';
     yl.setAttribute('aria-label', 'Yield');
     yl.title = c ? 'The yield printed under it: empty uses the compound’s Yield field; type to print something else' : 'The yield printed under it (empty: none)';
     this.onChange(yl, () => void this.act('Edit Yield', () => E.setBoxValues(this.p, this.k, id, { yield: yl.value.trim() ? yl.value : c ? null : '' }), false, true));
@@ -310,7 +311,7 @@ export class SiSchemePage {
       if (!label.length && c) label = [{ text: this.host.idOf(c), bold: true }];
       let yieldText = '';
       if ('yield' in b) yieldText = str(b.yield).trim();
-      else if (c && fieldKeys(c).includes('yield')) { const pct = partText((valuesOf(c).yield as Json | undefined)?.percent).trim(); if (pct) yieldText = `${pct}%`; }
+      else if (c && fieldKeys(c).includes('yield')) { const pct = partText((valuesOf(c).yield as Json | undefined)?.percent).trim(); if (pct) yieldText = percentText(pct); }
       return { contents, label, yieldText, dx: Number(b.label_dx) || 0, dy: Number(b.label_dy) || 0 };
     };
     const structures = async (markup: string): Promise<Contents[]> => {
@@ -417,6 +418,9 @@ export class SiSchemePage {
         let got: Pasted;
         try { got = await this.host.readClipboard(); } catch (e) { this.host.flash(`The clipboard could not be read: ${e instanceof Error ? e.message : String(e)}`); return; }
         if (got.kind !== 'drawing') { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first.'); return; }
+        // (an element list, [C,N], is a query with no formula: refused, as on the compound's page)
+        const listed = pastedDrawingRefusal(pastedElementLists(got.doc));
+        if (listed) { this.host.flash(listed, 8000); return; }
         const m = this.host.molfileOf(got.doc.contents());
         if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.'); return; }
         if (await this.act('Paste Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!E.boxCompound(k, b)) && m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
