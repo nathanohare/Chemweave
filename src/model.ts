@@ -71,7 +71,8 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
   if (from.multi || from.charge || from.radical) return false;
   if (bondsAt(b.a2).some((x) => x !== b && (!outsideValence(x) || x.order === PARTIAL || (x.display === 'dative' && x.a2 === b.a2)))) return false;
   const around = bondsAt(b.a1), gives = around.filter((x) => x.display === 'dative' && x.a1 === b.a1).length;
-  let used = around.reduce((t, x) => t + (outsideValence(x) ? 0 : x.order), 0), z = from.z;
+  const own = around.filter((x) => !outsideValence(x)), half = own.filter((x) => x.order === 1.5).length;
+  let used = own.reduce((t, x) => t + x.order, 0), z = from.z;
   if (from.label && from.label.trim() !== SYMBOLS[z]) {
     // (a label by the atom it is bonded by; one bonded by a later atom, the N of CH2NMe2, is left as drawn)
     const g = atomLabelGraph(from, Math.round(used)), first = g?.atoms[0];
@@ -79,6 +80,9 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
     z = first.z;
     used += (first.hCount ?? 0) + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
   }
+  // (in a ring drawn with a circle a thiophene's S has two single bonds, and so has an N with a group on it; a
+  // pyridine's N has a double one: Doc.valenceSum)
+  if (half && (S_FAMILY.has(z) || used > 3)) used -= half / 2;
   return gives <= pairsToGive(z, used);
 }
 /** oxideBond in a drawing. */
