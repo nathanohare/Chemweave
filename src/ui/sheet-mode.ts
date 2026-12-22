@@ -393,32 +393,38 @@ export class SheetMode {
 
   /**
    * Convert Ink with AI: each structure in the cell under its ink, each text as that cell's text; where
-   * that cell holds something, the next empty one below. Nothing there is written over.
+   * that cell holds something or is hidden, the next empty one below. Nothing there is written over.
+   * False when one has no cell to go to: then nothing is changed.
    */
-  convertInk(things: InkThing[], ink: number[]): void {
-    const v = this.view, gone = new Set(ink), cells: { row: number; col: number }[] = [];
-    if (!v.sheet || !this.canInk()) return;
+  convertInk(things: InkThing[], ink: number[]): boolean {
+    const v = this.view, s0 = v.sheet, gone = new Set(ink), cells: { row: number; col: number }[] = [];
+    if (!s0 || !this.canInk()) return false;
     const z = v.zoom / 0.75, style = this.book!.drawingStyle;
+    for (const { box } of things) {
+      const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col), c = m?.c1 ?? col;
+      let r = m?.r1 ?? row;
+      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
+      while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
+      if (taken()) return false;
+      cells.push({ row: r, col: c });
+    }
     this.edit('Convert Ink', (s) => {
-      for (const { item, box, molblock } of things) {
-        const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s.mergeAt(row, col), c = m?.c1 ?? col;
-        let r = m?.r1 ?? row;
-        const taken = () => { const at = s.cell(r, c), over = s.mergeAt(r, c); return !!(at?.input || at?.structure || s.defAt(r, c) || (s.spillAt(r, c) && !s.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c))); };
-        while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
-        if (taken()) continue;
-        if (item.kind === 'text') s.setInput(r, c, /^[=+@'-]/.test(item.text) ? `'${item.text}` : item.text);
+      things.forEach(({ item, box, molblock }, i) => {
+        const { row: r, col: c } = cells[i];
+        // (a number is a number; what the sheet would take for a formula or a date, such as compound 1-2, is kept as written)
+        if (item.kind === 'text') s.setInput(r, c, /^[=+@'-]/.test(item.text) || /^\d+\s*[-/:.]\s*[a-z\d]+(\s*[-/:.]\s*\d+|$)/i.test(item.text) && !/^\d+\.\d+$/.test(item.text) ? `'${item.text}` : item.text);
         else if (item.kind === 'structure' && molblock) {
           const doc = new Doc();
           doc.style = { ...style };
           doc.edit('Read', () => { drawThings(doc, [{ item, box, molblock }]); });
           s.setStructure(r, c, doc.contents());
-        } else continue;
-        cells.push({ row: r, col: c });
-      }
+        }
+      });
       s.setObjects(s.objects.filter((o) => !gone.has(o.id)));
     });
     this.pageInk?.clear();
     if (cells.length) v.selectCell(cells[0].row, cells[0].col);
+    return cells.length > 0;
   }
 
   /** The Draw tab's tool changed. */

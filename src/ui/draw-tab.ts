@@ -57,7 +57,7 @@ export function inkOptions(row: HTMLElement, host: InkOptionsHost): () => void {
   const convert = document.createElement('button');
   convert.type = 'button';
   convert.className = 'ink-convert';
-  convert.innerHTML = `${ICONS['ink-convert']}<span>Convert with AI…</span>`;
+  convert.innerHTML = `${ICONS['ink-convert']}<span>Convert with AI</span>`;
   convert.title = CONVERT_TIP;
   convert.addEventListener('click', () => host.convert());
   row.append(swatches, width.l, clear.l, convert);

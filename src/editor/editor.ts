@@ -1127,11 +1127,11 @@ export class Editor {
   }
 
   /** Convert Ink with AI: what was read from ink, drawn in its place in one step and selected. */
-  convertInk(things: InkThing[], ink: number[]): void {
+  convertInk(things: InkThing[], ink: number[], within?: Partial<Rect>): void {
     const { doc } = this;
     doc.edit('Convert Ink', () => {
       for (const id of ink) doc.removeShape(id);
-      this.sel = drawThings(doc, things);
+      this.sel = drawThings(doc, things, within);
     });
     this.changed();
   }

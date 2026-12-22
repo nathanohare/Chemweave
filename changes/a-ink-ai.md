@@ -1,1 +1,1 @@
-Added: Draw ▸ Convert with AI…: with an AI model linked, handwritten structures, arrows and conditions become real ones. You see each one beside your ink first and choose which to replace; one Undo brings the ink back. Only the selected ink is sent.
+Added: Draw ▸ Convert with AI: with an AI model linked, handwritten structures, arrows and conditions become real ones. You see each one beside your ink first and choose which to replace; one Undo brings the ink back. Only the selected ink is sent.

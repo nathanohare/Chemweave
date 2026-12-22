@@ -2823,17 +2823,18 @@ export class DocumentMode {
   }
 
   /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
-  convertInk(things: InkThing[], ink: number[]): void {
+  convertInk(things: InkThing[], ink: number[]): boolean {
     const f = this.file;
-    if (!f || !this.canInk()) return;
+    if (!f || !this.canInk()) return false;
     const doc = new Doc();
     doc.style = { ...f.t.drawingStyle };
     doc.edit('Convert Ink', () => { drawThings(doc, things); });
     const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed;
-    if (!box) return;
+    if (!box) return false;
     const d = drawingForInk({ t: f.t, anchor: ed.anchor, focus: ed.focus }, f.layout(), ink, contents, box);
     this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
     this.pageInk?.clear();
+    return true;
   }
 
   /** The Draw tab's tool changed. */

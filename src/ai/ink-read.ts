@@ -10,7 +10,7 @@ import type { AiQuestion } from './link';
 /** A line of ink to read, on the page it is on (points). */
 export interface InkLine { id: number; pts: Vec[]; width: number }
 /** Lines near each other: a letter, an arrow, a whole structure. `n` is its number in the picture, from 1. */
-export interface InkMark { n: number; lines: InkLine[]; box: Rect }
+export interface InkMark { n: number; lines: InkLine[]; box: Rect; /** An arrow, by its shape: its shaft and head alone. */ arrow?: boolean }
 
 export type InkArrow = 'forward' | 'equilibrium' | 'resonance' | 'retro' | 'curved' | 'fishhook';
 export const INK_ARROWS: Record<InkArrow, string> = {
@@ -21,7 +21,7 @@ const DIRECTIONS: Record<string, Vec> = { right: { x: 1, y: 0 }, left: { x: -1, 
 interface Read { /** The marks it was read from, by number. */ marks: number[]; /** What the model said is unclear. */ note: string; /** False when the model wasn't sure of it. */ sure: boolean }
 export type InkItem =
   | Read & { kind: 'structure'; smiles: string }
-  | Read & { kind: 'arrow'; arrow: InkArrow; direction: Vec | null; above: string; below: string }
+  | Read & { kind: 'arrow'; arrow: InkArrow; direction: Vec | null; /** Turned round by hand. */ flip?: boolean; above: string; below: string }
   | Read & { kind: 'text'; text: string }
   /** Something it could not read, or didn't mention: it stays as ink. */
   | Read & { kind: 'other' };
@@ -36,26 +36,84 @@ const size = (r: Rect) => Math.hypot(r.x2 - r.x1, r.y2 - r.y1);
 /** The most marks a picture is given: more than this and their numbers can't be read. */
 const MOST_MARKS = 60;
 
-/** Lines no further apart than `gap` put together, in reading order (down the page, then across). */
-function grouped(lines: InkLine[], gap: number): InkMark[] {
+/** How sharply (degrees) a line turns back where the point of an arrow's head is, and how far its barbs may stand from the shaft. */
+const TURNS_BACK = 110, BARB = [12, 70] as const;
+const degrees = (a: Vec, b: Vec) => (Math.acos(Math.max(-1, Math.min(1, (a.x * b.x + a.y * b.y) / (Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y) || 1)))) * 180) / Math.PI;
+
+/** Where along a line (points 1 apart) the shaft of an arrow ends, its head drawn in the same line: it turns back sharply there, and stays near. Null when it has no such head. */
+function headInLine(pts: Vec[]): number | null {
+  const w = 3, turn = (i: number) => degrees(sub(pts[i], pts[i - w]), sub(pts[i + w], pts[i]));
+  for (let i = w; i < pts.length - w; i++) {
+    if (turn(i) < TURNS_BACK) continue;
+    let tip = i;
+    for (let j = i + 1; j <= i + w && j < pts.length - w; j++) if (turn(j) > turn(tip)) tip = j;
+    // (a shaft long enough to be one, and a head that stays by its end)
+    return tip >= 18 && pts.slice(tip).every((p) => dist(p, pts[tip]) <= tip * 0.45) ? tip : null;
+  }
+  return null;
+}
+
+/** An arrow's shaft: its points from tail to head, and whether a head shows at each end. */
+interface Shaft { pts: Vec[]; tail: boolean; head: boolean }
+
+/** The shaft of an arrow drawn in one line, or the whole line. */
+function shaftOf(l: InkLine): Shaft {
+  const pts = alongStroke(l.pts, 1), tip = headInLine(pts);
+  if (tip !== null) return { pts: pts.slice(0, tip + 1), tail: false, head: true };
+  const back = pts.slice().reverse(), first = headInLine(back);
+  return first === null ? { pts, tail: false, head: false } : { pts: back.slice(0, first + 1), tail: false, head: true };
+}
+
+/** Whether a short line is a barb (or both barbs) of a head at the end of a shaft: it starts there and runs back beside it. */
+function isBarb(l: InkLine, s: Vec[], end: 0 | 1): boolean {
+  const at = end ? s[s.length - 1] : s[0], reach = Math.min(8, s.length * 0.3), back = sub(s[Math.round(end ? s.length - 1 - reach : reach)] ?? at, at);
+  const pts = l.pts, tip = pts.reduce((a, b) => (dist(b, at) < dist(a, at) ? b : a));
+  if (dist(tip, at) > Math.max(3, Math.min(6, s.length * 0.12))) return false;
+  const arms = [pts[0], pts[pts.length - 1]].filter((p) => dist(p, tip) >= 3);
+  return arms.length > 0 && arms.every((p) => { const a = degrees(sub(p, tip), back); return a >= BARB[0] && a <= BARB[1] && dist(p, tip) <= s.length * 0.5; });
+}
+
+/** The arrows among the lines, by their shape: the shaft of each with the lines of its head. An arrow drawn against a structure is then still a mark of its own. */
+function arrowsIn(lines: InkLine[]): InkLine[][] {
+  const long = lines.flatMap((l) => { const d = size(boxOfPoints([l.pts])); return d >= 14 ? [{ l, d, s: shaftOf(l) }] : []; }).slice(0, 400);
+  const heads = new Map<InkLine, InkLine[]>(), used = new Set<InkLine>();
+  // (the longest first: a barb is not taken for a shaft)
+  for (const { l, d, s } of long.sort((a, b) => b.d - a.d)) {
+    if (used.has(l)) continue;
+    const barbs = lines.filter((o) => o !== l && !used.has(o) && !heads.has(o) && o.pts.length > 1 && size(boxOfPoints([o.pts])) <= d * 0.6 && (isBarb(o, s.pts, 0) || isBarb(o, s.pts, 1)));
+    if (!barbs.length && !s.head) continue;
+    heads.set(l, barbs);
+    for (const b of barbs) used.add(b);
+  }
+  return [...heads].map(([l, barbs]) => [l, ...barbs]);
+}
+
+/** The most points kept to find a square's lines by. */
+const POINTS = 6;
+
+/** Lines no further apart than `gap` put together, but for the arrows, each on its own, in reading order (down the page, then across). */
+function grouped(all: InkLine[], gap: number, arrows: InkLine[][]): InkMark[] {
+  const apart = new Set(arrows.flat()), lines = all.filter((l) => !apart.has(l));
   const parent = lines.map((_, i) => i);
   const root = (i: number): number => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; }; // bounded: each step goes nearer the root
-  // (the points of every line in squares a gap wide: only those in squares beside each other are compared)
-  const squares = new Map<string, { p: Vec; i: number }[]>();
+  // (the points of every line in squares so small that any two in one are within the gap: a full
+  // square stands for every later point in it, which keeps a dense scribble quick)
+  const side = gap / Math.SQRT2, squares = new Map<string, { p: Vec; i: number }[]>();
   lines.forEach((l, i) => {
     for (const p of alongStroke(l.pts, gap / 3)) {
-      const cx = Math.floor(p.x / gap), cy = Math.floor(p.y / gap);
-      for (let x = cx - 1; x <= cx + 1; x++) for (let y = cy - 1; y <= cy + 1; y++) {
+      const cx = Math.floor(p.x / side), cy = Math.floor(p.y / side), key = `${cx},${cy}`, had = squares.get(key);
+      if (had) parent[root(had[0].i)] = root(i);
+      if (had && had.length >= POINTS) continue;
+      for (let x = cx - 2; x <= cx + 2; x++) for (let y = cy - 2; y <= cy + 2; y++) {
         for (const o of squares.get(`${x},${y}`) ?? []) if (root(o.i) !== root(i) && dist(o.p, p) <= gap) parent[root(o.i)] = root(i);
       }
-      const key = `${cx},${cy}`, had = squares.get(key);
-      // (one point of a line to a square is enough to find it by, and keeps a scribble quick)
-      if (!had) squares.set(key, [{ p, i }]); else if (had.filter((o) => o.i === i).length < 4) had.push({ p, i });
+      if (had) had.push({ p, i }); else squares.set(key, [{ p, i }]);
     }
   });
   const by = new Map<number, InkLine[]>();
   lines.forEach((l, i) => { const r = root(i); by.set(r, [...(by.get(r) ?? []), l]); });
-  const marks = [...by.values()].map((ls) => ({ n: 0, lines: ls, box: boxOfPoints(ls.map((l) => l.pts)) }));
+  const mark = (ls: InkLine[]): InkMark => ({ n: 0, lines: ls, box: boxOfPoints(ls.map((l) => l.pts)) });
+  const marks = [...[...by.values()].map(mark), ...arrows.map((ls) => ({ ...mark(ls), arrow: true }))];
   // (rows as tall as the tallest thing in them)
   marks.sort((a, b) => a.box.y1 - b.box.y1);
   const rows: { bottom: number; marks: InkMark[] }[] = [];
@@ -66,14 +124,15 @@ function grouped(lines: InkLine[], gap: number): InkMark[] {
   return rows.flatMap((r) => r.marks.sort((a, b) => a.box.x1 - b.box.x1)).map((m, i) => ({ ...m, n: i + 1 }));
 }
 
-/** The lines selected put into marks: those about as close together as the lines of one letter or ring. */
+/** The lines selected put into marks: those about as close together as the lines of one letter or ring, and each arrow. */
 export function inkMarks(lines: InkLine[]): InkMark[] {
   const real = lines.filter((l) => l.pts.length > 0);
   if (!real.length) return [];
   const sizes = real.map((l) => size(boxOfPoints([l.pts]))).sort((a, b) => a - b);
   let gap = Math.max(3, Math.min(14, sizes[Math.floor(sizes.length / 2)] * 0.3));
-  let marks = grouped(real, gap);
-  for (let i = 0; i < 12 && marks.length > MOST_MARKS; i++) marks = grouped(real, gap *= 1.4);
+  let arrows = arrowsIn(real), marks = grouped(real, gap, arrows);
+  if (marks.length > MOST_MARKS) marks = grouped(real, gap, arrows = []);
+  for (let i = 0; i < 12 && marks.length > MOST_MARKS; i++) marks = grouped(real, gap *= 1.4, arrows);
   return marks;
 }
 
@@ -84,8 +143,10 @@ const PICTURE = 1500;
 export function inkPicture(marks: InkMark[], o: { numbered?: boolean; most?: number } = {}): HTMLCanvasElement | null {
   const box = boxOfPoints(marks.flatMap((m) => m.lines.map((l) => l.pts)));
   const wide = Math.max(1, ...marks.flatMap((m) => m.lines.map((l) => l.width)));
-  const pad = wide + (o.numbered ? 14 : 6), w = box.x2 - box.x1 + 2 * pad, h = box.y2 - box.y1 + 2 * pad;
-  const k = Math.min(4, (o.most ?? PICTURE) / Math.max(w, h));
+  // (room for the numbers, which are larger on the page the more the picture is shrunk)
+  const long = Math.max(box.x2 - box.x1, box.y2 - box.y1), most = o.most ?? PICTURE, px = Math.max((17 * long) / Math.max(1, most - 80), 7);
+  const pad = wide + (o.numbered ? px + 4 : 6), w = box.x2 - box.x1 + 2 * pad, h = box.y2 - box.y1 + 2 * pad;
+  const k = Math.min(4, most / Math.max(w, h));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k));
   c.height = Math.max(1, Math.round(h * k));
@@ -105,7 +166,6 @@ export function inkPicture(marks: InkMark[], o: { numbered?: boolean; most?: num
     ctx.stroke();
   }
   if (o.numbered) {
-    const px = Math.max(16 / k, 7);
     ctx.font = `bold ${px}px Arial, sans-serif`;
     ctx.textBaseline = 'bottom';
     ctx.strokeStyle = ctx.fillStyle = '#1e5bd8';
@@ -137,44 +197,51 @@ export function inkQuestion(plain: string, numbered: string): AiQuestion {
   return { system: SYSTEM, text: ASK, images: [plain, numbered].map((data) => ({ mime: 'image/png', data })), maxTokens: 6000 };
 }
 
-const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 2000) : typeof v === 'number' ? String(v) : '');
+/** The longest text taken from an answer, and the most items. */
+const LONGEST = 2000, MOST_ITEMS = 200;
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, LONGEST) : typeof v === 'number' ? String(v) : '');
 
 /** A stereo bond's backslash not doubled ("C/C=C\C") would be JSON's escape: those in a SMILES are doubled. */
 const doubled = (s: string) => s.replace(/("smiles"\s*:\s*")([^"]*)"/g, (_, key: string, v: string) => `${key}${v.replace(/\\+(?!\/)/g, (b) => (b.length % 2 ? b + '\\' : b))}"`);
 
 /** Every item object in an answer: the "items" of the JSON, or, where that was cut off or is damaged, those that are whole. */
-function rawItems(answer: string): Record<string, unknown>[] {
+function rawItems(answer: string): { items: Record<string, unknown>[]; /** Not all of them: the answer was cut off, or has more than are taken. */ cut: boolean } {
+  const some = (all: unknown[], cut: boolean) => { const items = all.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object'); return { items: items.slice(0, MOST_ITEMS), cut: cut || items.length > MOST_ITEMS }; };
   const s = doubled(answer);
   const parse = (j: string): unknown => { try { return JSON.parse(j) as unknown; } catch { return null; } };
   for (const j of jsonObjects(s)) {
     const items = (parse(j) as { items?: unknown } | null)?.items;
-    if (Array.isArray(items)) return items.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+    if (Array.isArray(items)) return some(items, false);
   }
   const at = s.indexOf('[', Math.max(0, s.indexOf('"items"')));
-  return at < 0 ? [] : jsonObjects(s.slice(at)).map(parse).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && 'type' in x);
+  return at < 0 ? some([], false) : some(jsonObjects(s.slice(at)).map(parse).filter((x) => !!x && typeof x === 'object' && 'type' in x), true);
 }
 
 /** An item's marks, those there are. */
-const marksOf = (r: Record<string, unknown>, known: ReadonlySet<number>) => [...new Set((Array.isArray(r.marks) ? r.marks : [r.marks]).map(Number))].filter((n) => known.has(n));
+const marksOf = (r: Record<string, unknown>, known: ReadonlySet<number>) => [...new Set((Array.isArray(r.marks) ? r.marks : [r.marks]).map((n) => (typeof n === 'number' || typeof n === 'string' ? Number(n) : NaN)))].filter((n) => known.has(n));
 
-/** How many things an answer names that go with none of the ink: they can't be placed, so the window says they were left out. */
-export function strayItems(answer: string, marks: InkMark[]): number {
-  const known = new Set(marks.map((m) => m.n));
-  return rawItems(answer).filter((r) => r.type !== 'other' && !marksOf(r, known).length).length;
+/** How many things an answer names that go with none of the ink (they can't be placed), and whether it was cut off: the window says so. */
+export function missedItems(answer: string, marks: InkMark[]): { stray: number; cut: boolean } {
+  const known = new Set(marks.map((m) => m.n)), { items, cut } = rawItems(answer);
+  return { stray: items.filter((r) => r.type !== 'other' && !marksOf(r, known).length).length, cut };
 }
+
+/** Whether the model says it is sure: a yes, or nothing said and nothing noted. */
+const isSure = (r: Record<string, unknown>) => (r.sure === undefined ? !text(r.note) : r.sure === true || r.sure === 'true');
 
 /** The model's answer as items, each with marks there are; whatever it left out is added as unread. Null when it isn't an answer at all. */
 export function readInkAnswer(answer: string, marks: InkMark[]): InkItem[] | null {
-  const raw = rawItems(answer);
+  const raw = rawItems(answer).items;
   if (!raw.length) return null;
   const known = new Set(marks.map((m) => m.n)), told = new Set<number>(), out: InkItem[] = [];
   for (const r of raw) {
     const its = marksOf(r, known);
     // (with no mark of its own there is nowhere to put it, and nothing it would replace)
     if (!its.length) continue;
-    const read: Read = { marks: its, note: text(r.note), sure: r.sure !== false };
+    const read: Read = { marks: its, note: text(r.note), sure: isSure(r) };
     const smiles = text(r.smiles), words = text(r.text);
-    if (r.type === 'structure' && smiles) out.push({ ...read, kind: 'structure', smiles });
+    // (cut short, a SMILES would be of another structure)
+    if (r.type === 'structure' && smiles && !(typeof r.smiles === 'string' && r.smiles.trim().length > LONGEST)) out.push({ ...read, kind: 'structure', smiles });
     else if (r.type === 'arrow') out.push({ ...read, kind: 'arrow', arrow: Object.hasOwn(INK_ARROWS, String(r.arrow)) ? r.arrow as InkArrow : 'forward', direction: Object.hasOwn(DIRECTIONS, String(r.direction)) ? DIRECTIONS[String(r.direction)] : null, above: text(r.above), below: text(r.below) });
     else if (r.type === 'text' && words) out.push({ ...read, kind: 'text', text: words });
     else out.push({ ...read, kind: 'other', sure: false });
@@ -194,21 +261,31 @@ export function replacedInk(chosen: InkItem[], all: InkItem[], marks: InkMark[])
 /** Within this of level or upright, an arrow drawn by hand was meant to be. */
 const LEVEL = Math.tan((12 * Math.PI) / 180);
 
-/** Where an arrow drawn by hand runs, from its longest line: straight, or (a curved one) with the arc that line bends in. */
-export function arrowLine(lines: InkLine[], item: { arrow: InkArrow; direction: Vec | null }): { tail: Vec; head: Vec; sweep: number } {
+/** An arrow's own lines among its marks (the rest is writing at it); null when they can't be told from another item's, drawn in the same mark. */
+export function arrowInk(item: InkItem, all: InkItem[], marks: InkMark[]): InkLine[] | null {
+  const its = marks.filter((m) => item.marks.includes(m.n)), arrows = its.filter((m) => m.arrow);
+  const alone = (arrows.length ? arrows : its).filter((m) => m.arrow || !all.some((o) => o !== item && o.kind !== 'other' && o.marks.includes(m.n)));
+  return alone.length ? alone.flatMap((m) => m.lines) : null;
+}
+
+/**
+ * Where an arrow drawn by hand runs, from its longest line: straight, or (a curved one) with the arc
+ * that line bends in. The head drawn says which way it points; where none shows, the model does.
+ * Null for a dot.
+ */
+export function arrowLine(lines: InkLine[], item: { arrow: InkArrow; direction: Vec | null; flip?: boolean }): { tail: Vec; head: Vec; sweep: number } | null {
   const curved = item.arrow === 'curved' || item.arrow === 'fishhook';
-  const shaft = lines.reduce((a, b) => (size(boxOfPoints([b.pts])) > size(boxOfPoints([a.pts])) ? b : a));
-  const pts = alongStroke(shaft.pts, 1), start = pts[0];
-  // (its two ends: where it starts, or the point furthest from there when the head was drawn in the same line)
+  const line = lines.reduce((a, b) => (size(boxOfPoints([b.pts])) > size(boxOfPoints([a.pts])) ? b : a));
+  const { pts, head: own } = shaftOf(line);
+  let tail = pts[0], head = pts[pts.length - 1];
+  // (a head this doesn't see, such as a filled one, leaves the line's end somewhere on it: the point furthest off is nearer the tip)
   const far = (p: Vec) => pts.reduce((a, b) => (dist(b, p) > dist(a, p) ? b : a), p);
-  let tail = start, head = far(start);
-  if (!curved) tail = far(head);
-  // (the short lines of a head drawn apart show which end it is at)
-  const others = lines.filter((l) => l !== shaft && size(boxOfPoints([l.pts])) < size(boxOfPoints([shaft.pts])) * 0.5).flatMap((l) => l.pts);
-  const near = (p: Vec) => Math.min(Infinity, ...others.slice(0, 5000).map((q) => dist(p, q)));
+  if (!curved && !own) { head = far(tail); tail = far(head); }
+  if (dist(tail, head) < 3) return null;
+  const barbs = lines.filter((l) => l !== line && l.pts.length > 1), at = [0, 1].map((end) => (end === 1 && own) || barbs.some((l) => isBarb(l, pts, end as 0 | 1)));
   const run = sub(head, tail), said = item.direction ? run.x * item.direction.x + run.y * item.direction.y : 0;
-  const across = item.direction && Math.abs(said) > dist(tail, head) * 0.35;
-  if (across ? said < 0 : near(tail) < near(head) * 0.6) [tail, head] = [head, tail];
+  if (at[0] !== at[1] ? at[0] : said < -dist(tail, head) * 0.35) [tail, head] = [head, tail];
+  if (item.flip) [tail, head] = [head, tail];
   if (!curved) {
     const mid = { x: (tail.x + head.x) / 2, y: (tail.y + head.y) / 2 }, half = Math.max(8, dist(tail, head) / 2);
     const d = sub(head, tail), way = Math.abs(d.y) <= Math.abs(d.x) * LEVEL ? { x: Math.sign(d.x) || 1, y: 0 } : Math.abs(d.x) <= Math.abs(d.y) * LEVEL ? { x: 0, y: Math.sign(d.y) } : norm(d);

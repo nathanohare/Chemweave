@@ -62,9 +62,9 @@ Each stroke is one step of Undo. Ink is saved with the file, prints, and is in e
 With an AI model linked in **Edit ▸ Settings ▸ AI and Online**, handwritten structures, reaction arrows, curved arrows, conditions and notes can be turned into real ones. Nothing is read until you ask, and there is no reader for handwriting without an AI model.
 
 1. Select the ink with **Lasso Select** or **Select**.
-2. Choose **Draw ▸ Convert with AI…** (also **Insert ▸ Ink ▸ Convert Ink with AI…** and the right-click menu). It shows only when a model is linked and pen ink is selected. Highlighter ink is never read.
+2. Choose **Draw ▸ Convert with AI** (also **Insert ▸ Ink ▸ Convert Ink with AI…** and the right-click menu). It shows only when a model is linked and pen ink is selected. Highlighter ink is never read.
 3. The window shows the picture that will be sent and where to. Click **Send**. Only the selected ink is sent, never the rest of the page.
-4. Each thing read is shown beside the ink it was read from. Check each one: the chemistry engine checks every structure, and those it can't read or the model was unsure of are marked ⚠ and left unchecked. Correct a SMILES, an arrow's type or its text in place.
+4. Each thing read is shown beside the ink it was read from. Check each one: the chemistry engine checks every structure, and those it can't read or the model was unsure of are marked ⚠ and left unchecked. So are curved arrows, since the structures under them are drawn afresh: check which atoms and bonds each one runs between. Correct a SMILES, an arrow's type, direction or text in place.
 5. Check the ones you want and click **Replace**. Only their ink is replaced, and one Undo brings it back.
 
 In a canvas, a slide or a design you get structures, arrows and text as if you had drawn them, in the file's drawing style. In a document they are one drawing in front of the text, where the ink was. In a spreadsheet each structure or text goes in the cell under its ink; an arrow stays as ink, since a cell can't hold one. With **Local only** on, only a model on this computer is asked.

@@ -1145,7 +1145,7 @@ const pagePens: InkPens = {
   changed: () => showInk(),
   menu: (x, y) => void popupMenu(x, y, [
     ...(inkHost.canConvert() ? [['Convert Ink with AI…', inkHost.convert] as [string, () => void], null] : []),
-    ...(['cut', 'copy', 'delete'] as const).map((c) => [{ cut: 'Cut', copy: 'Copy', delete: 'Delete' }[c], () => void command(c)] as [string, () => void]),
+    ['Cut', () => void command('cut')], ['Copy', () => void command('copy')], ['Delete', () => void pageInkNow()?.erase()],
   ]),
   write: async (html) => {
     forgetCopy();
@@ -1170,19 +1170,30 @@ function handwriting(): InkLine[] {
 /** Convert Ink with AI: shows what the linked model reads the selected ink as, and draws what is chosen in its place. */
 async function convertInk(): Promise<void> {
   finishTyping();
-  const lines = handwriting(), page = onPageInk() ? pageInkNow() : null, tab = focusTab(), sheet = page && sheetActive(), at = doc;
+  const lines = handwriting(), page = onPageInk() ? pageInkNow() : null, tab = focusTab(), sheet = page && sheetActive() ? sheetMode.view.sheet : null, drawing = doc.contentsKey;
+  // (another tab, sheet or slide shown meanwhile has other ink)
+  const gone = () => {
+    if (focusTab() === tab && (sheet ? sheetMode.view.sheet === sheet : page || doc.contentsKey === drawing)) return false;
+    flash('Another page is showing now, so the ink was left as it was.', 6000);
+    return true;
+  };
   if (!lines.length) { flash('Select the ink to convert first: Draw ▸ Lasso Select, then drag a loop around it.', 6000); return; }
   if (!await aiReady(aiPrefs).catch(() => false)) { flash('Link an AI model in Edit ▸ Settings ▸ AI and Online to convert ink.', 6000, { label: 'AI Model…', run: () => void aiSettings() }); return; }
   if (!chem.ready) { flash(engineDownText()); return; }
   const { openInkReview } = await import('./ui/ink-review');
+  if (gone()) return;
   await openInkReview({
     lines, prefs: aiPrefs, chem,
     style: sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style,
     ...(sheet ? { cannot: (i) => (i.kind === 'arrow' ? 'Cells hold structures and text: an arrow stays as ink.' : null) } : {}),
     convert: (things, ink) => {
-      // (another tab or slide brought forward meanwhile, by a program linked to the app, has other ink)
-      if (focusTab() !== tab || doc !== at) { flash('Another page came to the front, so the ink was left as it was.', 6000); return; }
-      if (sheet) sheetMode.convertInk(things, ink); else if (page) docMode.convertInk(things, ink); else editor.convertInk(things, ink);
+      if (gone()) return;
+      if (page) {
+        if (sheet ? !sheetMode.convertInk(things, ink) : !docMode.convertInk(things, ink)) { flash(sheet ? 'There is no empty cell under the ink, so it was left as it was.' : 'Nothing could be drawn here, so the ink was left as it was.', 6000); return; }
+      } else {
+        const deck = deckNow(), p = doc.page;
+        editor.convertInk(things, ink, deck ? { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h } : p ? { x1: 0, y1: 0, ...(p.grow ? {} : { x2: p.w * (p.across ?? 1), y2: p.h * (p.down ?? 1) }) } : {});
+      }
       showInk();
       flash(`Converted ${things.length === 1 ? '1 item' : `${things.length} items`}. Check ${things.length === 1 ? 'it' : 'them'} against what you drew; Undo brings the ink back.`, 6000);
     },

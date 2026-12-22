@@ -4,7 +4,7 @@
 
 import { aiAsk, aiBase, aiName, isLocalAddress, localOnlyBlock, type AiPrefs } from '../ai/link';
 import { logRequest } from '../ai/assistant';
-import { arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, replacedInk, strayItems, type InkArrow, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
+import { arrowInk, arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, missedItems, replacedInk, type InkArrow, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
 import { drawThings, type InkThing } from '../ai/ink-draw';
 import { checkRead, type Engine } from '../recognise/check';
 import { recordPicture, pictureSvg } from '../render/picture';
@@ -57,9 +57,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   /** Before anything is sent: the picture that would be, and where to. */
   function before(problem = ''): void {
     const blocked = localOnlyBlock(h.prefs);
-    status.textContent = `Will send: a picture of the selected ink (${count(h.lines.length, 'line')}), to ${who}${local ? ' on this computer' : ''}. Nothing else on the page is sent.`;
+    status.textContent = `Will send: a picture of the selected ink (${count(h.lines.length, 'line')}), to ${who}${local ? ' on this computer' : ', over the internet'}. Nothing else on the page is sent.`;
     const pic = inkPicture(marks);
-    if (pic) pic.className = 'ink-sent';
+    if (pic) { pic.className = 'ink-sent'; pic.setAttribute('role', 'img'); pic.setAttribute('aria-label', 'The selected ink, as it will be sent'); }
     list.replaceChildren(...(pic ? [pic] : []), ...[blocked ?? '', problem].filter(Boolean).map((t) => el('div', { className: 'import-problem', textContent: '⚠ ' + t })));
     go.textContent = problem ? 'Send Again' : 'Send';
     go.disabled = !!blocked;
@@ -77,7 +77,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
       const answer = await aiAsk(h.prefs, q), items = readInkAnswer(answer, marks);
       if (mine !== asked) return;
       if (!items) before('The AI model\'s answer could not be used. Try again, or link a model that reads pictures.');
-      else show(items, strayItems(answer, marks));
+      else show(items, missedItems(answer, marks));
     } catch (e) {
       if (mine === asked) before(e instanceof Error ? e.message : String(e));
     }
@@ -97,12 +97,20 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
       if (gen !== row.gen) return;
       if (typeof got === 'string') problems.push(got);
       else { problems.push(...got.problems); if (got.smiles !== null) thing = { item, box, molblock: got.molblock }; }
-    } else if (item.kind === 'arrow') thing = { item, box, line: arrowLine(its.flatMap((m) => m.lines), item) };
+    } else if (item.kind === 'arrow') {
+      const own = arrowInk(item, rows!.map((r) => r.item), marks), line = arrowLine(own ?? its.flatMap((m) => m.lines), item);
+      if (line) thing = { item, box, line }; else problems.push('Its ink is too small to be an arrow.');
+      if (line && !own) problems.push('Drawn too close to something else to tell its line apart: check where it goes.');
+      else if (line && (item.arrow === 'curved' || item.arrow === 'fishhook')) problems.push('Structures are drawn afresh, so check which atoms and bonds it runs between.');
+    }
     else if (item.kind === 'text' && item.text.trim()) thing = { item, box };
     const cannot = thing ? h.cannot?.(item) ?? null : null;
     if (cannot) { problems.push(cannot); thing = null; }
-    if (!item.sure && item.kind !== 'other' && !tickIt) problems.push(item.note ? `The AI model is unsure: ${item.note}` : 'The AI model is unsure of this one.');
-    else if (item.note && !tickIt) problems.push('The AI model says: ' + item.note);
+    // (what was written over is settled; an arrow has more to it than the one box changed)
+    const settled = tickIt && item.kind !== 'arrow';
+    if (rows!.some((r) => r !== row && r.item.kind === 'structure' && item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another structure: choose one.');
+    if (!item.sure && item.kind !== 'other' && !settled) problems.push(item.note ? `The AI model is unsure: ${item.note}` : 'The AI model is unsure of this one.');
+    else if (item.note && !settled) problems.push('The AI model says: ' + item.note);
     row.busy = false;
     row.thing = thing;
     const pic = thing ? picture(thing, h.style) : null;
@@ -122,11 +130,12 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     go.title = waiting ? 'Waiting for a structure to be checked' : n ? '' : 'Check what should replace its ink';
   }
 
-  function show(items: InkItem[], stray: number): void {
-    rows = items.map((item) => {
+  function show(items: InkItem[], { stray, cut }: { stray: number; cut: boolean }): void {
+    rows = items.map((item, i) => {
       const tick = el('input', { type: 'checkbox', title: 'Replace its ink' }), ink = inkPicture(marksOf(item), { most: 480 });
-      if (ink) ink.className = 'import-picture';
-      const notes = el('div', { className: 'import-notes' }), side = el('div', { className: 'import-side' }), out = el('div', { className: 'import-result', textContent: 'Checking…' });
+      tick.setAttribute('aria-label', `Replace the ink of item ${i + 1}`);
+      if (ink) { ink.className = 'import-picture'; ink.setAttribute('role', 'img'); ink.setAttribute('aria-label', `The ink of item ${i + 1}`); }
+      const notes = el('div', { className: 'import-notes', role: 'status' }), side = el('div', { className: 'import-side' }), out = el('div', { className: 'import-result', textContent: 'Checking…' });
       const row: Row = { item, tick, el: el('div', { className: 'import-row' }, tick, ink ?? '', out, side), out, notes, thing: null, gen: 0, busy: false };
       const field = (name: string, value: string, set: (v: string) => void, cls = '') => {
         const box = el('input', { type: 'text', className: cls, value, placeholder: name, spellcheck: false, title: name });
@@ -140,7 +149,10 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
         const kind = el('select', { title: 'Kind of arrow' }, ...Object.entries(INK_ARROWS).map(([v, name]) => new Option(name, v, false, v === item.arrow)));
         kind.setAttribute('aria-label', 'Kind of arrow');
         kind.addEventListener('change', () => { item.arrow = kind.value as InkArrow; void check(row, true); });
-        side.append(kind, field('Text above', item.above, (v) => { item.above = v; }), field('Text below', item.below, (v) => { item.below = v; }));
+        const flip = el('button', { type: 'button', textContent: '⇄', title: 'Reverse Direction' });
+        flip.setAttribute('aria-label', 'Reverse Direction');
+        flip.addEventListener('click', () => { item.flip = !item.flip; void check(row, true); });
+        side.append(el('div', { className: 'import-kind' }, kind, flip), field('Text above', item.above, (v) => { item.above = v; }), field('Text below', item.below, (v) => { item.below = v; }));
       } else side.append(el('div', { className: 'import-where', textContent: 'Not Read' }));
       side.append(notes);
       tick.disabled = true;
@@ -150,7 +162,10 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     list.replaceChildren(...rows.map((r) => r.el));
     all.hidden = none.hidden = false;
     const unsure = rows.filter((r) => r.item.kind !== 'other' && !r.item.sure).length;
-    status.textContent = `${who} read ${count(items.filter((i) => i.kind !== 'other').length, 'item')}.${unsure ? ` ${unsure} marked ⚠ need a closer look.` : ''}${stray ? ` ${count(stray, 'more item')} matched none of the ink and ${stray === 1 ? 'was' : 'were'} left out.` : ''}`;
+    status.textContent = `${who} read ${count(items.filter((i) => i.kind !== 'other').length, 'item')}.${unsure ? ` ${unsure} marked ⚠ need a closer look.` : ''}${stray ? ` ${count(stray, 'more item')} matched none of the ink and ${stray === 1 ? 'was' : 'were'} left out.` : ''}${cut ? ' The answer was cut off, so more may be missing.' : ''}`;
+    // (Send, which had the focus, waits for the checks)
+    list.tabIndex = -1;
+    list.focus();
     for (const r of rows) void check(r);
   }
 

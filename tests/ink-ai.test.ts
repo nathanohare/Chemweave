@@ -4,12 +4,13 @@
 import { docMode } from './doc-mode-harness';
 import { rig, stubBrowser } from './review-batch12-harness';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { arrowLine, inkMarks, readInkAnswer, replacedInk, type InkItem, type InkLine } from '../src/ai/ink-read';
+import { arrowInk, arrowLine, inkMarks, missedItems, readInkAnswer, replacedInk, type InkItem, type InkLine } from '../src/ai/ink-read';
 import { drawThings, type InkThing } from '../src/ai/ink-draw';
 import { DEFAULT_AI, type AiPrefs, type AiQuestion } from '../src/ai/link';
 import { inkShape, defaultInkLooks } from '../src/design/ink';
 import { addInk, inkOnPages, isInkObject } from '../src/document/ink-objects';
 import { sheetInkOf } from '../src/sheet/sheet-ink';
+import { plainMeasure } from '../src/chem/reaction';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { molToSmiles, smilesToMol } from '../src/cli/engine';
@@ -51,6 +52,25 @@ describe('ink put into marks', () => {
     expect(marks.flatMap((m) => m.lines).length).toBe(4000);
     expect(performance.now() - t0).toBeLessThan(4000);
   }, 15_000);
+  it('keeps an arrow drawn against a structure or its own writing a mark of its own', () => {
+    // (benzene drawn bond by bond with a double bond's inner line: no bond is taken for an arrow)
+    const c = (i: number, k = 1): [number, number] => [50 + 30 * k * Math.cos((i * Math.PI) / 3), 50 + 30 * k * Math.sin((i * Math.PI) / 3)];
+    const ringLines = Array.from({ length: 6 }, (_, i) => line(c(i), c(i + 1))), inner = [line(c(0, 0.8), c(1, 0.8)), line(c(2, 0.8), c(3, 0.8))];
+    expect(inkMarks([...ringLines, ...inner]).map((m) => [m.lines.length, !!m.arrow])).toEqual([[8, false]]);
+    const over = [line([95, 40], [100, 30], [105, 40])], shaft = line([84, 50], [150, 51]);
+    for (const head of [[line([142, 45], [150, 51], [143, 57])], [line([150, 51], [142, 45]), line([150, 51], [143, 57])]]) {
+      const marks = inkMarks([...ringLines, ...inner, shaft, ...head, ...over]), a = marks.filter((m) => m.arrow);
+      expect(a.map((m) => m.lines.map((l) => l.id))).toEqual([[shaft.id, ...head.map((l) => l.id)]]);
+      expect(marks.length).toBe(3);
+    }
+    const one = line([84, 50], [150, 50], [142, 44], [150, 50], [142, 56]);
+    expect(inkMarks([...ringLines, one]).map((m) => m.lines.length).sort()).toEqual([1, 6]);
+  });
+  it('is quick with a dense scribble', () => {
+    const many = Array.from({ length: 300 }, (_, i) => line(...Array.from({ length: 60 }, (_x, k): [number, number] => [200 + 150 * Math.sin(i * 7 + k * 2.4), 200 + 150 * Math.cos(i * 3 + k * 1.9)]))), t0 = performance.now();
+    expect(inkMarks(many).flatMap((m) => m.lines).length).toBe(300);
+    expect(performance.now() - t0).toBeLessThan(8000);
+  }, 20_000);
   it('leaves out a line with no point', () => { expect(inkMarks([line()])).toEqual([]); });
 });
 
@@ -76,6 +96,20 @@ describe('the answer read', () => {
     expect(readInkAnswer('I cannot read this.', marks)).toBeNull();
     expect(readInkAnswer('{"items": 4}', marks)).toBeNull();
   });
+  it('is sure only where the model says so, and never cuts a SMILES short', () => {
+    const sure = (more: object) => readInkAnswer(answer({ type: 'text', marks: [1], text: 'x', ...more }), marks)![0].sure;
+    expect([sure({}), sure({ sure: true }), sure({ note: 'or y' }), sure({ sure: 'false' }), sure({ sure: 0 }), sure({ sure: null })]).toEqual([true, true, false, false, false, false]);
+    expect(readInkAnswer(answer({ type: 'structure', marks: [1], smiles: 'C'.repeat(2001) }), marks)![0].kind).toBe('other');
+    expect(readInkAnswer(answer({ type: 'text', marks: true, text: 'x' }), marks)![0].kind).toBe('other');
+    expect(missedItems(answer({ type: 'text', marks: [1], text: 'x' }, { type: 'text', marks: [1], text: 'y' }).slice(0, -9), marks).cut).toBe(true);
+  });
+  it('tells an arrow\'s lines from its writing, and says when they can\'t be told from a structure\'s', () => {
+    const ms = [{ ...marks[0] }, { ...marks[1], arrow: true }, marks[2]], a = (m: number[]) => ({ type: 'arrow', marks: m });
+    const items = readInkAnswer(answer({ type: 'structure', marks: [1], smiles: 'C' }, a([1, 2, 3])), ms)!;
+    expect(arrowInk(items[1], items, ms)!.map((l) => l.id)).toEqual(marks[1].lines.map((l) => l.id));
+    const shared = readInkAnswer(answer({ type: 'structure', marks: [1], smiles: 'C' }, a([1])), marks)!;
+    expect(arrowInk(shared[1], shared, marks)).toBeNull();
+  });
   it('takes away a mark two items were read from only when both are chosen', () => {
     const items = readInkAnswer(answer({ type: 'structure', marks: [1, 2], smiles: 'C' }, { type: 'text', marks: [2, 3], text: 'a' }), marks)!, ids = marks.map((m) => m.lines[0].id);
     expect(replacedInk([items[0]], items, marks)).toEqual([ids[0]]);
@@ -87,20 +121,31 @@ describe('an arrow drawn by hand', () => {
   const at = (v: Vec) => [Math.round(v.x), Math.round(v.y)];
   it('points where its head is, or where the model says, and is level when nearly so', () => {
     const shaft = line([100, 50], [200, 55]), head = line([110, 42], [101, 50], [110, 58]);
-    const by = arrowLine([shaft, head], { arrow: 'forward', direction: null });
+    const by = arrowLine([shaft, head], { arrow: 'forward', direction: null })!;
     expect([by.head.x < by.tail.x, by.head.y === by.tail.y, by.sweep]).toEqual([true, true, 0]);
-    const said = arrowLine([shaft], { arrow: 'forward', direction: { x: -1, y: 0 } });
+    const said = arrowLine([shaft], { arrow: 'forward', direction: { x: -1, y: 0 } })!;
     expect(said.head.x).toBeLessThan(said.tail.x);
   });
   it('with its head in the same line still runs from end to end', () => {
-    const one = arrowLine([line([100, 50], [200, 50], [192, 44], [200, 50], [192, 56])], { arrow: 'forward', direction: { x: 1, y: 0 } });
+    const one = arrowLine([line([100, 50], [200, 50], [192, 44], [200, 50], [192, 56])], { arrow: 'forward', direction: { x: 1, y: 0 } })!;
     expect([at(one.tail), at(one.head)]).toEqual([[100, 50], [200, 50]]);
+  });
+  it('is turned by its head, not by writing at its other end or the model, and by hand', () => {
+    const shaft = line([100, 50], [200, 50]), head = line([192, 44], [200, 50], [192, 56]), word = [line([98, 40], [104, 34]), line([99, 34], [105, 40])];
+    const x = (lines: InkLine[], more: object = {}) => { const l = arrowLine(lines, { arrow: 'forward', direction: null, ...more })!; return Math.sign(l.head.x - l.tail.x); };
+    expect([x([shaft, ...word]), x([shaft, head, ...word], { direction: { x: -1, y: 0 } }), x([shaft, head], { flip: true })]).toEqual([1, 1, -1]);
+    expect(arrowLine([line([5, 5])], { arrow: 'curved', direction: null })).toBeNull();
+  });
+  it('that curves by more than half a circle ends where it was let go, or at the point of its head', () => {
+    const round = Array.from({ length: 41 }, (_, i): [number, number] => { const a = Math.PI + (i / 40) * 1.4 * Math.PI; return [100 + 30 * Math.cos(a), 100 + 30 * Math.sin(a)]; }), end = round[40];
+    const plain = arrowLine([line(...round)], { arrow: 'curved', direction: null })!, headed = arrowLine([line(...round, [end[0] + 7, end[1] - 6], end, [end[0] + 9, end[1] + 2])], { arrow: 'curved', direction: null })!;
+    for (const l of [plain, headed]) expect([Math.hypot(l.head.x - end[0], l.head.y - end[1]) < 2, at(l.tail), Math.abs(l.sweep) > Math.PI]).toEqual([true, [70, 100], true]);
   });
   it('that curves bends to the side it was drawn on', () => {
     const arc = (up: number) => line(...Array.from({ length: 21 }, (_, i): [number, number] => [100 + i * 5, 50 - up * Math.sin((i * Math.PI) / 20) * 30]));
     const doc = new Doc();
     for (const up of [1, -1]) {
-      const l = arrowLine([arc(up)], { arrow: 'curved', direction: { x: 1, y: 0 } });
+      const l = arrowLine([arc(up)], { arrow: 'curved', direction: { x: 1, y: 0 } })!;
       expect(Math.sign(l.sweep)).not.toBe(0);
       doc.edit('a', () => { drawThings(doc, [{ item: { kind: 'arrow', arrow: 'curved', direction: null, above: '', below: '', marks: [1], note: '', sure: true }, box: { x1: 100, y1: 20, x2: 200, y2: 80 }, line: l }]); });
     }
@@ -130,6 +175,40 @@ describe('what was read, drawn', () => {
     expect(xs.filter((x) => x > Math.max(a.tail.x, a.head.x)).length).toBe(13);
     const b = [...doc.bonds.values()][0], [p, q] = [doc.atoms.get(b.a1)!, doc.atoms.get(b.a2)!];
     expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeCloseTo(doc.style.bondLength, 0);
+  });
+});
+
+describe('what was read, placed', () => {
+  it('stays on the slide or page when it is spread out', async () => {
+    const doc = new Doc(), ring6 = 'c1ccccc1';
+    const things = await Promise.all([0, 1, 2, 3].map((i) => structure(ring6, box(300 + i * 12, 150, 10, 10))));
+    doc.edit('c', () => drawThings(doc, things, { x1: 0, y1: 0, x2: 360, y2: 540 }));
+    const xs = [...doc.atoms.values()].map((a) => a.x), ys = [...doc.atoms.values()].map((a) => a.y);
+    expect([Math.min(...xs) >= 0, Math.max(...xs) <= 360]).toEqual([true, true]);
+    // (spread along the row only)
+    expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(doc.style.bondLength * 2.2);
+  });
+  it('keeps the ends of a curved arrow on the structures it runs between', async () => {
+    const doc = new Doc(), a = box(100, 100, 30, 30), b = box(170, 100, 30, 30);
+    const push: InkThing = { item: { ...read, kind: 'arrow', arrow: 'curved', direction: null, above: '', below: '' }, box: box(130, 80, 40, 20), line: { tail: { x: 130, y: 115 }, head: { x: 170, y: 115 }, sweep: 1.2 } };
+    doc.edit('c', () => drawThings(doc, [ { ...push } ]));
+    const own = [...doc.arrows.values()][0];
+    expect([own.tail.x, own.head.x]).toEqual([130, 170]);
+    const d2 = new Doc();
+    d2.style = { ...d2.style, bondLength: 40 };
+    const [m1, m2] = [await structure('c1ccccc1', a), await structure('c1ccccc1', b)];
+    d2.edit('c', () => drawThings(d2, [m1, m2, push]));
+    const r = [...d2.arrows.values()][0], xs = [...d2.atoms.values()].map((q) => q.x).sort((p, q) => p - q);
+    // (from the right side of the first ring to the left side of the second)
+    expect(Math.abs(r.tail.x - xs[5])).toBeLessThan(12);
+    expect(Math.abs(r.head.x - xs[6])).toBeLessThan(12);
+  });
+  it('puts text beside a sloping arrow clear of it', () => {
+    const doc = new Doc(), t: InkThing = { item: { ...read, kind: 'arrow', arrow: 'forward', direction: null, above: 'K2CO3, acetone', below: '' }, box: box(100, 100, 60, 50), line: { tail: { x: 100, y: 150 }, head: { x: 160, y: 100 }, sweep: 0 } };
+    doc.edit('c', () => drawThings(doc, [t]));
+    const [c] = doc.captions.values(), [r] = doc.arrows.values(), b = plainMeasure(doc).captionBox(c);
+    const yAt = (x: number) => r.tail.y + ((x - r.tail.x) / (r.head.x - r.tail.x)) * (r.head.y - r.tail.y);
+    expect(b.y2).toBeLessThan(yAt(b.x2));
   });
 });
 
@@ -220,6 +299,29 @@ describe('the window', () => {
   });
 });
 
+describe('the window, where an item needs a closer look', () => {
+  it('leaves a curved arrow and an arrow it can\'t tell from a structure unchecked, reverses one, and says the answer was cut off', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
+    const { openInkReview } = await import('../src/ui/ink-review');
+    const convert = vi.fn<(t: InkThing[], ink: number[]) => void>(), lines = [ring(50, 50), line([140, 50], [200, 50]), line([240, 50], [300, 50])];
+    const done = openInkReview({ lines, prefs: PREFS, style: new Doc().style, chem, convert });
+    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'c1ccccc1' }, { type: 'arrow', marks: [1], arrow: 'forward' }, { type: 'arrow', marks: [2], arrow: 'curved' }, { type: 'arrow', marks: [3], arrow: 'forward' }, { type: 'text', marks: [3], text: 'x' }).slice(0, -20);
+    button(/^Send$/).click();
+    const rows = () => [...document.querySelectorAll<HTMLElement>('.ink-review .import-row')], tick = (i: number) => rows()[i].querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    await wait(() => rows().length >= 4 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
+    expect([0, 1, 2].map((i) => tick(i).checked)).toEqual([true, false, false]);
+    expect([rows()[1].textContent!.includes('Drawn too close'), rows()[2].textContent!.includes('check which atoms')]).toEqual([true, true]);
+    expect(document.querySelector('.import-status')!.textContent).toContain('cut off');
+    for (const i of [0, 3]) if (tick(i).checked) tick(i).click();
+    [...rows()[3].querySelectorAll('button')].find((b) => b.title === 'Reverse Direction')!.click();
+    await wait(() => tick(3).checked);
+    button(/^Replace 1 Item/).click();
+    await done;
+    const l = convert.mock.calls[0][0][0].line!;
+    expect(l.head.x).toBeLessThan(l.tail.x);
+  });
+});
+
 describe('ink converted in each mode', () => {
   it('Canvas: only pen ink is read, and one Undo brings it back', async () => {
     const doc = new Doc(), [scene, overlay] = [0, 1].map(() => document.createElement('canvas')), host = document.createElement('div');
@@ -266,6 +368,11 @@ describe('ink converted in each mode', () => {
     expect([s.cell(1, 0)!.input, s.cell(2, 0)!.input, !!s.cell(3, 0)!.structure, s.objects.length]).toEqual(['taken', "'=1+1 eq", true, 0]);
     mode.view.sheet && wb.undo();
     expect([s.cell(2, 0)?.input ?? '', !!s.cell(3, 0)?.structure, s.objects.length]).toEqual(['', false, 1]);
+    // (a hidden row is passed over, compound 1-2 is no date, and a number is one)
+    s.setInput(4, 0, 'taken');
+    s.setRowHidden(5, true);
+    expect(mode.convertInk([words('1-2', at(5)), words('85%', at(8))], [n.id])).toBe(true);
+    expect([s.cell(5, 0)?.input, s.cell(6, 0)?.input, [...s.cells.values()].some((c) => c.input === '85%')]).toEqual([undefined, "'1-2", true]);
     vi.unstubAllGlobals();
   });
 });
