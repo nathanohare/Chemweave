@@ -199,7 +199,9 @@ const RESTORE: Record<string, Restore> = {
     const cid = str(data.id) || str(e.info.compound_id) || item.split('_')[0];
     await p.folder.move(join(folder, item), dest);
     const k = s.items.find((x) => x.kind === 'scheme' && x.id === str(e.info.scheme_id));
-    const at = indexOf(e.info);
+    // (its place was one on its scheme page: with the page gone, it says nothing about the section)
+    const pageGone = !!str(e.info.scheme_id) && !k;
+    const at = pageGone ? null : indexOf(e.info);
     if (k && k.kind === 'scheme') {
       const order = Array.isArray(k.data.children) ? (k.data.children as unknown[]).filter((x) => x !== cid) : [];
       order.splice(at === null ? order.length : Math.max(0, Math.min(at, order.length)), 0, cid);
@@ -216,7 +218,7 @@ const RESTORE: Record<string, Restore> = {
       const now = p.schemes.find((x) => x.id === k.id);
       if (now && editorData(now).steps.length) { syncChildren(now); await p.saveScheme(now); }
     }
-    return `Restored compound “${e.name}” to “${s.name}”.`;
+    return `Restored compound “${e.name}” to “${s.name}”.${pageGone ? ` Its scheme page is ${p.schemes.some((x) => x.id === str(e.info.scheme_id)) ? 'in another section now' : 'gone'}, so it is at the end of the section.` : ''}`;
   },
 
   async scheme(p, e, folder, item) {
