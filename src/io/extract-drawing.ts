@@ -7,9 +7,31 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
-import { showLostCharges } from '../chem/hybrid';
+import { ionCharge } from '../chem/species';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { repeatBracketsOf } from '../chem/move-structure';
+
+/** A text that is only a charge, its spaces taken out: +, −, 2−. */
+const CHARGE = /^\d?[+\-\u2212]$/;
+
+/**
+ * Show on their atoms the charges of hybrids among these atoms that have lost the text their charge was
+ * written in, as when only the atoms and bonds of one were copied.
+ */
+function showLostCharges(d: Doc, ids: Iterable<number>): void {
+  const seen = new Set<number>(), L = d.style.bondLength;
+  const texts = [...d.captions.values()].filter((c) => CHARGE.test(c.runs.map((r) => r.text).join('').replace(/\s/g, '')));
+  for (const id of ids) {
+    if (seen.has(id) || !d.atoms.get(id)?.hybrid) continue;
+    const all = [...d.fragmentOf(id)].map((x) => d.atoms.get(x)!), own = all.filter((a) => a.hybrid && a.charge);
+    for (const a of all) seen.add(a.id);
+    // (a part that is neutral as a whole, a nitro group's, has no charge written)
+    if (!own.reduce((t, a) => t + ionCharge(a), 0)) continue;
+    const x1 = Math.min(...all.map((a) => a.x)) - 3 * L, x2 = Math.max(...all.map((a) => a.x)) + 3 * L, y1 = Math.min(...all.map((a) => a.y)) - 3 * L, y2 = Math.max(...all.map((a) => a.y)) + 3 * L;
+    if (texts.some((c) => c.x > x1 && c.x < x2 && c.y > y1 && c.y < y2)) continue;
+    for (const a of own) d.updateAtom(a.id, { hybrid: undefined, hideCharge: undefined });
+  }
+}
 
 /** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too. */
 export function copiedDrawing(doc: Doc, sel: Selection | null, without?: Pick<Selection, 'captions' | 'arrows' | 'shapes'>): Doc {

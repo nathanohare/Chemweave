@@ -17,28 +17,6 @@ export function hybridsPlain(d: Doc): void {
   for (const a of [...d.atoms.values()]) if (a.hybrid) d.updateAtom(a.id, { hybrid: undefined, hideCharge: undefined });
 }
 
-/** A text that is only a charge: +, −, 2−. */
-const CHARGE = /^\s*\d?\s*[+\-\u2212]\s*$/;
-
-/**
- * Show on their atoms the charges of hybrids among these atoms that have lost the text their charge was
- * written in, as when only the atoms and bonds of one were copied.
- */
-export function showLostCharges(d: Doc, ids: Iterable<number>): void {
-  const seen = new Set<number>(), L = d.style.bondLength;
-  const texts = [...d.captions.values()].filter((c) => CHARGE.test(c.runs.map((r) => r.text).join('')));
-  for (const id of ids) {
-    if (seen.has(id) || !d.atoms.get(id)?.hybrid) continue;
-    const all = [...d.fragmentOf(id)].map((x) => d.atoms.get(x)!), own = all.filter((a) => a.hybrid && a.charge);
-    for (const a of all) seen.add(a.id);
-    // (a part that is neutral as a whole, a nitro group's, has no charge written)
-    if (!own.reduce((t, a) => t + a.charge, 0)) continue;
-    const x1 = Math.min(...all.map((a) => a.x)) - 3 * L, x2 = Math.max(...all.map((a) => a.x)) + 3 * L, y1 = Math.min(...all.map((a) => a.y)) - 3 * L, y2 = Math.max(...all.map((a) => a.y)) + 3 * L;
-    if (texts.some((c) => c.x > x1 && c.x < x2 && c.y > y1 && c.y < y2)) continue;
-    for (const a of own) d.updateAtom(a.id, { hybrid: undefined, hideCharge: undefined });
-  }
-}
-
 /** The kept structure of a hybrid's bond as the text of a file's tag, with the order it is drawn with: one changed in another program is read as it is then. */
 export const hybridBondTag = (b: Bond): string => JSON.stringify({ order: b.order, drawn: b.hybrid });
 export function readHybridBond(text: string | null | undefined, drawn: number): Pick<Bond, 'order' | 'hybrid'> | null {

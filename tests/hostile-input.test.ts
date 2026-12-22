@@ -99,6 +99,9 @@ export const READERS: Reader[] = [
   { entry: 'src/io/sheet-files.ts', fn: 'readSdRecords', sample: SDF },
   { entry: 'src/io/sheet-files.ts', fn: 'readSdf', sample: SDF, args: ['Sheet1'] },
   { entry: 'src/io/sheet-files.ts', fn: 'parseSdf', sample: SDF },
+  // (the tags a resonance hybrid's bonds and atoms are kept in)
+  { entry: 'src/chem/hybrid.ts', fn: 'readHybridBond', sample: '{"order":2,"drawn":1.5}', args: [1.5] },
+  { entry: 'src/chem/hybrid.ts', fn: 'readHybridAtom', sample: '{"charge":-1,"radical":"doublet","file":-1,"z":8}', args: [8, -1] },
   { entry: 'src/chem/cif.ts', fn: 'readCif', sample: CIF, grow: cifOf },
   { entry: 'src/io/cdxml.ts', fn: 'readCdxml', sample: CDXML, nest: (n) => '<CDXML>' + '<group>'.repeat(n) + '</group>'.repeat(n) + '</CDXML>', depth: XML_DEPTH, grow: cdxmlOf },
   { entry: 'src/si/ms-reports.ts', fn: 'readMzml', sample: MZML, nest: (n) => '<mzML>' + '<run>'.repeat(n) + '</run>'.repeat(n) + '</mzML>', depth: XML_DEPTH, grow: mzmlOf, growTo: 5_000 },
