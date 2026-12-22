@@ -9,6 +9,7 @@
 // held, so slides changed in PowerPoint since can be told apart (Reader: collapseCanvases).
 
 import { Doc, type Contents, type TableData, type TextRun } from '../model';
+import { scaleTableGeometry } from '../table';
 import { plainText } from '../richtext';
 import { charOfNumber } from '../text/char-number';
 import type { Selection } from '../editor/editor';
@@ -208,13 +209,11 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
 /** A table as big as the window shows it, by k: its columns, lines and the size of its text. */
 function scaleTable(t: TableData, k: number): TableData {
   const runs = (rs: TextRun[]): TextRun[] => rs.map((r) => (r.size !== undefined ? { ...r, size: r.size * k } : r));
+  const g = scaleTableGeometry(t, k);
   return {
-    ...t,
-    cols: t.cols.map((w) => w * k),
-    rows: t.rows.map((row) => row.map((c) => ({ ...c, runs: runs(c.runs), ...(c.fig ? { fig: { w: c.fig.w * k, h: c.fig.h * k } } : {}) }))),
+    ...g,
+    rows: g.rows.map((row) => row.map((c) => ({ ...c, runs: runs(c.runs) }))),
     ...(t.size !== undefined ? { size: t.size * k } : {}),
-    ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
-    ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
     ...(t.title ? { title: runs(t.title) } : {}),
     ...(t.notes ? { notes: runs(t.notes) } : {}),
   };

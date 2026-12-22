@@ -43,28 +43,32 @@ export function parseOutline(text: string): OutlineLine[] {
 export interface OutlineLook { bold?: boolean; italic?: boolean; underline?: boolean; strike?: boolean; sub?: boolean; sup?: boolean }
 const LOOK_KEYS = ['bold', 'italic', 'underline', 'strike', 'sub', 'sup'] as const;
 
-/** Each character's look in some runs. */
-function charLooks(runs: TextRun[]): OutlineLook[] {
+/**
+ * Each character's look in some runs. A citation's number is not said to be raised (unless
+ * `raised`): that is the citation style's, not a look of its own, and text typed beside it in the
+ * outline's box takes the look of the character it is typed after.
+ */
+function charLooks(runs: TextRun[], raised = false): OutlineLook[] {
   const out: OutlineLook[] = [];
   for (const r of runs) {
     const l: OutlineLook = {};
-    for (const k of LOOK_KEYS) if (r[k]) l[k] = true;
+    for (const k of LOOK_KEYS) if (r[k] && (k !== 'sup' || !r.cite || raised)) l[k] = true;
     for (let i = 0; i < r.text.length; i++) out.push(l);
   }
   return out;
 }
 
-/** The look of each character of a slide's title, and of each body line (as slideOutline gives them). */
-export function outlineLooks(doc: Doc): { title: OutlineLook[] | null; body: OutlineLook[][] | null } {
+/** The look of each character of a slide's title, and of each body line (as slideOutline gives them); `raised`: a citation's raised number too. */
+export function outlineLooks(doc: Doc, raised = false): { title: OutlineLook[] | null; body: OutlineLook[][] | null } {
   const t = titleOf(doc), b = bodyOf(doc);
   let body: OutlineLook[][] | null = null;
   if (b) {
-    const all = charLooks(b.runs);
+    const all = charLooks(b.runs, raised);
     let at = 0;
     body = plain(b).split('\n').map((line) => { const l = all.slice(at, at + line.length); at += line.length + 1; return l; });
     if (body.length === 1 && !body[0].length) body = [];
   }
-  return { title: t ? charLooks(t.runs) : null, body };
+  return { title: t ? charLooks(t.runs, raised) : null, body };
 }
 
 /** Runs with these looks on their characters (the rest of each character's look as it is). */
@@ -76,7 +80,7 @@ function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun
     for (let i = 0; i < r.text.length; i++, at++) {
       const l = looks[at];
       const c: TextRun = { ...r, text: text[at] };
-      if (l) for (const k of LOOK_KEYS) { if (l[k]) c[k] = true; else delete c[k]; }
+      if (l) for (const k of LOOK_KEYS) { if (k === 'sup' && r.cite) continue; if (l[k]) c[k] = true; else delete c[k]; }
       // (a character is lowered or raised, never both)
       if (c.sub && c.sup) delete c.sup;
       if ((c.sub || c.sup) && c.formula) delete c.formula;

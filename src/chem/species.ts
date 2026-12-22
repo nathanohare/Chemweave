@@ -8,7 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
-import { atomCharge } from '../label-charge';
+import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
@@ -88,7 +88,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
 
 const unbracket = (s: string) => (/^\[[^\[\]]+\]$/.test(s) ? s.slice(1, -1) : s);
 
-const netCharge = (g: MiniGraph) => g.atoms.reduce((s, a) => s + a.charge, 0);
+/** A structure read from text or SMILES: the sum of its atoms' charges. */
+export const netCharge = (g: MiniGraph): number => g.atoms.reduce((s, a) => s + a.charge, 0);
 
 /** Entries for an ion or a reagent, with their graphs parsed once. */
 const graphs = new Map<string, MiniGraph>();
@@ -468,6 +469,9 @@ export function speciesFormula(sp: Species): string {
   return groupFormula(sp.graph, 0);
 }
 
+/** A charge as a number with its sign: +1, −2. */
+export const signedCharge = (q: number): string => `${q > 0 ? '+' : '\u2212'}${Math.abs(q)}`;
+
 /** The ion's charge as it would be written after it: "−", "2−", "+". */
 export function chargeSign(q: number): string {
   return (Math.abs(q) > 1 ? String(Math.abs(q)) : '') + (q > 0 ? '+' : '−');
@@ -672,10 +676,17 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
 /**
  * An atom's charge as the molfile writes it: its own, or the one its label writes (NMe3+); for a
  * contracted label, the charges its group holds (BF4− as [B-](F)(F)(F)F, as Contract Label keeps
- * them) with any charge of the atom's own on top.
+ * them) with any charge of the atom's own on top; for an abbreviation whose structure has a charge
+ * its text doesn't show (one of the person's own, Tp⁻), that structure's.
  */
 export function ionCharge(a: Atom): number {
-  if (!a.group || !a.label) return atomCharge(a);
+  if (!a.label) return atomCharge(a);
+  if (!a.group) {
+    const g = atomCharge(a) ? null : labelGraph(a.label);
+    const q = g ? netCharge(g) : atomCharge(a);
+    // (a number typed too large to be a charge, O100−, is none, as labelCharge says)
+    return Math.abs(q) > MAX_CHARGE ? 0 : q;
+  }
   return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
 }
 
