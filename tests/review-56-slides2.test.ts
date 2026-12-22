@@ -259,6 +259,7 @@ describe('Layout and the slide list\'s picks', () => {
       deckNow: () => d, ws: { active: { mode: 'slides' } }, flash: noop, finishTyping: noop, sorterOn: false, setSorter: noop, outlineView, notesView: { shown: false }, slideList: list, $: () => el,
       editor: {}, resize: noop, showSlideState: noop, showSlideViewButtons: noop, slideViewNow: () => 'outline', overlay: el,
     })('outline');
+    expect(list.pickedList()).toEqual([d.index]);
     layout('blank');
     expect(changed(d)).toEqual([3]);
   });
