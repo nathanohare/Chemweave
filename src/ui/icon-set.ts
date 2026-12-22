@@ -257,6 +257,8 @@ export const ICON_SET: Record<string, IconDef> = {
   'export-picture': { hue: 'teal', d: '<rect class="p" x="2.75" y="3.75" width="15.5" height="13.5" rx="2"/><path d="M2.75 14l4.5-4.5 3.5 3.5 2-2 5.5 5.5"/><circle class="s" cx="17" cy="17" r="4.75"/><path class="k" d="M17 14.5v4.5M15 17.25l2 2 2-2"/>' },
   // a hexagon with a tick: the structures checked
   'check-structure': { hue: 'green', d: '<path class="p" d="M10 3.25l5.85 3.38v6.75L10 16.75l-5.85-3.37V6.63z"/><path class="a" d="M13.5 18.5l2.5 2.5 5-5.5"/>' },
+  // a double-headed arrow in square brackets
+  'resonance-structures': { hue: 'red', d: '<path d="M6 4.25H3.25v15.5H6M18 4.25h2.75v15.5H18"/><path class="a" d="M6.75 12h10.5M9 9.5L6.5 12 9 14.5M15 9.5l2.5 2.5-2.5 2.5"/>' },
   // a curved arrow with a tick
   'check-arrows': { hue: 'red', d: '<path class="a" d="M4 15.5C4 8.5 9 4.5 15.5 5.25"/><path class="a" d="M12.75 2.75l3 2.6-2.9 2.7"/><path d="M13.5 18.5l2.5 2.5 5-5.5"/>' },
   // a balance: two pans on a beam
