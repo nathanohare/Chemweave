@@ -201,11 +201,11 @@ export function writeKeptPivot(
 
 /** A name no sheet has, for the sheet of records that are gone (31 characters at most, as Excel's). */
 function goneSheet(wb: Workbook, was: string): string {
-  for (let n = 1; ; n++) {
-    const end = n === 1 ? ' (deleted)' : ` (deleted ${n})`;
-    const name = was.slice(0, 31 - end.length) + end;
-    if (!wb.sheetNamed(name)) return name;
-  }
+  const nth = (n: number) => { const end = n === 1 ? ' (deleted)' : ` (deleted ${n})`; return was.slice(0, 31 - end.length) + end; };
+  // (one more than there are sheets is always free)
+  let n = 1;
+  while (n <= wb.sheets.length && wb.sheetNamed(nth(n))) n++;
+  return nth(n);
 }
 
 /** Say where the records are now, when cells, a sheet or a table were moved or renamed here since. */
