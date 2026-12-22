@@ -252,8 +252,8 @@ export function htmlTables(html: string): { name: string; table: QTable }[] {
         while (grid[r][c] !== undefined) c++;
         const text = (cell.textContent ?? '').replace(/\s+/g, ' ').trim();
         const cs = Math.max(1, Math.min(50, Number(cell.getAttribute('colspan')) || 1));
-        // (a rowspan stops at the end of the cell's own thead, tbody or tfoot, as in a browser)
-        const want = Math.min(500, Number(cell.getAttribute('rowspan')) || 1);
+        // (a rowspan stops at the end of the cell's own thead, tbody or tfoot, and 0 goes on to it, as in a browser)
+        const want = Math.min(500, cell.getAttribute('rowspan')?.trim() === '0' ? 500 : Number(cell.getAttribute('rowspan')) || 1);
         let rs = 1;
         while (rs < want && trs[r + rs]?.parentElement === tr.parentElement) rs++;
         for (let dr = 0; dr < rs; dr++) {

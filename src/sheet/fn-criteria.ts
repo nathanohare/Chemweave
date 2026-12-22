@@ -275,7 +275,8 @@ function matching(ranges: Block[], conditions: Value[], target: Block | null = n
   } else for (let i = 0; i < hr; i++) for (let j = 0; j < wr; j++) {
     if (tests.every((t, k) => t(at(ranges[k], i, j)))) cells.push([i, j]);
   }
-  const blankRest = tests.every((t) => t(null)) ? h * w - hr * wr : 0;
+  // (past them an array of whole columns holds one value to the foot of the sheet, and a range nothing)
+  const blankRest = tests.every((t, k) => t(hr < h ? at(ranges[k], hr, 0) : null)) ? h * w - hr * wr : 0;
   return { cells, blankRest };
 }
 

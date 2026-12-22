@@ -1654,6 +1654,11 @@ export class SheetMode {
     for (let c = R.c1; c <= R.c2; c++) {
       const v = s.values.get(keyOf(R.r1, c));
       if (s.cell(R.r1, c)?.structure) return false;
+      // (a SMILES left as text over structures or more SMILES, CCO say, is the first compound)
+      if (typeof v === 'string' && writtenAsSmiles(v) && !s.styleAt(R.r1, c)?.bold) {
+        const below = s.values.get(keyOf(R.r1 + 1, c));
+        if (s.cell(R.r1 + 1, c)?.structure || (typeof below === 'string' && writtenAsSmiles(below))) return false;
+      }
       if (typeof v === 'string' && v) text++;
       else if (v !== undefined && v !== null) other++;
     }
@@ -2124,12 +2129,14 @@ export class SheetMode {
   }
 
   /** SMILES pasted as text (from Excel, a paper or a web page) is drawn in its cells, as one step that Undo takes back to the text. */
-  private async pastedSmiles(s: Sheet, R: Range): Promise<void> {
+  private async pastedSmiles(s: Sheet, R: Range, skip: (row: number) => boolean = () => false): Promise<void> {
     const wb = this.book;
     if (!wb || !smilesPrefs.draw) return;
     const texts: { r: number; c: number; text: string }[] = [];
     let more = false;
     scan: for (let r = R.r1; r <= Math.min(R.r2, s.lastRow); r++) {
+      // (nothing was pasted in the rows a filter hides)
+      if (skip(r)) continue;
       for (let c = R.c1; c <= Math.min(R.c2, s.lastCol); c++) {
         const cell = s.cell(r, c);
         if (cell?.structure || !cell?.input || (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow)) continue;
@@ -2919,7 +2926,7 @@ export class SheetMode {
     if (cutClip) { this.clip = null; v.copied = null; }
     if (this.book === wb && v.sheet === s) v.select(target, { r: top, c: left }, { r: top, c: left });
     // text from elsewhere (not cells copied here): SMILES in it is drawn
-    if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target);
+    if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target, out);
   }
 
   /**

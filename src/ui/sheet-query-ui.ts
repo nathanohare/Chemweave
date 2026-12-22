@@ -357,7 +357,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = url.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
@@ -640,24 +640,26 @@ export class SheetQueries {
         const tables = htmlTables(decodeText(fetched.bytes));
         if (tables.length > 1 || (tables.length && !tables[src.table])) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { const auto = untouched(); q.source = { ...src, table: Number(v) }; reparseWith(auto); }, `Table ${src.table + 1}`);
       } else if (src.kind === 'workbook' && fetched?.book) {
-        const was = fetched;
-        const items = everyItem.get(was.book!) ?? bookItems(was.book!);
+        const items = everyItem.get(fetched.book) ?? bookItems(fetched.book);
         // (found whatever its capitals, as it is read)
         const item = items.find((x) => x.item.toLowerCase() === src.item.toLowerCase())?.item ?? src.item;
         select('Item', items.map((x) => [x.item, x.label]), item, (v) => {
           const auto = untouched();
           q.source = { ...src, item: v };
           // (read again for the item now chosen: the book read holds only the sheets the last one needed)
-          if (!wb.chem) { reparseWith(auto); return; }
+          // (the file as read by now, not as it was when this list was drawn: an item chosen since put its own reading there)
+          const was = fetched;
+          if (!wb.chem || !was) { reparseWith(auto); return; }
           // (nothing to show or load until it is read: what is here is the last item's)
           raw = null;
           problem = null;
           render();
+          const mine = () => fetched === was && q.source.kind === 'workbook' && q.source.item === v;
           void readBook(was.bytes, src.file, wb, v).then((book) => {
-            if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v) return;
+            if (!mine()) return;
             fetched = { bytes: was.bytes, book };
             reparseWith(auto && untouched());
-          }, (e: Error) => { if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v) return; problem = e.message; render(); });
+          }, (e: Error) => { if (mine()) { problem = e.message; render(); } });
         }, src.item.replace(/^table:/, 'Table ').replace(/^sheet:/, 'Sheet '));
       }
       if (src.kind !== 'web' && !(src.kind === 'json' && src.url) && !(src.kind === 'text' && isUrl(src.file))) {

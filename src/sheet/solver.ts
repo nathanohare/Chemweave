@@ -328,6 +328,7 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
   // the answer worked out on the sheet itself (and snapped to whole numbers where it should be)
   const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.min(p.upper[j], Math.max(p.lower[j], Math.abs(v) < 1e-12 ? 0 : v))));
   const fin = ctr.eval(x);
+  if (!Number.isFinite(fin.f) || !fin.g.every(Number.isFinite)) return { status: 'error', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   // whole numbers snapped from the relaxation must still keep every limit
   if (p.integer.some(Boolean) && !(Number.isFinite(fin.f) && violation(p, x, fin.g) <= Math.max(p.precision * 10, 1e-6))) {
     return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
@@ -602,12 +603,15 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     endless: (e) => endless(e.f),
   };
   const done = (status: SolveStatus, message?: string): SolveResult => ({ status, x, f: cur.f, g: cur.g, evaluations: ctr.evaluations, ...(message ? { message } : {}) });
-  const loose = Math.max(p.precision * 10, 1e-6, ...sizes.map((v) => 1e-12 * v));
+  // broken by more than rounding, each limit judged in its own size: a far larger one beside it says nothing about it
+  const loose = Math.max(p.precision * 10, 1e-6);
+  const breaks = (x: number[], g: number[]) => violation({ ...p, limits: [] }, x, []) > loose
+    || p.limits.some((l, i) => !((l.rel === '=' ? Math.abs(g[i]) : l.rel === '<=' ? g[i] : -g[i]) <= Math.max(loose, 1e-12 * sizes[i])));
   let lastMiss = Infinity, lastF = NaN;
   for (let round = 0; round < GRG_ROUNDS; round++) {
     const inner = bfgs(x, cur, merit, p, ctr);
     // (the objective ran past any size: on from the last answer that kept the limits, along them)
-    if (inner.end === 'endless' && violation(p, inner.x, inner.at.g) > loose) break;
+    if (inner.end === 'endless' && breaks(inner.x, inner.at.g)) break;
     x = inner.x;
     cur = inner.at;
     if (inner.end === 'endless') break;
@@ -638,7 +642,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     }, p, ctr);
     if (Number.isFinite(kept.at.f) && violation(p, kept.x, kept.at.g) <= violation(p, x, cur.g)) { x = kept.x; cur = kept.at; }
   }
-  if (violation(p, x, cur.g) > loose) return done(ctr.out ? 'limit' : 'infeasible');
+  if (breaks(x, cur.g)) return done(ctr.out ? 'limit' : 'infeasible');
   if (ctr.out) return done('limit');
   const last = settle(p, x, cur, fScale, ctr);
   x = last.x;

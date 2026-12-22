@@ -7,3 +7,4 @@ Fixed: Spreadsheet: a reply to a comment being typed is kept when the tab is lef
 Fixed: Spreadsheet: a new bar chart has its gridlines across its values, not between its bars.
 Fixed: Spreadsheet: Queries & Connections lists a web address without the password or key in it.
 Fixed: Spreadsheet: Subtotal moves conditional formatting, data validation and frozen panes with the rows, and rules on other sheets go on reading the same cells.
+Fixed: Spreadsheet: MATCH, XLOOKUP, COUNT, COUNTA, AND and OR read the empty rows of a whole column too, as in =MATCH(TRUE,A:A="",0) for the first blank row.

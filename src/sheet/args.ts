@@ -117,7 +117,20 @@ export function lift(args: Arg[], f: (vals: Value[]) => Value): Arg {
     rows.push(row);
   }
   const tall = full.some((e) => e && e.h >= MAX_ROWS), wide = full.some((e) => e && e.w >= MAX_COLS);
-  return tall || wide ? { block: rows, h: tall ? MAX_ROWS : H, w: wide ? MAX_COLS : W, array: true, beyond: one } : array(rows);
+  if (!tall && !wide) return array(rows);
+  // (each kept once worked out: one array built on another twice over, again and again, would ask twice as often at every step)
+  const known = new Map<number, Value>();
+  const beyond = (i: number, j: number): Value => {
+    const k = i * MAX_COLS + j;
+    let v = known.get(k);
+    if (v === undefined) {
+      v = one(i, j);
+      if (known.size >= 4096) known.clear();
+      known.set(k, v);
+    }
+    return v;
+  };
+  return { block: rows, h: tall ? MAX_ROWS : H, w: wide ? MAX_COLS : W, array: true, beyond };
 }
 
 /** An array worked out by a function, from its rows. */
@@ -159,17 +172,19 @@ export function scalar(a: Arg): Value {
 export interface Vec {
   n: number;
   held: number;
+  /** Past the ones held, for an array worked out from whole columns: the one value they all have. */
+  rest?: Value;
   get: (i: number) => Value;
   /** The rows it is read from, and which column (or row) of them it is. */
   from: { block: Value[][]; line: number; byRow: boolean };
 }
 /** Row `i` (`byRow`) or column `i` of a block. */
-export const lineOf = (b: Block, line: number, byRow: boolean): Vec => ({
-  n: byRow ? b.w : b.h,
-  held: byRow ? Math.min(b.w, b.block[line]?.length ?? 0) : Math.min(b.h, b.block.length),
-  get: byRow ? (j) => at(b, line, j) : (i) => at(b, i, line),
-  from: { block: b.block, line, byRow },
-});
+export const lineOf = (b: Block, line: number, byRow: boolean): Vec => {
+  const n = byRow ? b.w : b.h;
+  const held = byRow ? Math.min(b.w, b.block[line]?.length ?? 0) : Math.min(b.h, b.block.length);
+  const get = byRow ? (j: number) => at(b, line, j) : (i: number) => at(b, i, line);
+  return { n, held, get, from: { block: b.block, line, byRow }, ...(b.beyond && held < n ? { rest: get(held) } : {}) };
+};
 export function vector(a: Arg): Vec | null {
   const b = asBlock(a);
   if (b.h === 1) return lineOf(b, 0, true);
@@ -181,10 +196,10 @@ export function vector(a: Arg): Vec | null {
  * Two arguments' values side by side, cell for cell in reading order over each one's full size
  * (empty past the cells a block holds, so a range cut to the rows in use still lines up with one
  * that isn't), as SLOPE, CORREL and paired T.TEST read them: `each` is called with each pair
- * (returning false stops). False when the two hold a different number of cells. Only the stretch
+ * and how many cells hold it (returning false stops). False when the two hold a different number of cells. Only the stretch
  * where either holds a cell is gone through.
  */
-export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value) => boolean): boolean {
+export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value, n: number) => boolean): boolean {
   const size = (x: Arg) => (isBlock(x) ? x.h * x.w : 1);
   if (size(a) !== size(b)) return false;
   const nth = (x: Arg, k: number): Value => (isBlock(x) ? at(x, Math.floor(k / x.w), k % x.w) : k === 0 ? x : null);
@@ -193,19 +208,46 @@ export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value) => boole
   if (isBlock(a) && isBlock(b) && a.h === b.h && a.w === b.w) {
     const rows = Math.min(a.h, Math.max(a.block.length, b.block.length));
     const cols = Math.min(a.w, Math.max(maxOf(a.block.map((r) => r.length), 0), maxOf(b.block.map((r) => r.length), 0)));
-    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (each(at(a, i, j), at(b, i, j)) === false) return true;
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (each(at(a, i, j), at(b, i, j), 1) === false) return true;
     // (past them, where one is worked out from whole columns)
     for (const { i, j, n } of pastHeld(a.beyond ? a : b, rows, cols)) {
-      const x = at(a, i, j), y = at(b, i, j);
-      if (n > MAX_ARRAY) return true;
-      for (let k = 0; k < n; k++) if (each(x, y) === false) return true;
+      if (each(at(a, i, j), at(b, i, j), n) === false) return true;
     }
     return true;
   }
   const held = (x: Arg) => (isBlock(x) ? Math.min(x.h, x.block.length) * x.w : 1);
   const n = Math.min(size(a), Math.max(held(a), held(b)));
-  for (let k = 0; k < n; k++) if (each(nth(a, k), nth(b, k)) === false) return true;
+  for (let k = 0; k < n; k++) if (each(nth(a, k), nth(b, k), 1) === false) return true;
   return true;
+}
+
+/** Matching pairs of numbers from two blocks the same size, skipping pairs where either isn't a number, as Excel does. */
+export interface Pairs {
+  xs: number[];
+  ys: number[];
+  /** How many cells hold each pair (1, but for the empty rows an array of whole columns works out alike). */
+  ns: number[];
+  /** All of them. */
+  n: number;
+}
+export function pairs(a: Arg, b: Arg, apart = 'The two ranges are different sizes'): Pairs | CellError {
+  // (by each range's full size, not the part of it in use, #382)
+  const out: Pairs = { xs: [], ys: [], ns: [], n: 0 };
+  let bad: CellError | null = null;
+  const same = pairedValues(a, b, (x, y, n) => {
+    if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
+    if (typeof x === 'number' && typeof y === 'number') { out.xs.push(x); out.ys.push(y); out.ns.push(n); out.n += n; }
+    return true;
+  });
+  if (!same) return ERR.na(apart);
+  return bad ?? out;
+}
+
+/** The mean of numbers, `ns` of each. */
+export function meanOf(xs: number[], ns: number[]): number {
+  let s = 0, n = 0;
+  for (let i = 0; i < xs.length; i++) { s += xs[i] * ns[i]; n += ns[i]; }
+  return s / n;
 }
 
 /** Every value of an argument, row by row (only the cells a block holds). */

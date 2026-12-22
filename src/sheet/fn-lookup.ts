@@ -22,6 +22,15 @@ function exactTest(x: Value, wild: boolean): (v: Value) => boolean {
 
 /** The first (or, from the end, the last) position holding x; −1 when none. */
 function exactIndex(v: Vec, x: Value, wild: boolean, fromEnd = false): number {
+  // (past the cells in use, an array of whole columns holds one value to the foot of the sheet)
+  const rest = v.rest !== undefined && exactTest(x, wild)(v.rest);
+  if (rest && fromEnd) return v.n - 1;
+  const i = heldIndex(v, x, wild, fromEnd);
+  return i < 0 && rest ? v.held : i;
+}
+
+/** The same among the values held. */
+function heldIndex(v: Vec, x: Value, wild: boolean, fromEnd: boolean): number {
   if (!(typeof x === 'string' && wild && hasWildcards(x))) {
     const i = placeInLine(v.from, v.held, x, fromEnd);
     if (i !== undefined) return i;
@@ -33,14 +42,14 @@ function exactIndex(v: Vec, x: Value, wild: boolean, fromEnd = false): number {
 }
 
 /**
- * Bisect directly on `v` (0 .. v.held − 1), skipping values of other kinds without allocating an
+ * Bisect directly on `v` (the values held, and the rest where they are of x's kind), skipping values of other kinds without allocating an
  * index array. Every matching-kind element below the split satisfies `goRight`; every one at or
  * above does not. Returns the last matching-kind index satisfying `goRight` (when `wantLast`) or
  * the first not satisfying it (when `!wantLast`), or −1.
  */
 function binarySearch(v: Vec, x: Value, goRight: (c: number) => boolean, wantLast: boolean): number {
   const k = kind(x);
-  let lo = 0, hi = v.held, lastLeft = -1, firstRight = -1;
+  let lo = 0, hi = v.rest !== undefined && kind(v.rest) === k ? v.n : v.held, lastLeft = -1, firstRight = -1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     let r = mid;
@@ -86,8 +95,10 @@ function xmatch(v: Vec, x: Value, mode: number, search: number): number {
   if (mode === 0 || mode === 2) return exactIndex(v, x, mode === 2, fromEnd);
   const k = kind(x);
   let best = -1;
-  for (let s = 0; s < v.held; s++) {
-    const i = fromEnd ? v.held - 1 - s : s;
+  // (the values past the ones held are all alike: the first of them stands for the rest, or the last from the end)
+  const more = v.rest === undefined ? 0 : 1;
+  for (let s = 0; s < v.held + more; s++) {
+    const i = !fromEnd ? s : more && s === 0 ? v.n - 1 : v.held + more - 1 - s;
     const val = v.get(i);
     if (kind(val) !== k) continue;
     const c = compareValues(val, x);
@@ -103,7 +114,11 @@ const whole = (x: number): number => Math.trunc(x);
 
 /** Row (or column) i of a block, as an array. */
 function line(b: Block, i: number, byRow: boolean): Block {
-  if (byRow) return { block: [b.block[i] ? [...b.block[i]] : []], h: 1, w: b.w, array: b.array };
+  if (byRow) {
+    // (a row past the ones an array of whole columns holds is worked out as wide as they are)
+    const row = b.block[i] ? [...b.block[i]] : b.beyond ? (b.block[0] ?? []).map((_, j) => at(b, i, j)) : [];
+    return { block: [row], h: 1, w: b.w, array: b.array, ...(b.beyond ? { beyond: (_: number, j: number) => at(b, i, j) } : {}) };
+  }
   return { block: b.block.map((r) => [r[i] ?? null]), h: b.h, w: 1, array: b.array, ...(b.beyond ? { beyond: (r: number) => at(b, r, i) } : {}) };
 }
 

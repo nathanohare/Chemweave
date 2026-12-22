@@ -1933,6 +1933,14 @@ export class Sheet {
   clear(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents', keepLines = false, skip?: (row: number) => boolean): void {
     if (what === 'all' || what === 'notes') for (const k of [...this.notes.keys()]) if (inRange(r, rowOf(k), colOf(k)) && !skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
     if (what === 'notes') return;
+    // (a property column that goes: what it works out in the rows left as they are becomes the cells' own)
+    const kept: { row: number; col: number; input: string }[] = [];
+    if (skip && what !== 'formats') for (const [col, d] of this.colDefs) if (col >= r.c1 && col <= r.c2) {
+      for (let row = Math.max(d.firstRow, r.r1), last = Math.min(this.lastDataRow, r.r2); row <= last; row++) {
+        const input = skip(row) && this.defAt(row, col) ? this.effectiveInput(row, col) : undefined;
+        if (input) kept.push({ row, col, input });
+      }
+    }
     // (the cells left as they are keep the look their column or block gives them, which goes)
     if (skip && what !== 'contents') for (const k of this.keysIn(r)) {
       const row = rowOf(k), col = colOf(k), c = this.cells.get(k)!;
@@ -1957,7 +1965,13 @@ export class Sheet {
     if (what !== 'contents' && !keepLines) this.layPlain(r, skip);
     // clearing a property column's header and cells together takes the property column away
     if (what !== 'formats') {
-      for (const [col, d] of [...this.colDefs]) if (col >= r.c1 && col <= r.c2 && r.r1 <= d.firstRow - 1 && r.r2 >= this.lastDataRow) this.setColDef(col, undefined);
+      for (const [col, d] of [...this.colDefs]) if (col >= r.c1 && col <= r.c2 && r.r1 <= Math.max(0, d.firstRow - 1) && r.r2 >= this.lastDataRow) {
+        this.setColDef(col, undefined);
+        for (const k of kept) if (k.col === col) {
+          const c = this.cell(k.row, col);
+          this.setCell(k.row, col, { ...c, input: k.input, ...(d.style ? { style: mergeStyle(d.style, this.baseStyle(k.row, col)) } : {}) });
+        }
+      }
     }
   }
 
