@@ -10,10 +10,11 @@ import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { inkGeomXml, inkLnXml, readInkXml } from './ink-xml';
-import { inkXfrmXml, keptInk, type KeptInk, type OfficeInk } from './inkml';
+import { inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk, type OfficeInk } from './inkml';
 import { isSheetInk, sheetInkLine } from '../sheet/sheet-ink';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 import { presetColorHex } from '../css-colors';
+import { lastStart } from '../text/paragraphs';
 import { trimEndNewlines } from '../text/space-runs';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
@@ -259,26 +260,35 @@ const hundredth = (v: number) => Math.round(v * 100) / 100;
 /** Excel 2010's drawing elements ([MS-ODRAWXML] 2.20). */
 const XDR14 = 'http://schemas.microsoft.com/office/excel/2010/spreadsheetDrawing';
 
-/** The Excel ink object that a sheet's objects from the `i`th on still are, if any; `pos` gives where one is on the sheet, in pixels. */
-export function sheetKeptInk(objects: SheetObject[], i: number, pos: (o: SheetObject) => { x: number; y: number }): KeptInk | null {
-  return keptInk((k) => {
-    const o = objects[i + k];
-    if (!isSheetInk(o) || o.rot || o.flipH || o.flipV || o.name || o.descr || o.placement !== objects[i].placement) return null;
+/** The Excel ink objects still whole among a sheet's objects, each by the place of its first line; `pos` gives where an object is on the sheet, in pixels. */
+export function sheetKeptInks(objects: SheetObject[], pos: (o: SheetObject) => { x: number; y: number }): Map<number, KeptInk> {
+  const got = keptInksInOrder(objects.map((o) => {
+    if (!isSheetInk(o) || o.rot || o.flipH || o.flipV || o.name || o.descr) return null;
     const at = pos(o);
     return { geo: o.geo, x: at.x * 0.75, y: at.y * 0.75, w: o.w * 0.75, h: o.h * 0.75, color: o.line ?? '#000000', transparency: o.clear ?? 0 };
-  });
+  }));
+  for (const [i, k] of got) if (k.lines.some((n) => objects[n].placement !== objects[i].placement)) got.delete(i);
+  return got;
 }
 
-/** The cell a place counted from another cell is in, and how far into it: on into the cells after that one, or back before it. */
-export function cellAlong(from: { col: number; row: number }, x: number, y: number, colPx: (c: number) => number, rowPx: (r: number) => number): { col: number; dx: number; row: number; dy: number } {
-  const along = (start: number, off: number, size: (i: number) => number, last: number) => {
-    let i = start, d = off;
-    while (d < 0 && i > 0) d += size(--i); // bounded: by the cells before it
-    while (i < last && d >= size(i)) d -= size(i++); // bounded: by the sheet's cells
-    return { i, off: Math.max(0, Math.round(d * 100) / 100) };
+/** The cells of a sheet by their place on it: measured from its first row and column as far as is asked, once. */
+export function cellFinder(colPx: (c: number) => number, rowPx: (r: number) => number): { place(c: Corner): { x: number; y: number }; cell(x: number, y: number): SheetObject['at'] } {
+  const axis = (size: (i: number) => number, most: number) => {
+    const from = [0]; // (where each begins, and at the end where the next would)
+    return {
+      start(i: number) { while (from.length <= Math.min(i, most)) from.push(from[from.length - 1] + size(from.length - 1)); return from[Math.min(i, most)]; }, // bounded: by the sheet's cells
+      find(at: number) {
+        while (from.length < most && from[from.length - 1] <= at) from.push(from[from.length - 1] + size(from.length - 1)); // bounded: by the sheet's cells
+        const i = lastStart(from, Math.max(0, at));
+        return { i, off: hundredth(Math.max(0, at - from[i])) };
+      },
+    };
   };
-  const c = along(from.col, x, colPx, MAX_COLS - 1), r = along(from.row, y, rowPx, MAX_ROWS - 1);
-  return { col: c.i, dx: c.off, row: r.i, dy: r.off };
+  const cols = axis(colPx, MAX_COLS - 1), rows = axis(rowPx, MAX_ROWS - 1);
+  return {
+    place: (c) => ({ x: cols.start(c.col) + c.colOff, y: rows.start(c.row) + c.rowOff }),
+    cell: (x, y) => { const c = cols.find(x), r = rows.find(y); return { row: r.i, col: c.i, dx: c.off, dy: r.off }; },
+  };
 }
 
 /** An Excel ink object as its file had it, given its lines as anchors of their own (objectAnchorXml), which programs that don't know ink show instead (several as the group with id `group`). */
@@ -289,7 +299,7 @@ export function inkAnchorXml(kept: KeptInk, lines: string[], from: Corner, to: C
   const off = (tag: string) => `<a:${tag} x="${e(kept.x)}" y="${e(kept.y)}"/>`, ext = (tag: string) => `<a:${tag} cx="${e(box.w)}" cy="${e(box.h)}"/>`;
   const plain = lines.length === 1 ? shapes : `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="${group}" name="Ink ${n}"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm>${off('off')}${ext('ext')}${off('chOff')}${ext('chExt')}</a:xfrm></xdr:grpSpPr>${shapes}</xdr:grpSp>`;
   const body = `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:xdr14="${XDR14}" Requires="xdr14"><xdr:contentPart bwMode="auto" r:id="${rid}">` +
-    `<xdr14:nvContentPartPr><xdr14:cNvPr id="${n}" name="Ink ${n}"/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/>${inkXfrmXml('xdr14:xfrm', box, kept.x, kept.y)}</xdr:contentPart></mc:Choice><mc:Fallback>${plain}</mc:Fallback></mc:AlternateContent>`;
+    `<xdr14:nvContentPartPr><xdr14:cNvPr id="${n}" name="Ink ${n}"${inkAlt(box)}/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/>${inkXfrmXml('xdr14:xfrm', box, kept.x, kept.y)}</xdr:contentPart></mc:Choice><mc:Fallback>${plain}</mc:Fallback></mc:AlternateContent>`;
   if (placement === 'absolute') return `<xdr:absoluteAnchor><xdr:pos x="${e(kept.x)}" y="${e(kept.y)}"/><xdr:ext cx="${e(box.w)}" cy="${e(box.h)}"/>${body}<xdr:clientData/></xdr:absoluteAnchor>`;
   return `<xdr:twoCellAnchor editAs="${placement ?? 'twoCell'}">${corner('from', from)}${corner('to', to)}${body}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
@@ -347,24 +357,24 @@ export interface ReadAnchor {
  * not our structures' pictures). `image` gives a picture's data: URL from its relationship;
  * `place` turns an anchor element into a corner and size. Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (anchor: Element, at: ReadAnchor) => { ink: OfficeInk; cell: (x: number, y: number) => SheetObject['at'] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (el: Element, at: ReadAnchor) => { ink: OfficeInk; at: SheetObject['at'][] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
   let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
     if (!/Anchor$/.test(anchor.localName)) continue;
-    const el = kids(anchor).find((k) => ['pic', 'sp', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent'].includes(k.localName));
+    const el = kids(anchor).find((k) => ['pic', 'sp', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent', 'contentPart'].includes(k.localName));
     // charts are read with the charts (a newer chart's frame is in an AlternateContent)
     if (!el || el.localName === 'graphicFrame') continue;
-    if (el.localName === 'AlternateContent') {
+    if (el.localName === 'AlternateContent' || el.localName === 'contentPart') {
       // ink drawn in Excel: each of its lines, over the cell it is over
-      const at = place(anchor), got = at && ink?.(anchor, at);
+      const at = place(anchor), got = at && ink?.(el, at);
       if (got) {
-        for (const p of got.ink.pieces) {
+        got.ink.pieces.forEach((p, k) => {
           objects.push({
-            id: newObjectId(), kind: 'shape', geo: p.geo, at: got.cell(at.from.colOff + p.x / 0.75, at.from.rowOff + p.y / 0.75), w: hundredth(p.w / 0.75), h: hundredth(p.h / 0.75),
+            id: newObjectId(), kind: 'shape', geo: p.geo, at: got.at[k], w: hundredth(p.w / 0.75), h: hundredth(p.h / 0.75),
             line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...(at.placement !== 'twoCell' ? { placement: at.placement } : {}),
           });
-        }
+        });
         continue;
       }
       if (!Array.from(el.getElementsByTagName('*')).some((x) => x.localName === 'graphicFrame')) skipped++;

@@ -1808,7 +1808,8 @@ class DocxReader {
   private alternate(el: Element): Element | null {
     // ink drawn in Word: its lines (their fallback is a picture of them)
     const ink = inkChoice(el);
-    if (ink && this.wordInk(ink)) return ink.closest('Choice');
+    // (in a table's cell, which holds no ink here, the picture is what shows)
+    if (ink && !el.closest('tc') && this.wordInk(ink)) return ink.closest('Choice');
     // Word 2010's text boxes (wps) are read from the choice itself; their fallback is an older shape
     const choice = kid(el, 'Choice');
     // (so are its shapes without text: their fallback is a VML rect, line or oval, never read)
@@ -1823,15 +1824,11 @@ class DocxReader {
     return kid(el, 'Fallback') ?? choice;
   }
 
-  private inks = new Map<Element, OfficeInk | null>();
   /** The ink object a w14:contentPart shows; null for one that isn't ink floating over the page (one in line with the text is its picture). */
   private wordInk(part: Element): OfficeInk | null {
-    if (!this.inks.has(part)) {
-      const box = part.closest('anchor'), xfrm = kid(part, 'xfrm'), ext = kid(xfrm, 'ext') ?? kid(box, 'extent');
-      const turn = xfrmTurn(xfrm);
-      this.inks.set(part, box ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...turn }) : null);
-    }
-    return this.inks.get(part)!;
+    const box = part.closest('anchor'), xfrm = kid(part, 'xfrm'), ext = kid(xfrm, 'ext') ?? kid(box, 'extent'), pr = kid(box, 'docPr');
+    const said = { ...(pr?.getAttribute('descr') ? { descr: pr.getAttribute('descr')! } : {}), ...(pr?.getAttribute('title') ? { title: pr.getAttribute('title')! } : {}) };
+    return box ? contentPartInk(this.pkg, this.part, part, { w: fromEmuOr(ext?.getAttribute('cx')), h: fromEmuOr(ext?.getAttribute('cy')), ...xfrmTurn(xfrm), ...said }) : null;
   }
 
   /**
@@ -3504,10 +3501,16 @@ class DocxReader {
     // ink drawn in Word: each of its lines, where it is
     const part = kid(data, 'contentPart'), ink = part && this.wordInk(part);
     if (ink) {
-      const { align: _, ...float } = this.floatOf(box, null, shown.w) ?? { wrap: 'front' as const, x: 0, y: 0 };
+      const base = this.floatOf(box, null, shown.w), { align: _, ...float } = base ?? { wrap: 'front' as const, x: 0, y: 0 };
+      // (each line takes the ink's place in the stack, in their order, not the ink itself)
+      const own = base && this.stack[this.stack.length - 1]?.fl === base ? this.stack.pop()! : null;
       // (Word's own name for it is not one given in the Selection Pane)
       if (/^Ink \d+$/.test(float.name ?? '')) delete float.name;
-      for (const p of ink.pieces) this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: { ...float, x: round(float.x + p.x), y: round(float.y + p.y) }, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}) }, r);
+      ink.pieces.forEach((p, k) => {
+        const fl: Float = { ...float, x: round(float.x + p.x), y: round(float.y + p.y) };
+        if (own) this.stack.push({ ...own, fl, sub: k });
+        this.emitObject(ctx, { kind: 'textbox', geo: p.geo, runs: [], w: round(p.w), h: round(p.h), float: fl, fill: p.color, ...(p.transparency ? { clear: p.transparency } : {}) }, r);
+      });
       return;
     }
     // a text box, or a shape with no text in it (Word's Insert > Shapes)

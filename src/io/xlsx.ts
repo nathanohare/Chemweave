@@ -54,7 +54,7 @@ import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor, sheetKeptInk, inkAnchorXml, cellAlong } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
@@ -78,7 +78,7 @@ import { LeftOut, connectionsKept, queryTableOf, CT_QUERY_TABLE, REL as KEPT_FEA
 import { readSheetOle, writeSheetOle, oleVml, oleNote, structureOle, structureOleRef, type KeptSheetOle, type OleWriteState } from './xlsx-ole';
 import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
-import { maxOf } from './min-max';
+import { minOf, maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
@@ -1526,15 +1526,16 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     };
     // (the ids of the lines inside ink objects, past every anchor's own)
     let inner = anchors.length + s.objects.length + 2; // (and of the group each ink object's are in)
+    const inks = standIn ? null : sheetKeptInks(s.objects, objectAt);
     for (let i = 0; i < (standIn ? 0 : s.objects.length); i++) {
       const o = s.objects[i];
-      const ink = sheetKeptInk(s.objects, i, objectAt);
+      const ink = inks?.get(i);
       if (ink) {
         // an ink object of Excel's, still as it was read
         const from = cols.place(0, ink.x / 0.75, ink.ink.box.w / 0.75), down = rows.place(0, ink.y / 0.75, ink.ink.box.h / 0.75);
-        const lines = s.objects.slice(i, i + ink.count).map((l) => anchorOf(l, inner++));
+        const lines = s.objects.slice(i, i + ink.lines.length).map((l) => anchorOf(l, inner++));
         anchors.push(inkAnchorXml(ink, lines, { col: from.from.i, colOff: from.from.off, row: down.from.i, rowOff: down.from.off }, { col: from.to.i, colOff: from.to.off, row: down.to.i, rowOff: down.to.off }, anchors.length + 2, inner++, addInkPart(pkg, 'xl', drawingPath, ink.ink), o.placement));
-        i += ink.count - 1;
+        i += ink.lines.length - 1;
         continue;
       }
       let pic: string | undefined;
@@ -2815,6 +2816,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (dr) {
         const colPx = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
         const rowPx = (r: number) => (s.hiddenRows.has(r) ? 0 : s.rowHeights.get(r) ?? s.fittedRows.get(r) ?? DEFAULT_ROW_H);
+        const cells = cellFinder(colPx, rowPx);
         // pictures, shapes and text boxes (not our structures' pictures, which are their cells)
         const drawRels = pkg.rels(drawingPath!);
         // the cells our structures' pictures were saved over, by name (found once, not per picture)
@@ -2828,12 +2830,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
           return !!m && ownPictures.has(m[1]);
-        }, (anchor, at) => {
-          const alt = kid(anchor, 'AlternateContent'), part = alt && inkChoice(alt), xfrm = part && kid(part, 'xfrm');
+        }, (el, at) => {
+          const part = el.localName === 'contentPart' ? el : inkChoice(el), xfrm = part && kid(part, 'xfrm');
           if (!part) return null;
           const rot = Number(xfrm?.getAttribute('rot') ?? 0) / 60000, on = (name: string) => /^(1|true)$/.test(xfrm?.getAttribute(name) ?? '');
           const ink = contentPartInk(pkg, drawingPath!, part, { w: at.w * 0.75, h: at.h * 0.75, ...(rot ? { rot } : {}), ...(on('flipH') ? { flipH: true } : {}), ...(on('flipV') ? { flipV: true } : {}) });
-          return ink && { ink, cell: (x, y) => cellAlong(at.from, x, y, colPx, rowPx) };
+          if (!ink) return null;
+          // (a line's box, with room for its width, can begin before the sheet does: all of them go in by as much)
+          const o = cells.place(at.from), x = Math.max(o.x, -minOf(ink.pieces.map((p) => p.x)) / 0.75), y = Math.max(o.y, -minOf(ink.pieces.map((p) => p.y)) / 0.75);
+          return { ink, at: ink.pieces.map((p) => cells.cell(x + p.x / 0.75, y + p.y / 0.75)) };
         });
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;

@@ -14,7 +14,7 @@
 
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { inkGeomXml, inkLnXml } from './ink-xml';
-import { addInkPart, inkXfrmXml, keptInk, type KeptInk } from './inkml';
+import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { pagesApart, tablesApart } from '../document/split-tables';
@@ -114,11 +114,11 @@ export interface DocxDeps {
   warn?(note: string): void;
 }
 
+/** Word 2010's ink ([MS-ODRAWXML] 2.2.7.6). */
+const WPI_NS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingInk';
 /** The namespaces of a part of the text (body, header, footer, notes). Word 2010's text effects (w14)
  * and Word 2013's content control settings (w15) are marked ignorable, as Word marks them, so a
  * program that doesn't know them (Word 2007, others) skips them rather than refusing the file. */
-/** Word 2010's ink ([MS-ODRAWXML] 2.2.7.6). */
-const WPI_NS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingInk';
 const PART_NS = `xmlns:w="${W_NS}" xmlns:r="${NS.r}" xmlns:wp="${WP_NS}" xmlns:a="${NS.a}" xmlns:pic="${PIC_NS}" xmlns:wps="${WPS_NS}" xmlns:wpg="${WPG_NS}" xmlns:mc="${MC_NS}" xmlns:m="${M_NS}" xmlns:w14="${W14_NS}" xmlns:w15="${W15_NS}" mc:Ignorable="w14 w15"`;
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
@@ -750,6 +750,7 @@ class DocxWriter {
     const t = this.t;
     const n = paraCount(rt.plainText(t.runs));
     const fitted = fitParas(t.paras, n);
+    this.noteWordInk(t.runs);
     const runsOf = this.splitParas(t.runs);
     const lists = listInfo(fitted);
     // (a list whose levels are written in different schemes goes to Word as one list)
@@ -1835,25 +1836,22 @@ class DocxWriter {
   /** Lines of ink that are still an ink object of Word's as it was read: each one's id to all of theirs, in order. */
   private wordInks = new Map<number, { ids: number[]; kept: KeptInk }>();
   private noteWordInk(runs: TextRun[]): void {
-    const ink = (r: TextRun | undefined) => { const o = r?.obj === undefined || r.rev ? undefined : this.t.objects[r.obj]; return isInkObject(o) ? o : null; };
-    let order: Map<number, number> | undefined;
-    for (let i = 0; i < runs.length; i++) {
-      if (!ink(runs[i])) continue;
-      const float = ink(runs[i])!.float;
-      const got = keptInk((k) => {
-        const o = ink(runs[i + k]);
-        // (placed, named and shown as the first one is, and with nothing Word's ink object has no place for)
-        const f = o?.float;
-        if (!o || !f || runs[i + k].link || f.align || f.group !== undefined || f.name !== float.name || !!f.hidden !== !!float.hidden || f.wrap !== float.wrap || f.xFrom !== float.xFrom || f.yFrom !== float.yFrom) return null;
-        return { geo: o.geo, x: f.x, y: f.y, w: o.w, h: o.h ?? 0, color: o.fill ?? '#000000', transparency: o.clear ?? 0 };
-      });
-      if (!got) continue;
-      const ids = runs.slice(i, i + got.count).map((r) => r.obj!);
+    const at = runs.flatMap((r) => { const o = r.obj === undefined || r.rev || r.link || this.wordInks.has(r.obj) ? undefined : this.t.objects[r.obj]; return isInkObject(o) ? [{ id: r.obj!, o, para: 0 }] : []; });
+    const found = keptInks(at.map(({ o }) => (o.float.align || o.float.group !== undefined ? null : { geo: o.geo, x: o.float.x, y: o.float.y, w: o.w, h: o.h ?? 0, color: o.fill ?? '#000000', transparency: o.clear ?? 0 })));
+    if (!found.length) return;
+    // the paragraph each is in, and where each is in the stack (a header's or footer's aren't in the text's)
+    let para = 0, k = 0;
+    for (const r of runs) { if (k < at.length && r.obj === at[k].id) at[k++].para = para; for (const ch of r.text) if (ch === '\n') para++; }
+    const order = new Map(stackOrder(this.t).map((id, i) => [id, i]));
+    for (const got of found) {
+      const lines = got.lines.map((i) => at[i]), f = lines[0].o.float, para = lines[0].para;
+      // (placed, named and shown as the first one is; from its paragraph only where that is one paragraph for all)
+      if (!lines.every(({ o: { float: g }, para: q }) => g.name === f.name && !!g.hidden === !!f.hidden && g.wrap === f.wrap && g.xFrom === f.xFrom && g.yFrom === f.yFrom && (q === para || g.yFrom === 'page' || g.yFrom === 'margin'))) continue;
       // (nothing brought between them)
-      order ??= new Map(stackOrder(this.t).map((id, k) => [id, k]));
-      if (ids.some((id, k) => order!.get(id) !== (order!.get(ids[0]) ?? NaN) + k) && ids.length > 1) continue;
+      const z = lines.flatMap(({ id }) => order.get(id) ?? []);
+      if (z.length && maxOf(z) - minOf(z) !== lines.length - 1) continue;
+      const ids = lines.map(({ id }) => id);
       for (const id of ids) this.wordInks.set(id, { ids, kept: got });
-      i += got.count - 1;
     }
   }
 
@@ -1864,7 +1862,7 @@ class DocxWriter {
     const o: InkObject = { ...first, w: ink.box.w, h: ink.box.h, float: { ...first.float, x, y } };
     const at = this.stackAt?.get(first.float);
     if (at !== undefined) this.stackAt!.set(o.float, at);
-    const shape = `<wp:docPr id="${this.docPr++}" name="Ink ${ids[0]}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${WPI_NS}">` +
+    const shape = `<wp:docPr id="${this.docPr++}" name="${xmlAttr(first.float.name ?? `Ink ${ids[0]}`)}"${inkAlt(ink.box)}/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${WPI_NS}">` +
       `<w14:contentPart bwMode="auto" r:id="${addInkPart(this.pkg, 'word', main, ink)}"><w14:nvContentPartPr><w14:cNvContentPartPr/></w14:nvContentPartPr>${inkXfrmXml('w14:xfrm', ink.box, 0, 0)}</w14:contentPart></a:graphicData></a:graphic>`;
     return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice xmlns:wpi="${WPI_NS}" Requires="wpi"><w:drawing>${this.placed(o, emu(o.w), emu(ink.box.h), shape)}</w:drawing></mc:Choice><mc:Fallback>${lines}</mc:Fallback></mc:AlternateContent></w:r>`;
   }

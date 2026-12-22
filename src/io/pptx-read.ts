@@ -542,6 +542,8 @@ class Reader {
   private tableParts = new Map<string, { title?: Omit<Caption, 'id'>; notes?: Omit<Caption, 'id'> }>();
   /** For a slide with animations: the object made from each PowerPoint shape (by its id). */
   private spidTargets: Map<number, AnimTarget> | null = null;
+  /** The ids an animation on the slide being read plays. */
+  private played = new Set<string>();
   /** …and the PowerPoint shape each of the slide's tables came from (by the table's place in `tables`). */
   private tableSpids = new Map<number, number>();
   /** The slide's structures (their box tags, where they went and the ids they got)… */
@@ -1473,6 +1475,7 @@ class Reader {
     for (const m of Object.values(this.savedIds)) m.clear();
     const root = s.doc.documentElement;
     this.spidTargets = kids(root, 'timing').length ? new Map() : null;
+    this.played = new Set(kids(root, 'timing').flatMap((x) => Array.from(x.getElementsByTagNameNS(NS.p, 'spTgt'), (g) => g.getAttribute('spid') ?? '')));
     this.tableSpids.clear();
     this.drawn = [];
     this.highlightPics = [];
@@ -1954,16 +1957,18 @@ class Reader {
     }
   }
 
+  /** The ink a contentPart shows on a slide; null for one that isn't ink, and for several lines an animation plays as one (a picture then: only one thing here is played). */
+  private inkIn(s: Part, part: Element, t: Xf): OfficeInk | null {
+    const box = boxOf(kid(part, 'xfrm'), t);
+    const ink = box && contentPartInk(this.r, s.path, part, { w: box.x2 - box.x1, h: box.y2 - box.y1, ...(box.rot ? { rot: box.rot } : {}), ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
+    return ink && ink.pieces.length > 1 && this.spidTargets && this.played.has(kid(part, 'nvContentPartPr', 'cNvPr')?.getAttribute('id') ?? '') ? null : ink;
+  }
+
   /**
    * What a choice of contents (mc:AlternateContent) says of the shapes it chooses: a zoom PowerPoint
    * made has its picture (the fallback) read as a zoom, coming back or not; a Summary Zoom's pictures
    * are its parts (each playing its section); a section zoom is read as a slide zoom.
    */
-  private inkIn(s: Part, part: Element, t: Xf): OfficeInk | null {
-    const box = boxOf(kid(part, 'xfrm'), t);
-    return box && contentPartInk(this.r, s.path, part, { w: box.x2 - box.x1, h: box.y2 - box.y1, ...(box.rot ? { rot: box.rot } : {}), ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
-  }
-
   private altFlags(el: Element): void {
     const choices = kids(el, 'Choice');
     const zm = choices.map((c) => c.getElementsByTagNameNS('*', 'zmPr')[0]).find((z) => z);
@@ -2034,7 +2039,8 @@ class Reader {
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
     if (hidden) this.hideNew(doc, mark);
-    if (!name || el.localName === 'grpSp' || PPT_NAME.test(name)) return;
+    // (ink is known here by its own name)
+    if (!name || el.localName === 'grpSp' || el.localName === 'contentPart' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
     else if (!shapes.length && caps.length === 1) doc.updateCaption(caps[0].id, { name });
     // (a line or connector: an arrow here; not a drawing's arrow, whose picture or object the name is of)

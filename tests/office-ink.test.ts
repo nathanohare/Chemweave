@@ -11,7 +11,9 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { inkLine, isPenInk } from '../src/design/ink';
 import { newDocument, type DocText } from '../src/document/document';
-import { inkObjectLine, isInkObject, recolorInk, removeInk, type InkObject } from '../src/document/ink-objects';
+import { DocLayouter } from '../src/document/doc-layout';
+import { stackOrder } from '../src/document/arrange';
+import { inkObjectLine, isInkObject, moveInk, recolorInk, removeInk, type InkObject } from '../src/document/ink-objects';
 import { readDocx, writeDocx } from '../src/io/docx';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
@@ -39,6 +41,8 @@ const LINES = [[[0, 0], [CM, 0], [CM, CM]], [[CM, 2 * CM], [CM * 2, 2 * CM]]];
 const SIZE = Math.round(2 * CM * EMU);
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml';
 const MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
+/** One line, the red pen's, and the same line pressed differently. */
+const ONE = INK.replace(/<inkml:traceGroup>.*<\/inkml:traceGroup>/, ''), PRESSED = ONE.replaceAll('9000', '4000');
 const root = (xml: string) => new DOMParser().parseFromString(xml, 'application/xml').documentElement;
 
 type Files = Record<string, Uint8Array>;
@@ -98,6 +102,23 @@ describe('InkML', () => {
     expect(readOfficeInk(xml ? root(xml) : null, xml, { w: 10, h: 10 })).toBe(null);
   });
 
+  it('is not ink with any one line damaged, too many of them, or one far off any page: no line is lost in silence', () => {
+    const ink = (inside: string) => `<ink xmlns="${INK_NS}">${inside}</ink>`, one = '<trace>1 1, 5 5</trace>';
+    const got = (inside: string) => readInkml(root(ink(inside))).length;
+    expect(got(one + one)).toBe(2);
+    expect(got(`${one}<trace/><trace type="penUp">3 3</trace>`)).toBe(1);
+    expect(got(`${one}<trace>1 1; 5 5</trace>`)).toBe(0);
+    expect(got(`${one}<trace>1 1, 1e60 5</trace>`)).toBe(0);
+    expect(got(one.repeat(10_001))).toBe(0);
+    expect(traceValues('1e3 2.5E-1', 2)).toEqual([[1000, 0.25]]);
+  });
+
+  it('is read in one go, however many its lines and pens\' settings', () => {
+    const many = `<ink xmlns="${INK_NS}"><definitions>${'<context/>'.repeat(5000)}</definitions>${'<trace>1 1, 5 5</trace>'.repeat(9000)}</ink>`, el = root(many), t0 = performance.now();
+    expect(readInkml(el).length).toBe(9000);
+    expect(performance.now() - t0).toBeLessThan(4000);
+  });
+
   it('is turned and flipped with its box', () => {
     const at = (box: object) => {
       const p = readOfficeInk(root(INK), INK, { w: 2 * CM, h: 2 * CM, ...box })!.pieces[0];
@@ -111,14 +132,15 @@ describe('InkML', () => {
 
 describe('ink made in Word', () => {
   const picture = { picture: async () => ({ png: new Uint8Array(), w: 1, h: 1 }) };
-  const file = async (ink = INK, box = 'anchor') => {
+  /** `put` places the ink's run in the text; `more` are other files' contents. */
+  const file = async (ink = INK, box = 'anchor', put = (x: string, run: string) => x.replace('</w:p>', `${run}</w:p>`), t: Partial<DocText> = {}, part = 'word/document.xml') => {
     const place = box === 'anchor'
       ? '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>2540000</wp:posOffset></wp:positionV>'
       : '<wp:inline distT="0" distB="0" distL="0" distR="0">';
     const run = `<w:r><mc:AlternateContent><mc:Choice xmlns:wpi="http://schemas.microsoft.com/office/word/2010/wordprocessingInk" Requires="wpi"><w:drawing>${place}<wp:extent cx="${SIZE}" cy="${SIZE}"/>${box === 'anchor' ? '<wp:wrapNone/>' : ''}<wp:docPr id="901" name="Ink 1"/><wp:cNvGraphicFramePr/>`
       + `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingInk"><w14:contentPart bwMode="auto" r:id="rIdInk"><w14:nvContentPartPr><w14:cNvContentPartPr/></w14:nvContentPartPr><w14:xfrm><a:off x="0" y="0"/><a:ext cx="${SIZE}" cy="${SIZE}"/></w14:xfrm></w14:contentPart></a:graphicData></a:graphic></wp:${box}></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
-    const bytes = await writeDocx({ ...newDocument(), runs: [{ text: 'Some text', size: 12 }] } as DocText, picture);
-    return withInk(bytes, 'word/document.xml', 'word/ink/ink1.xml', (x) => x.replace('</w:p>', `${run}</w:p>`), ink);
+    const bytes = await writeDocx({ ...newDocument(), runs: [{ text: 'Some text', size: 12 }], ...t } as DocText, picture);
+    return withInk(bytes, part, 'word/ink/ink1.xml', (x) => put(x, run), ink);
   };
   const inks = (t: DocText) => Object.entries(t.objects).filter(([, o]) => isInkObject(o)).map(([id, o]) => ({ id: Number(id), o: o as InkObject }));
   const shown = (t: DocText) => inks(t).map(({ o }) => inkObjectLine(o, { x: o.float.x, y: o.float.y, w: o.w, h: o.h! }).pts);
@@ -149,6 +171,74 @@ describe('ink made in Word', () => {
     expect(inkParts(one).length).toBe(0);
     expect(inks((await readDocx(one)).doc).length).toBe(1);
   });
+
+  it('of one line is saved as the file had it, with its alt text', async () => {
+    const bytes = await file(ONE, 'anchor', (x, run) => x.replace('</w:p>', `${run.replace('name="Ink 1"', 'name="Ink 1" descr="A &amp; B" title="Mark"')}</w:p>`));
+    const { doc } = await readDocx(bytes);
+    expect(inks(doc).length).toBe(1);
+    const saved = await writeDocx(doc, picture);
+    expect(inkParts(saved).map(traces)).toEqual([traces(ONE)]);
+    expect(text(unzipSync(saved), 'word/document.xml')).toMatch(/<wp:docPr id="\d+" name="Ink \d+" descr="A &amp; B" title="Mark"\/>/);
+  });
+
+  it('moved over other paragraphs, with text typed between its lines, is still that ink', async () => {
+    const { doc } = await readDocx(await file(INK, 'anchor', undefined, { runs: [{ text: Array.from({ length: 30 }, (_, i) => `Line ${i}`).join('\n'), size: 12 }] } as Partial<DocText>));
+    const lay = (t: DocText) => new DocLayouter({ measure: (x: string, size: number) => x.length * size * 0.5, drawingSize: () => ({ w: 200, h: 100 }) }).layout(t);
+    const moved = moveInk({ t: doc, anchor: 0, focus: 0 }, lay(doc), inks(doc).map(({ id }) => id), 20, 100).t;
+    const paras = rt.plainText(moved.runs).split('\n').filter((l) => l.includes('\uFFFC')).length;
+    expect(paras).toBe(2);
+    const saved = await writeDocx(moved, picture);
+    expect(inkParts(saved).length).toBe(1);
+    shown((await readDocx(saved)).doc).forEach((p, i) => near(p, LINES[i], 120, 300));
+    // (one line of it moved alone is not)
+    expect(inkParts(await writeDocx(moveInk({ t: doc, anchor: 0, focus: 0 }, lay(doc), [inks(doc)[1].id], 20, 100).t, picture)).length).toBe(0);
+  });
+
+  it('in a table\'s cell, or inside a text box, leaves what is round it as it was', async () => {
+    const cell = await readDocx(await file(INK, 'anchor', (x, run) => x.replace('<w:sectPr', `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>In</w:t></w:r>${run.replace('<mc:Fallback/>', '<mc:Fallback><w:t>its picture</w:t></mc:Fallback>')}</w:p></w:tc></w:tr></w:tbl><w:p/><w:sectPr`)));
+    const table = Object.values(cell.doc.objects).find((o) => o.kind === 'table')!;
+    expect(JSON.stringify(table)).toContain('its picture');
+    const boxed = await readDocx(await file(INK, 'anchor', (x, run) => x.replace('</w:p>', `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="5" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="2540000" cy="2540000"/><wp:wrapNone/><wp:docPr id="902" name="Text Box 1"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Words in the box</w:t></w:r>${run}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r></w:p>`)));
+    expect(JSON.stringify(Object.values(boxed.doc.objects))).toContain('Words in the box');
+  });
+
+  it('keeps its place in the stack, between what is behind it and in front', async () => {
+    // (two inks in the text's order, the first one in front)
+    const f = await file(INK, 'anchor', (x, run) => x.replace('</w:p>', `${run.replace('251659264', '900')}${run.replace('251659264', '100').replace('id="901"', 'id="903"')}</w:p>`));
+    const { doc } = await readDocx(f), ids = inks(doc).map(({ id }) => id);
+    expect(stackOrder(doc)).toEqual([ids[2], ids[3], ids[0], ids[1]]);
+    const saved = await writeDocx(doc, picture);
+    expect(inkParts(saved).length).toBe(2);
+    const again = (await readDocx(saved)).doc, now = inks(again).map(({ id }) => id);
+    expect(stackOrder(again)).toEqual([now[2], now[3], now[0], now[1]]);
+  });
+
+  it('in a header is ink there, and saved as the file had it', async () => {
+    const t = { hf: { ...newDocument().hf, bodies: { header: { runs: [{ text: 'Example Lab', size: 12 }] } } } } as unknown as Partial<DocText>;
+    const { doc } = await readDocx(await file(INK, 'anchor', undefined, t, 'word/header1.xml'));
+    expect(inks(doc).length).toBe(2);
+    const saved = await writeDocx(doc, picture);
+    expect(inkParts(saved).length).toBe(1);
+  });
+
+  it('copied, or beside another drawn just alike, is each saved as its own', async () => {
+    const f = unzipSync(await file(ONE, 'anchor', (x, run) => x.replace('</w:p>', `${run}${run.replace('rIdInk', 'rIdInk2').replace('id="901"', 'id="904"')}</w:p>`)));
+    f['word/ink/ink2.xml'] = strToU8(PRESSED);
+    f['word/_rels/document.xml.rels'] = strToU8(text(f, 'word/_rels/document.xml.rels').replace('</Relationships>', `<Relationship Id="rIdInk2" Type="${REL}" Target="/word/ink/ink2.xml"/></Relationships>`));
+    const { doc } = await readDocx(zipSync(f));
+    expect(inkParts(await writeDocx(doc, picture)).map(traces)).toEqual([traces(ONE), traces(PRESSED)]);
+    const [a] = inks(doc), copy = { ...doc, runs: [...doc.runs, { text: '\uFFFC', size: 12, obj: 9999 }], objects: { ...doc.objects, 9999: { ...a.o, float: { ...a.o.float, x: a.o.float.x + 50 } } } } as DocText;
+    expect(inkParts(await writeDocx(copy, picture)).map(traces)).toEqual([traces(ONE), traces(PRESSED), traces(ONE)]);
+  });
+
+  it('shown thousands of times over is read up to a limit, and saved, quickly', async () => {
+    const dot = ONE.replace(/1000 2000 9000,.*?</, '5 5 5<');
+    const f = await file(dot, 'anchor', (x, run) => x.replace('</w:p>', `${run.repeat(1500)}</w:p>`)), t0 = performance.now();
+    const { doc } = await readDocx(f);
+    expect(inks(doc).length).toBe(1500);
+    expect(inkParts(await writeDocx(doc, picture)).length).toBe(1500);
+    expect(performance.now() - t0).toBeLessThan(15_000);
+  }, 30_000);
 
   it('damaged, or in line with the text, is left to its picture, and the text is kept', async () => {
     for (const bytes of [await file('<ink'), await file(`<ink xmlns="${INK_NS}"/>`), await file(INK, 'inline')]) {
@@ -183,6 +273,22 @@ describe('ink made in PowerPoint', () => {
     expect(inks(open(saved)).length).toBe(2);
   });
 
+  it('of one line is ink by its own name, and is saved as the file had it', async () => {
+    const d = open(await file(ONE));
+    expect(inks(d).map((s) => s.name)).toEqual(['Ink']);
+    expect(inkParts(await deckOf([d])).map(traces)).toEqual([traces(ONE)]);
+  });
+
+  it('that an animation plays is its picture, played whole; of one line, it is ink that is played', async () => {
+    const played = async (ink: string) => {
+      const f = unzipSync(await file(ink)), slide = 'ppt/slides/slide1.xml';
+      f[slide] = strToU8(text(f, slide).replace(/(<\/p:clrMapOvr>|<\/p:cSld>)(?![\s\S]*<\/p:clrMapOvr>)/, `$1<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:childTnLst><p:par><p:cTn id="5" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:childTnLst><p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="77"/></p:tgtEl></p:cBhvr></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`));
+      return open(zipSync(f));
+    };
+    expect([...(await played(INK)).shapes.values()].map((s) => isPenInk(s))).toEqual([false]);
+    expect(inks(await played(ONE)).length).toBe(1);
+  });
+
   it('with one line moved is saved as lines, and is ink again', async () => {
     const d = open(await file()), s = inks(d)[1];
     d.edit('Move', () => d.updateShape(s.id, { x1: s.x1 + 40, x2: s.x2 + 40 }));
@@ -206,9 +312,9 @@ describe('ink made in Excel', () => {
   };
   const save = (b: Workbook) => writeXlsx(b, {} as never);
   const DRAWING = 'xl/drawings/drawing1.xml';
-  const file = async (ink = INK) => withInk(await save(book()), DRAWING, 'xl/ink/ink1.xml', (x) => x.replace('</xdr:wsDr>',
+  const file = async (ink = INK, put = (anchor: string) => anchor) => withInk(await save(book()), DRAWING, 'xl/ink/ink1.xml', (x) => x.replace('</xdr:wsDr>', put(
     `<xdr:oneCellAnchor><xdr:from><xdr:col>2</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:ext cx="${SIZE}" cy="${SIZE}"/><mc:AlternateContent ${MC}><mc:Choice xmlns:xdr14="http://schemas.microsoft.com/office/excel/2010/spreadsheetDrawing" Requires="xdr14">`
-    + `<xdr:contentPart bwMode="auto" r:id="rIdInk"><xdr14:nvContentPartPr><xdr14:cNvPr id="77" name="Ink 76"/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/><xdr14:xfrm><a:off x="0" y="0"/><a:ext cx="${SIZE}" cy="${SIZE}"/></xdr14:xfrm></xdr:contentPart></mc:Choice><mc:Fallback/></mc:AlternateContent><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`), ink);
+    + `<xdr:contentPart bwMode="auto" r:id="rIdInk"><xdr14:nvContentPartPr><xdr14:cNvPr id="77" name="Ink 76"/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/><xdr14:xfrm><a:off x="0" y="0"/><a:ext cx="${SIZE}" cy="${SIZE}"/></xdr14:xfrm></xdr:contentPart></mc:Choice><mc:Fallback/></mc:AlternateContent><xdr:clientData/></xdr:oneCellAnchor>`) + '</xdr:wsDr>'), ink);
   const open = async (bytes: Uint8Array) => (await readXlsx(bytes)).book;
   const inks = (b: Workbook) => b.sheets[0].objects!.filter(isSheetInk);
   /** A line's points on the sheet, in points, from the corner of the ink's own place. */
@@ -231,6 +337,26 @@ describe('ink made in Excel', () => {
     expect(c.sheets[0].objects!.length).toBe(3);
     inks(c).forEach((o, i) => near(shown(c, o), LINES[i], x, y));
   });
+
+  it('of one line, or with no choice round it, is saved as the file had it', async () => {
+    expect(inkParts(await save(await open(await file(ONE)))).map(traces)).toEqual([traces(ONE)]);
+    const bare = await open(await file(INK, (a) => a.replace(/<mc:AlternateContent.*?(<xdr:contentPart)/, '$1').replace(/<\/mc:Choice>.*?<\/mc:AlternateContent>/, '').replace('<xdr:contentPart', '<xdr:contentPart xmlns:xdr14="http://schemas.microsoft.com/office/excel/2010/spreadsheetDrawing"')));
+    expect(inks(bare).length).toBe(2);
+  });
+
+  it('at the very corner of the sheet keeps its lines as they are to each other', async () => {
+    const b = await open(await file(INK, (a) => a.replace(/<xdr:from>.*?<\/xdr:from>/, '<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>')));
+    const got = inks(b).map((o) => shown(b, o)), [x, y] = [got[0][0].x, got[0][0].y];
+    got.forEach((p, i) => near(p, LINES[i], x, y));
+    expect(inkParts(await save(b)).length).toBe(1);
+  });
+
+  it('spread over a damaged file\'s million rows, many times, opens quickly', async () => {
+    const wide = (a: string) => a.replace('oneCellAnchor>', 'twoCellAnchor>').replace('</xdr:oneCellAnchor>', '</xdr:twoCellAnchor>').replace(/<xdr:ext cx="\d+" cy="\d+"\/>/, '<xdr:to><xdr:col>9</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1048575</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>');
+    const f = await file(INK, (a) => wide(a).repeat(20)), t0 = performance.now();
+    expect((await open(f)).sheets[0].objects!.length).toBeGreaterThan(0);
+    expect(performance.now() - t0).toBeLessThan(8000);
+  }, 20_000);
 
   it('recolored is saved as lines, and is ink again', async () => {
     const b = await open(await file()), [one] = inks(b);

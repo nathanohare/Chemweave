@@ -26,7 +26,7 @@ import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute } from '../objects
 import { geoDef, textArea, type GeoStep } from '../design/geo';
 import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
-import { addInkPart, inkXfrmXml, keptInk, type KeptInk } from './inkml';
+import { addInkPart, inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk } from './inkml';
 import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
@@ -1381,18 +1381,15 @@ class Writer {
     const first = out.length, grpOf: (number | undefined)[] = [];
     // (an animation plays a line of ink here, and an ink object there as a whole)
     const moves = new Set((s.anims ?? []).flatMap((a) => [a.target, a.trigger]).flatMap((x) => (x?.kind === 'shape' ? [x.id] : [])));
+    const inks = s.part ? null : keptInksInOrder(jobs.map(({ shape: p }) => (p && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null)));
     for (let i = 0; i < jobs.length; i++) {
-      const j = jobs[i], n = out.length;
-      const ink = s.part ? null : keptInk((k) => {
-        const p = jobs[i + k]?.shape;
-        return p && jobs[i + k].grp === j.grp && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null;
-      });
-      if (ink) {
+      const j = jobs[i], n = out.length, ink = inks?.get(i);
+      if (ink && ink.lines.every((k) => jobs[k].grp === j.grp)) {
         // an ink object of PowerPoint's, still as it was read
-        const lines = jobs.slice(i, i + ink.count).map((x) => x.shape!), own = id++;
+        const lines = jobs.slice(i, i + ink.lines.length).map((x) => x.shape!), own = id++;
         mark({ shapes: new Set(lines.map((p) => p.id)) }, own);
         out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
-        i += ink.count - 1;
+        i += ink.lines.length - 1;
       } else await j.run();
       for (let k = n; k < out.length; k++) grpOf[k - first] = j.grp;
     }
@@ -2532,7 +2529,7 @@ const inkOnly = (s: Shape): boolean => isPenInk(s) && plainInk(s) && s.x1 <= s.x
 
 /** An ink object as its file had it (p:contentPart, ECMA-376 Part 1, 19.3.1.14, with [MS-PPTX]'s p14 properties), with its `lines` as shapes for programs that don't know ink (LibreOffice takes a choice that asks only for p14, and shows nothing of it: aink, Office 2016's ink, it leaves alone). */
 function inkPartXml(id: number, rid: string, { ink, x, y }: KeptInk, lines: string): string {
-  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p14="${NS_P14}" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" Requires="p14 aink"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr><p14:cNvPr id="${id}" name="Ink ${id - 1}"/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
+  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p14="${NS_P14}" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" Requires="p14 aink"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr><p14:cNvPr id="${id}" name="Ink ${id - 1}"${inkAlt(ink.box)}/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
     `${inkXfrmXml('p14:xfrm', ink.box, x, y)}</p:contentPart></mc:Choice><mc:Fallback>${lines}</mc:Fallback></mc:AlternateContent>`;
 }
 
