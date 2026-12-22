@@ -128,7 +128,12 @@ function refFromOpen(ref: string, renamed: ReadonlyMap<string, string> | undefin
   const cells = parts.map((p) => {
     const dot = lastDot(p);
     const s = dot > 0 ? p.slice(0, dot).replace(/^\$/, '') : '';
-    if (s) {
+    // (another file's sheet: 'file:///data/runs.ods'#$Sheet1, as Excel names one: file:///data/[runs.ods]Sheet1)
+    const file = /^'((?:[^']|'')*)'#\$?(.+)$/.exec(s);
+    if (file) {
+      const path = file[1].replace(/''/g, "'"), at = path.lastIndexOf('/') + 1;
+      sheets.push(`${path.slice(0, at)}[${path.slice(at)}]${file[2].startsWith("'") ? file[2].slice(1, -1).replace(/''/g, "'") : file[2]}`);
+    } else if (s) {
       const name = s.startsWith("'") ? s.slice(1, -1).replace(/''/g, "'") : s;
       // (a sheet this program had to rename keeps its references, under the name it was given)
       sheets.push(renamed?.get(name) ?? name);

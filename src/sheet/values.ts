@@ -111,13 +111,25 @@ export function readTyped(input: string): Typed {
   return { value: input };
 }
 
+/** Whether a number format shows a percentage (its %, not one in quotes). */
+const isPercent = (numFmt: string | undefined): boolean => !!numFmt && /%/.test(numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
+
+/** What a number in a cell formatted as a percentage is edited as, as in Excel's formula bar: 0.95 is 95%. Null for any other cell. */
+export function percentToEdit(input: string, numFmt: string | undefined): string | null {
+  const s = input.trim();
+  if (!isPercent(numFmt) || !NUMBER.test(s)) return null;
+  const n = Number((Number(s) * 100).toPrecision(15));
+  // (very large and very small ones are left as they are held: 1E-9 is no clearer as 1E-7%)
+  return Number.isFinite(n) && !/e/i.test(String(n)) ? `${n}%` : null;
+}
+
 /**
  * Excel's automatic percent entry: a number typed into a cell already formatted as a percentage
  * is a percentage when it is 1 or more (95 is 95%), and a fraction already below 1 (0.5 is 50%).
  * Returns what to keep as the cell's typing (95 becomes 95%, so the formula bar shows what is meant).
  */
 export function percentEntry(input: string, numFmt: string | undefined): string {
-  if (!numFmt || !/%/.test(numFmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''))) return input;
+  if (!isPercent(numFmt)) return input;
   const s = input.trim();
   if (!NUMBER.test(s) || /e/i.test(s) || Math.abs(Number(s)) < 1) return input;
   return `${s}%`;

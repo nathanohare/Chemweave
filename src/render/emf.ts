@@ -354,6 +354,8 @@ export async function itemsToEmfWithPictures(items: Item[], box: EmfBox, pixels:
 
 /** Pictures in an EMF are made no sharper than this where they are drawn (print quality). */
 export const PICTURE_DPI = 300;
+/** At most this many samples of a picture are averaged for the one made for the EMF (3 × 3 for each of its pixels at least). */
+const MOST_SAMPLES = 64e6;
 /** At most this many pixels in one picture made for the EMF. */
 const MOST_PIXELS = 16e6;
 
@@ -377,8 +379,10 @@ export function placed(it: ImageItem, px: EmfPixels, dpi = PICTURE_DPI): PlacedP
   const W = Math.max(1, Math.round(bw * k)), H = Math.max(1, Math.round(bh * k));
   const rgba = new Uint8Array(W * H * 4);
   const r = Math.min(it.radius ?? 0, it.w / 2, it.h / 2);
-  // made smaller: each pixel the average of up to 3 × 3 samples of the picture
-  const ss = Math.max(1, Math.min(3, Math.ceil(own / k - 1e-9)));
+  // made smaller: each pixel the average of the picture's own pixels it covers, one sample for each (a fine pattern
+  // would show stripes that aren't in it from fewer), as far as the whole takes no more samples than MOST_SAMPLES
+  const most = Math.max(3, Math.floor(Math.sqrt(MOST_SAMPLES / (W * H))));
+  const ss = Math.max(1, Math.min(most, Math.ceil(own / k - 1e-9)));
   const n = ss * ss;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {

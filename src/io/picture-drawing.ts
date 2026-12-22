@@ -157,15 +157,23 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
   return svg.slice(0, at) + meta + svg.slice(at);
 }
 
-/** How many "<svg" with no end are passed over in looking for the root's start tag (one in a comment before it, say). */
+/** How many "<svg" with no end are passed over in looking for the root's start tag. */
 const MOST_STARTS = 16;
 
 /** Where the root's start tag starts and ends (past its ">"), any ">" inside quoted attribute values skipped; null when there is none. */
 export function svgStartTag(svg: string): { start: number; end: number } | null {
-  const start = /<svg\b/g;
-  for (let n = 0; n < MOST_STARTS; n++) {
+  const start = /<svg\b|<!--/g;
+  // (each comment is passed over whole, so a "<svg" written in one is not the root)
+  for (let n = 0; n < MOST_STARTS;) {
     const m = start.exec(svg);
     if (!m) return null;
+    if (m[0] === '<!--') {
+      const end = svg.indexOf('-->', start.lastIndex);
+      if (end < 0) return null;
+      start.lastIndex = end + 3;
+      continue;
+    }
+    n++;
     for (let i = start.lastIndex; i < svg.length; i++) {
       const c = svg[i];
       if (c === '>') return { start: m.index, end: i + 1 };

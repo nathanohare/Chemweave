@@ -24,7 +24,7 @@ import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
-import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
+import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
 import { headingUnit } from './template-units';
 
@@ -666,10 +666,13 @@ export class Sheet {
 
   /**
    * What a cell is edited as (the formula bar, the box in the cell, Find and Replace): its own
-   * input, but a number shown as a date, as an Excel file holds one, is the date, as in Excel.
+   * input, but a number shown as a date, as an Excel file holds one, is the date, and one shown as a
+   * percentage is the percentage, as in Excel.
    */
   editInput(row: number, col: number): string | undefined {
     const input = this.effectiveInput(row, col);
+    const percent = input ? percentToEdit(input, this.styleAt(row, col)?.numFmt) : null;
+    if (percent !== null) return percent;
     if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
     return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
   }

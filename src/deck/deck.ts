@@ -2852,7 +2852,7 @@ export class Deck {
       this.onSwitch();
     };
     put(after);
-    this.record(bg ? 'Format Background' : 'Reset Background', () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(bg ? 'Format Background' : 'Reset Background', () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /**
@@ -2901,7 +2901,7 @@ export class Deck {
       this.onChange();
     };
     put(hidden);
-    this.record(hidden ? 'Hide Slide' : 'Show Slide', () => put(!hidden), () => put(hidden), slides.length === 1 ? slides[0] : undefined);
+    this.record(hidden ? 'Hide Slide' : 'Show Slide', () => put(!hidden), () => put(hidden), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** The next slide the show plays after slide i (hidden slides are skipped), or -1 at the end. */
@@ -3242,7 +3242,7 @@ export class Deck {
     const after = slides.map(() => (t && (t.kind !== 'none' || t.advanceAfter !== undefined) ? { ...t } : undefined));
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /**
@@ -3262,7 +3262,7 @@ export class Deck {
       this.onMotion();
     };
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** Take the rehearsed times off these slides (Slide Show > Clear > Timings): they go on with a click again. One undo step. */
@@ -3276,7 +3276,7 @@ export class Deck {
       this.onMotion();
     };
     put(after);
-    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => put(before), () => put(after), slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
     return true;
   }
 
