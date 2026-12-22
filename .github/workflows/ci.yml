@@ -328,7 +328,7 @@ jobs:
       # start-up: both versions built and served, then started in turns in a real browser
       # (scripts/startup-gate.mjs fails when this pull request's app takes 25% and 100 ms longer to be up)
       - if: steps.changed.outputs.code == 'true'
-        run: (cd head && npx vite build > /dev/null) && (cd base && npx vite build > /dev/null)
+        run: (cd head && npm run build:web > /dev/null) && (cd base && npx vite build > /dev/null)
       - if: steps.changed.outputs.code == 'true'
         run: cd head && npx playwright install --with-deps --only-shell chromium
       - if: steps.changed.outputs.code == 'true'

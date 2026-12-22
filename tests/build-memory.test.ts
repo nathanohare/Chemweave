@@ -22,10 +22,14 @@ describe('the app’s build', () => {
 
   it('has one memory limit, on people’s computers, on pull requests and in the desktop app', () => {
     const { scripts } = JSON.parse(text('package.json')) as { scripts: Record<string, string> };
-    expect(scripts['build:web']).toMatch(/^node --max-old-space-size=\d+ .*vite\.js build$/);
-    expect(scripts.build).toMatch(/^node --max-old-space-size=\d+ .*tsc --noEmit -p \. && npm run build:web && /);
+    const limit = (script: string) => /^node --max-old-space-size=(\d+) node_modules\//.exec(scripts[script])?.[1];
+    expect(limit('build:web')).toBeDefined();
+    expect(limit('build')).toBe(limit('build:web'));
+    expect(limit('typecheck:strict')).toBe(limit('build:web'));
+    expect(scripts.build).toContain('npm run build:web');
     const ci = text('.github/workflows/ci.yml');
-    expect(ci).toMatch(/- run: npm run build:web\n/);
-    expect(ci).not.toMatch(/run: npx vite build\n/);
+    expect(ci).toMatch(/- run: npm run build:web\r?\n/);
+    // (the speed check also builds the code before the change, which may have no build:web)
+    expect(ci.match(/npx vite build/g) ?? []).toHaveLength(1);
   });
 });
