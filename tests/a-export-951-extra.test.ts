@@ -156,6 +156,9 @@ describe('Command line ▸ a very tall, thin SVG picture', () => {
       const v = new DataView((await svgPng(svg(1, h), 50, 70)).slice().buffer);
       expect([v.getUint32(16), v.getUint32(20)]).toEqual([1, 70]);
     }
+  }, 60000);
+  it('is made, and so is a very wide one, when its thin side would be under half a pixel', async () => {
+    const svg = (w: number, h: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}" fill="#336699"/></svg>`;
     // (so tall that at the longest side a picture can have, 16,000 pixels, it is under half a pixel wide: pressed to its box, or to that side when only a width is asked for)
     for (const h of [32001, 40000, 1e6, 1e9]) {
       const v = new DataView((await svgPng(svg(1, h), 50, 70)).slice().buffer);
