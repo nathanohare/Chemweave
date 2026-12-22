@@ -101,7 +101,7 @@ export class MasterPanel {
       b.textContent = '↺';
       b.title = `Use the master's ${label.toLowerCase()}`;
       b.setAttribute('aria-label', b.title);
-      b.addEventListener('mousedown', (e) => e.preventDefault());
+      this.keepTyping(b);
       b.addEventListener('click', () => reset.run());
       r.append(b);
       this.fills.push(() => { b.hidden = !reset.own(); });
@@ -128,6 +128,14 @@ export class MasterPanel {
     return i;
   }
 
+  /**
+   * A press on a button doesn't end typing in the placeholder, which would draw this panel again under the pointer and lose
+   * the click. (A value typed in one of the panel's own boxes is taken first, as any press elsewhere takes it.)
+   */
+  private keepTyping(b: HTMLElement): void {
+    b.addEventListener('mousedown', (e) => { if (!this.el.contains(document.activeElement)) e.preventDefault(); });
+  }
+
   private toggle(text: string, label: string, onClick: () => void): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
@@ -135,8 +143,7 @@ export class MasterPanel {
     b.textContent = text;
     b.title = label;
     b.setAttribute('aria-label', label);
-    // (the press doesn't end typing in the placeholder, which would draw this panel again under the pointer and lose the click)
-    b.addEventListener('mousedown', (e) => e.preventDefault());
+    this.keepTyping(b);
     b.addEventListener('click', onClick);
     return b;
   }
@@ -266,6 +273,7 @@ export class MasterPanel {
       reset.className = 'mp-wide';
       reset.textContent = 'Reset Placeholder to Master';
       reset.title = 'Its font, size, color, bold, italic, bullets and spacing come from the slide master again';
+      this.keepTyping(reset);
       reset.addEventListener('click', () => {
         edit('Reset Placeholder', (c) => { const m = masterOf(c.ph ?? kind); return {
           runs: c.runs.map((r) => { const { font: _f, size: _s, color: _c, bold: _b, italic: _i, ...rest } = r; void _f; void _s; void _c; void _b; void _i; return rest; }),
@@ -342,10 +350,12 @@ export class MasterPanel {
     choose.type = 'button';
     choose.textContent = 'Choose…';
     choose.title = 'A picture in a corner of every slide';
+    this.keepTyping(choose);
     choose.addEventListener('click', async () => { const p = await this.hooks.pickPicture(); if (p) set({ logo: p }); });
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = 'Remove';
+    this.keepTyping(remove);
     remove.addEventListener('click', () => set({ logo: null }));
     const corner = document.createElement('select');
     corner.className = 'mp-select';

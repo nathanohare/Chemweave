@@ -242,7 +242,7 @@ function deepGroupShapes(group: Element): DeepShape[] {
   }
   return out;
 }
-const FADE_WARNING = 'Gradients that fade out came in with one transparency, that of their most solid color.';
+const FADE_WARNING = 'Some shapes\' gradients that fade out came in without the fade.';
 const ACTION_WARNING = 'Some items\' actions on a click or on mouse over (Action Settings in PowerPoint) were left out.';
 const PROGRAM_WARNING = 'Links that run programs or macros were left out.';
 /** Whether an error is one of the reader's own refusals: the file is refused, never read in part. */
@@ -382,8 +382,16 @@ function runText(r: Element | null): string {
   const text = runTextOf(kid(r, 't')?.textContent ?? '');
   const rPr = kid(r, 'rPr'), all = inSymbolFont(rPr);
   if (!all && !isSymbolFont(kid(rPr, 'sym')?.getAttribute('typeface') ?? undefined)) return text;
-  const signs = (t: string) => fromSymbolFont(t.replace(/[\uf020-\uf0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000)));
-  return all ? signs(text) : text.replace(/[\uf020-\uf0ff]+/g, signs);
+  // (a code the font has no sign for stays as it is, and so does one that another font for signs, Wingdings, draws)
+  const sym = kid(rPr, 'sym')?.getAttribute('typeface'), others = !!sym && !isSymbolFont(sym);
+  let out = '';
+  for (const ch of text) {
+    const code = ch.charCodeAt(0), coded = code >= 0xf020 && code <= 0xf0ff;
+    const letter = coded ? String.fromCharCode(code - 0xf000) : ch, sign = fromSymbolFont(letter);
+    if (coded) out += !others && (sign !== letter || code < 0xf07f) ? sign : ch;
+    else out += all ? sign : ch;
+  }
+  return out;
 }
 /** Whether a run is set in the Symbol font itself (its text is then read as the characters it shows, in the font around it). */
 const inSymbolFont = (rPr: Element | null): boolean => isSymbolFont(kid(rPr, 'latin')?.getAttribute('typeface') ?? undefined);
@@ -657,6 +665,7 @@ class Reader {
     const doc = this.r.xml(path);
     const cSld = doc ? kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null : null;
     const got = doc ? { path, doc, tree: kid(cSld, 'spTree') } : null;
+    if (got && /\/slide(Master|Layout)s\//.test(path)) choosePlaceholders(got.tree);
     this.parts.set(path, got);
     return got;
   }
@@ -3351,7 +3360,8 @@ class Reader {
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
       // (so is one with a see-through outline of its fill's own color, made in PowerPoint: a filled box draws an outline here only in
       // another color, so in one saved here too it is PowerPoint's; not a text box, which stays one)
-      const seen = !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
+      // (with a plain fill: a gradient's last color is not all of it, and its outline is drawn here too)
+      const seen = !(ownTags[TAG.shape] && !kid(spPr, 'solidFill')) && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
       const seeLine = !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
       const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
@@ -3387,7 +3397,7 @@ class Reader {
           color: look.fill ?? look.line ?? '#000000', ...turn(box), ppt: true,
         };
         if (look.fill) sh.filled = true;
-        if (look.fill && look.shaded) sh.fill = 'shaded';
+        if (look.fill && look.shaded) { sh.fill = 'shaded'; if (gradFades(spPr)) this.warnings.add(FADE_WARNING); }
         // a filled shape with an outline of another colour keeps both
         if (look.fill && look.line && look.line.toLowerCase() !== look.fill.toLowerCase()) { sh.color = look.line; sh.fillColor = look.fill; }
         // (a dashed outline whenever one is drawn: round no fill, or round a fill of its own color)
@@ -3701,7 +3711,12 @@ class Reader {
     }
     const sh = native();
     if (!sh) return false;
-    doc.addShape(sh);
+    // (a box saved here that PowerPoint made one of its own: its place in Format ▸ Order and its number for what points at it stay)
+    let box0: { s?: { stack?: unknown }; sid?: unknown } | null = null;
+    try { box0 = JSON.parse(this.tagsOf(from, kid(sp, 'nvSpPr', 'nvPr'))[TAG.shape] ?? 'null'); } catch { /* a damaged tag says nothing */ }
+    if (typeof box0?.s?.stack === 'number' && Number.isFinite(box0.s.stack)) sh.stack = box0.s.stack;
+    const made = doc.addShape(sh);
+    if (typeof box0?.sid === 'number') this.saveId('s', box0.sid, made.id);
     return true;
   }
 
@@ -3992,7 +4007,10 @@ class Reader {
       // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's; the
       // print leaves links out, put on the cells below, unless it was saved with them, 'L', by
       // builds that read a table whose link was changed as PowerPoint's)
-      const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
+      // (their words as shown, or as written: letters in the Symbol font are saved here as typed)
+      const words = JSON.stringify(saved.plain);
+      const same = (JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === words ||
+        JSON.stringify(kids(tbl, 'tr').map((tr) => kids(tr, 'tc').map((tc) => this.plain(tc, true)))) === words) &&
         (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? linkPrint(false) : printNow.text) || (saved.pt.startsWith('L') && saved.pt === linkPrint(true)));
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
@@ -4419,7 +4437,7 @@ class Reader {
       if (rot) c.rot = rot; else delete c.rot;
       const nw = box.x2 - box.x1, nh = box.y2 - box.y1;
       // (a kept frame's text is narrower than the frame by its insets: widened by as much as the frame)
-      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? c.wrap + nw - w : nw;
+      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? Math.max(1, c.wrap + nw - w) : nw;
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = (c.pbox || c.inBox) && c.boxH !== undefined ? c.boxH + nh - h : nh;
       // (text in the middle or at the bottom of a box made taller or shorter there, or narrower or wider, whose lines are then others)
       if (c.inBox && (c.boxH !== high || c.wrap !== wide)) return this.reAnchored(c, ph);
@@ -5141,11 +5159,20 @@ const sameMap = (a: Record<string, string>, b: Record<string, string>) => Object
 /** The kinds of shape a master or layout draws. */
 const ART_SHAPES = new Set(['sp', 'pic', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent']);
 
+/**
+ * A master's or layout's placeholders that PowerPoint wrote in two versions (mc:AlternateContent), put in its shape tree as the
+ * shapes it chooses, where placeholders are read from. A choice that holds anything else too stays as it is: artwork.
+ */
+function choosePlaceholders(tree: Element | null): void {
+  for (const el of kids(tree, 'AlternateContent')) {
+    const chosen = kids(shapeBranch(el));
+    if (chosen.length && chosen.every(isPlaceholder)) el.replaceWith(...chosen);
+  }
+}
+
 /** Whether a shape is a placeholder (its p:nvPr has a p:ph). */
 function isPlaceholder(el: Element): boolean {
-  // (one in an mc:AlternateContent: the shape it chooses)
-  const shape = el.localName === 'AlternateContent' ? kids(shapeBranch(el))[0] : el;
-  const nv = kids(shape).find((k) => /^nv/.test(k.localName)) ?? null;
+  const nv = kids(el).find((k) => /^nv/.test(k.localName)) ?? null;
   return !!kid(nv, 'nvPr', 'ph');
 }
 

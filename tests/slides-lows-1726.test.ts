@@ -54,6 +54,32 @@ describe('Slide Master ▸ Drawing Style for new work only', () => {
     expect(kept.undone).toBeCloseTo(1, 3);
     expect(after('restyle').grew).toBeCloseTo(2, 1);
   });
+
+  /** A slide's bond and label as drawn after `pick` in the view: bond length, line width and label size over what they were. */
+  const drawn = (pick: (deck: Deck, style: (k: number) => DocStyle) => void) => {
+    const host = new Doc(), deck = Deck.blank(host);
+    deck.attach();
+    host.edit('Draw', () => { const a = host.addAtom(100, 100), b = host.addAtom(100 + host.style.bondLength, 100, 8); host.addBond(a.id, b.id, 1); });
+    const look = () => { const d = deck.docOf(0), [a, b] = [...d.atoms.values()], [bond] = d.bonds.values(); return [Math.abs(a.x - b.x), d.style.lineWidth * (bond.s ?? 1), d.style.labelSize * (b.s ?? 1)]; };
+    const was = look(), first = { ...deck.master.drawing };
+    deck.openMasterView();
+    pick(deck, (k) => ({ ...first, bondLength: first.bondLength * k, lineWidth: first.lineWidth * k, labelSize: first.labelSize * k }));
+    const saved = deck.asSaved(() => look().map((v, i) => +(v / was[i]).toFixed(2)));
+    deck.closeMasterView();
+    const now = look().map((v, i) => +(v / was[i]).toFixed(2));
+    expect(saved).toEqual(now);
+    return now;
+  };
+  it('keeps line widths and labels too, and each style picked goes to them as it was picked', () => {
+    expect(drawn((d, style) => d.setDrawingStyle(style(2), 'new-only'))).toEqual([1, 1, 1]);
+    // (redrawn in one style, then another for new work only: they are in the first)
+    expect(drawn((d, style) => { d.setDrawingStyle(style(2), 'restyle'); d.setDrawingStyle(style(3), 'new-only'); })).toEqual([2, 2, 2]);
+    // (and the panel's own Structures settings redraw them, before or after)
+    expect(drawn((d, style) => { d.setDrawingStyle(style(3), 'new-only'); d.setMaster({ ...d.master, drawing: style(2) }); })).toEqual([2, 2, 2]);
+    expect(drawn((d, style) => { d.setMaster({ ...d.master, drawing: style(2) }); d.setDrawingStyle(style(3), 'new-only'); })).toEqual([2, 2, 2]);
+    // (one taken back with Undo isn't given to them)
+    expect(drawn((d, style) => { d.setDrawingStyle(style(3), 'restyle'); d.undo(); })).toEqual([1, 1, 1]);
+  });
 });
 
 describe('Slide Master ▸ the panel beside a placeholder being typed in', () => {
@@ -69,6 +95,13 @@ describe('Slide Master ▸ the panel beside a placeholder being typed in', () =>
       el.querySelector(`button[aria-label="${name}"]`)!.dispatchEvent(press);
       expect(press.defaultPrevented).toBe(true);
     }
+    // (a value typed in one of the panel's own boxes is taken first: the press goes on as usual)
+    document.body.append(el);
+    el.querySelector('input')!.focus();
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    el.querySelector('button[aria-label="Bold"]')!.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
+    el.remove();
   });
 });
 
@@ -104,7 +137,7 @@ describe('PowerPoint shapes', () => {
   });
   it('keep a see-through outline of the fill\'s own color given in PowerPoint to a box saved here', async () => {
     const doc = new Doc();
-    doc.bulk(() => doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#4472c4', filled: true }));
+    doc.bulk(() => doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#4472c4', filled: true, stack: 3 }));
     const files = unzipSync(await save(doc));
     const xml = strFromU8(files[S1]);
     const line = '<a:ln w="76200"><a:solidFill><a:srgbClr val="4472C4"><a:alpha val="40000"/></a:srgbClr></a:solidFill></a:ln>';
@@ -112,7 +145,12 @@ describe('PowerPoint shapes', () => {
     const cut = xml.slice(0, at).replace(/<a:ln\b[^>]*(?:\/>|>(?:(?!<\/a:ln>).)*<\/a:ln>)/, '');
     const got = docsOf(readPptx(zipSync({ ...files, [S1]: strToU8(cut + line + xml.slice(at)) })))[0];
     const again = strFromU8(unzipSync(await save(got))[S1]);
+    expect([...got.shapes.values()][0].stack).toBe(3);
     expect(again).toMatch(/<a:ln w="76200"[^>]*>.*?<a:alpha val="40000"\/>/);
+    // (a box shaded to its outline's color, see-through, is as it was)
+    const shaded = new Doc();
+    shaded.bulk(() => shaded.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, filled: true, fill: 'gradient', fillColor: '#ffffff', fill2: '#4472c4', color: '#4472c4', lineTransparency: 0.5 }));
+    expect([...docsOf(readPptx(await save(shaded)))[0].shapes.values()][0].kind).toBe('rect');
     // (left alone, it stays the plain box it was)
     expect([...docsOf(readPptx(zipSync(files)))[0].shapes.values()][0].kind).toBe('rect');
   });
@@ -122,6 +160,13 @@ describe('PowerPoint shapes', () => {
     const choice = (x: string) => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14">${x}</mc:Choice><mc:Fallback>${x}</mc:Fallback></mc:AlternateContent>`;
     const art = (x: string) => JSON.stringify(readPptx(powerPointDeck(() => '', [], { body: () => choice(x) })).master.art ?? null);
     expect(art(ph)).not.toContain('<a:t>Click to edit');
+    // (a slide's text with no place of its own takes the placeholder's)
+    const on = `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Text 3"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="13"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Words</a:t></a:r></a:p></p:txBody></p:sp>`;
+    const [c] = docsOf(readPptx(powerPointDeck(() => on, [], { body: () => choice(ph) })))[0].captions.values();
+    expect(c.wrap!).toBeGreaterThan(150);
+    expect(c.y).toBeGreaterThan(300);
+    // (a choice with artwork beside the placeholder keeps its artwork)
+    expect(art(ph + ph.replace('<p:ph type="body" idx="13"/>', '').replace('Click to edit', 'Example Lab'))).toContain('Example Lab');
     // (a shape that is no placeholder is)
     expect(art(ph.replace('<p:ph type="body" idx="13"/>', ''))).toContain('<a:t>Click to edit');
   });
@@ -139,11 +184,24 @@ describe('Text and fills from PowerPoint', () => {
     expect(c.runs.map((r) => r.text).join('')).toBe('α and Aβ→a \uf062');
     expect(c.runs.some((r) => /symbol/i.test(r.font ?? ''))).toBe(false);
   });
-  it('whose gradient fades out are said to have one transparency here', () => {
+  it('in the Symbol font keep a code it has no sign for, and one another font for signs draws', () => {
+    const text = (runs: string) => [...docsOf(readPptx(powerPointDeck(() => box(100, runs))))[0].captions.values()][0].runs.map((r) => r.text).join('');
+    expect(text(run('x\uf0f0\uf07f', '<a:sym typeface="Symbol"/>'))).toBe('x\uf0f0\uf07f');
+    expect(text(run('a\uf0e0', '<a:latin typeface="Symbol"/><a:sym typeface="Wingdings"/>'))).toBe('α\uf0e0');
+  });
+  it('in the Symbol font in a table saved here come back as they were', async () => {
+    const doc = new Doc();
+    doc.bulk(() => doc.addShape({ kind: 'table', x1: 100, y1: 100, x2: 300, y2: 140, color: '#000000', table: { cols: [100, 100], rows: [[{ runs: [{ text: 'ab', font: 'Symbol' }] }, { runs: [{ text: 'c' }] }]], head: 0, lines: 'grid' } } as unknown as Omit<Shape, 'id'>));
+    const [t] = docsOf(readPptx(await save(doc)))[0].shapes.values();
+    expect(t.table!.rows[0].map((c) => c.runs)).toEqual([[{ text: 'ab', font: 'Symbol' }], [{ text: 'c' }]]);
+  });
+  it('whose gradient fades out are said to come in without the fade', () => {
     const grad = (a: string, b: string) => `<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="4472C4">${a}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF">${b}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill>`;
     const shape = (fill: string) => box(100, '', fill).replace(' txBox="1"', '').replace('prst="rect"', 'prst="triangle"');
-    const said = (fill: string) => readPptx(powerPointDeck(() => shape(fill))).warnings.some((w) => /Gradients that fade/.test(w));
+    const said = (fill: string) => readPptx(powerPointDeck(() => shape(fill))).warnings.some((w) => /gradients that fade out/.test(w));
     expect(said(grad('', '<a:alpha val="0"/>'))).toBe(true);
+    // (a shape that opens as a box too)
+    expect(readPptx(powerPointDeck(() => shape(grad('', '<a:alpha val="0"/>')).replace('triangle', 'cube'))).warnings.some((w) => /gradients that fade out/.test(w))).toBe(true);
     expect(said(grad('', ''))).toBe(false);
     expect(said(grad('<a:alpha val="40000"/>', '<a:alpha val="40000"/>'))).toBe(false);
   });
