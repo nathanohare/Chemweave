@@ -36,9 +36,11 @@ export interface IndexedFile {
  * repeat groups are drawn out (CH3-[CH2]4-CH3 is hexane) and one too large to draw out is no hit (an
  * index of an earlier version is read again, so its files say so too), 7 since an Office file with a
  * password is told by the password and no longer indexed as empty (one an earlier build indexed as
- * having no structures is read again).
+ * having no structures is read again), 8 since a structure the chemistry engine gave no answer for
+ * is asked again (an earlier build kept it as one that can't be read) and a slide's compound numbers
+ * are found at the slide's own scale.
  */
-export const INDEX_VERSION = 7;
+export const INDEX_VERSION = 8;
 
 /** The files a search couldn't read, for its status line: each name, with "has a password" for a password-protected file. */
 export function failedList(failed: { path: string; why: string }[], name: (path: string) => string, most = 3): string {
@@ -92,11 +94,25 @@ export function freshEntry(ix: FileIndex, f: { path: string; size: number; modif
 }
 
 /** What the index keeps for the structures found in a file, given their SMILES. */
-export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: (string | null)[], now = Date.now()): IndexedFile {
+export function indexEntry(f: { size: number; modified: number }, found: Found[], smiles: (string | null | undefined)[], now = Date.now()): IndexedFile {
   return {
     size: f.size, modified: f.modified, read: now,
     structures: found.map((s, i) => ({ spot: s.spot, atoms: s.atoms.slice(0, MAX_ATOMS), ...(s.label ? { label: s.label } : {}), smiles: smiles[i] ?? null })),
   };
+}
+
+/**
+ * The chemistry engine's SMILES for molfiles: null for a structure it read and refused, undefined for
+ * one it gave no answer for (it stopped, or took too long). Rejects when it answered none of them.
+ * `analyze`: ChemClient's.
+ */
+export async function engineSmiles(molblocks: string[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles: string; error?: string; engineFailed?: true }[] }>): Promise<(string | null | undefined)[]> {
+  if (!molblocks.length) return [];
+  const { results } = await analyze(molblocks.map((molblock) => ({ molblock, map: [] })));
+  return molblocks.map((_, i) => {
+    const r = results[i];
+    return !r || r.engineFailed ? undefined : r.error ? null : r.smiles || null;
+  });
 }
 
 /** A structure found by a search. */
@@ -114,8 +130,8 @@ export interface SearchDeps {
   read(path: string): Promise<Uint8Array>;
   /** The structures in a file (see foundInFile). */
   found(bytes: Uint8Array, path: string, query?: QueryCounts): Promise<Found[]>;
-  /** RDKit's SMILES for each molfile (null where it can't be read). */
-  smiles(molblocks: string[]): Promise<(string | null)[]>;
+  /** RDKit's SMILES for each molfile (engineSmiles): null where it can't be read, undefined where the engine gave no answer. */
+  smiles(molblocks: string[]): Promise<(string | null | undefined)[]>;
   /** Which of these SMILES contain the query (see substructureMatches). */
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** After each file: how many done, of how many, and the file. */
@@ -174,6 +190,10 @@ export async function searchFiles(files: { path: string; size: number; modified:
         const smiles = found.length ? await deps.smiles(found.map((s) => s.molblock)) : [];
         entry = indexEntry(f, found, smiles);
         if (Object.keys(q).length) entry.query = q;
+        // (the engine stopped on some of them: the others are searched, and the file is listed as not
+        // read in full and read again next time)
+        const missed = found.filter((_, i) => smiles[i] === undefined).length;
+        if (missed) entry.error = `The chemistry engine gave no answer for ${missed} of its ${found.length} structures.`;
       } catch (e) {
         entry = { size: f.size, modified: f.modified, read: Date.now(), structures: [], error: e instanceof Error ? e.message : String(e) };
       }
