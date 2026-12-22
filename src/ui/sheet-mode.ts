@@ -9,7 +9,7 @@ import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
-import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from './sheet-view';
+import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
@@ -27,7 +27,7 @@ import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-c
 import { shiftFormula } from '../sheet/formula';
 import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
-import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
+import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
 import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
@@ -41,6 +41,7 @@ import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
 import { textOfDrawing } from '../sheet/drawing-text';
 import { StructurePictures } from './structure-pictures';
+import { canvasPngUrl } from '../render/canvas-url';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
 import { ask } from './ask';
@@ -71,7 +72,7 @@ import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
 import { chosenCells } from '../sheet/text-run';
 import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
-import type { EmfPixels } from '../render/emf';
+import type { ReadPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
 import type { IssuePlace } from '../accessibility';
@@ -2788,16 +2789,17 @@ export class SheetMode {
   }
 
   /** One cell for an HTML table: its look as the <td>'s attributes, and what it shows (a structure as a picture, for printing). */
-  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number }): { attrs: string; body: string; look?: string } {
+  private cellHtml(s: Sheet, r: number, c: number, pictures: boolean, fit?: { w: number; h: number; /** The width of a merged block's part on the page printed. */ part?: number }): { attrs: string; body: string; look?: string } {
     const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const picture = (): string | null => {
       const st = pictures ? s.cell(r, c)?.structure : undefined;
       if (!st) return null;
       const b = this.pictures.box(st), bmp = this.pictures.bitmap(st, 4, true);
-      if (!bmp) return null;
+      const url = bmp && canvasPngUrl(bmp);
+      if (!url) return null;
       // printed pages: shrunk to fit the cell, as the grid shows it (points to pixels: 4/3)
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
-      return `<img src="${bmp.toDataURL('image/png')}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
+      return `<img src="${url}" style="width:${b.w * k}pt;height:${b.h * k}pt" alt="">`;
     };
     // what the cell shows (its table's look and its conditional formatting too), not only what it was given
     const st = s.shownStyleAt(r, c);
@@ -2805,7 +2807,12 @@ export class SheetMode {
     const v = s.values.get(keyOf(r, c));
     const num = typeof v === 'number';
     // Excel reads a number with x:num and keeps its full value
-    const text = fit && look?.hideValue ? '' : this.cellText(s, r, c);
+    // (printed, a number too wide for its cell is rounded or #### as in the grid, never cut off mid-digit)
+    const full = fit && look?.hideValue ? '' : this.cellText(s, r, c);
+    // (the room inside the borders: where two cells meet, each has half of the wider line)
+    const edge = fit && (num || st?.rotate) ? this.printedEdges(s, r, c) : { x: 0, y: 0 };
+    const inW = fit ? Math.min(fit.w, fit.part ?? fit.w) - edge.x : 0, inH = fit ? fit.h - edge.y : 0;
+    const text = fit && num && full ? this.view.numberShown(v, full, st, inW, inH) : full;
     // typed text: formatting on part of it, and formulas with their numbers lowered and charges
     // raised, as the grid shows them (for copying and printing alike)
     const typed = typeof v === 'string' && !s.cell(r, c)?.structure;
@@ -2825,7 +2832,8 @@ export class SheetMode {
     const uKind = st?.underline ? st.excel?.u : undefined;
     if (rich === null && uKind) css.push(`text-decoration-style:${/^double/.test(uKind) ? 'double' : 'solid'};text-underline-style:${uKind === 'singleAccounting' ? 'single-accounting' : uKind === 'doubleAccounting' ? 'double-accounting' : 'double'}`);
     // (a file's colors, alignment and fonts are checked or quoted, so none can end the style or add a rule)
-    const color = safeColor(st?.color), fill = safeColor(st?.fill);
+    // (a color its number format asks for, [Red], comes first, as in the grid: a format may tell a loss from a gain by it alone)
+    const color = safeColor(formatValue(v ?? null, st?.numFmt).color) ?? safeColor(st?.color), fill = safeColor(st?.fill);
     if (color) css.push(`color:${color}`);
     if (fill) css.push(`background:${fill}`);
     // a data bar, an icon or a sparkline, as a picture behind the text (printing: the grid draws them itself)
@@ -2840,9 +2848,12 @@ export class SheetMode {
     if (num && !st?.align) css.push('text-align:right');
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
-      if (st?.wrap) css.push('white-space:pre-wrap;overflow-wrap:break-word'); else css.push('white-space:pre;overflow:hidden');
+      // (a number's lines are given: broken anywhere else it would read as two)
+      if (st?.wrap && !num && !st.rotate) css.push('white-space:pre-wrap;overflow-wrap:break-word'); else css.push('white-space:pre;overflow:hidden');
       if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
-      if (st?.font) css.push(`font-family:${cssFamily(st.font)}, Calibri, Carlito, Arial, sans-serif`);
+      // (a cell with no font of its own is in the theme's body font, as in the grid)
+      const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
+      if (family) css.push(`font-family:${cssFamily(family)}, Calibri, Carlito, Arial, sans-serif`);
     } else {
       // copied: the font and size the grid shows (cells with none of their own are in the theme's body font)
       css.push(`font-size:${Number(st?.size ?? CELL_SIZE)}pt`);
@@ -2850,9 +2861,36 @@ export class SheetMode {
       if (family) css.push(`font-family:${cssFamily(family)}`);
     }
     const quoted = (list: string[]) => esc(list.join(';')).replace(/"/g, '&quot;');
+    const drawn = picture();
+    let shown = rich ?? esc(text).replace(/\n/g, '<br>');
+    if (fit && num && st?.indent && !st.rotate && st.align !== 'center') css.push(`padding-${st.align === 'left' ? 'left' : 'right'}:${textPad(st, st.align)}px`);
+    if (fit && st?.rotate && drawn === null && text) {
+      // turned text, where the grid has it: its middle placed in the cell, then turned about it
+      const line = text.replace(/\n/g, ' '), stacked = st.rotate === 255;
+      const at = this.view.turnedAt(line, st, st.align ?? formatValue(v ?? null, st.numFmt).align, inW, inH);
+      css.push('position:relative');
+      const own = [`position:absolute;left:${n2(at.x)}px;top:${n2(at.y)}px;transform:translate(-50%,-50%)${stacked ? '' : ` rotate(${-st.rotate}deg)`}`, `white-space:pre;text-align:center;line-height:${n2(at.line)}px`, ...(st.underline || st.strike || st.excel?.strike ? [`text-decoration:${[...(st.underline ? ['underline'] : []), ...(st.strike || st.excel?.strike ? ['line-through'] : [])].join(' ')}`] : [])];
+      shown = `<span class="sp-turned" style="${own.join(';')}">${stacked ? [...line].map(esc).join('<br>') : esc(line)}</span>`;
+    }
     // (printing: the text's own look, without the cell's fill, marks and borders, for the part of it over another cell)
     const own = fit ? { look: quoted(css.filter((x) => !/^(?:background|border)/.test(x))) } : {};
-    return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: picture() ?? rich ?? esc(text).replace(/\n/g, '<br>') };
+    return { ...own, attrs: `${num ? ` x:num="${v}"` : ''}${css.length ? ` style="${quoted(css)}"` : ''}`, body: drawn ?? shown };
+  }
+
+  /** How many pixels of a printed cell (a merged block) its borders take across and down: half of each line, the wider of its own and the cell's beside it. */
+  private printedEdges(s: Sheet, r: number, c: number): { x: number; y: number } {
+    const m = s.mergeAt(r, c) ?? { r1: r, c1: c, r2: r, c2: c }, grid = s.pageSetup?.gridlines ? 1 : 0;
+    const wide = (rr: number, cc: number, side: 'top' | 'right' | 'bottom' | 'left') => {
+      if (rr < 0 || cc < 0) return 0;
+      const b = (s.mergeAt(rr, cc) ?? null), style = s.shownStyleAt(b ? b.r1 : rr, b ? b.c1 : cc)?.borders?.[side]?.style;
+      return style === 'thick' ? 3 : style === 'medium' ? 2 : style ? 1 : 0;
+    };
+    // (the next cell that shows, past hidden columns and rows)
+    const next = (from: number, step: 1 | -1, size: (i: number) => number) => { let i = from + step; for (let n = 0; n < 1000 && i >= 0 && size(i) <= 0; n++) i += step; return i; };
+    const col = (i: number) => this.view.colWidth(i), row = (i: number) => this.view.rowHeight(i);
+    const x = Math.max(grid, wide(r, c, 'left'), wide(r, next(m.c1, -1, col), 'right')) + Math.max(grid, wide(r, c, 'right'), wide(r, next(m.c2, 1, col), 'left'));
+    const y = Math.max(grid, wide(r, c, 'top'), wide(next(m.r1, -1, row), c, 'bottom')) + Math.max(grid, wide(r, c, 'bottom'), wide(next(m.r2, 1, row), c, 'top'));
+    return { x: x / 2, y: y / 2 };
   }
 
   /** File > Print and Print Preview: the sheet's pages, as its page setup lays them out. */
@@ -2881,11 +2919,11 @@ export class SheetMode {
     return {
       rowHeight: at.row,
       textWidth: (r, c) => this.view.asSheet(sheet ? wb!.sheets.indexOf(sheet) : -1, () => this.view.runningWidth(r, c)),
-      cellHtml: (sh, r, c) => {
+      cellHtml: (sh, r, c, part) => {
         const m = sh.mergeAt(r, c);
         const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
         const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
-        return this.cellHtml(sh, r, c, true, { w, h });
+        return this.cellHtml(sh, r, c, true, { w, h, ...(part === undefined ? {} : { part }) });
       },
     };
   }
@@ -2895,7 +2933,7 @@ export class SheetMode {
    * them), with their cropped pictures cut down to the part shown (sheet-print.ts cropSheetPictures),
    * and the sheet they are of: printedSheet prints them only with that sheet.
    */
-  async printedObjects(opts: { sheet?: number; selection: boolean; ignoreArea: boolean }, pixels: (src: string) => Promise<EmfPixels | null>, progress?: (done: number, total: number) => void): Promise<CutObjects> {
+  async printedObjects(opts: { sheet?: number; selection: boolean; ignoreArea: boolean }, pixels: ReadPixels, progress?: (done: number, total: number) => void): Promise<CutObjects> {
     const v = this.view, s = opts.sheet === undefined ? v.sheet : this.book?.sheets[opts.sheet];
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();

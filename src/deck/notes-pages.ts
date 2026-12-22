@@ -4,6 +4,7 @@
 // the masters as PowerPoint's own notes master and handout master parts.
 
 import type { Master, NotesHF, SlideSize } from './deck';
+import { xmlChars } from '../io/xml';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
 import { widePieces } from '../text/layout';
 
@@ -97,7 +98,7 @@ export function pageTexts(hf: NotesHF | undefined, page: number, now = new Date(
   };
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 /** The header, date, footer and number as SVG text in a page's frame. */
 export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = 'Arial'): string {
@@ -105,43 +106,51 @@ export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = '
   return text(t.header, f.header, false) + text(t.date, f.date, true) + text(t.footer, f.footer, false) + text(t.number, f.number, true);
 }
 
-/** A word cut into pieces no wider than `w`, each at least one letter. */
-function wordParts(word: string, w: number, size: number, measure: (s: string, size: number) => number): string[] {
-  const out: string[] = [];
-  let part = '', wide = 0;
-  // (letter by letter by their own widths, so a very long one takes no longer than its length)
-  for (const ch of word) {
-    const cw = measure(ch, size);
-    if (part && wide + cw > w) { out.push(part); part = ''; wide = 0; }
-    part += ch;
-    wide += cw;
+let characters: Intl.Segmenter | null | undefined;
+
+/**
+ * How much of `w` fits in `width`, in UTF-16 units: all of it, or up to the end of a character as it is read (never half
+ * a surrogate pair or a letter without its accents), at least the first however narrow the width.
+ */
+function fitting(w: string, width: number, size: number, measure: (s: string, size: number) => number): number {
+  const fits = (n: number) => !(measure(w.slice(0, n), size) > width);
+  // (doubled, then halved, so only about a line's worth is measured however long the piece is)
+  let lo = 0, hi = 1;
+  while (hi < w.length && fits(hi)) { lo = hi; hi *= 2; }
+  if (hi >= w.length) { hi = w.length; if (fits(hi)) return hi; }
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
+  if (characters === undefined) characters = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const head = w.slice(0, lo + 64);
+  let end = 0;
+  // (looked at one by one, only as far as the line goes)
+  for (const g of characters ? characters.segment(head) : head) {
+    const c = typeof g === 'string' ? g : g.segment;
+    if (end && end + c.length > lo) break;
+    end += c.length;
   }
-  out.push(part);
-  return out;
+  return end;
 }
 
 /**
  * The notes as lines of text in the notes box, wrapped to its width (`measure` gives a text's
- * width at a size). Lines past the bottom are left off.
+ * width at a size). Lines past the bottom are left off, and nothing is worked out for them.
  */
 export function notesLines(text: string, box: Box, size: number, measure: (s: string, size: number) => number): { text: string; y: number }[] {
   const out: { text: string; y: number }[] = [];
   const lead = size * 1.25;
   let y = box.y + size;
+  const full = () => y > box.y + box.h;
   for (const para of text.split('\n')) {
+    if (full()) break;
     const words = para.split(/(\s+)/).flatMap(widePieces);
     let line = '';
-    const push = () => { if (y <= box.y + box.h) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
+    const push = () => { if (!full()) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
     if (!para.trim()) { push(); continue; }
-    for (const word of words) {
-      let w = word;
+    for (let w of words) {
+      if (full()) return out;
       if (line && measure(line + w, size) > box.w && w.trim()) push();
-      // (one wider than the box by itself, a long SMILES or a web address, goes on from line to line)
-      if (w.trim() && measure(w, size) > box.w) {
-        const parts = wordParts(w, box.w, size, measure);
-        for (const p of parts.slice(0, -1)) { line = p; push(); }
-        w = parts[parts.length - 1];
-      }
+      // a piece wider than the box (Chinese or Japanese, a long web address) is broken between characters
+      if (!line && w.trim()) for (let n = fitting(w, box.w, size, measure); n < w.length && !full(); n = fitting(w, box.w, size, measure)) { line = w.slice(0, n); w = w.slice(n); push(); }
       line += line || w.trim() ? w : '';
     }
     if (line) push();

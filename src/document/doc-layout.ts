@@ -1206,6 +1206,10 @@ export class DocLayouter {
      */
     const startLines = (q: ParaStyle, ls: LaidLine[]): number =>
       q.noWidow ? 1 : ls.length === 3 && ls.every((l) => l.block === undefined) && sum(ls.map(heightOf)) <= textH ? 3 : 2;
+    /** A paragraph whose lines all stay on one page (Keep lines together, and no taller than a page). */
+    const keptWhole = (q: number): boolean => !!paras[q].keepLines && sum(laid[q].lines.map(heightOf)) <= textH;
+    /** A paragraph that may go on to the next page after its first lines. */
+    const canSplit = (q: number): boolean => laid[q].lines.length > startLines(paras[q], laid[q].lines) && !keptWhole(q);
     /** A paragraph that starts a page or column whatever is above it: nothing is kept with it. */
     const startsAnew = (q: number): boolean => {
       const s = secOf[q] ?? 0;
@@ -1287,13 +1291,13 @@ export class DocLayouter {
         // the room it takes with the paragraphs kept with it, up to `last`, and the start of the one after them (with
         // the footnotes of them all); null when that is taller than a page
         const kept = (last: number): { need: number; ids: number[] } | null => {
-          let need = before() + sum(hs) + (ps.spaceAfter ?? 0);
+          let need = before() + sum(hs) + (ps.spaceAfter ?? 0) + (bRoom?.below[p] ?? 0);
           const ids = pl.flatMap(lineFeet);
           for (let q = p + 1; q < n; q++) {
             const next = laid[q].lines;
             const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
-            const part = more ? next : next.slice(0, startLines(paras[q], next));
-            need += (paras[q].spaceBefore ?? 0) + Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom ? bRoom.above[q] + bRoom.below[q] : 0) : 0);
+            const part = more || keptWhole(q) ? next : next.slice(0, startLines(paras[q], next));
+            need += (paras[q].spaceBefore ?? 0) + Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), floatsBelow(q)) + (bRoom?.above[q] ?? 0) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom?.below[q] ?? 0) : 0);
             pushAll(ids, part.flatMap(lineFeet));
             if (need + noteArea(ids) > textH) return null;
             if (!more) return { need, ids };
@@ -1301,9 +1305,12 @@ export class DocLayouter {
           return null;
         };
         // (several in a row, a heading and the subheading below it, all go with the text after them: worked out once,
-        // at the first of them; a row of them taller than a page breaks as if each were kept only with the next)
+        // at the first of them; of a row taller than a page, those down to the start of the first that can be split
+        // stay together, or else it breaks as if each were kept only with the next)
         const first = !(p > 0 && paras[p - 1].keepNext) || startsAnew(p);
-        const k = (first ? kept(n) : null) ?? kept(p + 1);
+        const downTo = () => { let q = p + 1; while (q < n && paras[q].keepNext && !canSplit(q)) q++; return q; };
+        // (one that can be split isn't taken from the one above it: its last lines go on with the paragraph after it)
+        const k = (first ? kept(n) ?? kept(downTo()) : null) ?? (first || !canSplit(p) ? kept(p + 1) : null);
         while (k && canMove() && cursor + k.need > textH - footArea(k.ids) + 0.01) nextColumn();
       }
       // Keep lines together (Word's): a paragraph that won't fit in what is left of the page goes

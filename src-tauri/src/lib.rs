@@ -61,11 +61,15 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 /// failed save (full disk, lost network drive) never leaves a half-written drawing. `chosen`: the
 /// person chose this file (Save, Save As, an export); without it, it is one the app names itself.
 #[tauri::command(async)]
-fn write_text_file(app: tauri::AppHandle, path: String, contents: String, chosen: Option<bool>) -> Result<(), String> {
+fn write_text_file(app: tauri::AppHandle, path: String, contents: String, chosen: Option<bool>, create_new: Option<bool>) -> Result<(), String> {
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_file(&path, contents.as_bytes(), chosen.unwrap_or(false))
+    if create_new == Some(true) {
+        write_bytes_new(&path, contents.as_bytes())
+    } else {
+        write_file(&path, contents.as_bytes(), chosen.unwrap_or(false))
+    }
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
@@ -278,7 +282,11 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_file(&path, bytes, request.headers().contains_key("chosen"))
+    if request.headers().get("create-new").is_some_and(|v| v.as_bytes() == b"1") {
+        write_bytes_new(&path, bytes)
+    } else {
+        write_file(&path, bytes, request.headers().contains_key("chosen"))
+    }
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -316,6 +324,68 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
     write_bytes_checked(path, bytes, cfg!(windows))
 }
 
+/// What a create-new save's error starts with when a file of that name is there already
+/// (src/io/files.ts FILE_THERE_ALREADY reads it, and the page picks another name).
+const FILE_THERE_ALREADY: &str = "A file of that name is there already: ";
+
+/// As write_bytes, but only as a new file: the file system's own test of the name, so a folder
+/// reached by two paths (a mapped drive and its network path, or a symbolic link), or another window
+/// saving into it at the same moment, can't both have it. Batch Convert's files into a folder.
+fn write_bytes_new(path: &str, bytes: &[u8]) -> Result<(), String> {
+    write_bytes_new_checked(path, bytes, cfg!(windows))
+}
+
+fn write_bytes_new_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
+    refuse_device(path, refuse_devices)?;
+    let target = PathBuf::from(path);
+    write_temp(&target, bytes)
+        .and_then(|tmp| put_in_place_new(&tmp, &target, link_or_rename_new, folders::rename_retrying))
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{FILE_THERE_ALREADY}{path}"),
+            _ => format!("Could not save {path}: {e}"),
+        })
+}
+
+/// Give the written temporary file `tmp` the name `target`, only when nothing has that name
+/// (AlreadyExists otherwise); `tmp` is gone afterwards either way. A hard link does it in one step:
+/// it never replaces a file, and a program watching the folder (OneDrive, an antivirus) never sees
+/// an empty one or holds the target up. Where the disk has no hard links (exFAT, some network
+/// shares), a rename that replaces nothing does it in one step too (`link_or_rename_new`). Only where
+/// the disk has neither is the name taken with a create-new open and the temporary file renamed over
+/// it: a file another program puts under that name between the two would be replaced.
+/// (`link` and `rename` are given, so the tests can make each fail.)
+fn put_in_place_new(
+    tmp: &std::path::Path,
+    target: &std::path::Path,
+    link: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+    rename: impl Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let put = match link(tmp, target) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            std::fs::OpenOptions::new().write(true).create_new(true).open(target).map(drop).and_then(|_| {
+                rename(tmp, target).map_err(|e| {
+                    // (the empty file that held the name goes again, tried again while another program holds it, so a
+                    // failed save leaves nothing behind; where it won't go, that is said)
+                    if std::fs::metadata(target).is_ok_and(|m| m.len() == 0) && folders::remove_retrying(target).is_err() {
+                        return std::io::Error::new(e.kind(), format!("{e} (an empty file of that name was left there)"));
+                    }
+                    e
+                })
+            })
+        }
+        linked => linked,
+    };
+    // (after the rename it is gone already; the save is made, or has failed, whatever comes of this)
+    let _ = folders::remove_retrying(tmp);
+    put
+}
+
+/// The first two ways of `put_in_place_new`, each in one step that never replaces a file: a hard
+/// link, or, on a disk without them, a rename that fails when the name is taken.
+fn link_or_rename_new(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to).or_else(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { Err(e) } else { folders::rename_new_retrying(from, to) })
+}
+
 fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
     refuse_device(path, refuse_devices)?;
     write_at(path, std::path::Path::new(path), bytes)
@@ -331,18 +401,29 @@ fn refuse_device(path: &str, refuse_devices: bool) -> Result<(), String> {
 
 /// The write itself, at `target`; `path` is the name a failure is said with.
 fn write_at(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    // (a rename a sync program or antivirus holds up for a moment is tried again)
+    write_temp(target, bytes)
+        .and_then(|tmp| {
+            folders::rename_retrying(&tmp, target).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })
+        })
+        .map_err(|e| format!("Could not save {path}: {e}"))
+}
+
+/// Write a save's temporary file, next to its target; none is left when writing fails.
+/// (made with the target's permissions, so a private file stays private)
+fn write_temp(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let tmp = temp_beside(target, NEXT.fetch_add(1, Ordering::Relaxed));
-    // (a rename a sync program or antivirus holds up for a moment is tried again)
-    // (made with the target's permissions, so a private file stays private)
-    folders::create_replacing(&tmp, target)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .and_then(|_| folders::rename_retrying(&tmp, target))
-        .map_err(|e| {
+    match folders::create_replacing(&tmp, target).and_then(|mut f| std::io::Write::write_all(&mut f, bytes)) {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
             let _ = std::fs::remove_file(&tmp);
-            format!("Could not save {path}: {e}")
-        })
+            Err(e)
+        }
+    }
 }
 
 /// The temporary file a save writes first: next to the target, under a hidden name of this app's
@@ -814,6 +895,89 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn a_create_new_save_never_writes_over_a_file() {
+        let dir = std::env::temp_dir().join(format!("ci-save-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("aspirin.cdxml").to_string_lossy().into_owned();
+        super::write_bytes_new(&path, b"first").unwrap();
+        let e = super::write_bytes_new(&path, b"second").unwrap_err();
+        assert!(e.starts_with(super::FILE_THERE_ALREADY), "{e}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        // (the same folder by a second path: a symbolic link to it, as a mapped drive and its network path are)
+        #[cfg(unix)]
+        {
+            let link = std::env::temp_dir().join(format!("ci-save-new-link-{}", std::process::id()));
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            let e = super::write_bytes_new(&link.join("aspirin.cdxml").to_string_lossy(), b"third").unwrap_err();
+            assert!(e.starts_with(super::FILE_THERE_ALREADY), "{e}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+            std::fs::remove_file(&link).unwrap();
+        }
+        // only the file written, no temporary file or name-holder left
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_create_new_save_without_hard_links_is_exclusive_and_cleans_up() {
+        use std::io::{Error, ErrorKind};
+        let dir = std::env::temp_dir().join(format!("ci-save-new-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tmp, target) = (dir.join("a.saving"), dir.join("aspirin.cdxml"));
+        let names = || {
+            let mut n: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+            n.sort();
+            n
+        };
+        // (a disk without hard links, as exFAT)
+        let no_links = |_: &std::path::Path, _: &std::path::Path| Err(Error::from(ErrorKind::Unsupported));
+        // the rename over the held name fails (another program has it open): no empty file, no temporary file
+        std::fs::write(&tmp, "first").unwrap();
+        let held = |_: &std::path::Path, to: &std::path::Path| {
+            assert_eq!(std::fs::metadata(to).unwrap().len(), 0);
+            Err(Error::from(ErrorKind::PermissionDenied))
+        };
+        let e = super::put_in_place_new(&tmp, &target, no_links, held).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::PermissionDenied);
+        assert!(names().is_empty(), "{:?}", names());
+        // the rename works: the file is written
+        std::fs::write(&tmp, "first").unwrap();
+        super::put_in_place_new(&tmp, &target, no_links, crate::folders::rename_retrying).unwrap();
+        assert_eq!(names(), ["aspirin.cdxml"]);
+        // a file is there: it stays as it is, and the temporary file goes
+        std::fs::write(&tmp, "second").unwrap();
+        let e = super::put_in_place_new(&tmp, &target, no_links, crate::folders::rename_retrying).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::AlreadyExists);
+        assert_eq!(names(), ["aspirin.cdxml"]);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+        // a rename that replaces nothing, where the system has one: never over a file that is there
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        {
+            std::fs::write(&tmp, "second").unwrap();
+            let e = super::put_in_place_new(&tmp, &target, crate::folders::rename_new_retrying, |_, _| panic!("renamed over")).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(names(), ["aspirin.cdxml"]);
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+            let free = dir.join("benzene.cdxml");
+            std::fs::write(&tmp, "new").unwrap();
+            super::put_in_place_new(&tmp, &free, crate::folders::rename_new_retrying, |_, _| panic!("renamed over")).unwrap();
+            assert_eq!(names(), ["aspirin.cdxml", "benzene.cdxml"]);
+            assert_eq!(std::fs::read_to_string(&free).unwrap(), "new");
+            std::fs::remove_file(&free).unwrap();
+        }
+        // with hard links, nothing is renamed and no empty file is ever made
+        let other = dir.join("ethanol.cdxml");
+        std::fs::write(&tmp, "third").unwrap();
+        super::put_in_place_new(&tmp, &other, |a, b| std::fs::hard_link(a, b), |_, _| panic!("renamed")).unwrap();
+        assert_eq!(names(), ["aspirin.cdxml", "ethanol.cdxml"]);
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "third");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn saving_keeps_a_private_file_private() {
@@ -1178,6 +1342,7 @@ pub fn run() {
             ole::ole_register,
             ole::ole_refresh,
             ole::ole_object_folder,
+            ole::ole_object_folder_remove,
             ole::chemdraw_prog_id,
             web::web_get,
             zotero::zotero_post,
