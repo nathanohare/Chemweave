@@ -109,13 +109,16 @@ export function lookPatch(doc: Doc, c: Caption, atoms: Iterable<number>): Partia
   return { runs: fresh.runs, justify: fresh.justify, attach: fresh.attach };
 }
 
+/** Small molecules whose formulas are written as an ID can be (S4, TS2). Those that are as often an ID (S8, I2, P4) are left out. */
+const SMALL_FORMULAS = new Set(['H2', 'N2', 'O2', 'O3', 'CO2', 'CS2', 'CH4', 'NH3', 'ND3', 'PH3', 'NO2', 'SO2', 'SO3', 'SF4', 'SF6', 'BH3', 'BF3', 'PF3', 'PF5']);
+
 /**
  * Does this text read as a compound ID (12, 3a, S4, 12′, iv, B, (±)-7)? Linked text that does is
- * made an ID label; other text a caption.
+ * made an ID label; other text (a small molecule's formula too: CO2, NH3) a caption.
  */
 export function looksLikeId(text: string): boolean {
   const t = text.trim();
-  if (!t || t.length > 12) return false;
+  if (!t || t.length > 12 || SMALL_FORMULAS.has(t)) return false;
   return /^(\((?:±|\+|−|-|[RS]|rac)\)-?)?[A-Z]{0,2}\d{1,4}[a-z]{0,2}[′″'"*]?$/.test(t)
     || /^[ivxlc]{1,6}[′'"]?$/.test(t) || /^[IVXLC]{1,6}[′'"]?$/.test(t) || /^[A-Za-z][′'"]?$/.test(t);
 }

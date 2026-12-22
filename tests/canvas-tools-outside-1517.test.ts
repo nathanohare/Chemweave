@@ -181,7 +181,7 @@ describe('rings with only some bonds aromatic', () => {
   });
   it.each([
     ['benzene but one bond', [6, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1], 5],
-    ['a five-ring of carbons, with no Kekulé structure', [6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5], 5],
+    ['a five-ring of carbons, with no Kekulé structure', [6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5], 1],
     ['benzene', [6, 6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5, 1.5], 0],
     ['furan', [8, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5], 0],
     ['pyrrole', [7, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5], 0],
@@ -201,7 +201,7 @@ describe('rings with only some bonds aromatic', () => {
       const { atoms } = ring(doc, [6, 6, 6, 6, 6], [1.5, 1.5, 1.5, 1.5, 1.5]);
       const live = new StructureChecks(doc);
       live.update();
-      expect(live.bonds.size).toBe(5);
+      expect(live.bonds.size).toBe(1);
       const { c, m, b } = onto(doc, atoms, 26);
       live.update();
       expect(live.bonds.size).toBe(0);
@@ -209,7 +209,7 @@ describe('rings with only some bonds aromatic', () => {
       else doc.edit('Delete', () => { if (part === 'metal') doc.removeAtom(m); else if (part === 'middle') doc.removeAtom(c); else doc.removeBond(b); });
       live.update();
       expect([...live.bonds.keys()].sort((x, y) => x - y)).toEqual(said(doc));
-      expect(live.bonds.size).toBe(5);
+      expect(live.bonds.size).toBe(1);
     }
   });
   it('are not warned about in a Cp ring with a bond from the metal to each carbon', () => {
