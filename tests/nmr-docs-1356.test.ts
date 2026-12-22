@@ -277,7 +277,9 @@ describe('an energy diagram species changed by hand: what is not its own stays, 
     redraw();
     expect(eth.every((x) => doc.atoms.has(x))).toBe(true);
     expect(eth.map((x) => doc.atoms.get(x)!.z)).toEqual([6, 6, 8]);
-    expect(stored().atoms.map((a) => a.z)).toEqual([8]);
+    // (the changed atom is the species' own: the diagram keeps which atoms it drew)
+    expect(stored().atoms.map((a) => a.z)).toEqual([16]);
+    expect(doc.atoms.size).toBe(4);
   });
 
   it('a ring with an element changed: drawn once, as changed (cyclohexane made piperidine)', () => {

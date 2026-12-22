@@ -1600,7 +1600,7 @@ export class StylePanel {
     this.select('Order', BOND_ORDERS, String(b.order), (v) => this.edit('Bond Order', () => {
       const n = Number(v);
       const display = displayForOrder(n, b.display);
-      this.doc.updateBond(b.id, { order: n, ...(display !== b.display ? { display } : {}) });
+      this.doc.updateBond(b.id, { order: n, ...(b.plain ? { plain: undefined } : {}), ...(display !== b.display ? { display } : {}) });
       dropSecondLine(this.doc, b.id);
       straightenAt(this.doc, b.id);
     }));

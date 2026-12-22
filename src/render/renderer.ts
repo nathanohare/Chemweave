@@ -323,7 +323,7 @@ export class Renderer {
   private tileBg = '';
   private freeCanvases: (OffscreenCanvas | HTMLCanvasElement)[] = [];
   private shapeList: Shape[] | null = null;
-  private shapeVersion = -1;
+  private shapeVersion = '';
   private shapeDoc: Doc | null = null;
   /** True when some tiles still need painting (the caller should ask for another frame). */
   incomplete = false;
@@ -908,7 +908,7 @@ export class Renderer {
    */
   private labelReach(doc: Doc): number {
     const got = this.reachOf;
-    if (got && got.doc === doc && got.version === doc.version && got.size === doc.style.labelSize) return got.reach;
+    if (got && got.doc === doc && got.version === doc.stamp && got.size === doc.style.labelSize) return got.reach;
     let most = 0;
     for (const a of doc.atoms.values()) {
       if (a.z === 6 && !a.label && !a.showCarbon && !a.isotope) continue;
@@ -918,10 +918,10 @@ export class Renderer {
       if (reach > most) most = reach;
     }
     const reach = most * 0.75 * doc.style.labelSize;
-    this.reachOf = { doc, version: doc.version, size: doc.style.labelSize, reach };
+    this.reachOf = { doc, version: doc.stamp, size: doc.style.labelSize, reach };
     return reach;
   }
-  private reachOf: { doc: Doc; version: number; size: number; reach: number } | null = null;
+  private reachOf: { doc: Doc; version: string; size: number; reach: number } | null = null;
 
   private dropTiles(doc: Doc, rects: Rect[]): void {
     this.stale = null;
@@ -1110,7 +1110,7 @@ export class Renderer {
    * with Arial's published widths, as when saving, so a label sits in the file where it was seen.
    */
   private stereoPlacer(doc: Doc): StereoPlacer {
-    const key = `${doc.version}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
+    const key = `${doc.stamp}|${doc.stereo?.version ?? 0}|${this.previewStereo}|${axialStyle.helicity}|${chargePrefs.clear}|${chargePrefs.outside}`;
     if (!this.placer || this.placerDoc !== doc || this.placerKey !== key) {
       this.placer = new StereoPlacer(doc, arialWidth, { preview: this.previewStereo });
       this.placerDoc = doc;
@@ -1121,9 +1121,9 @@ export class Renderer {
 
   private sortedShapes(doc: Doc): Shape[] {
     // (a version number alone can match another drawing's: an animation's copies of a scheme)
-    if (this.shapeVersion !== doc.version || this.shapeDoc !== doc || !this.shapeList) {
+    if (this.shapeVersion !== doc.stamp || this.shapeDoc !== doc || !this.shapeList) {
       this.shapeList = shapeOrder([...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden));
-      this.shapeVersion = doc.version;
+      this.shapeVersion = doc.stamp;
       this.shapeDoc = doc;
       this.ringShadows = ringShadowGroups(this.shapeList, doc.style.bondLength);
     }
@@ -1167,11 +1167,11 @@ export class Renderer {
     if (warns.length) this.drawWarnMarks(ctx, warns);
   }
 
-  private stackCache: { version: number; runs: StackRun[] | null } | null = null;
+  private stackCache: { version: string; runs: StackRun[] | null } | null = null;
 
   /** The drawing's objects as runs of one kind, back to front, when they have been put in order (else null). */
   private stackRuns(doc: Doc): StackRun[] | null {
-    if (this.stackCache?.version === doc.version && this.stackDoc === doc) return this.stackCache.runs;
+    if (this.stackCache?.version === doc.stamp && this.stackDoc === doc) return this.stackCache.runs;
     let runs: StackRun[] | null = null;
     if (usesStacking(doc)) {
       runs = [];
@@ -1188,7 +1188,7 @@ export class Renderer {
         else for (const id of it.ids) last.atoms.add(id);
       }
     }
-    this.stackCache = { version: doc.version, runs };
+    this.stackCache = { version: doc.stamp, runs };
     this.stackDoc = doc;
     return runs;
   }
@@ -2915,7 +2915,7 @@ export class Renderer {
    */
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
-    if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    if (got && got.version === doc.stamp && got.doc === doc) return got.groups;
     // (not the structures of a hidden figure, which aren't drawn: figureHeld)
     const held = figureHeld(doc).hidden.atoms;
     const groups = layer
@@ -2924,13 +2924,13 @@ export class Renderer {
         return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
           : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
       })();
-    const e = { doc, version: doc.version, groups };
+    const e = { doc, version: doc.stamp, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
     return groups;
   }
-  private wholeCache = new WeakMap<Doc, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
-  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
+  private wholeCache = new WeakMap<Doc, { doc: Doc; version: string; groups: Map<string, HighlightGroup> }>();
+  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: string; groups: Map<string, HighlightGroup> }>();
 
   /** A highlight's pieces at `t` times their size, widened by `grow`. */
   private highlightPieces(doc: Doc, g: HighlightGroup, t: number, grow: number): Piece[] {

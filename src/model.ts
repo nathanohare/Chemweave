@@ -1794,6 +1794,8 @@ export interface TableCell {
   noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
+  /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
+  textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
@@ -2065,8 +2067,17 @@ export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
   for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
 }
 
+/** Frame.speciesAtoms with each atom's new number (`to`); one with none is 0, so the others keep their places in the list. */
+export const mapSpeciesAtoms = (species: number[][], to: (id: number) => number | undefined): number[][] =>
+  species.map((ids) => (Array.isArray(ids) ? ids.map((id) => (id ? to(id) ?? 0 : 0)) : []));
+
 export interface Frame {
   atoms: number[];
+  /**
+   * An energy diagram's drawn species, in drawing order: the atom made for each atom of the species' stored
+   * structure, in that structure's order, 0 for one no longer there. The next redraw finds the species by it.
+   */
+  speciesAtoms?: number[][];
   captions: number[];
   arrows: number[];
   shapes: number[];
@@ -2170,6 +2181,8 @@ export class Doc {
    * different drawing.
    */
   restores = 0;
+  /** `version` with `restores`: what a memo of something worked out from the drawing is kept by, never the same for two different drawings here. */
+  get stamp(): string { return `${this.version}/${this.restores}`; }
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
