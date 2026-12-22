@@ -334,13 +334,18 @@ if (typeof window !== 'undefined') {
   window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
 }
 /**
- * After a refused copy, anything the page then writes to the clipboard itself (text a command
+ * After a refused copy, or while one waits for its pictures, anything the page then writes to the clipboard itself (text a command
  * copies, as Copy SMILES or a report's Copy, without forgetting the drawing first) is what Paste
- * gives: each write the browser takes from then on ends the refusal. Set up at the first refusal.
+ * gives: each write the browser takes from then on ends the refusal. Set up at the first refusal or wait.
  */
 let watchedClipboard: object | null = null;
-/** copyDrawing is writing the drawing itself (not a later write by another command). */
-let ownWriting = 0;
+/** copyDrawing is asking the clipboard to take the drawing itself (not a write by another command, while that one waits). */
+let ownWriting = false;
+/** Asks a browser's clipboard to take a drawing copied here. */
+function writeOwn(formats: Record<string, Blob | Promise<Blob>>): Promise<void> {
+  ownWriting = true;
+  try { return navigator.clipboard.write([new ClipboardItem(formats)]); } finally { ownWriting = false; }
+}
 function watchLaterWrites(): void {
   if (typeof navigator === 'undefined') return;
   const c = navigator.clipboard as unknown as Record<string, unknown> | undefined;
@@ -351,7 +356,9 @@ function watchLaterWrites(): void {
     if (typeof f !== 'function') continue;
     // (the drawing's own text, its SMILES or table, is not taken for it either: the clipboard holds another command's now)
     const later = (...a: unknown[]): Promise<unknown> => {
-      const own = ownWriting > 0;
+      const own = ownWriting;
+      // (a drawing still waiting for its pictures isn't put over it)
+      if (!own) copyTurn++;
       // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
       return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
         .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; });
@@ -876,16 +883,17 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     return canvasPng(canvas, '#ffffff');
   };
   // (a picture still loading would go out as a gray box or be left out: the clipboard is asked now and waits
-  // for it. A later copy may have been made by then: its own picture is the one to know again)
-  const stamp = copyStamp;
+  // for it)
+  /** Something else was copied while this copy waited: what it still owes the clipboard fails, and so does its write, or it would be put over the later one. */
+  const stale = () => { if (turn !== copyTurn) throw new Error(COPIED_SINCE); };
   const png = pic && !later ? paint(pic) : fxDrawingReady(part, true).then(() => {
+    stale();
     const p = recordPicture(part);
     if (!p) throw new Error(NOTHING_TO_COPY);
-    if (copyStamp !== stamp) return canvasPng(pictureCanvas(part, p, WEB_COPY_DPI).canvas, '#ffffff');
     return paint(p);
   });
   if (later) png.catch(() => { /* said below, when the clipboard gives up on it */ });
-  ownWriting++;
+  if (later) watchLaterWrites();
   try {
     const formats: Record<string, Blob | Promise<Blob>> = { 'image/png': png };
     if (table) {
@@ -898,25 +906,29 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
     if (!table && smilesMaker && part.atoms.size) {
-      formats['text/plain'] = structureSmiles(shownPart, !!sel).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'] = structureSmiles(shownPart, !!sel).then((sm) => { stale(); lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'].catch(() => { /* said below, when the clipboard gives up on it */ });
     }
     try {
-      await navigator.clipboard.write([new ClipboardItem(formats)]);
+      await writeOwn(formats);
     } catch (err) {
+      stale();
       // (a browser that won't take text worked out later still gets the picture)
       if (!formats['text/plain'] || table) throw err;
       delete formats['text/plain'];
       lastText = null;
-      await navigator.clipboard.write([new ClipboardItem(formats)]);
+      await writeOwn(formats);
     }
   } catch {
+    // (what the clipboard holds, and whether it was refused, is the later copy's to say)
+    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
     // (the clipboard still holds what it had before: Paste here gives this drawing, not that)
     writeRefused = true;
     watchLaterWrites();
     taken(false);
     return `${what} for pasting here. This browser would not take the picture.`;
-  } finally { ownWriting--; }
-  writeRefused = false;
+  }
+  if (turn === copyTurn) writeRefused = false;
   taken(true);
   return `${table ? `${what} as a table and a picture.` : `${what}. Paste here for the drawing, or elsewhere for a picture.`}${labels ? '' : ` ${STEREO_LEFT_OUT}`}`;
 }
