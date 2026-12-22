@@ -95,6 +95,23 @@ export function lineGroups(paras: ParaStyle[], alone: (p: number) => boolean = (
   return out;
 }
 
+/** The lines from `first` to `last`, with the rest of the paragraphs they are in: a line after a line break (Shift+Enter) goes with the one above it. */
+export function wholeParas(paras: ParaStyle[], first: number, last: number): [number, number] {
+  while (first > 0 && continuesLine(paras[first - 1], paras[first])) first--;
+  while (last + 1 < paras.length && continuesLine(paras[last], paras[last + 1])) last++;
+  return [first, last];
+}
+
+/** The paragraphs in another order (`order` gives each one's old place), none of them carrying on a paragraph (`soft`) that it didn't carry on before. */
+export function reorderedParas(paras: ParaStyle[], order: number[]): ParaStyle[] {
+  return order.map((p, i) => {
+    const ps = paras[p] ?? {};
+    if (!ps.soft || !i || (order[i - 1] === p - 1 && (p === i || !ps.section)) || !continuesLine(paras[order[i - 1]], { ...ps, section: undefined })) return ps;
+    const { soft: _s, ...rest } = ps;
+    return rest;
+  });
+}
+
 /** Number of paragraphs in a text (one more than its line breaks). */
 export function paraCount(text: string): number {
   let n = 1;

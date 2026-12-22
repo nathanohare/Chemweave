@@ -304,7 +304,7 @@ export function moveParas(t: DocText, o: OutlineState, first: number, last: numb
   const where = new Map<number, number>();
   order.forEach((old, i) => where.set(old, i));
   // (section breaks stay at their places: one moved to the top would be lost)
-  const out = { ...t, runs, paras: sectionsInPlace(paras, order.map((p) => paras[p])) };
+  const out = { ...t, runs, paras: sectionsInPlace(paras, order) };
   return { t: out, first: where.get(first)!, last: where.get(last)!, moved: (p) => where.get(p) ?? p };
 }
 

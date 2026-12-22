@@ -341,7 +341,8 @@ export function pictureMime(name: string, b: Uint8Array): string | null {
   // a Windows enhanced metafile: record type 1, then " EMF" 40 bytes in
   if (at(0, 1, 0, 0, 0) && at(40, 0x20, 0x45, 0x4d, 0x46)) return 'image/x-emf';
   const head = new TextDecoder().decode(b.subarray(0, 65536));
-  if (/<svg[\s>]/i.test(head.slice(0, 2000)) || startsAsSvg(head)) return 'image/svg+xml';
+  // (<svg as its root: a web page or text with a drawing in it is no picture; a damaged .svg goes by its name)
+  if (startsAsSvg(head)) return 'image/svg+xml';
   return BY_EXTENSION[name.toLowerCase().split('.').pop() ?? ''] ?? null;
 }
 

@@ -8829,6 +8829,7 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
       if (pic?.incomplete) flash(`A picture on the first page of ${name} could not be read and is missing from what the object shows. The PDF itself is kept whole.`, 8000);
       return pic;
     },
+    measure: measureText,
   });
 }
 

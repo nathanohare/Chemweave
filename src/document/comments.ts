@@ -9,6 +9,7 @@
 
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
+import { charactersOf } from '../text/graphemes';
 
 /** One note: who wrote it, when (an ISO date and time) and what it says (plain text, lines split by \n). */
 export interface CommentNote {
@@ -203,18 +204,23 @@ export function placedComments(runs: TextRun[], comments: Record<number, Comment
 
 /**
  * What a new comment goes on: the selection, or with nothing selected the word at the caret (as
- * Word does), else the character before it. Null when there is no text to put it on.
+ * Word does), else the character before it (or, at the start of a paragraph, after it), a whole one,
+ * also one of several code points: an emoji, a math italic letter, a letter with its accent. Null when there is no text to put it on.
  */
 export function commentSpan(text: string, start: number, end: number): [number, number] | null {
   if (end > start) return [start, end];
-  const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_'’-]/u.test(ch);
-  let a = start, b = start;
-  while (a > 0 && isWord(text[a - 1])) a--;
-  while (b < text.length && isWord(text[b])) b++;
-  if (b > a) return [a, b];
-  if (start > 0 && text[start - 1] !== '\n') return [start - 1, start];
-  if (start < text.length && text[start] !== '\n') return [start, start + 1];
-  return null;
+  // the characters of the caret's paragraph, each with where it starts; `at` is the first one after the caret
+  const from = text.lastIndexOf('\n', start - 1) + 1, nl = text.indexOf('\n', start);
+  const chars = charactersOf(text.slice(from, nl < 0 ? text.length : nl));
+  const starts = [from];
+  for (const ch of chars) starts.push(starts[starts.length - 1] + ch.length);
+  const found = starts.findIndex((x) => x >= start), at = found < 0 ? chars.length : found;
+  const isWord = (ch: string | undefined) => !!ch && /^[\p{L}\p{N}_'’-]/u.test(ch);
+  let a = at, b = at;
+  while (isWord(chars[a - 1])) a--;
+  while (isWord(chars[b])) b++;
+  if (b === a) { if (at > 0) a--; else if (chars.length) b++; else return null; }
+  return [starts[a], starts[b]];
 }
 
 /** Initials for a name, as Word shows on a comment (Robin Ortiz → RO). */

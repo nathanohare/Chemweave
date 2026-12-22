@@ -24,6 +24,8 @@ export interface DocPanelHost {
   flash?(message: string, ms?: number): void;
   /** Make a change while a header or footer may be typed in: it is finished first (so it doesn't put back what was there when typing began), then typing goes on there. */
   hfChange?(change: () => void): void;
+  /** The same for a change to a style, which reaches the text of the cell, box, note or header typed into. */
+  styleChange?(change: () => void): void;
   editFigure(id: number): void;
   /** The figure or picture picked on its own. */
   picked(): number | null;
@@ -185,7 +187,8 @@ export class DocPanel {
     const file = this.host.file();
     if (!file) return;
     const run = () => file.ed.update(f(file.t), kind);
-    if (file.box?.hf && this.host.hfChange) this.host.hfChange(run);
+    if (file.box && / Style$/.test(kind) && this.host.styleChange) this.host.styleChange(run);
+    else if (file.box?.hf && this.host.hfChange) this.host.hfChange(run);
     else run();
   }
 

@@ -7,7 +7,7 @@
 import type { ParaStyle, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
 import { rowHeights } from '../table';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { continuesLine, fitParas, paraCount, reorderedParas, wholeParas } from '../text/paragraphs';
 import { OBJECT_CHAR, type DocText } from './document';
 
 export type SortType = 'text' | 'number' | 'date';
@@ -136,7 +136,7 @@ const sortText = (runs: TextRun[]) => rt.plainText(runs).split(OBJECT_CHAR).join
 
 /**
  * Paragraphs `first` to `last` of a document put in order, each with its own formatting and
- * paragraph settings. Bookmarks, page breaks and section breaks stay where they were (with the
+ * paragraph settings and its lines after a line break (sorted on the first). Bookmarks, page breaks and section breaks stay where they were (with the
  * place, not the text), as Word keeps a section's start where it is.
  */
 export function sortParagraphs(t: DocText, first: number, last: number, o: SortOptions): DocText {
@@ -151,19 +151,32 @@ export function sortParagraphs(t: DocText, first: number, last: number, o: SortO
       if (piece) bodies[bodies.length - 1].push({ ...r, text: piece });
     });
   }
-  const from = Math.max(0, first + (o.header ? 1 : 0)), to = Math.min(n - 1, last);
-  if (to <= from) return t;
-  const span = Array.from({ length: to - from + 1 }, (_, k) => from + k);
+  // a paragraph moves whole, with its lines after a line break (Shift+Enter)
+  const [f0, l0] = wholeParas(paras, Math.max(0, first), Math.min(n - 1, last));
+  const groups: number[][] = [];
+  for (let p = f0; p <= l0; p++) { if (p > f0 && continuesLine(paras[p - 1], paras[p])) groups[groups.length - 1].push(p); else groups.push([p]); }
+  if (o.header) groups.shift();
+  if (groups.length < 2) return t;
   // empty paragraphs (none to sort on) stay out of the way at the end, as Word drops them to the bottom
-  const order = sortOrder(span.map((p) => sortText(bodies[p] ?? [])), o).map((k) => span[k]);
+  const order = sortOrder(groups.map((g) => sortText(bodies[g[0]] ?? [])), o).map((k) => groups[k]);
   const kept = (p: ParaStyle): Partial<ParaStyle> => ({ pageBreak: p.pageBreak, colBreak: p.colBreak, section: p.section, marks: p.marks });
   const moved = (p: ParaStyle): ParaStyle => { const { pageBreak: _a, colBreak: _b, section: _c, marks: _d, ...rest } = p; return rest; };
+  const lines = order.flat();
+  // (in their new order, none carrying on a paragraph that isn't its own)
+  const sorted = reorderedParas(paras.map(moved), [...paras.slice(0, groups[0][0]).keys(), ...lines]).slice(groups[0][0]);
   const newParas = paras.slice();
   const place = Array.from({ length: n }, (_, p) => p);
-  order.forEach((src, k) => {
-    const at = span[k];
-    newParas[at] = { ...moved(paras[src]), ...Object.fromEntries(Object.entries(kept(paras[at])).filter(([, v]) => v !== undefined)) };
-    place[at] = src;
+  let at0 = groups[0][0];
+  order.forEach((g, k) => {
+    // (what stays with the place: that of the paragraph that was here, on the first line of the one that is now, with the bookmarks of its other lines)
+    const was = groups[k];
+    const marks = [...new Set(was.flatMap((p) => paras[p].marks ?? []))];
+    const stays = { ...kept(paras[was[0]]), marks: marks.length ? marks : undefined };
+    g.forEach((src, i) => {
+      const at = at0++;
+      newParas[at] = i ? sorted[at - groups[0][0]] : { ...sorted[at - groups[0][0]], ...Object.fromEntries(Object.entries(stays).filter(([, v]) => v !== undefined)) };
+      place[at] = src;
+    });
   });
   // each paragraph moves with its own line break (its look, and any tracked change on it); only
   // the paragraphs sorted change, and the text outside them stays exactly as it was
