@@ -12,7 +12,7 @@ import { bondWidths, doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, crosses, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, padRect } from '../objects';
+import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, padRect, spanArrow } from '../objects';
 import { electronsOf } from './atom-electrons';
 import { makePin, shapeAxis } from './pins';
 import { SYMBOLS } from './elements';
@@ -36,6 +36,8 @@ export interface PushArrow {
   tail: Vec; head: Vec; sweep: number;
   /** An S-shaped arrow's control points (as Arrow.bez); sweep is 0 then. */
   bez?: Vec[];
+  /** A short arrow's U: `bez` is this arc of an ellipse (as Arrow.ellipse). */
+  ellipse?: Arrow['ellipse'];
   /** A tight loop, drawn with a smaller head. */
   small?: boolean;
   /** What it was drawn from and to, as worked out (to pin its ends there). */
@@ -442,7 +444,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   // then the best-looking ones checked for running into things
   let best: PushArrow | null = null, bestScore = Infinity, bestClash = Infinity;
   if (!o.s) {
-    const tries: { t: ArrowStart; h: Vec; sweep: number; looks: number; small: boolean }[] = [];
+    const tries: { t: ArrowStart; h: Vec; sweep: number; looks: number; small: boolean; tall: number; lean?: LeaningU }[] = [];
     // (any curl, where none points a head right at the atom)
     for (const loose of [false, true]) if (!tries.length) for (const t of starts) for (const h of heads) {
       const chordLen = dist(t.at, h.at);
@@ -451,33 +453,49 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       const curl = usualSweep(chordLen / L);
       const small = chordLen < 0.8 * L;
       const headLen = 0.8 * (small ? Math.min(hl, doc.style.lineWidth * SMALL_HEAD.length) : hl);
-      // how far a curl turns the head from the straight line, as drawn (from the head's base on the curve to its tip)
-      const turned = (size: number) => size / 2 - Math.min(size / 2, (headLen * 2 * Math.sin(size / 2)) / chordLen) / 2;
-      const curls: [number, number][] = [];
-      if (to.kind === 'atom' && h.aim && !loose) {
-        // onto an atom: just the curls that point the head at its middle, or a hair off it
-        const off = normAngle(angleOf(h.aim) - along), want = off > Math.PI ? off - 2 * Math.PI : off;
-        for (const more of close ? [0, 8, -8, -16, -24, -32, -40] : [0, 6, -6, -14]) {
-          const w = Math.abs(want) + more * DEG, most = (close ? 260 : 230) * DEG;
-          let lo = 25 * DEG, hi = most;
-          if (w < turned(lo) || w > turned(hi)) continue;
-          for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (turned(mid) < w) lo = mid; else hi = mid; }
-          curls.push([lo, Math.sign(want) || 1]);
-        }
-      } else for (let deg = 45; deg <= 225; deg += 15) for (const sg of [1, -1]) curls.push([deg * DEG, sg]);
-      for (const [size, sg] of curls) {
-        // (a sweep clockwise on the page bends to the right of the way it goes)
-        if (side !== undefined && -sg !== side) continue;
-        // the way it sets off, and the way its head points as drawn (from the head's base on the curve to its tip)
-        const off = along - (sg * size) / 2;
-        const inward = along + sg * turned(size);
-        let looks = 0.35 * Math.abs(size - curl) / (90 * DEG) + 0.18 * chordLen / L + t.cost + h.cost;
-        // (too short to show its curve and its head)
+      // (a short one is a U, taller than a circle's arc, so that it is nearly straight where its head is)
+      const tallest = uShape(chordLen / L);
+      // (too low for its line to show beyond its head)
+      const low = (high: number) => !small ? 0 : 2 * Math.max(0, 1.7 - high / headLen);
+      // a U that sets off straight from its lone pair or bond and comes in straight at what it points to
+      const u = tallest > 1.02 && t.out && h.aim ? leaningU(t.at, t.out, h.at, h.aim, tallest, 1.7 * headLen) : null;
+      if (u && u.wide > 0.45 * L && (side === undefined || u.side === side)) {
+        let looks = 0.35 * Math.abs(u.turn - curl) / (90 * DEG) + 0.18 * chordLen / L + t.cost + h.cost + 2 * Math.max(0, headLen * u.endCurve - 0.35) + 1.4 * past(u.lean, 25) + (to.kind === 'atom' ? 2.4 : 1.2) * past(u.miss, 0) + low(u.rise);
         if (close) looks += 1.5 * Math.max(0, 0.6 - chordLen / L) + 1.5 * Math.max(0, chordLen / L - 0.62);
-        if (t.out) looks += 1.4 * past(angleBetween(fromAngle(off), t.out), close ? 35 : 20) ** 2;
-        if (h.aim) looks += h.pull * past(angleBetween(fromAngle(inward), h.aim), to.kind === 'atom' ? 0 : 15) ** 2;
-        if (-sg !== usual) looks += lean ? 0.08 : 0.2;
-        tries.push({ t, h: h.at, sweep: sg * size, looks, small });
+        if (u.side !== usual) looks += lean ? 0.08 : 0.2;
+        tries.push({ t, h: h.at, sweep: 0, looks, small, tall: 1, lean: u });
+      }
+      for (const tall of tallest > 1.02 ? [tallest, (1 + tallest) / 2] : [1]) {
+        // how far a curl turns the head from the straight line, as drawn (from the head's base on the curve to its tip)
+        const turned = (size: number) => size / 2 - Math.min(size / 2, headLen * endCurve(chordLen, size, tall)) / 2;
+        const curls: [number, number][] = [];
+        if (to.kind === 'atom' && h.aim && !loose) {
+          // onto an atom: just the curls that point the head at its middle, or a hair off it
+          const off = normAngle(angleOf(h.aim) - along), want = off > Math.PI ? off - 2 * Math.PI : off;
+          for (const more of close ? [0, 8, -8, -16, -24, -32, -40] : [0, 6, -6, -14]) {
+            const w = Math.abs(want) + more * DEG, most = (tall > 1 ? 215 : 230) * DEG;
+            let lo = 25 * DEG, hi = most;
+            if (w < turned(lo) || w > turned(hi)) continue;
+            for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (turned(mid) < w) lo = mid; else hi = mid; }
+            curls.push([lo, Math.sign(want) || 1]);
+          }
+        } else for (let deg = 45; deg <= (tall > 1 && !loose ? 195 : 225); deg += 15) for (const sg of [1, -1]) curls.push([deg * DEG, sg]);
+        for (const [size, sg] of curls) {
+          // (a sweep clockwise on the page bends to the right of the way it goes)
+          if (side !== undefined && -sg !== side) continue;
+          // the way it sets off, and the way its head points as drawn (from the head's base on the curve to its tip)
+          const off = along - (sg * size) / 2;
+          const inward = along + sg * turned(size);
+          let looks = (tallest > 1.02 ? 0.1 : 0) + (tall < tallest ? 0.15 : 0) + 0.35 * Math.abs(size - curl) / (90 * DEG) + 0.18 * chordLen / L + t.cost + h.cost;
+          // (too short to show its curve and its head)
+          if (close) looks += 1.5 * Math.max(0, 0.6 - chordLen / L) + 1.5 * Math.max(0, chordLen / L - 0.62);
+          if (t.out) looks += 1.4 * past(angleBetween(fromAngle(off), t.out), close ? 35 : 20) ** 2;
+          if (h.aim) looks += h.pull * past(angleBetween(fromAngle(inward), h.aim), to.kind === 'atom' ? 0 : 15) ** 2;
+          if (-sg !== usual) looks += lean ? 0.08 : 0.2;
+          // (the line bending away under the head, which hides one of its barbs)
+          looks += 2 * Math.max(0, headLen * endCurve(chordLen, size, tall) - 0.35) + (tallest > 1.02 ? low(0.5 * chordLen * tall * Math.tan(arcOfU(size, tall) / 4)) : 0);
+          tries.push({ t, h: h.at, sweep: sg * size, looks, small, tall });
+        }
       }
     }
     tries.sort((x, y) => x.looks - y.looks);
@@ -485,16 +503,21 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const scene = clashScene(doc, m, padRect(boxOf([...starts.map((x) => x.at), ...heads.map((x) => x.at)]), room), o.addPair);
     for (const [i, x] of tries.entries()) {
       // (nothing further down can beat what was found)
-      if (x.looks >= bestScore || i > 160) break;
-      const pts = arcPoints(x.t.at, x.h, x.sweep);
+      if (x.looks >= bestScore || i > 240) break;
+      const shape = x.lean ? spanArrow({ tail: x.t.at, head: x.h }, x.lean.span) : uArrow(x.t.at, x.h, x.sweep, x.tall);
+      const pts = arrowPath(shape, 28).slice(1, -1);
       const clash = pathClash(doc, m, pts, x.t.at, x.h, skip, { self: o.self, meets, scene, limit: bestScore - x.looks });
       if (x.looks + clash >= bestScore) continue;
-      const score = x.looks + clash + 1.2 * crossings(doc, skip, [x.t.at, ...pts, x.h]) + (meets ? 0 : 0.8 * arrowsCrossed(doc, [x.t.at, ...pts, x.h], o.self)) + (to.kind === 'atom' ? 3 * headOnBonds(doc, to.id, c1, x.h, pts, hl) : 0);
-      if (score < bestScore) { bestScore = score; bestClash = clash; best = { tail: x.t.at, head: x.h, sweep: x.sweep, start: x.t.end ?? from, ...(x.t.pair ? { pair: x.t.pair } : {}), ...(x.small ? { small: true } : {}) }; }
+      const score = x.looks + clash + 1.2 * crossings(doc, skip, [x.t.at, ...pts, x.h]) + (meets ? 0 : 1.5 * arrowsCrossed(doc, [x.t.at, ...pts, x.h], o.self)) + (to.kind === 'atom' ? 3 * headOnBonds(doc, to.id, c1, x.h, pts, hl) : 0);
+      if (score < bestScore) { bestScore = score; bestClash = clash; best = { ...shape, start: x.t.end ?? from, ...(x.t.pair ? { pair: x.t.pair } : {}), ...(x.small ? { small: true } : {}) }; }
     }
   }
   // an S: asked for, or the only way round (one curve would run into the structure)
-  if ((o.s || (bestClash > 0.3 && !(close && best))) && !o.arcOnly) {
+  // (not for a cramped one, whose head would hide in the second bend)
+  // (unless its head would land on another arrow's)
+  const onHead = (p: Vec) => !meets && otherArrows(doc).some((r) => r.id !== o.self && r.heads && dist(r.head, p) < 0.25 * L);
+  const cramped = !!best && (close || (dist(best.tail, best.head) < 0.9 * L && !onHead(best.head)));
+  if ((o.s || (bestClash > 0.3 && !cramped)) && !o.arcOnly) {
     let bestS: PushArrow | null = null, sScore = Infinity, sClash = Infinity;
     for (const sd of sides) {
       const { t0, end } = ends(sd);
@@ -515,7 +538,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     if (bestS && (o.s || !best || sClash < bestClash - 0.25)) { best = bestS; bestClash = sClash; }
   }
   // still running into something: a longer way round, through a point or two off to one side
-  if (bestClash > 0.3 && !(close && best) && !o.arcOnly && !o.keep?.length) {
+  if (bestClash > 0.3 && !cramped && !o.arcOnly && !o.keep?.length) {
     let bestD: PushArrow | null = null, dScore = Infinity, dClash = Infinity;
     for (const sd of sides) {
       const { t0, end } = ends(sd);
@@ -647,6 +670,68 @@ function usualSweep(length: number): number {
   return at[at.length - 1][1] * DEG;
 }
 
+/**
+ * How much taller than a circle's arc a curved arrow is drawn, for the length between its ends in bond
+ * lengths: a short one is a U (half an ellipse on end), whose head stands clear of its line; a long one is a circle's arc.
+ */
+const uShape = (length: number): number => 1 + 0.6 * Math.max(0, Math.min(1, (1.35 - length) / 0.6));
+
+/** The angle of the circle's arc that, made `tall` times as tall, turns through `size` in all. */
+const arcOfU = (size: number, tall: number): number => 2 * Math.atan2(Math.sin(size / 2), tall * Math.cos(size / 2));
+
+/** How sharply such an arrow bends at its ends (1 over the radius there). */
+function endCurve(chord: number, size: number, tall: number): number {
+  const a = arcOfU(size, tall) / 2, c = Math.cos(a), s = Math.sin(a);
+  return ((2 * s) / chord) * tall / (c * c + tall * tall * s * s) ** 1.5;
+}
+
+/** The arrow that turns through `sweep` in all, `tall` times as tall as a circle's arc: along an ellipse, unless that is a circle. */
+function uArrow(tail: Vec, head: Vec, sweep: number, tall: number): Pick<PushArrow, 'tail' | 'head' | 'sweep' | 'bez' | 'ellipse'> {
+  const arc = arcOfU(Math.abs(sweep), tall) * Math.sign(sweep);
+  const span = tall > 1.02 ? arcSpan({ tail, head, sweep: arc }) : null;
+  if (!span) return { tail, head, sweep };
+  const r = spanArrow({ tail, head }, { ...span, top: mul(span.top, tall) });
+  return r.bez ? r : { tail, head, sweep };
+}
+
+interface LeaningU { span: ArcSpan; side: number; turn: number; lean: number; rise: number; wide: number; miss: number; endCurve: number }
+
+/**
+ * The arc of an ellipse that leaves `tail` just the way `out` points and reaches `head` just the way `aim` points,
+ * leaning if it must, `tall` times as full as a circle's (a narrow U at least `least` high): null where they don't face each other round one bend of 40° to 180°. `miss`: how far off `aim` its head points.
+ */
+function leaningU(tail: Vec, out: Vec, head: Vec, aim: Vec, tall: number, least: number): LeaningU | null {
+  const chord = sub(head, tail), half = mul(chord, 0.5), mid = add(tail, half), n = perp(norm(chord));
+  const turn = angleBetween(out, aim), side = Math.sign(dot(out, n));
+  // (nearly back the way it came: its sides run level, and the head may be a little off)
+  const level = turn > 150 * DEG;
+  if (!side || turn < 40 * DEG || (dot(aim, n) * side > 0 && !level)) return null;
+  let top: Vec, angle: number, rise: number, endCurve: number, wide = 2 * Math.hypot(half.x, half.y);
+  if (level) {
+    // half an ellipse: its sides run the way it sets off
+    angle = Math.PI / 2;
+    // (as far past the end that is farther out as a level one's top would be)
+    const w = Math.abs(dot(half, perp(out))), off = Math.abs(dot(half, out)), past = Math.max(0.85 * tall * w, Math.min(least, 2.6 * w));
+    wide = 2 * w;
+    const high = Math.sqrt(past * past + 2 * past * off);
+    top = mul(out, high);
+    rise = past;
+    endCurve = w / (high * high);
+  } else {
+    // the lines it leaves and comes in along meet at x, beyond the top
+    const det = out.x * aim.y - out.y * aim.x;
+    const s = (chord.x * aim.y - chord.y * aim.x) / det, r = (out.x * chord.y - out.y * chord.x) / det;
+    if (!(s > 0 && r > 0) || Math.max(s, r) > 1.8 * Math.min(s, r)) return null;
+    angle = arcOfU(turn, tall) / 2;
+    const w = Math.cos(angle);
+    top = mul(sub(add(tail, mul(out, s)), mid), w / (1 + w));
+    rise = Math.abs(dot(top, n));
+    endCurve = (s * Math.abs(det)) / (2 * w * w * r * r);
+  }
+  if (!(Math.hypot(top.x, top.y) > 1e-6)) return null;
+  return { span: { mid, half, top, angle }, side, turn, lean: angleBetween(top, mul(n, side)), rise, wide, miss: level ? Math.PI - turn : 0, endCurve };
+}
+
 /** The middle of the part of a bond that shows between its atoms' labels (of C=O, nearer the C than the O). */
 function shownMiddle(doc: Doc, m: Measure, id: number): Vec {
   const b = doc.bonds.get(id)!;
@@ -735,7 +820,7 @@ function arrowHeads(doc: Doc, m: Measure, to: PushEnd, from: Vec | null, close =
     return rings.flatMap((more) => Array.from({ length: 24 }, (_, k) => {
       const d = fromAngle(k * 15 * DEG);
       // (along one of the atom's bonds the head would hide in it)
-      const hides = bonds.reduce((t, b) => t + Math.max(0, dot(d, b) - Math.cos((close ? 36 : 50) * DEG)), 0);
+      const hides = bonds.reduce((t, b) => t + Math.max(0, dot(d, b) - Math.cos((close ? 45 : 50) * DEG)), 0);
       const off = stopAt(doc, m, to.id, d, 'end', c);
       // (at the far end of a long label, or by its hydrogens, it would point at the wrong part of it)
       const by = others.length ? Math.min(...others.map((b) => dist(add(c, mul(d, off)), { x: Math.max(b.x1, Math.min(b.x2, c.x + d.x * off)), y: Math.max(b.y1, Math.min(b.y2, c.y + d.y * off)) }))) : Infinity;
@@ -1377,11 +1462,14 @@ export function symbolDir(doc: Doc, m: Measure, id: number, dir: Vec): Vec {
   return dir;
 }
 
+/** How much farther out than usual a charge's sign may go to keep clear of things, in bond lengths. */
+export const SIGN_OUT = [0, 0.1, 0.2] as const;
+
 /** Where a charge's sign goes on an atom in direction `dir`: as symbolAt, tucked in at the corners, where a letter leaves room. */
-export function signAt(doc: Doc, m: Measure, id: number, dir: Vec, size: number): Vec {
+export function signAt(doc: Doc, m: Measure, id: number, dir: Vec, size: number, out = 0): Vec {
   const a = doc.atoms.get(id)!, L = doc.style.bondLength;
-  if (!m.atomBoxes(a).length) return add(a, mul(dir, 0.24 * L + size / 2));
-  return add(symbolAt(doc, m, id, dir, size), mul(dir, -0.2 * L * Math.abs(dir.x * dir.y)));
+  if (!m.atomBoxes(a).length) return add(a, mul(dir, (0.24 + out) * L + size / 2));
+  return add(symbolAt(doc, m, id, dir, size), mul(dir, (out - 0.2 * Math.abs(dir.x * dir.y)) * L));
 }
 
 /** The atom whose charge this Plus or Minus sign is, where the sign is still where it was put for that atom (not moved by hand), else null. */
@@ -1391,7 +1479,7 @@ export function placedSign(doc: Doc, m: Measure, s: Shape): number | null {
   if (!a?.hideCharge || a.charge !== (s.symbol === 'Plus' ? 1 : -1)) return null;
   const c = shapeCentre(s), size = Math.abs(s.x2 - s.x1);
   const step = Math.round(angleOf(sub(c, a)) / (15 * DEG)) * 15 * DEG;
-  return dist(c, signAt(doc, m, id, fromAngle(step), size)) < 0.02 * doc.style.bondLength ? id : null;
+  return SIGN_OUT.some((out) => dist(c, signAt(doc, m, id, fromAngle(step), size, out)) < 0.02 * doc.style.bondLength) ? id : null;
 }
 
 /** The centre of a symbol `size` across on an atom, in direction `dir` from it, just clear of its label. */

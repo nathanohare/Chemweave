@@ -8,7 +8,8 @@
 // arrow text fonts and branching arrows.
 
 import { describe, it, expect, vi } from 'vitest';
-import { Doc } from '../src/model';
+import { type Arrow, Doc } from '../src/model';
+import { cross, sub } from '../src/geom';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { applyStyle } from '../src/drawing-styles';
@@ -238,7 +239,7 @@ function push(doc: Doc, from: PushEnd, to: PushEnd): void {
   const p = pushArrow(doc, plainMeasure(doc), from, to)!;
   expect(p).not.toBeNull();
   doc.edit('Arrow', () => doc.addArrow({
-    tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p),
+    tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), ...(p.ellipse ? { ellipse: p.ellipse } : {}), pin: pushPins(doc, p),
     headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
   }));
 }
@@ -425,15 +426,16 @@ describe('Flip Arrow Bend on a curved arrow stuck to atoms', () => {
     const arrow = [...doc.arrows.values()][0];
     ed.sel.arrows = new Set([arrow.id]);
     expect(ed.flipArrowBend()).toBe(1);
-    const flipped = doc.arrows.get(arrow.id)!.sweep;
-    expect(Math.sign(flipped)).toBe(-Math.sign(arrow.sweep));
+    const bends = (r: Arrow) => { const p = arrowPoints(r); return Math.sign(cross(sub(r.head, r.tail), sub(p[p.length >> 1], r.tail))); };
+    const flipped = bends(doc.arrows.get(arrow.id)!);
+    expect(flipped).toBe(-bends(arrow));
     // (a change to the atoms it is stuck to reroutes arrows that were not bent by hand: a sodium ion
     // put where the flipped arrow runs makes the other way round the clearer one)
     const pts = arrowPoints(doc.arrows.get(arrow.id)!);
     const mid = pts[pts.length >> 1];
     doc.edit('Move', () => { doc.addAtom(mid.x, mid.y, 11, { charge: 1 }); doc.updateAtom(ids.c, { x: 100 + 2 * BL + 1 }); });
     ed.changed();
-    expect(doc.arrows.get(arrow.id)!.sweep).toBe(flipped);
+    expect(bends(doc.arrows.get(arrow.id)!)).toBe(flipped);
     expect(doc.arrows.get(arrow.id)!.bent).toBe(true);
   });
 });

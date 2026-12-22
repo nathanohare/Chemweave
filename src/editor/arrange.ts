@@ -5,7 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
-import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
+import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
@@ -473,7 +473,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     const patch: Partial<Arrow> = { tail: f(r.tail), head: f(r.head) };
     if (mirror) {
       patch.sweep = -r.sweep || 0;
-      if (r.bez) patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
+      Object.assign(patch, mapCurve(r, (q) => ({ x: q.x, y: -q.y })));
       if (!r.equilibrium) { patch.headStyle = half(r.headStyle); patch.tailStyle = half(r.tailStyle); }
     }
     // an end stuck to atoms turned, turned over or resized with it goes with them where it was put

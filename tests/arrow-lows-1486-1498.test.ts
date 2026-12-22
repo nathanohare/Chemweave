@@ -13,6 +13,7 @@ import { arrowPath, pushArrow, pushPins, type PushArrow } from '../src/chem/mech
 import { makePin, pinPoint } from '../src/chem/pins';
 import { removableHydrogens } from '../src/chem/hydrogens';
 import { productDrawing, readPushes } from '../src/chem/push-electrons';
+import { arrowEllipse, ellipseArrow } from '../src/objects';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 
@@ -166,5 +167,21 @@ describe('Arrow fixes', () => {
     const far = { ...push, small: undefined } as PushArrow;
     const usual = { ...thick, ...ed.pushPatch(thick, far) } as Arrow;
     expect(usual.headLength!).toBeGreaterThan(14);
+  });
+
+  it('turning an arc over or reversing it keeps it an arc of its ellipse', () => {
+    for (const how of ['bend', 'flip', 'reverse'] as const) {
+      const doc = new Doc();
+      const r = ellipseArrow({ x: 100, y: 100 }, { x: 20, y: 0 }, { x: 0, y: 40 }, Math.PI, Math.PI);
+      const id = doc.edit('arrow', () => doc.addArrow({ ...LOOK, ...r } as never).id);
+      const other = doc.edit('a', () => doc.addAtom(200, 130, 8).id);
+      const ed = editor(doc);
+      ed.sel.arrows = new Set([id]);
+      expect(arrowEllipse(doc.arrows.get(id)!)).toBeTruthy();
+      if (how === 'bend') ed.flipArrowBend(); else if (how === 'reverse') ed.reverseArrows(); else { ed.sel.atoms = new Set([other]); ed.flip('h'); }
+      const now = doc.arrows.get(id)!;
+      expect(now.bez).not.toEqual(r.bez);
+      expect(arrowEllipse(now)).toBeTruthy();
+    }
   });
 });

@@ -7,7 +7,7 @@ import type { Doc } from '../model';
 import type { Rect, Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { angleOf, dist, fromAngle, normAngle, sub } from '../geom';
-import { arrowPath, behindLabel, isAtomSymbol, isElectrons, placedSign, signAt, withoutCharge } from './mechanism';
+import { arrowPath, behindLabel, isAtomSymbol, isElectrons, placedSign, signAt, SIGN_OUT, withoutCharge } from './mechanism';
 import { makePin } from './pins';
 import { carbonCharge } from '../render/carbon-charge';
 import { plainMeasure } from './reaction';
@@ -47,6 +47,8 @@ function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
   const hit = [...doc.shapes.values()].some((s) => isElectrons(s) && dist(middle(s), a) < 1.5 * L && apart(charge, { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) < 0.04 * L)
     || arrows.some((p) => apart(charge, at(p)) < 0.08 * L);
   if (hit) return charge;
+  // (below its atom: up beside it where there is room)
+  if (middle(charge).y > a.y) return charge;
   const own = boxes.find((b) => b.x1 <= a.x && b.x2 >= a.x && b.y1 <= a.y && b.y2 >= a.y);
   if (boxes.length < 2 || !own || own === charge) return null;
   // (a bond on its way out under the sign)
@@ -65,19 +67,25 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   for (const n of doc.neighbors(id)) if (n.charge && !n.hideCharge) { const b = m.atomBoxes(n); if (b.length > 1) charges.push(middle(b[b.length - 1])); }
   const near = arrows.filter((p) => dist(p, a) < 1.5 * L);
   const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L).flatMap((o) => m.atomBoxes(o));
+  const labeled = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 1.8 * L && m.atomBoxes(o).length);
   let best = { x: a.x, y: a.y }, least = Infinity;
-  for (let deg = -180; deg < 180; deg += 15) {
-    const d = fromAngle(deg * DEG), at = signAt(doc, m, id, d, size), h = size / 2;
+  for (const out of SIGN_OUT) for (let deg = -180; deg < 180; deg += 15) {
+    const d = fromAngle(deg * DEG), at = signAt(doc, m, id, d, size, out), h = size / 2;
     const box = { x1: at.x - h, y1: at.y - h, x2: at.x + h, y2: at.y + h };
-    // up and to the right first, then the other corners, then anywhere
-    let bad = 0.15 * Math.abs(Math.cos(2 * deg * DEG)) + (Math.sin(deg * DEG) > 0.1 ? 0.12 : 0) + (Math.cos(deg * DEG) < -0.1 ? 0.08 : 0);
+    // up and to the right first, then up and to the left or straight up; level with the atom or below it only where nothing above is clear
+    const rise = -Math.sin(deg * DEG);
+    let bad = 0.15 * Math.abs(Math.cos(2 * deg * DEG)) + (rise < -0.1 ? 1.6 : rise < 0.4 ? 0.8 : 0) + (Math.cos(deg * DEG) < -0.1 ? 0.25 : 0) + 1.5 * out;
     // (out past the rest of the label is what this is to put right)
     if (blocked(d)) bad += 1;
     if (others.some((b) => apart(b, box) < 0.12 * L)) bad += 0.8;
     // (tucked into the corner of the atom's letter, but not onto it)
     if (label.some((b) => Math.min(b.x2 - box.x1, box.x2 - b.x1, b.y2 - box.y1, box.y2 - b.y1) > 0.09 * L)) bad += 4;
     for (const b of bonds) { const t = normAngle(b - deg * DEG), off = Math.min(t, 2 * Math.PI - t); if (off < 40 * DEG) bad += 2 * (1 - off / (40 * DEG)) + 0.3; }
-    for (const [ps, room] of [[things, 0.33 * L], [near, 0.38 * L], [charges, 0.5 * L]] as const) { const gap = Math.min(...ps.map((p) => dist(p, at)), Infinity); if (gap < room) bad += 3 * (1 - gap / room); }
+    for (const [ps, room] of [[things, 0.33 * L], [near, 0.38 * L], [charges, 0.5 * L]] as const) { const gap = Math.min(...ps.map((p) => dist(p, at)), Infinity); if (gap < room) bad += (ps === near ? 2 : 3) * (1 - gap / room); }
+    // (nothing between it and its atom: not beyond a lone pair or dot)
+    if (things.some((p) => dist(p, a) < dist(at, a) && Math.abs(normAngle(angleOf(sub(p, a)) - deg * DEG + Math.PI) - Math.PI) < 22 * DEG)) bad += 1.5;
+    // (nor as near another atom as its own, which it would read as the charge of)
+    for (const o of labeled) bad += Math.max(0, 1.6 - dist(o, at) / Math.max(dist(at, a), 1e-9));
     bad += Math.max(0, dist(at, a) / L - 0.7);
     if (bad < least - 1e-9) { least = bad; best = at; }
   }
@@ -105,8 +113,9 @@ export function chargesByAtoms(doc: Doc, m: Measure, ids: Iterable<number>): num
     const was = strayCharge(doc, id, arrows);
     if (!was) continue;
     const a = doc.atoms.get(id)!, size = signSize(was);
-    doc.updateAtom(id, { hideCharge: true });
+    // (measured before the label loses its charge: a kept layout would still have it, taken for part of the label)
     const at = signSpot(doc, m, id, size, arrows), pin = makePin(doc, 'atom', [id], at) ?? undefined;
+    doc.updateAtom(id, { hideCharge: true });
     made.push(doc.addShape({ kind: 'symbol', symbol: a.charge > 0 ? 'Plus' : 'Minus', ...box(at, size), ...(a.color ? { color: a.color } : {}), ...(pin ? { pin } : {}) }).id);
   }
   return made;

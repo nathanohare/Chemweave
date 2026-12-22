@@ -1035,8 +1035,8 @@ export function chargeInk(text: string, x: number, dy: number, s: number, measur
  * Where a label's charge goes. Its place is raised after the label (N⁺), as in ChemDraw, and a
  * bond that runs under it is cut short there. Only when that would leave almost nothing of a
  * bond (short bonds, or a label at the far end too: a bent C=N⁺=N⁻) does it move, to the first
- * of raised before the label, lowered after it, lowered before it, above the atom or below it
- * that no bond runs under, else to wherever leaves the most of the bonds.
+ * of above the atom, raised before the label, lowered after it, below the atom or lowered
+ * before it that no bond runs under, else to wherever leaves the most of the bonds.
  * Bond lengths (`len`) are needed for the move; without them the charge stays in its place.
  */
 function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds: LabelBond[], size: number, measure: Measure): { x: number; dy: number } {
@@ -1065,13 +1065,12 @@ function chargeSpot(text: string, end: number, boxes: Rect[], dir: string, bonds
   };
   if (cost(home).worst <= 0.8) return home;
   const raised = home.dy, lowered = baseline + size * 0.22;
-  // (at a corner of the label first: straight above or below is where a lone pair goes)
   const spots = [
+    dir !== 'up' && { x: -w / 2, dy: top - 0.05 * size },
     { x: left - w, dy: raised },
     { x: end, dy: lowered },
-    { x: left - w, dy: lowered },
-    dir !== 'up' && { x: -w / 2, dy: top - 0.05 * size },
     dir !== 'down' && { x: -w / 2, dy: bottom + CAP * s + 0.05 * size },
+    { x: left - w, dy: lowered },
   ].filter((p): p is { x: number; dy: number } => !!p);
   let best = home, bestCut = cost(home).worst;
   for (const p of spots) {

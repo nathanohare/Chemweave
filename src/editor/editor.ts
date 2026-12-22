@@ -76,7 +76,7 @@ import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions
 import { endAt, startAt } from '../chem/arrow-ends';
 import { arrowClash, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { chargesByAtoms, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -103,7 +103,7 @@ import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SY
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
-  Handle, type HandleId, arcSpan, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
+  Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
@@ -154,7 +154,7 @@ export type Tool =
 export type SymbolKind = 'LonePair' | 'Electron' | 'CirclePlus' | 'CircleMinus' | 'DeltaPlus' | 'DeltaMinus' | 'RadicalCation' | 'RadicalAnion' | 'Lobe';
 
 /** How a new arrow looks (everything else is the document's default). */
-export type ArrowStyle = Partial<Pick<Arrow, 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'noGo' | 'noGoKind' | 'dipole' | 'equilibrium' | 'sweep' | 'elbow' | 'from' | 'to' | 'bez' | 'pin'>> & {
+export type ArrowStyle = Partial<Pick<Arrow, 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'noGo' | 'noGoKind' | 'dipole' | 'equilibrium' | 'sweep' | 'elbow' | 'from' | 'to' | 'bez' | 'ellipse' | 'pin'>> & {
   /** An S-shaped curved arrow (two bends). */
   s?: boolean;
   /** Two shafts and an open head (⇒). */
@@ -3512,9 +3512,10 @@ export class Editor {
   private addPushArrow(push: PushArrow, style: ArrowStyle): Arrow {
     const lw = this.arrowWidth();
     const { s: _, ...rest } = style;
-    const look: ArrowStyle = push.bez
-      ? { ...rest, sweep: 0, bez: push.bez }
-      : { ...rest, sweep: Math.abs(push.sweep), ...(push.small ? { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width } : {}) };
+    const look: ArrowStyle = {
+      ...rest, ...(push.bez ? { sweep: 0, bez: push.bez, ...(push.ellipse ? { ellipse: push.ellipse } : {}) } : { sweep: Math.abs(push.sweep) }),
+      ...(push.small ? { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width } : {}),
+    };
     this.addPairOf(push);
     const pin = pushPins(this.doc, push);
     const made = this.addArrow(push.tail, push.head, { ...look, ...(pin ? { pin } : {}) }, push.bez ? 1 : Math.sign(push.sweep));
@@ -3589,10 +3590,11 @@ export class Editor {
     const from = start;
     const to = which === 'head' ? endAt(doc, from, here, p) : other;
     if (!to || sameEnd(from, to)) return null;
-    // keep the side it bends to, and its shape: an arc stays an arc, a drawn curve or S keeps its curve
-    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(r.bez?.length ? { keep: r.bez } : { arcOnly: true }), self: r.id, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
+    // keep the side it bends to, and its shape: an arc (a U too, unless shaped by hand) stays an arc, a drawn curve or S keeps its curve
+    const keep = !!r.bez?.length && (!!r.bent || !arrowEllipse(r));
+    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(keep ? { keep: r.bez } : { arcOnly: true }), self: r.id, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
     if (!push) return null;
-    return { patch: { ...this.pushPatch(r, push), pin: pushPins(doc, push) }, push };
+    return { patch: { ...this.pushPatch(r, push), ...(keep ? { ellipse: r.ellipse } : {}), pin: pushPins(doc, push) }, push };
   }
 
   /**
@@ -3631,7 +3633,7 @@ export class Editor {
   /** What redrawing a curved arrow as `push` changes: its ends and bend, keeping a half head's barb outside the curve. */
   private pushPatch(r: Arrow, push: PushArrow): Partial<Arrow> {
     const lw = r.lineWidth ?? this.arrowWidth();
-    const patch: Partial<Arrow> = { tail: push.tail, head: push.head, sweep: push.sweep, bez: push.bez };
+    const patch: Partial<Arrow> = { tail: push.tail, head: push.head, sweep: push.sweep, bez: push.bez, ellipse: push.ellipse };
     if (headBend(r) !== headBend({ ...r, ...patch })) {
       const swap = (h: Arrow['headStyle']) => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
       patch.headStyle = swap(r.headStyle);
@@ -3679,7 +3681,7 @@ export class Editor {
   setArrowS(s: boolean): number {
     const doc = this.doc;
     const m = this.measure();
-    const arrows = [...this.sel.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isCurved(r) && !r.equilibrium && !r.elbow && (s ? !isSBez(r.bez) : !!r.bez?.length));
+    const arrows = [...this.sel.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isCurved(r) && !r.equilibrium && !r.elbow && (s ? !isSBez(r.bez) : !!r.bez?.length && !arrowEllipse(r)));
     if (!arrows.length) return 0;
     doc.edit(s ? 'S-Shaped Arrow' : 'Single-Curve Arrow', () => {
       for (const r of arrows) {
@@ -3947,7 +3949,8 @@ export class Editor {
         const tail = r.head, head = r.tail;
         const pin = r.pin ? { ...(r.pin.head ? { tail: r.pin.head } : {}), ...(r.pin.tail ? { head: r.pin.tail } : {}) } : undefined;
         const patch: Partial<Arrow> = bezPoints(r)
-          ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)) }
+          // (the same curve and ellipse, measured from the other end)
+          ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)), ellipse: mapCurve(r, (q) => ({ x: 1 - q.x, y: -q.y })).ellipse }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
         // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)

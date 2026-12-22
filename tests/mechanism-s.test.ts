@@ -400,7 +400,8 @@ describe('the mechanism test set', () => {
     const bond = { kind: 'bond', id: bondId(doc, a, b) } as const;
     for (const atom of [a, b]) {
       const p = pushArrow(doc, m(doc), bond, { kind: 'atom', id: atom }, { side: atom === a ? 1 : -1 })!;
-      expect(p.small).toBe(true);
+      // (short, or it would not be a loop beside its bond)
+      expect(dist(p.tail, p.head)).toBeLessThan(L);
       expect(dist(p.head, at(doc, atom))).toBeLessThan(0.75 * L);
     }
   });

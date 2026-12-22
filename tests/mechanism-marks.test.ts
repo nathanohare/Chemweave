@@ -158,6 +158,19 @@ describe('a formal charge in a mechanism', () => {
     }
   });
 
+  it('goes above its atom at the right where that is clear, and to another place above it where a bond is there', () => {
+    const { doc, open, bonded } = build((at, join) => {
+      const open = at(0, 0, 8, { charge: 1 }), bonded = at(6, 0, 8, { charge: 1 });
+      join(open, at(-0.87, -0.5)); join(bonded, at(6.87, 0.5));
+      return { open, bonded };
+    });
+    run(doc, [open, bonded]);
+    const off = (id: number) => { const s = symbols(doc, 'Plus').find((x) => x.pin?.ref[0] === id)!; return sub(mid(s), doc.atoms.get(id)!); };
+    expect(off(open).x).toBeGreaterThan(0.15 * L);
+    expect(off(open).y).toBeLessThan(-0.15 * L);
+    expect(off(bonded).y).toBeLessThan(-0.15 * L);
+  });
+
   it('already next to its atom stays in the label', () => {
     const { doc, ids } = build((at, join) => { const o = at(0, 0, 8, { charge: -1 }), br = at(5, 0, 35, { charge: -1 }); join(at(-1, 0), o); return { ids: [o, br] }; });
     expect(run(doc, ids)).toEqual([]);
@@ -228,7 +241,8 @@ describe('where an arrow leaves and lands', () => {
     for (const [from, to] of [[atom(nu), b], [atom(nu), c], [{ kind: 'bond', id: oh } as PushEnd, o]] as const) {
       const r = pushArrow(doc, m, from, atom(to))!, pts = arrowPath(r as never), A = doc.atoms.get(to)!;
       const near = pts.filter((p) => dist(p, r.head) > 2), into = norm(sub(r.head, near[near.length - 1]));
-      expect(dot(into, norm(sub(A, r.head)))).toBeGreaterThan(Math.cos(25 * DEG));
+      // (a cramped one from the atom's own bond is a U, whose head comes in level with the bond's end: a little more off)
+      expect(dot(into, norm(sub(A, r.head)))).toBeGreaterThan(Math.cos((from.kind === 'bond' ? 40 : 25) * DEG));
       expect(dist(r.head, A)).toBeLessThan(0.8 * L);
     }
   });

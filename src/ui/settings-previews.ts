@@ -753,7 +753,7 @@ export function mechanismDoc(gaps: { start: number | null; end: number | null; f
         if (push.pair) doc.addShape({ kind: 'symbol', symbol: 'LonePair', ...pairBox(push.pair.at, push.pair.dir) });
         doc.addArrow({
           tail: push.tail, head: push.head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false,
-          sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez } : {}),
+          sweep: push.bez ? 0 : push.sweep, ...(push.bez ? { bez: push.bez, ...(push.ellipse ? { ellipse: push.ellipse } : {}) } : {}),
           headLength: push.small ? lw * SMALL_HEAD.length : doc.style.arrowHeadLength ?? lw * 10, headWidth: push.small ? lw * SMALL_HEAD.width : doc.style.arrowHeadWidth ?? lw * 2.5,
           ...(doc.style.arrowWidth !== undefined ? { lineWidth: doc.style.arrowWidth } : {}),
         });
