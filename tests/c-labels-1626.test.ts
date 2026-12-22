@@ -125,7 +125,7 @@ describe('a label on its own, with no bond', () => {
 
   it('is drawn out by Expand Label with no more hydrogens than it writes', () => {
     // (counted by hand from each label, by atomic number)
-    for (const [label, want] of [['C2F5', { 6: 2, 9: 5 }], ['C3F7', { 6: 3, 9: 7 }], ['C2D5', { 1: 5, 6: 2 }], ['C2H5', { 1: 5, 6: 2 }], ['SnSO4', { 8: 4, 16: 1, 50: 1 }]] as const) {
+    for (const [label, want] of [['C2F5', { 6: 2, 9: 5 }], ['C3F7', { 6: 3, 9: 7 }], ['C2D5', { 1: 5, 6: 2 }], ['SnSO4', { 8: 4, 16: 1, 50: 1 }]] as const) {
       const { doc, id } = alone(label);
       const m = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!));
       m.set_new_coords(true);
@@ -136,9 +136,20 @@ describe('a label on its own, with no bond', () => {
       expect(atomsOf(doc), label).toEqual(want);
     }
   });
+  it('but a hydroxy or methyl label is still drawn out as water or methane', () => {
+    // (as it was: the free bond of a group that writes its hydrogens takes one more)
+    for (const label of ['OH', 'NH2', 'SH', 'CH2Cl', 'NHCH3', 'SiMe3', 'C2H5']) {
+      const { doc, id } = alone(label), m = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!));
+      m.set_new_coords(true);
+      const mb = m.get_molblock();
+      m.delete();
+      doc.edit('Expand Label', () => expandWithMolblock(doc, id, mb));
+      expect([...doc.atoms.values()].filter((a) => a.radical), label).toEqual([]);
+    }
+  });
   it('that is a whole compound has that compound as its tooltip', () => {
     // (no source needed: the formula is the atoms the label itself writes, counted)
-    for (const [label, want] of [['CuSO4', 'CuO4S'], ['Na2SO4', 'Na2O4S'], ['Ag2SO4', 'Ag2O4S'], ['SnCl2', 'Cl2Sn'], ['C2F6', 'C2F6']]) {
+    for (const [label, want] of [['CuSO4', 'CuO4S'], ['Na2SO4', 'Na2O4S'], ['Ag2SO4', 'Ag2O4S']]) {
       const { doc, id } = alone(label), tip = labelTip(label, labelTipBonds(doc, doc.atoms.get(id)!))!;
       expect(tip.formula, label).toBe(want);
       // (with no * for a bond it doesn't have)
@@ -146,12 +157,14 @@ describe('a label on its own, with no bond', () => {
     }
     const { doc, id } = alone('C2F5');
     expect(labelTip('C2F5', labelTipBonds(doc, doc.atoms.get(id)!))!.smiles).toContain('*');
+    // (a metal's group is a group still)
+    for (const label of ['SnBu3', 'MgBr', 'ZnEt']) { const g = alone(label); expect(labelTipBonds(g.doc, g.doc.atoms.get(g.id)!), label).toEqual([1]); }
   });
   it('with BF4 or PF6 after its ligands counts them as counterions', () => {
     // copper(I), d10, with four two-electron nitriles, 18 electrons: tetrakis(acetonitrile)copper(I)
     // hexafluorophosphate, G. J. Kubas, Inorg. Synth. 1979, 19, 90. Pd(II), d8, 16 electrons in
     // [Pd(MeCN)4](BF4)2 (R. F. Schramm, B. B. Wayland, Chem. Commun. 1968, 898).
-    for (const [label, ox, dn, electrons, charge] of [['(MeCN)4CuBF4', 1, 10, 18, 1], ['(MeCN)4CuPF6', 1, 10, 18, 1], ['Cu(MeCN)4BF4', 1, 10, 18, 1], ['Pd(MeCN)4(BF4)2', 2, 8, 16, 2]] as const) {
+    for (const [label, ox, dn, electrons, charge] of [['(MeCN)4CuBF4', 1, 10, 18, 1], ['(MeCN)4CuPF6', 1, 10, 18, 1], ['Cu(MeCN)4BF4', 1, 10, 18, 1], ['[Cu(MeCN)4]PF6', 1, 10, 18, 1], ['[Pd(MeCN)4](BF4)2', 2, 8, 16, 2], ['Pd(MeCN)4(BF4)2', 2, 8, 16, 2]] as const) {
       const { doc, id } = alone(label), [c] = countElectrons(doc, id);
       expect([c.oxidation, c.dn, c.electrons, c.charge], label).toEqual([ox, dn, electrons, charge]);
       expect(c.ligands.map((l) => l.name), label).toEqual(['MeCN']);

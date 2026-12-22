@@ -196,6 +196,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     if (/\D\d{2,}[+\-−]$/.test(label)) return null;
     label = label.slice(0, tokenize(label).at(-1)?.chargeAt);
   }
+  // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
+  const salt = /^\[([^[\]]+)\]((?:BF4|PF6|SbF6|AsF6|BPh4|BArF4?)|\((?:BF4|PF6|SbF6|AsF6|BPh4|BArF4?)\)\d)$/.exec(label);
+  if (salt) label = salt[1] + salt[2];
   if (!NICKNAMES[label]) label = metalFormula(label);
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));

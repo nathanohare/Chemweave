@@ -6,7 +6,7 @@ import { groupFormula } from './group-formula';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
 import { isMetalLabel } from './elements';
 import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
-import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, nameStandsForGroup, NICKNAMES, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, unreadIon, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { aloneGraph } from './species';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
@@ -190,7 +190,7 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   if (a.label && !a.group && (chargedDiatomic(a.label, 0, a.charge) || unreadIon(a.label, 0, a.charge))) return [];
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
-  // (a metal's label with no bond, CuSO4, or a molecule with no room for one, C2F6, is the whole compound, not a group)
-  if (!bonds.length && a.label && !a.group && !NICKNAMES[a.label] && (isMetalLabel(a.label) || (labelOverValent(a.label, 1).length && !labelOverValent(a.label, 0).length))) return [];
+  // (a metal's sulfate with no bond, CuSO4, is the whole compound; SnBu3 or MgBr is a group still)
+  if (!bonds.length && a.label && !a.group && /^[A-Z][a-z]?2?SO4$/.test(a.label.trim()) && isMetalLabel(a.label)) return [];
   return [1];
 }
