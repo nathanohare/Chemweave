@@ -8,6 +8,7 @@
 import type { Arrow, ArrowTextSide, Caption, Doc, Justify, TextRun } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, mul } from '../geom';
+import { isElbow } from '../objects';
 import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -150,7 +151,7 @@ export function plainReactionArrow(r: Arrow, doc?: Doc): boolean {
 
 /** An arrow that can show text guides at all: straight, on its own (not a connector or a cycle's reagent arrow). */
 export function canShowGuides(r: Arrow): boolean {
-  return !r.sweep && !r.bez?.length && !r.from && !r.to && !r.elbow && r.reagentFor === undefined;
+  return !r.sweep && !r.bez?.length && !r.from && !r.to && !isElbow(r) && r.reagentFor === undefined;
 }
 
 /** Does this arrow show its text guides? As set for it, else only a plain reaction arrow. */

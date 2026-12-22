@@ -12,7 +12,7 @@ import { bondWidths, doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { bezPathAt, bezPoints, chordLocal, chordPoint } from '../objects';
+import { bezPathAt, bezPoints, chordLocal, chordPoint, isElbow } from '../objects';
 import { makePin, shapeAxis } from './pins';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
@@ -663,7 +663,7 @@ const arrowLines = new WeakMap<Doc, { version: number; lines: { id: number; pts:
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean }[] {
   const got = arrowLines.get(doc);
   if (got && got.version === doc.version) return got.lines;
-  const lines = [...doc.arrows.values()].filter((r) => !r.elbow).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
+  const lines = [...doc.arrows.values()].filter((r) => !isElbow(r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none' }));
   arrowLines.set(doc, { version: doc.version, lines });
   return lines;
 }

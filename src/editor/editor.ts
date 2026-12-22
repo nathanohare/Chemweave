@@ -104,6 +104,7 @@ import {
   Handle, type HandleId, arcSpan, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
+  isElbow,
 } from '../objects';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
@@ -1227,7 +1228,7 @@ export class Editor {
    * conditions sit over the middle (so the handle doesn't cover them or get picked instead).
    */
   private clearOfText(r: Arrow, h: Handle): Handle {
-    if (r.sweep || r.bez?.length || r.elbow) return h;
+    if (r.sweep || r.bez?.length || isElbow(r)) return h;
     const len = dist(r.tail, r.head);
     if (len < 1e-6) return h;
     const n = perp(mul(sub(r.head, r.tail), 1 / len));
@@ -1962,7 +1963,7 @@ export class Editor {
           // bent by hand, it keeps that bend from now on (Clean Up Arrow lets it find its own way again)
           if ((h.which === 'mid' || h.which[0] === 'b' || h.which === 'ea' || h.which === 'eb') && r.pin) patch = { ...patch, bent: true };
           // a connector's end sticks to the connection point it is dropped on, and comes loose elsewhere
-          if ((h.which === 'tail' || h.which === 'head') && (this.glueArrows || r.from || r.to || r.elbow)) {
+          if ((h.which === 'tail' || h.which === 'head') && (this.glueArrows || r.from || r.to || isElbow(r))) {
             const key = h.which === 'tail' ? 'from' : 'to';
             const port = this.portAt(p);
             patch = port ? { [h.which]: port.at, [key]: { shape: port.shape, port: port.port } } : { [h.which]: p, [key]: undefined };
@@ -4922,14 +4923,27 @@ export class Editor {
     this.requestOverlay();
   }
   /** The species or step of the selected Smart Scheme that is picked on the page (where Add Loop and Add Off-Cycle Species start). */
-  smartPicked(): { slot?: number; step?: number } | undefined {
+  smartPicked(): { slot?: number; step?: number } | undefined { return this.smartPartOf(this.sel); }
+  /** The species or step of the selected Smart Scheme under the pointer. */
+  smartPartAt(e: MouseEvent): { slot?: number; step?: number } | undefined {
+    const h = this.hitTest(this.docPoint(e));
+    if (!h) return undefined;
+    const at = emptySel();
+    if (h.kind === 'bond') { const b = this.doc.bonds.get(h.id); if (b) at.atoms.add(b.a1); }
+    else if (h.kind === 'atom') at.atoms.add(h.id);
+    else if (h.kind === 'caption') at.captions.add(h.id);
+    else if (h.kind === 'arrow') at.arrows.add(h.id);
+    else if (h.kind === 'shape') at.shapes.add(h.id);
+    return this.smartPartOf(at);
+  }
+  private smartPartOf(sel: Selection): { slot?: number; step?: number } | undefined {
     const id = this.selectedSmart();
     const read = id === null ? null : readSmart(this.doc, this.fullMeasure(), id);
     if (!read) return undefined;
-    const has = (it: { caption?: number; shape?: number; atoms: number[] }) => (it.caption !== undefined && this.sel.captions.has(it.caption)) || (it.shape !== undefined && this.sel.shapes.has(it.shape)) || it.atoms.some((a) => this.sel.atoms.has(a));
+    const has = (it: { caption?: number; shape?: number; atoms: number[] }) => (it.caption !== undefined && sel.captions.has(it.caption)) || (it.shape !== undefined && sel.shapes.has(it.shape)) || it.atoms.some((a) => sel.atoms.has(a));
     const slot = read.slots.findIndex((sl) => sl.items.some(has));
     if (slot >= 0) return { slot };
-    const step = read.links.findIndex((l) => this.sel.arrows.has(l.arrow.id) || [...l.inside, ...l.above, ...l.below].some(has));
+    const step = read.links.findIndex((l) => sel.arrows.has(l.arrow.id) || [...l.inside, ...l.above, ...l.below].some(has));
     return step >= 0 ? { step } : undefined;
   }
   /** Whether an atom, bond or arrow inside a Smart Scheme is selected without the whole scheme frame. */
@@ -10816,7 +10830,7 @@ export class Editor {
     const dh = this.drag?.mode === 'handle' ? this.drag.handle : undefined;
     const r = dh?.kind === 'arrow' ? this.doc.arrows.get(dh.id) : undefined;
     const drawing = this.tool.kind === 'arrow' && (this.tool.style.connector || this.glueArrows);
-    const dragging = !!r && (dh!.which === 'tail' || dh!.which === 'head') && (this.glueArrows || !!r.from || !!r.to || !!r.elbow);
+    const dragging = !!r && (dh!.which === 'tail' || dh!.which === 'head') && (this.glueArrows || !!r.from || !!r.to || isElbow(r));
     if (!drawing && !dragging) return;
     const p = this.pointer;
     const near = this.portAt(p);

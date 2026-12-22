@@ -33,7 +33,7 @@ import { PIN_ICON, PINNED_ICON } from './float-box';
 import { formatDefaults, type SmartFormat } from '../chem/smart-format';
 import { toggleSmartFormat } from './smart-format-pop';
 import { popupMenu } from './popup-menu';
-import { infoIcon } from './info-tip';
+import { infoIcon, setInfo } from './info-tip';
 import { askChoice } from './ask';
 import { dragPress } from './drag-press';
 
@@ -89,6 +89,8 @@ export interface SmartPaneHooks {
   format(id: number, fmt: SmartFormat | undefined): void;
   /** The species or step of the scheme that is selected on the page (its row is marked). */
   picked?(): { slot?: number; step?: number } | undefined;
+  /** The species or step under a press on the drawing (one selected already and clicked again opens its card again). */
+  partAt?(e: PointerEvent): { slot?: number; step?: number } | undefined;
   /** Floating: tuck the card into a compact pill while editing a bond, atom or arrow inside the scheme on the page. */
   tucked?(): boolean;
   /** The row the cursor is in (its species is marked on the page); null: none. */
@@ -208,6 +210,8 @@ export class SmartPane {
   /** The control that last took the focus here. Until the focus has settled after it leaves, the rows stay as they are. */
   private focusAt: Element | null = null;
   private settling = false;
+  /** The "i" by the title: kept when the rows are drawn again, so its open tip is too. */
+  private info: HTMLElement | null = null;
   /** The species a row changes places with, whether a species ends its route, and whether it can be removed. */
   private beside: (k: number, d: 1 | -1) => number | undefined = () => undefined;
   private ends: (k: number) => boolean = () => false;
@@ -294,6 +298,22 @@ export class SmartPane {
     });
     const released = () => { if (this.pressed) { this.pressed = false; this.settleSoon(); } };
     for (const t of ['pointerup', 'pointercancel', 'contextmenu', 'blur']) window.addEventListener(t, (e) => { if (t !== 'blur' || e.target === window) released(); }, true);
+    // (something was chosen in a list box: the rows left as they were while it was open are drawn again)
+    this.el.addEventListener('change', (e) => { if (e.target instanceof HTMLSelectElement) setTimeout(() => this.refresh(true), 0); });
+    // the species selected on the page is clicked there again: its card opens again (the click may select the whole scheme)
+    let page: { x: number; y: number; id: number; at: { slot?: number; step?: number } } | null = null;
+    window.addEventListener('pointerdown', (e) => {
+      page = null;
+      if (this.shown === null || !dragPress(e) || this.el.contains(e.target as Node)) return;
+      const at = this.hooks.partAt?.(e);
+      if (at && this.pickSig(at) === this.pickSig()) page = { x: e.clientX, y: e.clientY, id: this.shown, at };
+    }, true);
+    window.addEventListener('pointerup', (e) => {
+      const p = page;
+      page = null;
+      if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) return;
+      setTimeout(() => { if (this.shown === p.id && !this.el.contains(document.activeElement)) this.openPicked(p.at); }, 0);
+    }, true);
     this.el.addEventListener('focusin', (e) => { this.focusAt = e.target as Element; });
     this.el.addEventListener('focusout', () => this.settleSoon());
     // a number typed in (Steps in each row, Size) and finished: the rows left as they were while it
@@ -377,7 +397,7 @@ export class SmartPane {
   }
 
   /** The selection or the drawing changed: show the pane for the selected scheme, with its rows up to date. */
-  refresh(): void {
+  refresh(chosen = false): void {
     if (this.host && !this.host.isConnected) { this.float(); return; }
     const id = this.hooks.selected();
     if (id === null) { this.hide(); return; }
@@ -396,9 +416,10 @@ export class SmartPane {
     const key = `${id} ${doc.version} ${this.folded} ${tucked} ${this.expandedSlot}:${this.settingsOpen}`;
     // a row being typed in is left alone until it is finished
     const typing = document.activeElement as HTMLElement | null;
-    // (a tick box or other button-like input isn't typed in: the rows are drawn again under it)
-    if (this.shown === id && typing && this.el.contains(typing) && (typedIn(typing) || typing.isContentEditable)) {
-      if (this.shapeOf(id) !== this.drawnShape && key !== this.drawnFor) this.redrawTyping(id);
+    // (a tick box or other button-like input isn't typed in: the rows are drawn again under it; a list box
+    // may be open, which would close, so its rows wait until something is `chosen` in it or it is left)
+    if (this.shown === id && typing && this.el.contains(typing) && (typedIn(typing) || typing.isContentEditable || (typing instanceof HTMLSelectElement && !chosen))) {
+      if (typing.isContentEditable && this.shapeOf(id) !== this.drawnShape && key !== this.drawnFor) this.redrawTyping(id);
       this.markPicked();
       this.place();
       return;
@@ -408,20 +429,30 @@ export class SmartPane {
     this.place();
   }
 
-  /** Mark the row of the species or step selected on the page (and bring it into view in a long list). */
-  private markPicked(): void {
-    const at = this.hooks.picked?.();
-    // its card opens when it is selected; after that the card being worked in stays open
-    const sig = `${this.shown}:${at?.slot ?? ''}:${at?.step ?? ''}`;
-    const fresh = sig !== this.openedFor;
-    this.openedFor = sig;
-    if (fresh && at?.slot !== undefined) {
+  /** The scheme shown and the species or step of it selected on the page, to tell when that changes. */
+  private pickSig(at = this.hooks.picked?.()): string {
+    return `${this.shown}:${at?.slot ?? ''}:${at?.step ?? ''}`;
+  }
+
+  /** Open the card of a species, or the one a step is in. */
+  private openPicked(at: { slot?: number; step?: number } | undefined): void {
+    if (at?.slot !== undefined) {
       this.expandCardDom(at.slot);
-    } else if (fresh && at?.step !== undefined) {
+    } else if (at?.step !== undefined) {
       const stepEl = this.el.querySelector<HTMLElement>(`.sp-step[data-step="${at.step}"]`);
       const parentCard = stepEl?.closest<HTMLElement>('.sp-card[data-k]');
       if (parentCard?.dataset.k !== undefined) this.expandCardDom(Number(parentCard.dataset.k));
     }
+  }
+
+  /** Mark the row of the species or step selected on the page (and bring it into view in a long list). */
+  private markPicked(): void {
+    const at = this.hooks.picked?.();
+    // its card opens when it is selected; after that the card being worked in stays open
+    const sig = this.pickSig(at);
+    const fresh = sig !== this.openedFor;
+    this.openedFor = sig;
+    if (fresh) this.openPicked(at);
     const row = at?.slot !== undefined
       ? this.el.querySelector<HTMLElement>(`.sp-slot[data-k="${at.slot}"]`)
       : at?.step !== undefined
@@ -587,6 +618,8 @@ export class SmartPane {
     const was = document.activeElement instanceof HTMLElement && this.el.contains(document.activeElement) ? document.activeElement : null;
     const mark = was ? controlMark(this.el, was) : null;
     this.renderRows(id);
+    // (the "i" itself is kept, but lost the focus while the rows were drawn)
+    if (was?.isConnected && document.activeElement !== was) was.focus({ preventScroll: true });
     if (!was || !mark || was.isConnected || (document.activeElement && document.activeElement !== document.body && this.el.contains(document.activeElement))) return;
     findControl(this.el, mark)?.focus({ preventScroll: true });
   }
@@ -702,6 +735,7 @@ export class SmartPane {
     };
 
     const field = (key: string, value: TextPart[], placeholder: string, label: string, done: (v: TextPart[]) => void): HTMLDivElement => {
+      let shown = value;
       const f = new RichField(value, {
         placeholder,
         label,
@@ -711,7 +745,7 @@ export class SmartPane {
           const was = this.hooks.doc().version;
           done(v);
           // refused (a species keeps its name when its row is emptied): the row shows the drawing's text again
-          if (this.hooks.doc().version === was) { this.drawnFor = ''; this.settleSoon(); }
+          if (this.hooks.doc().version === was) { f.setParts(shown); this.drawnFor = ''; this.settleSoon(); } else shown = v;
         },
         onState: (x) => { if (x === this.active) this.showState(); },
         keys: (e, x) => this.rowKey(id, key, x, e),
@@ -770,8 +804,9 @@ export class SmartPane {
     const stepPill = document.createElement('span');
     stepPill.className = 'sp-step-count';
     stepPill.textContent = `${read.links.length} ${read.links.length === 1 ? 'step' : 'steps'}`;
-    const headInfo = infoIcon(help, 'sp-info');
-    if (data.free) headInfo.classList.add('marked');
+    const headInfo = (this.info ??= infoIcon(help, 'sp-info'));
+    if (headInfo.dataset.tip !== help) setInfo(headInfo, help);
+    headInfo.classList.toggle('marked', !!data.free);
     const headSpacer = document.createElement('span');
     headSpacer.className = 'sp-head-spacer';
 
@@ -959,6 +994,7 @@ export class SmartPane {
         defaults: formatDefaults(this.hooks.doc()),
         cycle: (this.hooks.doc().shapes.get(id)?.smart?.layout ?? data.layout) === 'cycle',
         apply: (fmt) => this.hooks.format(id, fmt),
+        now: () => this.hooks.doc().shapes.get(id)?.smart?.fmt ?? {},
       }),
       'format',
     );
@@ -1168,6 +1204,8 @@ export class SmartPane {
       const li = document.createElement('li');
       li.className = `sp-slot sp-card ${expanded ? 'is-expanded' : 'is-collapsed'}`;
       li.draggable = drag;
+      // (a drag that starts in a row's text selects it)
+      if (drag) li.addEventListener('pointerdown', (e) => { li.draggable = !(e.target as Element).closest('.sp-rich, input, select'); });
       li.dataset.k = String(k);
 
       const gripTitle = net ? 'Drag to reorder this species in its loop' : tree ? 'Drag to reorder this species in its route' : 'Drag to reorder this species in the scheme';
@@ -1715,8 +1753,11 @@ export class SmartPane {
     if (!w) return;
     const r = this.active && document.activeElement === this.active.el ? this.active : null;
     const open = !!r || this.symbols;
-    w.hidden = !open;
-    if (this.formatBarEl) this.formatBarEl.hidden = !open;
+    // (shown or hidden under a press, it would move the row from under the pointer: a drag over its text would select nothing)
+    if (!this.pressed) {
+      w.hidden = !open;
+      if (this.formatBarEl) this.formatBarEl.hidden = !open;
+    }
     for (const b of w.querySelectorAll<HTMLButtonElement>('.sp-bold, .sp-italic, .sp-under, .sp-sub, .sp-sup, .sp-sym')) b.disabled = !r;
     const press = (cls: string, v: boolean) => w.querySelector(cls)?.setAttribute('aria-pressed', String(v));
     press('.sp-bold', !!r?.hasLook('bold'));

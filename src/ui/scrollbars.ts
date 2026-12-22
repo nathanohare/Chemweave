@@ -229,10 +229,13 @@ export class Scrollbars {
       thumb.classList.add('dragging');
       // worked out from where the drag started, not from the last move: past the track's end the view stops,
       // and it goes back only once the pointer is back where the thumb stopped
-      const from = axis === 'h' ? e.clientX : e.clientY;
-      const start = axis === 'h' ? this.seen().x1 : this.seen().y1;
+      const at = () => (axis === 'h' ? this.seen().x1 : this.seen().y1);
+      let from = axis === 'h' ? e.clientX : e.clientY;
+      let start = at(), left = start, last = from;
       const move = (ev: PointerEvent) => {
         const now = axis === 'h' ? ev.clientX : ev.clientY;
+        // (scrolled or zoomed by something else since, as by the wheel: on from there)
+        if (Math.abs(at() - left) * this.r.view.scale > 0.01) { start = at(); from = last; }
         const bar = axis === 'h' ? this.h : this.v;
         const track = axis === 'h' ? bar.clientWidth : bar.clientHeight;
         const thumbLen = axis === 'h' ? thumb.offsetWidth : thumb.offsetHeight;
@@ -242,6 +245,8 @@ export class Scrollbars {
         // points of drawing per pixel of thumb travel
         const k = Math.max(0, span) / room;
         this.scrollTo(axis, start + (now - from) * k, start);
+        left = at();
+        last = now;
       };
       const up = () => {
         thumb.removeEventListener('pointermove', move);

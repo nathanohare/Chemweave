@@ -363,7 +363,10 @@ export class StylePanel {
         'Depth of the arrowhead\'s notch, measured from the tip. The full head length gives a plain triangle; less gives a swept-back head.');
     }
     if (!r.equilibrium && !r.shaftSpacing) {
-      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', () => ({ elbow: v || undefined, sweep: 0, bez: undefined })));
+      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', (a) => (
+        // (an arrow of two lines selected with it is drawn straight, so it takes no bends)
+        a.equilibrium || a.shaftSpacing ? { elbow: undefined } : { elbow: v || undefined, sweep: 0, bez: undefined }
+      )));
     }
     if (r.from || r.to) {
       const loose = (_a: Arrow) => ({ from: undefined, to: undefined } as Partial<Arrow>);

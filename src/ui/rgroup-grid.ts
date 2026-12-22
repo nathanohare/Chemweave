@@ -15,6 +15,35 @@ export interface RGroupGrid {
   refresh(): void;
 }
 
+/** A label or cell to compare: R₁, R¹, r1 and R 1 all read as R1. */
+const plain = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s_^{}=:]/g, '').replace(/[′’]/g, '\'');
+/** What a No. column is called. */
+const NO_WORD = /^(?=.)(?:compound|compd|cmpd|cpd|comp|entry|product|example|structure|name|code)?(?:no|nr|num|number|id|#)?s?\.?$/;
+/** A compound's own number: 1a, 12, a, iv. */
+const NUMBERED = /\d|^[a-z]$|^[ivxl]+$/;
+/** A label that names a place (R1, R2, R'), not a group a compound could have there (Ar, X). */
+const PLACE = /^(?:r|ar|x|y|z)[\d']+$/;
+/** What a column after the R groups is called. */
+const RESULT_WORD = /^(?:isolated)?(?:yield|conversion|conv|ee|er|de|dr|m\.?p|mw|mass|formula|smiles|notes?|comments?|temp|temperature|time)(?![a-z])/;
+
+/**
+ * Whether the first pasted line (its first cell in column `col0`, 0 the No. column) is the table's header,
+ * not a compound. A group can read just as its column's label does (Ar in an Ar column), so matching one
+ * label isn't enough: the No. cell must be called No., Compound and so on, or two or more R columns match,
+ * or the label is a numbered place (R1), or a further column is named (Yield). A line with a compound's
+ * number is never the header.
+ */
+function isHeader(line: readonly string[], labels: readonly string[], col0: number): boolean {
+  const cells = line.map(plain), want = labels.map(plain);
+  const no = col0 === 0 ? cells[0] : '';
+  if (cells.length === want.length && (cells.length > 1 || PLACE.test(want[0])) && cells.every((c, k) => c === want[k])) return true;
+  const landing = want.map((l, k) => [cells[k + 1 - col0], l] as const).filter(([c]) => c);
+  const match = landing.filter(([c, l]) => c === l);
+  if (no && NO_WORD.test(no)) return match.length > 0;
+  if (NUMBERED.test(no) || !match.length || match.length < landing.length) return false;
+  return match.length > 1 || PLACE.test(match[0][1]) || cells.slice(labels.length + 1 - col0).some((c) => RESULT_WORD.test(c));
+}
+
 export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[], numberHint: (i: number) => string): RGroupGrid {
   const wrap = document.createElement('div');
   wrap.className = 'rg-grid-wrap';
@@ -82,11 +111,7 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     const col0 = td.cellIndex, row0 = tr.sectionRowIndex;
     // (one row's empty cells at its end are not written: Me then a tab leaves the next box as it was)
     let lines = withoutTrailingBlanks(text.replace(/\r/g, '').split('\n').filter((l, i, a) => l.trim() || i < a.length - 1).map((l) => l.split('\t').map((c) => c.trim())), (c) => c === '');
-    // a first line that repeats the R labels is their header, not a compound: either the line is just those
-    // labels, or its cells that land in the R columns are (No. and any column past the last say nothing)
-    const landing = labels.map((l, k) => [lines[0]?.[k + 1 - col0], l] as const).filter(([c]) => c !== undefined);
-    const header = (lines[0]?.length === labels.length && lines[0].every((c, k) => c === labels[k])) || (landing.length > 0 && landing.every(([c, l]) => c === l));
-    if (lines.length > 1 && header) lines = lines.slice(1);
+    if (lines.length > 1 && isHeader(lines[0], labels, col0)) lines = lines.slice(1);
     lines.forEach((cells, i) => {
       const row = body.rows[row0 + i] ?? addRow();
       cells.forEach((c, k) => { const box = row.cells[col0 + k]?.querySelector('input'); if (box) box.value = c; });
