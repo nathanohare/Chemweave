@@ -494,3 +494,120 @@ describe('a column\'s border dragged with the mouse', () => {
     expect(s.f.box?.ed.collapsed).toBe(true);
   }, 60000);
 });
+
+const clipEvent = (kind: string, data: Record<string, string> = {}) => {
+  const set: Record<string, string> = {};
+  const e = new Event(kind, { bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'clipboardData', { value: { setData: (k: string, v: string) => { set[k] = v; }, getData: (k: string) => data[k] ?? '', types: Object.keys(data), files: [], items: [] } });
+  return { e, set };
+};
+
+describe('a block of cells chosen by dragging across them', () => {
+  const rows = [['Entry', 'Solvent', 'Yield'], ['1', 'toluene', '85'], ['2', 'THF', '91']];
+  /** The four cells at the bottom left, dragged across. */
+  const start = async (more: Partial<DocText> = {}, r: (string | TableCell)[][] = rows) => { const s = await open(doc(grid(r), 'before', 'after', more)); block(s, [1, 0], [2, 1]); return s; };
+  const which = (f: DocFile, on: (r: TextRun) => unknown) => table(f).rows.map((r) => r.map((c) => (c.runs.some((x) => x.text) && c.runs.every(on) ? 'x' : '.')).join(''));
+
+  it('takes bold, italic, a font and a size in every cell, each one step of Undo', async () => {
+    const s = await start();
+    press(s.ta, 'i', { ctrlKey: true });
+    expect(which(s.f, (r) => r.italic)).toEqual(['...', 'xx.', 'xx.']);
+    s.dm.run('doc-bold');
+    expect(which(s.f, (r) => r.bold)).toEqual(['...', 'xx.', 'xx.']);
+    // (all of it bold: Bold takes it off again)
+    s.dm.run('doc-bold');
+    expect(which(s.f, (r) => r.bold)).toEqual(['...', '...', '...']);
+    const size = document.querySelector<HTMLInputElement>('#doc-size')!;
+    size.value = '20';
+    size.dispatchEvent(new Event('change'));
+    expect(which(s.f, (r) => r.size === 20)).toEqual(['...', 'xx.', 'xx.']);
+    undo(s);
+    expect([which(s.f, (r) => r.size === 20), which(s.f, (r) => r.italic)]).toEqual([['...', '...', '...'], ['...', 'xx.', 'xx.']]);
+    undo(s); undo(s); undo(s);
+    expect(which(s.f, (r) => r.italic)).toEqual(['...', '...', '...']);
+    expect(words(s.f)).toEqual(rows);
+  }, 60000);
+
+  it('takes alignment and case, cells with several paragraphs and empty ones too', async () => {
+    const s = await start({}, [['a', 'b', 'c'], [cellOf('one\ntwo'), '', 'x'], ['three', 'four', 'y']]);
+    s.dm.run('doc-align-right');
+    const aligns = table(s.f).rows.map((r) => r.map((c) => (c.paras ?? []).map((p) => p.align ?? '-').join()));
+    expect(aligns).toEqual([['', '', ''], ['right,right', 'right', ''], ['right', 'right', '']]);
+    s.dm.run('case-upper');
+    expect(words(s.f)).toEqual([['a', 'b', 'c'], ['ONE\nTWO', '', 'x'], ['THREE', 'FOUR', 'y']]);
+  }, 60000);
+
+  it('is cleared by Delete, Backspace and the Delete command, in one step of Undo, the cells kept', async () => {
+    for (const go of [(s: Shown) => press(s.ta, 'Delete'), (s: Shown) => press(s.ta, 'Backspace'), (s: Shown) => { s.dm.run('delete'); }]) {
+      const s = await start();
+      go(s);
+      expect(words(s.f)).toEqual([rows[0], ['', '', '85'], ['', '', '91']]);
+      undo(s);
+      expect(words(s.f)).toEqual(rows);
+    }
+  }, 90000);
+
+  it('is marked deleted, and its new look as a formatting change, with changes tracked', async () => {
+    const s = await start({ track: true });
+    press(s.ta, 'Delete');
+    expect(words(s.f)).toEqual(rows);
+    expect(which(s.f, (r) => /del/.test(String(r.rev)))).toEqual(['...', 'xx.', 'xx.']);
+  }, 60000);
+
+  it('changes nothing in a protected document', async () => {
+    const s = await start({ protect: { edit: 'readOnly' } } as Partial<DocText>);
+    const was = s.f.t;
+    press(s.ta, 'Delete');
+    s.dm.run('doc-bold');
+    expect(s.f.t).toBe(was);
+  }, 60000);
+
+  it('is copied as a table of those cells, which pastes back as one with their look', async () => {
+    const s = await start();
+    s.dm.run('doc-bold');
+    // (the hidden field holds the cells' text, so the ribbon's Copy has something selected to copy)
+    expect(s.ta.value).toBe('1\ttoluene\n2\tTHF\n');
+    const copy = clipEvent('copy');
+    s.ta.dispatchEvent(copy.e);
+    expect(copy.set['text/plain'].trim().split(/\r?\n/)).toEqual(['1\ttoluene', '2\tTHF']);
+    expect(copy.set['text/html']).toMatch(/<table[^]*toluene[^]*THF/);
+    expect(copy.set['text/html']).not.toMatch(/Solvent|85/);
+    expect(words(s.f)).toEqual(rows);
+    press(s.ta, 'Escape'); press(s.ta, 'Escape');
+    s.f.ed.setCaret(s.f.ed.text.length);
+    s.ta.dispatchEvent(clipEvent('paste', copy.set).e);
+    await settle();
+    const ids = Object.keys(s.f.t.objects).map(Number).filter((i) => i !== 1);
+    expect(ids).toHaveLength(1);
+    expect(words(s.f, ids[0])).toEqual([['1', 'toluene'], ['2', 'THF']]);
+    expect([table(s.f, ids[0]).cols, table(s.f, ids[0]).lines, table(s.f, ids[0]).rows[1][1].runs[0].bold]).toEqual([[100, 100], 'grid', true]);
+    expect(body(s.f)).toBe(`before\n${CH}\nafter${CH}`);
+  }, 60000);
+
+  it('is cut: copied, and its cells cleared', async () => {
+    const s = await start();
+    const cut = clipEvent('cut');
+    s.ta.dispatchEvent(cut.e);
+    expect(cut.set['text/plain'].trim().split(/\r?\n/)).toEqual(['1\ttoluene', '2\tTHF']);
+    expect(words(s.f)).toEqual([rows[0], ['', '', '85'], ['', '', '91']]);
+    undo(s);
+    expect(words(s.f)).toEqual(rows);
+  }, 60000);
+
+  it('keeps a merged cell in it merged', async () => {
+    const s = await open(doc(grid([['a', 'b', 'c'], [cellOf('wide', { span: 2 }), '', 'd'], ['e', 'f', 'g']])));
+    block(s, [1, 0], [2, 1]);
+    const copy = clipEvent('copy');
+    s.ta.dispatchEvent(copy.e);
+    const own = JSON.parse(copy.set[Object.keys(copy.set).find((k) => k.startsWith('application/'))!]) as { runs: TextRun[]; objects: Record<number, { table: TableData }> };
+    const t = own.objects[own.runs[0].obj!].table;
+    expect([t.rows.map((r) => r.map((c) => plain(c.runs))), t.rows[0][0].span]).toEqual([[['wide', ''], ['e', 'f']], 2]);
+  }, 60000);
+
+  it('is let go by typing and Select All, which then work in the one cell', async () => {
+    const s = await start();
+    press(s.ta, 'a', { ctrlKey: true });
+    press(s.ta, 'Delete');
+    expect(words(s.f)).toEqual([rows[0], ['', 'toluene', '85'], rows[2]]);
+  }, 60000);
+});

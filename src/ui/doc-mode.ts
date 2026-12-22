@@ -48,7 +48,7 @@ import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { searchDocument } from '../document/navigation';
-import { flatText, type CellPlace, type TextPlace } from '../document/flat-text';
+import { changeCells, flatText, type OwnText, type CellPlace, type TextPlace } from '../document/flat-text';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -109,6 +109,7 @@ import { defaultTabOf, type DocDesign, type SiLink } from '../document/document'
 import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, PARA_SPACINGS, STYLE_SETS, THEMES, THEME_COLORS, THEME_FONTS } from '../document/themes';
 import { groupOf, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
+import { blockCells, blockTable, joinTexts, partTexts } from '../document/cell-block';
 import { FigureOffer } from './doc-figure-offer';
 import { columnEdgeAt, columnReach, withEdgeMoved, type ColumnEdge } from './doc-columns';
 import { DocProofingUI } from './doc-proofing-ui';
@@ -273,6 +274,9 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
  */
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
+/** Commands that, with table cells chosen by dragging across them, change the text of every one of them. */
+const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$)/;
+
 /** Commands that, in a table cell, work there too (others leave the cell first). */
 const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$|spelling-grammar$)/;
 
@@ -414,7 +418,14 @@ export class DocumentMode {
   private placeNext: { geo?: string } | null = null;
   private plainPaste = false;
   /** Cells chosen together by dragging across them (Table commands work on all of them). */
-  private cellRange: ({ id: number } & CellBlock) | null = null;
+  private get cellRange(): ({ id: number } & CellBlock) | null { return this.chosen; }
+  private set cellRange(b: ({ id: number } & CellBlock) | null) {
+    const was = this.chosen;
+    this.chosen = b;
+    // (the hidden field holds what is chosen, for Copy)
+    if (was !== b) this.syncInput();
+  }
+  private chosen: ({ id: number } & CellBlock) | null = null;
   /** The cell a drag across cells started in. */
   private cellAnchor: { id: number; r: number; c: number } | null = null;
   /** Table Design: styles, borders, margins, and text to table. */
@@ -690,10 +701,11 @@ export class DocumentMode {
     return this.tab?.document ?? null;
   }
 
-  /** Where typing goes: the text box being typed into, or the document. */
+  /** Where typing goes: the text box being typed into, or the document (or, while a command changes the cells dragged across, their text). */
   private get ed() {
-    return this.file!.textEd;
+    return this.blockEd ?? this.file!.textEd;
   }
+  private blockEd: TextEditing | null = null;
 
   /** Format Painter, while the brush is held (set by the app): a click or drag in the text paints it. */
   painter: ((ed: TextEditing) => void) | null = null;
@@ -705,7 +717,9 @@ export class DocumentMode {
 
   /** Format Favorites: give the selection (or the word at the caret) a text look kept. False when there was nothing to give it to. */
   paintLook(look: TextLook): boolean {
-    return this.file && !this.reading ? this.ed.paintLook(look) : false;
+    if (!this.file || this.reading) return false;
+    let done = false;
+    return this.onBlock((ed) => { done = ed.paintLook(look); }) ? done : this.ed.paintLook(look);
   }
 
   /**
@@ -1040,6 +1054,48 @@ export class DocumentMode {
         this.host.flash(`Unknown table command ${cmd}`);
       }
     }
+  }
+
+  /**
+   * Change the text of every cell dragged across, in one step of Undo: `change` is given their text
+   * as one, all of it selected. False (and nothing done) with no cells chosen, or already in here.
+   */
+  private onBlock(change: (ed: TextEditing) => void): boolean {
+    const f = this.file, b = f?.box?.cell && !this.blockEd ? this.rangeNow() : null;
+    const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
+    if (!f || !b || o?.kind !== 'table') return false;
+    const cells = blockCells(o.table, b);
+    const was = cells.map(({ r, c }): OwnText => { const x = o.table.rows[r][c]; return { runs: x.runs, paras: x.paras ?? [] }; });
+    const ed = f.apart(joinTexts(was));
+    ed.selectAll();
+    const t0 = ed.t;
+    this.blockEd = ed;
+    try { change(ed); } finally { this.blockEd = null; }
+    const now = ed.t !== t0 ? partTexts(ed.t, was) : null;
+    if (now) this.putCells(cells, (_x, i) => now[i]);
+    return true;
+  }
+
+  /** Delete the text of every cell dragged across, in one step of Undo (the cells stay, and stay chosen). */
+  private clearBlock(): boolean {
+    const f = this.file, b = f?.box?.cell ? this.rangeNow() : null;
+    const o = b ? f!.t.objects[this.cellRange!.id] : undefined;
+    if (!f || !b || o?.kind !== 'table') return false;
+    this.putCells(blockCells(o.table, b).filter(({ r, c }) => o.table.rows[r][c].runs.some((x) => x.text)), (x) => {
+      const ed = f.apart(x);
+      ed.selectAll();
+      ed.replaceSelection([], undefined, 'delete');
+      return ed.t;
+    });
+    return true;
+  }
+
+  /** New text for some of the cells of the table with cells chosen in it: one step of Undo, typing left in the cell it was in. */
+  private putCells(cells: { r: number; c: number }[], text: (was: OwnText, i: number) => OwnText): void {
+    const f = this.file!, id = this.cellRange!.id;
+    let i = 0;
+    const next = changeCells(f.t, cells.map((x) => ({ id, ...x })), (x) => text(x, i++)).objects[id];
+    if (cells.length && next?.kind === 'table') this.setTable(id, next.table, 'Edit Table');
   }
 
   /** Whether a cell is one the cell commands change: the cells dragged across, the cell typed into, or every cell of a picked table. */
@@ -1633,6 +1689,7 @@ export class DocumentMode {
 
   /** Text formatting from the ribbon's font, size and colour boxes: for the similar text when that is selected. */
   private setTextStyle(patch: Partial<rt.RunStyle>): void {
+    if (this.onBlock((ed) => ed.setStyle(patch))) return;
     if (!this.applySimilar('', patch)) this.ed.setStyle(patch);
   }
 
@@ -2266,11 +2323,19 @@ export class DocumentMode {
     ta.addEventListener('blur', () => this.redraw());
   }
 
+  /** What the hidden field holds: the text selected, or that of the cells dragged across (its line breaks as a text field keeps them). */
+  private inputText(ed: TextEditing): string {
+    const b = this.file?.box?.cell ? this.rangeNow() : null;
+    const o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
+    if (b && o?.kind === 'table') return tableTsv(blockTable(o.table, b)).replace(/\r\n/g, '\n');
+    return ed.collapsed ? '' : richToPlain(ed.selected());
+  }
+
   /** Keep the selected text in the hidden field, selected, for the system's copy, screen readers and input methods. */
   private syncInput(): void {
     if (!this.file || this.ed.composing !== null) return;
     const ed = this.ed;
-    const sel = ed.collapsed ? '' : richToPlain(ed.selected());
+    const sel = this.inputText(ed);
     if (this.ta.value !== sel) this.ta.value = sel;
     this.ta.setSelectionRange(0, sel.length);
   }
@@ -2278,7 +2343,8 @@ export class DocumentMode {
   private onKey(e: KeyboardEvent): void {
     if (!this.file) return;
     e.stopPropagation();
-    if (e.isComposing || e.keyCode === 229) return;
+    // (an input method starting: its text goes in the cell the drag started in, as typing does)
+    if (e.isComposing || e.keyCode === 229) { if (this.cellRange) { this.cellRange = null; this.redraw(); } return; }
     if (this.menu && e.key === 'Escape') { e.preventDefault(); this.closeMenu(); return; }
     this.closeMenu();
     if (e.key === 'Escape' && this.figureOffer.previewing) { e.preventDefault(); this.figureOffer.leave(); return; }
@@ -2286,6 +2352,7 @@ export class DocumentMode {
     if (e.key === 'Escape' && this.dragging?.kind === 'column') { e.preventDefault(); this.dragging = null; this.redraw(); return; }
     if (e.key === 'Escape' && this.tables.painting) { e.preventDefault(); this.tables.setPainting(false); return; }
     if (e.key === 'Escape' && this.cellRange) { e.preventDefault(); this.cellRange = null; this.redraw(); return; }
+    if (this.cellRange && (e.key === 'Delete' || e.key === 'Backspace') && !this.reading && this.clearBlock()) { e.preventDefault(); return; }
     if (this.cellRange && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.redraw(); }
     if (this.reading) { this.readingKey(e); return; }
     const ed = this.ed;
@@ -2300,7 +2367,7 @@ export class DocumentMode {
       }
       const action = keymap.lookup('text', chord);
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
-      if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
+      if (action) return run(() => { const key = parseAction(action).arg as rt.Toggle; if (!this.onBlock((x) => x.toggle(key))) ed.toggle(key); });
     }
     const shift = e.shiftKey;
     const ctrl = isMac ? e.metaKey : e.ctrlKey;
@@ -2312,6 +2379,8 @@ export class DocumentMode {
     if (moves[e.key] && (!e.altKey || (isMac && word && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')))) {
       return run(() => {
         const before = ed.collapsed ? ed.focus : -1;
+        // (the caret goes on from the cell the drag started in: Ctrl+arrow leaves the cells chosen, as an arrow does)
+        if (this.cellRange) { this.cellRange = null; this.redraw(); }
         ed.move(moves[e.key], shift);
         // past the edge of a table cell: the next cell
         const dir = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as const)[e.key as 'ArrowUp'];
@@ -2342,7 +2411,7 @@ export class DocumentMode {
       const k = e.key.toLowerCase();
       if (k === 'z' && !shift) return run(() => this.undo(false));
       if (k === 'y' || (k === 'z' && shift)) return run(() => this.undo(true));
-      if (k === 'a') return run(() => ed.selectAll());
+      if (k === 'a') return run(() => { this.cellRange = null; ed.selectAll(); });
       if (k === 'backspace') return run(() => ed.backspace(true));
       if (k === 'delete') return run(() => ed.deleteForward(true));
       // Ctrl+Shift+V pastes the text without its formatting
@@ -2361,6 +2430,8 @@ export class DocumentMode {
     const ed = this.ed;
     if (t === 'insertCompositionText') return;
     e.preventDefault();
+    // (a phone's keyboard sends no key for it: Delete clears the cells chosen)
+    if (t.startsWith('delete') && this.clearBlock()) return;
     if (t === 'insertText' || t === 'insertReplacementText') {
       // a shape picked: what is typed goes into it (as in PowerPoint), not in place of it
       const picked = this.file.box ? null : this.pickedObject();
@@ -2377,14 +2448,14 @@ export class DocumentMode {
     else if (t === 'historyRedo') this.undo(true);
     else if (t.startsWith('format')) {
       const f = ({ formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatSubscript: 'sub', formatSuperscript: 'sup' } as Record<string, rt.Toggle>)[t];
-      if (f) ed.toggle(f);
+      if (f && !this.onBlock((x) => x.toggle(f))) ed.toggle(f);
     }
   }
 
   private onInput(): void {
     if (!this.file || this.ed.composing !== null) return;
     const v = this.ta.value;
-    const sel = this.ed.collapsed ? '' : richToPlain(this.ed.selected());
+    const sel = this.inputText(this.ed);
     if (v !== sel) this.ed.type(v);
     this.syncInput();
   }
@@ -2442,11 +2513,11 @@ export class DocumentMode {
     return { ...f.t, runs, paras, track: undefined };
   }
 
-  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox): void {
+  private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox, made: Record<number, DocObject> = {}): void {
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {
-      const o = f.t.objects[id];
+      const o = made[id] ?? f.t.objects[id];
       if (!o || objects[id]) return;
       objects[id] = o;
       for (const x of innerObjects(o)) add(x);
@@ -2471,6 +2542,39 @@ export class DocumentMode {
     this.clip = { text: plain, runs, paras: sel.paras, objects, references, from, ...where, ...(shown ? { shown } : {}) };
     this.clipJson = JSON.stringify({ runs, paras: sel.paras, objects: posted, references, from, ...where });
     try { data.setData('application/x-' + OWN_KIND, this.clipJson); } catch { /* not every browser allows own types */ }
+  }
+
+  /** Copy of the cells dragged across: a table of just those cells, as a whole table is copied. */
+  private copyBlock(f: DocFile, b: CellBlock, data: DataTransfer): void {
+    const o = f.t.objects[this.cellRange!.id];
+    if (o?.kind !== 'table') return;
+    this.host.copiedOther?.();
+    this.clipPicture = null;
+    this.clipFigure = null;
+    const table = blockTable(o.table, b);
+    const shown = this.shownTable(f, table, this.fieldsOutside(f));
+    const plain = tableTsv(shown);
+    data.setData('text/plain', plain);
+    data.setData('text/html', tableHtml(shown, { document: true }));
+    const id = nextObjectId(f.t);
+    this.keepOwnCopy(f, { runs: [objectRun(id, {})], paras: [{}] }, plain, data, undefined, { [id]: { ...o, table } });
+  }
+
+  /** The text each field shows in other programs (a caption number shown as nothing is nothing there, not an invisible character). */
+  private fieldsOutside(f: DocFile): Map<number, string> {
+    const shown = fieldTexts(f.t);
+    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
+    return shown;
+  }
+
+  /**
+   * A table's cells as other programs get them: as the markup view shows them, without the
+   * structures in them, which other programs get no text for; fields in them (compound numbers,
+   * citations, cross-references) as the text they show.
+   */
+  private shownTable(f: DocFile, t: TableData, shown: Map<number, string>): TableData {
+    const asText = (r: TextRun): TextRun | null => (r.obj === undefined ? r : shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : null);
+    return { ...t, rows: t.rows.map((row) => row.map((c) => ({ ...c, runs: shownOnly({ runs: c.runs, paras: [] }, f.review).runs.map(asText).filter((r): r is TextRun => r !== null) }))) };
   }
 
   private copy(e: ClipboardEvent, cut: boolean): void {
@@ -2510,6 +2614,9 @@ export class DocumentMode {
       if (cut) ed.replaceSelection([], undefined, 'cut');
       return;
     }
+    // cells dragged across
+    const block = this.rangeNow();
+    if (f.box?.cell && block) { this.copyBlock(f, block, e.clipboardData); if (cut) this.clearBlock(); return; }
     // the document's text, or a table cell's
     const ed = f.textEd;
     if (ed.collapsed) return;
@@ -2549,19 +2656,13 @@ export class DocumentMode {
     this.clipPicture = null;
     this.clipFigure = null;
     const sel = ed.selected();
-    const shown = fieldTexts(f.t);
-    // (a caption number shown as nothing is nothing in other programs, not an invisible character)
-    for (const [id, text] of shown) if (text === SEQ_HIDDEN_TEXT) shown.set(id, '');
+    const shown = this.fieldsOutside(f);
     // what other programs get is the text as it reads here: text marked deleted that the markup view hides is left out
     const view = f.review;
-    const seen = (runs: TextRun[]) => shownOnly({ runs, paras: [] }, view).runs;
     // a table on its own goes as cells (tab-separated and an HTML table), for a sheet, a slide, Excel and Word
-    // (a table's cells without the structures in them, which other programs get no text for; fields
-    // in them, compound numbers, citations, cross-references, as the text they show)
-    const asText = (r: TextRun): TextRun | null => (r.obj === undefined ? r : shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : null);
     const tableOf = (id: number | undefined) => {
       const o = id === undefined ? undefined : f.t.objects[id];
-      return o?.kind === 'table' ? { ...o.table, rows: o.table.rows.map((row) => row.map((c) => ({ ...c, runs: seen(c.runs).map(asText).filter((r): r is TextRun => r !== null) }))) } : null;
+      return o?.kind === 'table' ? this.shownTable(f, o.table, shown) : null;
     };
     const lone = sel.runs.length === 1 && sel.runs[0].obj !== undefined ? f.t.objects[sel.runs[0].obj] : undefined;
     const table = lone ? tableOf(sel.runs[0].obj) : null;
@@ -3408,7 +3509,7 @@ export class DocumentMode {
       if (d?.kind === 'figure') { this.view.sketch = null; if (d.geo) this.placeShape(d.geo, rectOf(d.from, d.to)); else this.insertFigure(rectOf(d.from, d.to)); }
       if (d?.kind === 'inline') this.dropInline(d.id, d.to);
       if (d?.kind === 'column') { if (d.moved) this.dropColumn(d.edge, d.dx * d.by); else { this.pointerDown(d.press, true); this.dragging = null; } }
-      if ((d?.kind === 'text' || d?.kind === 'box') && this.painter && this.file && !this.reading) this.painter(this.ed);
+      if ((d?.kind === 'text' || d?.kind === 'box') && this.painter && this.file && !this.reading) { const paint = this.painter; if (!this.onBlock(paint)) paint(this.ed); }
     }));
     // (a pointer the system takes over, a palm or a gesture: the drag ends where it is, with no drop)
     s.addEventListener('pointercancel', (e) => {
@@ -4642,6 +4743,10 @@ export class DocumentMode {
     if (!f) return false;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))) this.stopBox();
+    if (BLOCK_COMMANDS.test(cmd)) {
+      let ran = false;
+      if (this.onBlock(() => { ran = this.run(cmd); })) return ran;
+    }
     if (/^table-/.test(cmd)) { this.tableCommand(cmd); return true; }
     if (/^outline-/.test(cmd)) { this.outlineCommand(cmd); return true; }
     const kind = VIEW_COMMANDS[cmd];
@@ -4763,7 +4868,7 @@ export class DocumentMode {
       case 'doc-outdent': ed.indent(-1); break;
       case 'page-break': this.pageBreak(); break;
       case 'col-break': this.pageBreak(true); break;
-      case 'select-all': ed.selectAll(); break;
+      case 'select-all': this.cellRange = null; ed.selectAll(); break;
       case 'undo': this.undo(false); break;
       case 'redo': this.undo(true); break;
       case 'insert-structure': this.drawNew(); break;
@@ -4887,13 +4992,13 @@ export class DocumentMode {
       case 'find': case 'replace': this.find(cmd === 'replace'); return true;
       case 'paste': void this.paste(null); break;
       case 'copy': case 'cut': this.focus(); document.execCommand(cmd); break;
-      case 'delete': this.focus(); this.ed.deleteForward(); break;
+      case 'delete': this.focus(); if (!this.clearBlock()) this.ed.deleteForward(); break;
       case 'font-box': {
         this.fontBox ??= new FontBox({
           look: () => (this.file ? this.ed.currentStyle() : null),
           apply: (patch) => { if (this.file) this.setTextStyle(patch); },
-          changeCase: (mode) => { if (this.file) this.ed.changeCase(mode); },
-          allCaps: () => { if (this.file) this.ed.toggle('allCaps'); },
+          changeCase: (mode) => { if (this.file && !this.onBlock((x) => x.changeCase(mode))) this.ed.changeCase(mode); },
+          allCaps: () => { if (this.file && !this.onBlock((x) => x.toggle('allCaps'))) this.ed.toggle('allCaps'); },
         });
         this.fontBox.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="font-box"]'));
         return true;
@@ -7012,7 +7117,12 @@ export class DocumentMode {
     // Layout > Paragraph: indents (inches) and spacing (points); any unit can be typed
     const para = (id: string, unit: 'in' | 'pt', patch: (n: number) => Partial<ParaStyle>) => {
       const el = r.querySelector<HTMLInputElement>(id)!;
-      go(el, () => { const n = parseLength(el.value, unit); if (n !== null && this.file) this.ed.setSelectedParas(patch(unit === 'in' ? n : Math.max(0, n)), unit === 'in' ? 'indent' : 'spacing'); });
+      go(el, () => {
+        const n = parseLength(el.value, unit);
+        if (n === null || !this.file) return;
+        const set = (ed: TextEditing) => ed.setSelectedParas(patch(unit === 'in' ? n : Math.max(0, n)), unit === 'in' ? 'indent' : 'spacing');
+        if (!this.onBlock(set)) set(this.ed);
+      });
     };
     para('#doc-ind-left', 'in', (n) => ({ indent: n || undefined }));
     para('#doc-ind-right', 'in', (n) => ({ indentRight: n || undefined }));
@@ -7038,7 +7148,8 @@ export class DocumentMode {
     lineSel.addEventListener('change', () => {
       if (lineSel.value === 'more') { this.panel.open('para', lineSel, 'p-rule'); this.updateRibbon(); return; }
       const v = Number(lineSel.value);
-      if (this.file && v > 0) this.ed.setSelectedParas({ line: Math.abs(v - 1) < 1e-6 ? undefined : v, linePt: undefined, lineRule: undefined }, 'spacing');
+      const set = (ed: TextEditing) => ed.setSelectedParas({ line: Math.abs(v - 1) < 1e-6 ? undefined : v, linePt: undefined, lineRule: undefined }, 'spacing');
+      if (this.file && v > 0 && !this.onBlock(set)) set(this.ed);
       this.focus();
     });
   }
