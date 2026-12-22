@@ -101,7 +101,7 @@ export function boxData(b: ChartBox): SeriesData[] {
  * `seen`: one count for all the charts of a drawing.
  */
 export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
-  const typed = b.chart.series.some(nameIsRef) ? b.cells.map((row) => row.map((t) => (/^\s*=/.test(t) ? '' : t))) : [];
+  const typed = b.chart.series.some(nameIsRef) ? b.cells.map((row) => row.map((t) => (t.startsWith('=') ? '' : t))) : [];
   const { wb, sheet } = boxBook({ ...b, cells: typed });
   return seriesNames(wb, sheet, b.chart, seen);
 }

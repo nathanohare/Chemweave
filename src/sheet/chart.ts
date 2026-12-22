@@ -686,6 +686,7 @@ export function seriesNames(wb: Workbook, home: Sheet, chart: Chart, seen: NameC
         return t;
       });
       name = past() ? '' : (got ?? []).join(' ');
+      if (!name.trim()) name = '';
     }
     return name || `Series ${i + 1}`;
   });
