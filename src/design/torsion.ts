@@ -16,6 +16,7 @@ import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
+import { fixedText, plainFixed } from '../ui/minus-text';
 
 export type ConformerNames = 'textbook' | 'klyne' | 'none';
 
@@ -174,7 +175,7 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
   // own peak) and the minima's in a row below the axis.
   const ext = shownExtrema(d).sort((p, q) => p.phi - q.phi);
   const bar = 0.9 * L;
-  const fmt = (e: number) => (e * k).toFixed(d.digits).replace(/^-/, '−');
+  const fmt = (e: number) => fixedText(e * k, d.digits);
   const rows = (d.layout ?? 'rows') === 'rows';
   const wanted = (e: Extremum) => d.insets === 'all' || (d.insets === 'minima' && e.kind === 'min');
   // every projection with its labels the same size: the smallest any of them needs
@@ -264,9 +265,10 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
     const half = bar / 2;
     if (e.energy > 0.02) line({ x: Math.max(at.x, px - half), y: py }, { x: Math.min(at.x + d.w, px + half), y: py });
     // a thin grey leader from a level to its projection, where the row had to move it aside or sits well above the peak
-    const mid = (b.x1 + b.x2) / 2;
-    if (e.kind === 'max' && (rows || Math.abs(b.dx) > 1) && b.y2 < py - 0.6 * L) line({ x: px, y: py - 0.15 * L }, { x: mid, y: b.y2 + 0.15 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
-    if (e.kind === 'min' && Math.abs(b.dx) > 1) line({ x: px, y: y0 + 0.95 * L }, { x: mid, y: b.y1 - 0.05 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
+    // (none to a block with nothing in it: no projection, name or energy)
+    const mid = (b.x1 + b.x2) / 2, any = b.captions.length + b.shapes.length > 0;
+    if (any && e.kind === 'max' && (rows || Math.abs(b.dx) > 1) && b.y2 < py - 0.6 * L) line({ x: px, y: py - 0.15 * L }, { x: mid, y: b.y2 + 0.15 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
+    if (any && e.kind === 'min' && Math.abs(b.dx) > 1) line({ x: px, y: y0 + 0.95 * L }, { x: mid, y: b.y1 - 0.05 * L }, { color: '#b0b0b0', dotted: true, dashed: true });
     if (!d.barriers || e.energy <= 0.02 || e.phi === 0) continue;
     // one climb for each distinct height (the mirror-image conformation has the same one)
     if (shown.some((o) => o.kind === e.kind && Math.abs(o.energy - e.energy) < 0.3)) continue;
@@ -411,7 +413,7 @@ function plotCorner(doc: Doc, d: TorsionData, arrows: number[]): Vec | null {
 export function torsionCsv(d: Pick<TorsionData, 'points' | 'unit' | 'profile'>): string {
   const k = d.unit === 'kJ/mol' ? KJ : 1;
   const pts = d.points?.length ? d.points : Array.from({ length: 37 }, (_, i) => ({ phi: i * 10, energy: profileAt(d.profile, i * 10) }));
-  return [`phi (deg)\tE (${d.unit})`, ...pts.map((p) => `${p.phi}\t${(p.energy * k).toFixed(3)}`)].join('\n');
+  return [`phi (deg)\tE (${d.unit})`, ...pts.map((p) => `${p.phi}\t${plainFixed(p.energy * k, 3)}`)].join('\n');
 }
 
 /** Draw a diagram in a frame of its own, or the one in frame `id` again. Returns the frame's id. Call inside an edit. */

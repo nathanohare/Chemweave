@@ -1472,6 +1472,13 @@ html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [d
 .ribbon button.ink-snap { width: 24px; min-width: 24px; height: 18px; padding: 0; border-color: var(--line); }
 .ink-snap .hl-ab { padding: 0 2px; background: var(--hl); color: var(--hl-text, #111111); }
 .ink-snap[aria-pressed='true'] { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Convert Ink with AI, beside the options while ink is selected */
+.ribbon:not(.cr-simple) .rb-row.ink-options:has(> .ink-convert:not([hidden])) { display: grid; grid-template-columns: auto auto; align-content: center; }
+.ribbon:not(.cr-simple) .ink-options > .ink-convert { grid-column: 2; grid-row: 1 / span 3; flex-direction: column; justify-content: flex-start; width: 62px; padding: 3px 4px; line-height: 1.15; white-space: normal; }
+.ribbon:not(.cr-simple) .ink-convert svg { width: 26px; height: 26px; }
+.ink-convert { display: inline-flex; align-items: center; gap: 4px; }
+.ink-convert[hidden] { display: none; }
+.ink-convert svg { width: 18px; height: 18px; flex: none; color: var(--accent); }
 .ink-more { width: 20px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
 .ink-field { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 20px; font-size: var(--fs-sm); color: var(--muted); }
 .ribbon .ink-field select { width: 70px; height: 20px; padding: 0 2px; }
@@ -1777,6 +1784,17 @@ body.boxed-drawing[data-structure-size='fill'] #canvas-host { height: auto; alig
 body.boxed-drawing #structure-bigger { display: inline-block; }
 /* the pop-out drawing area has no scroll bars (the wheel and Space+drag move round it) */
 body.floating-drawing #canvas-host .scrollbar { display: none; }
+/* a result of Convert Ink with AI: its ink at the left half, the drawing area at the right, under one bar */
+#structure-beside { grid-area: host; z-index: 3; box-sizing: border-box; display: flex; align-items: center; justify-content: center; align-self: start; justify-self: start; width: calc(50% - var(--beside-left, 28px) / 2 - 18px); height: min(5in, calc(100% - 78px)); margin: 56px 0 0 var(--beside-left, 28px); padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--r-tab); box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28); }
+#structure-beside[hidden] { display: none; }
+#structure-beside > * { max-width: 100%; max-height: 100%; object-fit: contain; }
+body.drawing-beside.floating-drawing #canvas-host { align-self: start; justify-self: end; box-sizing: border-box; width: calc(50% - var(--beside-left, 28px) / 2 - 18px); height: min(5in, calc(100% - 78px)); margin: 56px 28px 0 0; }
+body.drawing-beside.floating-drawing #structure-bar { justify-self: stretch; width: auto; margin-left: var(--beside-left, 28px); }
+body.drawing-beside.floating-drawing #structure-bigger { display: none; }
+@media (max-width: 700px) {
+  #structure-beside { width: calc(100% - 16px); height: 30%; margin: 56px 8px 0; padding: 6px 6px 6px max(6px, calc(var(--beside-left, 28px) - 8px)); }
+  body.drawing-beside.floating-drawing #canvas-host { align-self: end; justify-self: stretch; width: auto; height: calc(70% - 72px); margin: 0 8px 8px; }
+}
 body.floating-drawing #sheet-ribbon, body.floating-drawing #doc-ribbon, body.floating-drawing #si-ribbon { opacity: 0.55; pointer-events: none; }
 /* a document's structure drawn in place: a clear drawing layer exactly over the pages (placed from
    script), the page under it showing the structure as it is drawn; the bar floats over the page */
@@ -4152,8 +4170,9 @@ dialog.show-setup { width: min(94vw, 600px); }
 .notes-pages { position: absolute; inset: 0; z-index: 5; overflow: auto; background: var(--surround, #d9dbe0); display: flex; flex-direction: column; align-items: center; padding: 10px 0 40px; }
 .notes-pages[hidden] { display: none; }
 .np-label { font: var(--fs-sm) var(--ui-font, system-ui), sans-serif; color: var(--muted); margin: 14px 0 4px; }
-.np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
-.np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* (only in this view: the Newman Projection window's pages have the same class) */
+.notes-pages .np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
+.notes-pages .np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
 .notes-pages .np-page > * { position: absolute; box-sizing: border-box; }
 #canvas-host .notes-pages canvas.np-slide { position: absolute; border: 1px solid #000; cursor: pointer; }
 .np-notes { border: 1px dashed transparent; background: transparent; color: #000; resize: none; padding: 2px; line-height: 1.25; }
@@ -4229,7 +4248,13 @@ dialog.import-review[open] { display: flex; }
 .import-where { font-weight: 600; font-size: 0.9em; }
 .import-smiles { font-family: var(--mono, monospace); font-size: var(--fs-sm); width: 100%; box-sizing: border-box; }
 .import-problem { color: var(--slow); font-size: var(--fs-sm); }
+dialog.ink-review .import-status { margin: 4px 0; }
+.ink-sent { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto; object-fit: contain; }
 .import-side button { align-self: flex-start; }
+dialog.ink-review .import-row { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto; }
+dialog.ink-review .import-notes { grid-column: 2 / -1; }
+dialog.ink-review .import-notes:empty { display: none; }
+dialog.ink-review .import-result { user-select: none; }
 dialog.import-review .ask-buttons .grow { flex: 1; }
 dialog.import-pick { width: min(96vw, 900px); max-height: 92vh; display: flex; flex-direction: column; }
 dialog.import-pick[open] { display: flex; }
@@ -4612,13 +4637,14 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .crystal-canvas { display: block; width: 100%; height: min(64vh, 500px); border: 1px solid var(--line); border-radius: var(--r-tab); background: #fff; cursor: grab; touch-action: none; }
 .crystal-canvas:focus-visible { outline: 2px solid var(--accent, #1a7f8e); outline-offset: 1px; }
 .crystal-status { margin: 4px 0 0; min-height: 1.2em; }
-.crystal-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
-.crystal-side fieldset { border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
+.crystal-side { width: 248px; flex: none; display: flex; flex-direction: column; gap: 6px; overflow: hidden auto; max-height: 68vh; }
+/* (never wider than the column, which hides what hangs over its side: a fieldset is by itself as wide as its widest row) */
+.crystal-side fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-tab); margin: 0; padding: 4px 8px 6px; }
 .crystal-side legend { font-size: 11px; font-weight: 600; padding: 0 4px; }
 .crystal-side label.ask-check { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
 .crystal-row { display: flex; align-items: center; gap: 4px; margin: 3px 0; }
 .crystal-row > span:first-child { flex: none; min-width: 72px; }
-.crystal-row input[type=number] { width: 56px; }
+.crystal-row input[type=number] { width: 56px; min-width: 36px; }
 .crystal-row select { flex: 1; min-width: 0; }
 .crystal-row .crystal-fill { flex: 1; }
 .crystal-row label.ask-check { margin: 0; }
@@ -7021,6 +7047,7 @@ body:not(.one-row) .ribbon > .rb-tabs { flex-wrap: wrap; row-gap: 0; }
 .diagram-pane .dp-inline { display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 4px; align-items: center; }
 .diagram-pane .dp-seg { display: flex; width: 100%; }
 .diagram-pane .dp-seg button { flex: 1 1 0; min-height: 0; height: 22px; padding: 0 4px; font-size: var(--fs-xs); }
+.diagram-pane .dp-seg button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent); }
 .diagram-pane .dp-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
 .diagram-pane .dp-status { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .diagram-pane .dp-status sub, .diagram-pane .dp-status sup { font-size: 0.78em; }
@@ -7254,7 +7281,8 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-text-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .diagram-studio .dg-text-title { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); }
 .diagram-studio .dg-rows { flex: 1; min-height: 120px; max-height: 265px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: color-mix(in srgb, var(--text) 2.5%, var(--panel)); }
-.diagram-studio .dg-card { display: flex; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
+/* (a card with a lane, shape or date box puts its last buttons on a second line, not past its edge) */
+.diagram-studio .dg-card { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: calc(var(--dg-level, 0) * 14px); padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); transition: border-color var(--m-short), background-color var(--m-short); }
 .diagram-studio .dg-card.is-focused { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .diagram-studio .dg-card.is-dragging { opacity: 0.45; }
 .diagram-studio .dg-card.is-drop-target { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
@@ -7271,7 +7299,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-date-chip { width: 78px; }
 .diagram-studio .dg-card .dg-row { flex: 1; min-width: 60px; margin: 0 !important; border: 0; background: transparent; padding: 1px 3px; min-height: 20px; }
 .diagram-studio .dg-card .dg-row:focus { box-shadow: none; }
-.diagram-studio .dg-del { flex: none; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.diagram-studio .dg-del { flex: none; margin-left: auto; min-height: 0; width: 18px; height: 19px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .diagram-studio .dg-del:hover:not(:disabled) { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .diagram-studio .dg-outline-foot { display: grid; gap: 3px; }
 .diagram-studio .dg-outline-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -7535,6 +7563,9 @@ input.combo:hover:not(:disabled) { border-color: var(--accent); }
 /* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
 input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* (a stepped box showing its placeholder, Auto: the browser's own arrows would go from the smallest number, not from the size in use; the arrow keys and − + buttons do) */
+input[data-stepped]:placeholder-shown { -moz-appearance: textfield; appearance: textfield; }
+input[data-stepped]:placeholder-shown::-webkit-inner-spin-button, input[data-stepped]:placeholder-shown::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {

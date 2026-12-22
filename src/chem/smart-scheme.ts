@@ -1652,7 +1652,9 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const wantW = Math.max(MIN_PT, targetW), wantH = Math.max(MIN_PT, targetH);
   const kw = wantW / w0, kh = wantH / h0;
   const wChanged = Math.abs(kw - 1) >= 1e-3, hChanged = Math.abs(kh - 1) >= 1e-3;
-  const k = wChanged && !hChanged ? kw : hChanged && !wChanged ? kh : Math.min(kw, kh);
+  // (no side past 200 inches, the largest page a PDF can have: a size typed in the wrong unit would be lost from view)
+  const most = Math.max(1, 14400 / Math.max(w0, h0));
+  const k = Math.min(most, wChanged && !hChanged ? kw : hChanged && !wChanged ? kh : Math.min(kw, kh));
   if (!(k > 0) || Math.abs(k - 1) < 1e-4) return false;
 
   const c0: Vec = { x: (cur.x1 + cur.x2) / 2, y: (cur.y1 + cur.y2) / 2 };
