@@ -156,9 +156,9 @@ const numbered = (n: number, x: number, y: number, d: number, th: Theme): Box =>
 
 function colloquium(): DesignTemplate {
   const th = T.navy;
-  const talks = [['Jan 15', 'Professor Name, University', 'Title of the talk'], ['Jan 29', 'Professor Name, University', 'Title of the talk'], ['Feb 12', 'Dr. Name, Company', 'Title of the talk'],
-    ['Feb 26', 'Professor Name, University', 'Title of the talk'], ['Mar 12', 'Professor Name, University', 'Title of the talk'], ['Mar 26', 'Professor Name, University', 'Title of the talk'],
-    ['Apr 9', 'Dr. Name, National Lab', 'Title of the talk'], ['Apr 23', 'Professor Name, University', 'Title of the talk']];
+  const talks = [['Jan 14', 'Professor Name, University', 'Title of the talk'], ['Jan 28', 'Professor Name, University', 'Title of the talk'], ['Feb 11', 'Dr. Name, Company', 'Title of the talk'],
+    ['Feb 25', 'Professor Name, University', 'Title of the talk'], ['Mar 11', 'Professor Name, University', 'Title of the talk'], ['Mar 25', 'Professor Name, University', 'Title of the talk'],
+    ['Apr 8', 'Dr. Name, National Lab', 'Title of the talk'], ['Apr 22', 'Professor Name, University', 'Title of the talk']];
   return {
     id: 'flyer-colloquium', name: 'Colloquium series', category: 'flyer', sizeId: 'letter',
     blurb: 'A semester of speakers as a list: date, speaker and affiliation, and talk title.',
@@ -182,7 +182,7 @@ function colloquium(): DesignTemplate {
 
 function groupMeeting(): DesignTemplate {
   const th = T.teal;
-  const dates = ['Sep 4', 'Sep 11', 'Sep 18', 'Sep 25', 'Oct 2', 'Oct 9', 'Oct 16', 'Oct 23', 'Oct 30', 'Nov 6', 'Nov 13', 'Nov 20', 'Dec 4', 'Dec 11'];
+  const dates = ['Sep 14', 'Sep 21', 'Sep 28', 'Oct 5', 'Oct 12', 'Oct 19', 'Oct 26', 'Nov 2', 'Nov 9', 'Nov 16', 'Nov 23', 'Nov 30', 'Dec 7', 'Dec 14'];
   const rows = dates.map((d, i) => [d, `Name ${i + 1}`, `Name ${((i + 5) % 14) + 1}`, i % 4 === 3 ? 'Cleanup after' : '']);
   return {
     id: 'flyer-group-meeting', name: 'Group meeting schedule', category: 'flyer', sizeId: 'letter',

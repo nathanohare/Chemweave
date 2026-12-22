@@ -463,7 +463,7 @@ interface Drag {
   /** The arrow as it was when its bend, width or height handle was pressed: the whole drag is worked out from it. */
   arrow0?: Arrow;
   /** A text box being resized by a handle (Slides, Design): its frame and place when the drag began. */
-  capFrom?: { frame: Rect; x: number; y: number };
+  capFrom?: { frame: Rect; x: number; y: number; inBox?: Caption['inBox'] };
   /** A whole group being resized by a handle on its box: its members, its box and its text as they were when the drag began. */
   groupFrom?: { sel: Selection; box: Rect; sizing: GroupSizing; texts: GroupText[] };
   /** Pressed on a text box's border (Slides, Design): a drag moves it, a click selects it without typing. */
@@ -1611,7 +1611,11 @@ export class Editor {
     // typing: the text as it is now, in the box the caption keeps (a placeholder's, or a fixed height)
     const t = this.captionEd.box();
     const r = { x1: Math.min(t.x1, c.ph ? f.x1 : t.x1), y1: Math.min(t.y1, c.ph ? f.y1 : t.y1), x2: Math.max(t.x2, c.ph || c.wrap !== undefined ? f.x2 : t.x2), y2: Math.max(t.y2, c.ph ? f.y2 : t.y2) };
-    if (!c.ph && c.fit && c.boxH) r.y2 = Math.max(t.y2, r.y1 + c.boxH);
+    if (!c.ph && c.fit && c.boxH) {
+      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      r.y1 = Math.min(r.y1, top);
+      r.y2 = Math.max(t.y2, top + c.boxH);
+    }
     return r;
   }
 
@@ -1643,26 +1647,32 @@ export class Editor {
     const rot = c.rot ?? 0;
     const pull = turnAbout(sub(p, d.start), { x: 0, y: 0 }, -rot);
     const dx = pull.x, dy = pull.y, w = h.which;
-    const minW = 12, minH = Math.min(12, s.frame.y2 - s.frame.y1);
+    // (its text keeps a width of its own inside the box's margins)
+    const minW = 12 + (s.inBox ? s.inBox.l + s.inBox.r : 0), minH = Math.min(12, s.frame.y2 - s.frame.y1);
     if (w.includes('w')) f.x1 = Math.min(s.frame.x1 + dx, s.frame.x2 - minW);
     if (w.includes('e')) f.x2 = Math.max(s.frame.x2 + dx, s.frame.x1 + minW);
     if (w.includes('n')) f.y1 = Math.min(s.frame.y1 + dy, s.frame.y2 - minH);
     if (w.includes('s')) f.y2 = Math.max(s.frame.y2 + dy, s.frame.y1 + minH);
     const across = w.includes('w') || w.includes('e'), down = w.includes('n') || w.includes('s');
     const patch: Partial<Caption> = { x: s.x + f.x1 - s.frame.x1, y: s.y + f.y1 - s.frame.y1 };
-    if (across) patch.wrap = f.x2 - f.x1;
+    if (across) patch.wrap = f.x2 - f.x1 - (s.inBox ? s.inBox.l + s.inBox.r : 0);
+    // (from where its text was in it when the drag began: it is put in the middle, or at the bottom, of the new box)
+    if (s.inBox) patch.inBox = s.inBox;
     // a box made taller or shorter keeps that height (a text box that grew with its text no longer does)
     if (down) { patch.boxH = f.y2 - f.y1; if (!c.ph && !c.fit) patch.fit = 'fixed'; }
     doc.dirtyRects.push(this.r.captionBox(c));
     doc.updateCaption(c.id, patch);
     // text that only just got a width (or set centred) can lay out from another edge: keep the frame where it was dragged
-    const got = this.r.captionFrame(doc.captions.get(c.id)!);
-    const fx = across ? f.x1 - got.x1 : 0, fy = down ? f.y1 - got.y1 : 0;
-    const local = { x: patch.x! + fx, y: patch.y! + fy };
+    const now = doc.captions.get(c.id)!;
+    const got = this.r.captionFrame(now);
+    // (where its start is before turning: as far down as the text went in its box)
+    const at = { x: patch.x!, y: patch.y! + (now.inBox?.dy ?? 0) - (s.inBox?.dy ?? 0) };
+    const fx = across ? f.x1 - (got.x1 - now.x + at.x) : 0, fy = down ? f.y1 - (got.y1 - now.y + at.y) : 0;
+    const local = { x: at.x + fx, y: at.y + fy };
     // a turned box turns about its text's start, which has moved: put that start where the box,
     // turned about the old start, has it, so the edges not dragged stay where they were
     const to = rot ? turnAbout(local, { x: s.x, y: s.y }, rot) : local;
-    if (Math.abs(to.x - patch.x!) > 1e-9 || Math.abs(to.y - patch.y!) > 1e-9) doc.updateCaption(c.id, to);
+    if (Math.abs(to.x - now.x) > 1e-9 || Math.abs(to.y - now.y) > 1e-9) doc.updateCaption(c.id, to);
     doc.dirtyRects.push(this.r.captionBox(doc.captions.get(c.id)!));
   }
 
@@ -1949,7 +1959,7 @@ export class Editor {
     if (handle?.kind === 'group') this.startGroupScale(this.drag, handle.id);
     if (handle?.kind === 'caption') {
       const c = this.doc.captions.get(handle.id)!;
-      this.drag.capFrom = { frame: this.r.captionFrame(c), x: c.x, y: c.y };
+      this.drag.capFrom = { frame: this.r.captionFrame(c), x: c.x, y: c.y, inBox: c.inBox };
     }
     // a text box's border (Slides, Design): a drag moves the box, a click picks it
     if (!handle && !rotating && !tilt && e.button === 0 && !painting) {
@@ -10012,7 +10022,7 @@ export class Editor {
           doc.updateCaption(c.id, { cols: n, colGap: change.gap ?? c.colGap ?? 18, wrap: c.wrap ?? Math.max(36, frame.x2 - frame.x1) });
         } else if (!c.ph) {
           // AutoFit: a box that grows with its text, or one that keeps the height it has now
-          if (change.fit === 'grow') doc.updateCaption(c.id, { fit: undefined, boxH: undefined });
+          if (change.fit === 'grow') doc.updateCaption(c.id, { fit: undefined, boxH: undefined, inBox: undefined });
           else doc.updateCaption(c.id, { fit: change.fit, boxH: c.boxH ?? frame.y2 - frame.y1, wrap: c.wrap ?? Math.max(36, frame.x2 - frame.x1) });
         }
       }
@@ -10024,11 +10034,11 @@ export class Editor {
   }
 
   /** The text box settings of the first picked text box (or the one being typed in). */
-  textBoxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null {
+  textBoxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; gap?: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null {
     const id = this.captionEd ? this.captionEdId : [...this.sel.captions][0];
     const c = id !== null && id !== undefined ? this.doc.captions.get(id) : undefined;
     if (!c) return null;
-    return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, fit: c.fit ?? 'grow', ph: !!c.ph };
+    return { dir: c.dir ?? 'horz', cols: c.cols ?? 1, ...(c.cols && c.cols > 1 ? { gap: c.colGap ?? 0 } : c.colGap !== undefined ? { gap: c.colGap } : {}), fit: c.fit ?? 'grow', ph: !!c.ph };
   }
 
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */
@@ -10431,7 +10441,7 @@ export class Editor {
     // (on a slide, lines spaced as PowerPoint spaces them, as they are drawn)
     const lines = this.r.slideLines();
     const initial = c
-      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, fit: c.fit, ...lines }
+      ? { runs: applyBase(c.runs, base), paras: c.paras, justify: c.justify, wrap: c.wrap, width: c.width, lineHeight: c.lineHeight, lineSpacing: c.lineSpacing, cols: c.cols, colGap: c.colGap, boxH: c.boxH, inBox: c.inBox, fit: c.fit, ...lines }
       : { runs: [], justify: opts?.justify ?? 'left' as const, wrap, ...lines };
     const ed = new CaptionEditor(host, at, initial, defaults, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }

@@ -15,19 +15,21 @@ import type { SlideView } from './guides';
 import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
-import type { EnergyData } from '../design/energy';
+import { scaleFigure } from '../design/figure-scale';
 import { scaleTableGeometry } from '../table';
-import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
+import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { DocStyle, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
+import type { Selection } from '../editor/arrange';
+import { restack, usesStacking } from '../editor/stacking';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import { followParas, type Transition, type Anim } from './animation';
+import { followParas, stretchPath, type Transition, type Anim } from './animation';
 import { plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -116,9 +118,10 @@ export const isBuiltinLayout = (id: string): id is BuiltinLayout => LAYOUTS.some
  * A placeholder's box on a layout, as fractions of the slide (so it suits any slide size). From a
  * PowerPoint layout, also its kind there when it is a text placeholder rather than a content one
  * (`pptType` 'body': a caption) and its text styles as the layout had them (`lst`: its lstStyle's
- * levels as XML), so its text, and its prompt while empty, look as they did in PowerPoint.
+ * levels as XML), so its text, and its prompt while empty, look as they did in PowerPoint, and
+ * the box's margins and which way its text is lined up in it (`text`).
  */
-export interface PlaceholderBox { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; pptType?: 'body'; lst?: string }
+export interface PlaceholderBox { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; pptType?: 'body'; lst?: string; text?: BoxText }
 
 /**
  * How a kind of placeholder's text looks (Slide Master view): its font, size, color, bold and
@@ -151,6 +154,8 @@ export interface LayoutDef {
   pics?: PicturePlaceholder[];
   /** Its own text look for each kind of placeholder, over the master's (Slide Master view). */
   fmt?: Partial<Record<Placeholder, PlaceholderFmt>>;
+  /** From a PowerPoint layout: `fmt` as its text styles gave it (see PlaceholderBox.lst), which are saved again while it is unchanged. */
+  fmtRead?: Partial<Record<Placeholder, PlaceholderFmt>>;
   /**
    * What is drawn on the layout itself (Slide Master view): pictures, shapes, text and structures
    * on every slide with it, behind the slide's own things and not picked or moved there.
@@ -780,7 +785,7 @@ export function dateText(m: Pick<Master, 'dateFixed' | 'dateFormat'>, now = new 
 }
 
 /** A box on a slide that a layout fills with a placeholder. */
-export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify'] }
+export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; justify: Caption['justify']; /** Its margins and up-and-down alignment, from a PowerPoint file. */ text?: BoxText; /** Long text is made smaller to fit it. */ shrink?: boolean }
 
 /**
  * Where each built-in layout puts its title and text, as fractions of the slide so they suit both
@@ -807,8 +812,8 @@ export function builtinLayout(id: BuiltinLayout): LayoutDef {
 }
 
 export const copyLayout = (l: LayoutDef): LayoutDef => ({
-  ...l, boxes: l.boxes.map((b) => ({ ...b })),
-  ...(l.fmt ? { fmt: structuredClone(l.fmt) } : {}), ...(l.items ? { items: structuredClone(l.items) } : {}), ...(l.refsBox ? { refsBox: { ...l.refsBox } } : {}),
+  ...l, boxes: l.boxes.map((b) => ({ ...b, ...(b.text ? { text: { ...b.text } } : {}) })),
+  ...(l.fmt ? { fmt: structuredClone(l.fmt) } : {}), ...(l.fmtRead ? { fmtRead: structuredClone(l.fmtRead) } : {}), ...(l.items ? { items: structuredClone(l.items) } : {}), ...(l.refsBox ? { refsBox: { ...l.refsBox } } : {}),
 });
 
 /** A layout's References placeholder in slide points, or null when it has none. */
@@ -871,8 +876,15 @@ export function contentArea(layout: LayoutId, size: SlideSize, m?: Master): Rect
 
 /** Where a layout's placeholders go on a slide of this size, in points (the master's own layouts when given). */
 export function layoutFrames(layout: LayoutId, size: SlideSize, m?: Master): Frame[] {
-  return layoutDef(m, layout).boxes.map((b) => ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify }));
+  return layoutDef(m, layout).boxes.map((b) => ({ ...boxFrame(b, size), ...(b.ph === 'title' && m && titleOnBand(m) ? { shrink: true } : {}) }));
 }
+
+/** A layout's or the master's box in slide points. */
+export const boxFrame = (b: PlaceholderBox, size: SlideSize): Frame =>
+  ({ ph: b.ph, x: b.x * size.w, y: b.y * size.h, w: b.w * size.w, h: b.h * size.h, justify: b.justify, ...(b.text ? { text: b.text } : {}) });
+
+/** Does the design template put titles on a band of color (in a title color that can't be read off it)? Long titles are then made smaller to stay on it. */
+export const titleOnBand = (m: Pick<Master, 'decor'>): boolean => m.decor === 'title-band';
 
 /** Text a placeholder starts with, in its layout's look: a body's is a bulleted list (unless the look says otherwise). */
 function emptyParas(ph: Placeholder, f?: PlaceholderFmt): ParaStyle[] | undefined {
@@ -886,14 +898,43 @@ function startFields(m: Master, layout: LayoutId, ph: Placeholder): Pick<Caption
   return { paras: emptyParas(ph, f), lineSpacing: f.lineSpacing && f.lineSpacing !== 1 ? f.lineSpacing : undefined };
 }
 
-/** Caption fields that put a placeholder in a frame (its first baseline sits one ascent below the top). */
-export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pick<Caption, 'x' | 'y' | 'wrap' | 'boxH' | 'justify' | 'ph'> {
+/**
+ * Caption fields that put a placeholder in a frame (its first baseline sits one ascent below the
+ * top, or, in a box of a PowerPoint file's, where PowerPoint puts an empty one's: text given with
+ * these fields to Doc.updateCaption is put in its place in the box).
+ */
+export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pick<Caption, 'x' | 'y' | 'wrap' | 'boxH' | 'justify' | 'ph' | 'inBox' | 'fit'> {
   const size = styles[f.ph].size ?? 18;
-  return { ph: f.ph, x: f.x, y: f.y + ASCENT * size, wrap: f.w, boxH: f.h, justify: f.justify };
+  const at = { ph: f.ph, boxH: f.h, justify: f.justify, fit: f.shrink ? 'shrink' as const : undefined };
+  if (!f.text) return { ...at, x: f.x, y: f.y + ASCENT * size, wrap: f.w, inBox: undefined };
+  const { l, r } = f.text, wrap = Math.max(1, f.w - l - r);
+  const dy = inBoxDy({ x: 0, y: 0, runs: [], justify: f.justify, wrap, boxH: f.h }, f.text, styles[f.ph], 18);
+  return { ...at, x: f.x + l, y: f.y + dy, wrap, inBox: { ...f.text, dy } };
+}
+
+/** A text box's own margins and alignment in its box, without where its text is. */
+const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
+
+/** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
+function frameFor(c: Caption, from: Frame, to: Frame): Frame {
+  const own = boxTextOf(c);
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text };
+}
+
+/** A placeholder put in a frame, as Doc.updateCaption takes it: only what isn't so already. */
+const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
+  Object.fromEntries(Object.entries(patch).filter(([key, v]) => !sameData(c[key as keyof Caption], v)));
+
+/** Is a placeholder where a layout's box puts it (within a point, as its place is read from a file)? */
+function inFrame(c: Caption, f: Frame, base: TextBase): boolean {
+  if (c.rot) return false;
+  const r = placeholderRect(c, base), near = (a: number, b: number) => Math.abs(a - b) <= 1;
+  return near(r.x1, f.x) && near(r.y1, f.y) && near(r.x2, f.x + f.w) && near(r.y2, f.y + f.h);
 }
 
 /** The box of a placeholder (its top-left corner and size), from its caption. */
 export function placeholderRect(c: Caption, base: TextBase | undefined): Rect {
+  if (c.inBox) return { x1: c.x - c.inBox.l, y1: c.y - c.inBox.dy, x2: c.x + (c.wrap ?? 0) + c.inBox.r, y2: c.y - c.inBox.dy + (c.boxH ?? 0) };
   const size = base?.size ?? 18;
   const top = c.y - ASCENT * size;
   return { x1: c.x, y1: top, x2: c.x + (c.wrap ?? 0), y2: top + (c.boxH ?? 0) };
@@ -1025,7 +1066,9 @@ export interface SlideSource {
 function styleWith(d: Doc, m: Master, layout: LayoutId, own?: Background): void {
   d.style = { ...m.drawing };
   d.background = backgroundColour(slideBackground(m, layout, own));
+  const was = d.textStyles;
   d.textStyles = textStyles(m, layout);
+  if (was && !sameData(was, d.textStyles)) d.settleText();
   d.allDirty = true;
   d.version++;
 }
@@ -1080,49 +1123,27 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
 }
 
 /**
- * What a shape keeps of its drawing in points, scaled by k with its box, on a slide of a new size and by Scale alike:
- * a table's columns, rows and drawn structures; an equation's letters; the plot, margins and drawn structures of an energy diagram, a plate
- * or MO diagram and a torsion chart, kept to be found again on the drawing; a diagram's box.
- * `drawing`: how a structure an energy diagram keeps is scaled, where not as a slide's are.
+ * A structure kept with a figure (an energy diagram's species) scaled by k, as what is on the slide is: its atoms,
+ * bonds and their own widths, and its text, arrows, shapes and what is pinned to it, about its own origin.
  */
-export function scaleShapeData(s: Shape, k: number, drawing?: (c: Contents) => Contents): Partial<Shape> {
-  const mg = s.plate?.margins;
-  return {
-    ...(s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
-    ...(s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
-    ...(s.energy ? { energy: scaleEnergy(s.energy, k, drawing) } : {}),
-    ...(s.plate ? { plate: { ...s.plate, w: s.plate.w * k, h: s.plate.h * k, ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}) } } : {}),
-    ...(s.torsion ? { torsion: { ...s.torsion, w: s.torsion.w * k, h: s.torsion.h * k, ...(s.torsion.shifts ? { shifts: Object.fromEntries(Object.entries(s.torsion.shifts).map(([key, v]) => [key, v * k])) } : {}) } } : {}),
-    ...(s.diagram ? { diagram: { ...s.diagram, w: s.diagram.w * k, h: s.diagram.h * k, ...(s.diagram.figs ? { figs: Object.fromEntries(Object.entries(s.diagram.figs).map(([line, f]) => [line, { w: f.w * k, h: f.h * k }])) } : {}) } } : {}),
-  };
+export function scaleDrawn(c: Contents, k: number): Contents {
+  const t = new Doc();
+  t.restoreContents(c);
+  const o = { w: 0, h: 0 };
+  t.bulk(() => scaleContents(t, o, o, k, true));
+  return t.contents();
 }
 
 /**
- * An energy diagram scaled by k, as its frame and what it drew are: its plot's size and margins,
- * its own line widths, and the structures drawn for its species (kept as drawn, so they are found again on the diagram
- * when it is next drawn, not drawn a second time beside the scaled ones).
+ * What a shape keeps of its drawing in points, scaled by k with its box, on a slide of a new size and by Scale alike:
+ * a table's columns, rows and drawn structures; an equation's letters; and the sizes a figure is drawn again from (scaleFigure).
+ * `drawing`: how a structure an energy diagram keeps is scaled, where not as a slide's are. `text`: a figure's text goes with it too.
  */
-function scaleEnergy(e: EnergyData, k: number, drawing?: (c: Contents) => Contents): EnergyData {
-  // (everything in it, as on the slide: its atoms, bonds and their own widths, and its text,
-  // arrows, shapes and what is pinned to it, about its own origin)
-  const scaled = drawing ?? ((c: Contents): Contents => {
-    const t = new Doc();
-    t.restoreContents(c);
-    const o = { w: 0, h: 0 };
-    t.bulk(() => scaleContents(t, o, o, k, true));
-    return t.contents();
-  });
-  const mg = e.margins;
-  // (its own line widths, set in its window's Format part, go with it as a shape's do; its text keeps its size)
-  const lk = e.look;
-  const look = lk && (['levelWidth', 'joinWidth', 'axisWidth', 'borderWidth'] as const).some((w) => lk[w] !== undefined)
-    ? { ...lk, ...Object.fromEntries((['levelWidth', 'joinWidth', 'axisWidth', 'borderWidth'] as const).filter((w) => lk[w] !== undefined).map((w) => [w, lk[w]! * k])) }
-    : lk;
+export function scaleShapeData(s: Shape, k: number, drawing: (c: Contents) => Contents = (c) => scaleDrawn(c, k), text = false): Partial<Shape> {
   return {
-    ...e, w: e.w * k, h: e.h * k,
-    ...(look ? { look } : {}),
-    ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
-    paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
+    ...(s.table ? { table: scaleTableGeometry(s.table, k) } : {}),
+    ...(s.math ? { math: { ...s.math, size: s.math.size * k } } : {}),
+    ...scaleFigure(s, k, drawing, text),
   };
 }
 
@@ -1178,11 +1199,46 @@ function scaleKeyframe(key: Keyframe, from: SlideSize, to: SlideSize, k: number)
 /** Does a slide with this layout have items from the master or layout (Slide Master view)? */
 export const hasItems = (m: Master, layout: LayoutId): boolean => !!(m.items || layoutDef(m, layout).items);
 
-/** The master's and layout's items copied onto a slide's drawing, with ids of their own (Unlock Layout Items). */
+/** The lowest place in the order among some shapes, and no higher than 0 (where shapes go that were never put in front or behind). */
+const lowestZ = (shapes: Iterable<Shape>): number => { let z = 0; for (const x of shapes) z = Math.min(z, x.z ?? 0); return z; };
+
+/**
+ * The master's and layout's items copied onto a slide's drawing, with ids of their own (Unlock
+ * Layout Items), behind everything of the slide's own, as they are drawn on slides that follow the
+ * layout. The layout's alone (`masterToo` false: the slide gets another layout) go in front of the
+ * copies of the master's that are on the slide already.
+ */
 function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void {
+  const lists = [masterToo ? m.items : undefined, layoutDef(m, layout).items].filter((c): c is Contents => !!c);
+  if (!masterToo && m.items && lists.some((c) => c.shapes.length)) {
+    const own = new Map(d.shapes);
+    const copies: Shape[] = [];
+    for (const x of m.items.shapes) { const y = copyOf(own.values(), x); if (y) { own.delete(y.id); copies.push(y); } }
+    const n = lists.reduce((k, c) => k + c.shapes.length, 0);
+    // (one brought in front of something of the slide's own stays there)
+    const floor = lowestZ(own.values()), under = Math.min(...[...own.values()].map((x) => x.z ?? 0)), behind = copies.filter((x) => (x.z ?? 0) < under);
+    const down = behind.reduce((z, x) => Math.max(z, x.z ?? 0), -Infinity) - (floor - n - 1);
+    if (down > 0) for (const x of behind) d.updateShape(x.id, { z: (x.z ?? 0) - down });
+    copyContents(d, lists, lowestZ(own.values()));
+    // (with places in the stack: the master's copies stay at the very back, the layout's in front of them)
+    if (behind.length && usesStacking(d)) sendToBack(d, { shapes: new Set(behind.map((x) => x.id)) });
+    return;
+  }
+  copyContents(d, lists, lowestZ(d.shapes.values()));
+}
+
+/** These things of a drawing sent behind the rest, in the order they are in (as Send to Back). */
+const sendToBack = (d: Doc, what: Partial<Selection>): void => { restack(d, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(), ...what }, 'back'); };
+
+/** Drawings copied onto a slide's, each in front of the one before and all behind place `front` in the order (and behind everything else on the slide), with ids of their own. */
+function copyContents(d: Doc, lists: Contents[], front: number): void {
   const added = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
-  for (const c of [masterToo ? m.items : undefined, layoutDef(m, layout).items]) {
-    if (!c) continue;
+  let z = front - lists.reduce((k, c) => k + c.shapes.length, 0);
+  /** Each drawing's copies, and whether any needs a place in the stack to be behind the slide's: one with a place of its own, a structure, an arrow or text. */
+  const back: Partial<Selection>[] = [];
+  let stacked = false;
+  for (const c of lists) {
+    const place = new Map(shapeOrder(c.shapes).map((x) => [x.id, z++]));
     const atoms = new Map<number, number>();
     for (const a of c.atoms.filter((x) => !x.multi)) atoms.set(a.id, d.addAtom(a.x, a.y, a.z, (({ id: _i, ...rest }) => rest)(structuredClone(a))).id);
     for (const a of c.atoms.filter((x) => x.multi)) {
@@ -1209,7 +1265,7 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); const id = d.addCaption(rest).id; captions.set(x.id, id); added.captions.add(id); }
     for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); const id = d.addArrow(rest).id; arrows.set(x.id, id); added.arrows.add(id); }
     // (shapes in id order: an orbital's parts are told apart by their order)
-    for (const x of [...c.shapes].sort((a, b) => a.id - b.id)) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
+    for (const x of [...c.shapes].sort((a, b) => a.id - b.id)) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape({ ...rest, z: place.get(x.id) }).id; shapes.set(x.id, id); added.shapes.add(id); }
     // a diagram's frame (Smart Scheme, energy diagram) names the copies of its members, not the master's
     remapFrames(d, { atoms, captions, arrows, shapes });
     // and so does every other reference: a scheme arrow's roles, pins, a ring fill's atoms, crossings
@@ -1228,7 +1284,11 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     for (const x of c.bonds) follow('b', x, bonds.get(x.id), (id, p) => d.updateBond(id, p));
     for (const x of c.arrows) follow('r', x, arrows.get(x.id), (id, p) => d.updateArrow(id, p));
     for (const x of c.shapes) follow('s', x, shapes.get(x.id), (id, p) => d.updateShape(id, p));
+    back.push({ atoms: new Set(atoms.values()), captions: new Set(captions.values()), arrows: new Set(arrows.values()), shapes: new Set(shapes.values()) });
+    if (c.atoms.length || c.arrows.length || c.captions.length || c.shapes.some((x) => x.stack !== undefined)) stacked = true;
   }
+  // (the last first, so the first is at the very back; all of them or none, or the text of one goes behind the panel of another it is drawn over)
+  if (stacked) for (const x of back.reverse()) sendToBack(d, x);
   freshGroups(d, added);
 }
 
@@ -1274,6 +1334,13 @@ const tableKey = (t: TableData | undefined) => t ? [
   marginsKey(t.pad), t.width ? JSON.stringify(t.width) : '',
 ] : null;
 const itemKey = (s: Shape): string => JSON.stringify([s.kind, s.src ?? '', s.video?.src ?? '', s.geo ?? '', s.symbol ?? '', s.bracket ?? '', s.text?.runs.map((r) => r.text).join('') ?? '', tableKey(s.table)]);
+const nearly = (a: number, b: number): boolean => Math.abs(a - b) < 0.01;
+/** The copy of a layout's shape among a slide's: the same thing in the same place. */
+function copyOf(shapes: Iterable<Shape>, x: Shape): Shape | undefined {
+  const key = itemKey(x);
+  for (const s of shapes) if (nearly(s.x1, x.x1) && nearly(s.y1, x.y1) && nearly(s.x2, x.x2) && nearly(s.y2, x.y2) && itemKey(s) === key) return s;
+  return undefined;
+}
 /**
  * Whether two arrows look the same, as a layout arrow and its copy on a slide. Values are compared
  * as a saved file keeps them (a slide's drawing goes into its file as CDXML, the layout's items as
@@ -1314,12 +1381,12 @@ function sameArrowLook(a: Arrow, b: Arrow, st: DocStyle): boolean {
  * ones moved, or given other content, on the slide stay as its own.
  */
 function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void {
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  const near = nearly;
   for (const c of [masterToo ? m.items : undefined, layoutDef(m, layout).items]) {
     if (!c) continue;
     // a copy is the same thing in the same place: a slide's own picture that happens to have the
     // same bounds (a full-slide picture over a full-slide background) is not one
-    for (const x of c.shapes) { const key = itemKey(x); const y = [...d.shapes.values()].find((s) => near(s.x1, x.x1) && near(s.y1, x.y1) && near(s.x2, x.x2) && near(s.y2, x.y2) && itemKey(s) === key); if (y) d.removeShape(y.id); }
+    for (const x of c.shapes) { const y = copyOf(d.shapes.values(), x); if (y) d.removeShape(y.id); }
     for (const x of c.captions) { const y = [...d.captions.values()].find((s) => !s.ph && near(s.x, x.x) && near(s.y, x.y) && s.runs.map((r) => r.text).join('') === x.runs.map((r) => r.text).join('')); if (y) d.removeCaption(y.id); }
     for (const x of c.arrows) { const y = [...d.arrows.values()].find((s) => near(s.tail.x, x.tail.x) && near(s.tail.y, x.tail.y) && near(s.head.x, x.head.x) && near(s.head.y, x.head.y) && sameArrowLook(s, x, d.style)); if (y) d.removeArrow(y.id); }
     // Match atoms and bonds before removing anything. A structure is removed as a whole.
@@ -1380,6 +1447,107 @@ function dropItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
   }
 }
 
+/** The master with the structures and text drawn on it and on its layouts restyled as those on the slides are (applyStyle): from the style `was` to its own. */
+function restyleItems(m: Master, was: DocStyle, how: RestyleHow): Master {
+  return editItems(m, was, (t) => applyStyle(t, m.drawing, how));
+}
+
+/** The master with what is drawn on it and on its layouts, in the style `st`, changed by `fn`. */
+function editItems(m: Master, st: DocStyle, fn: (d: Doc) => void): Master {
+  if (!m.items && !m.layouts?.some((l) => l.items)) return m;
+  return {
+    ...m,
+    ...(m.items ? { items: editContents(m.items, st, fn) } : {}),
+    ...(m.layouts ? { layouts: m.layouts.map((l) => (l.items ? { ...l, items: editContents(l.items, st, fn) } : l)) } : {}),
+  };
+}
+
+/** A drawing changed by `fn`, in the style `st`. */
+function editContents(c: Contents, st: DocStyle, fn: (d: Doc) => void): Contents {
+  const t = new Doc();
+  t.style = { ...st };
+  t.restoreContents(c);
+  t.bulk(() => fn(t));
+  return t.contents();
+}
+
+/** Comments pinned to points on a slide, where the drawing under them went (scaleContents). */
+const scaleComments = (cs: PinnedComment[], from: SlideSize, to: SlideSize, k: number): PinnedComment[] =>
+  copyPinned(cs).map((c) => ({ ...c, x: to.w / 2 + (c.x - from.w / 2) * k, y: to.h / 2 + (c.y - from.h / 2) * k }));
+
+/** Animations with their motion paths (kept as fractions of the slide) going as far, on the drawing after scaleContents, as they did before. */
+const scaleAnims = (anims: Anim[], from: SlideSize, to: SlideSize, k: number): Anim[] =>
+  anims.map((a) => (a.path ? { ...a, path: stretchPath(a.path, (k * from.w) / to.w, (k * from.h) / to.h) } : a));
+
+/** What is drawn behind a slide by its template's artwork and by the things put on its master and layout, back to front, at the slide's size. */
+function behindSlide(size: SlideSize, m: Master, layout: LayoutId, ownItems: boolean): Contents[] {
+  const out: Contents[] = [];
+  const art = m.art, own = art?.layouts?.[layout];
+  if (art) {
+    const kx = size.w / (art.size?.w || size.w), ky = size.h / (art.size?.h || size.h);
+    for (const l of [own?.hideMaster ? undefined : art.master, own]) if (l?.xml.length) out.push(artAt(l.contents, kx, ky));
+  }
+  if (!ownItems) for (const c of [m.items, layoutDef(m, layout).items]) if (c) out.push(c);
+  return out;
+}
+
+/** Artwork as it is drawn on a slide `kx` × `ky` times the size it was made for, its text with the font and size it is drawn in. */
+function artAt(c: Contents, kx: number, ky: number): Contents {
+  const st = new Doc().style;
+  const same = Math.abs(kx - 1) < 1e-6 && Math.abs(ky - 1) < 1e-6, k = same ? 1 : Math.sqrt(kx * ky);
+  const p = (q: { x: number; y: number }) => ({ x: q.x * kx, y: q.y * ky });
+  return {
+    ...c,
+    captions: c.captions.map((x) => ({
+      ...x, ...p(x), ...(x.wrap !== undefined ? { wrap: x.wrap * kx } : {}), ...(x.boxH !== undefined ? { boxH: x.boxH * ky } : {}),
+      ...(x.inBox ? { inBox: { ...x.inBox, l: x.inBox.l * kx, r: x.inBox.r * kx, t: x.inBox.t * ky, b: x.inBox.b * ky, dy: x.inBox.dy * ky } } : {}),
+      runs: x.runs.map((r) => ({ ...r, size: (r.size ?? st.captionSize) * k, font: r.font ?? st.captionFont })),
+    })),
+    arrows: same ? c.arrows : c.arrows.map((x) => ({ ...x, tail: p(x.tail), head: p(x.head), headLength: x.headLength * k, headWidth: x.headWidth * k, ...(x.lineWidth !== undefined ? { lineWidth: x.lineWidth * k } : {}) })),
+    shapes: same ? c.shapes : c.shapes.map((x) => ({
+      ...x, x1: x.x1 * kx, y1: x.y1 * ky, x2: x.x2 * kx, y2: x.y2 * ky,
+      ...(x.poly ? { poly: x.poly.map(p) } : {}), ...(x.lineWidth !== undefined ? { lineWidth: x.lineWidth * k } : {}), ...(x.radius !== undefined ? { radius: x.radius * k } : {}),
+      ...(x.text ? { text: { ...x.text, runs: x.text.runs.map((r) => ({ ...r, size: (r.size ?? st.captionSize) * k })) } } : {}),
+      ...(x.table ? { table: scaleTableGeometry(x.table, k) } : {}),
+    })),
+  };
+}
+
+/**
+ * A slide's placeholders taken from one deck's look to another's of the same size: those still where
+ * the old layout has them go where the new one has them, and their bullets and spacing follow the new
+ * look where they had the old one's. Ones moved by hand stay.
+ */
+function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: LayoutId }, now: { master: Master; layout: LayoutId }): void {
+  const order = (a: { x: number; y: number }, b: { x: number; y: number }) => a.x - b.x || a.y - b.y;
+  const from = layoutFrames(was.layout, size, was.master).sort(order), to = layoutFrames(now.layout, size, now.master).sort(order);
+  const wasStyles = textStyles(was.master, was.layout), nowStyles = textStyles(now.master, now.layout);
+  const close = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+  const used = new Set<Frame>();
+  for (const c of [...d.captions.values()].filter((x) => x.ph).sort(order)) {
+    const ph = c.ph!;
+    const old = phFmt(was.master, was.layout, ph), next = phFmt(now.master, now.layout, ph);
+    const patch: Partial<Caption> = FMT_PARA.some((k) => old[k] !== next[k]) ? refitParas(c, old, next) : {};
+    const r = placeholderRect(c, wasStyles[ph]);
+    const sized = (f: Frame) => f.ph === ph && !used.has(f) && c.boxH !== undefined && close(c.boxH, f.h, 0.5);
+    const exact = from.find((f) => sized(f) && close(r.x1, f.x, 0.5) && close(r.x2, f.x + f.w, 0.5) && close(r.y1, f.y, 0.5));
+    // (text read from a PowerPoint file starts inside its box's margins, and as far down it as it is anchored)
+    // (one whose box is known, or that has the box's very sides, is where it was put)
+    const loose = (q: Frame) => !c.inBox && !(close(r.x1, q.x, 0.5) && close(r.x2, q.x + q.w, 0.5));
+    const f = exact ?? from.find((q) => sized(q) && loose(q) && close(r.x1, q.x, 15) && close(r.x2, q.x + q.w, 15) && r.x1 >= q.x - 0.5 && r.x2 <= q.x + q.w + 0.5 && r.y1 >= q.y - 2 && r.y1 < q.y + q.h);
+    if (f) {
+      used.add(f);
+      const g = to.filter((q) => q.ph === ph)[from.filter((q) => q.ph === ph).indexOf(f)];
+      const same = !!g && close(g.x, f.x, 0.01) && close(g.y, f.y, 0.01) && close(g.w, f.w, 0.01) && close(g.h, f.h, 0.01);
+      // (the same box and text: exactly where it was)
+      const alike = same && g.justify === f.justify && sameData(g.text, f.text) && wasStyles[ph].size === nowStyles[ph].size;
+      if (g && !alike && (exact || !same)) Object.assign(patch, frameFields(frameFor(c, f, g), nowStyles));
+    }
+    const news = newFields(c, patch);
+    if (Object.keys(news).length) d.updateCaption(c.id, news);
+  }
+}
+
 const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '' }) === JSON.stringify({ ...b, name: '' });
 
 /**
@@ -1399,12 +1567,17 @@ interface MasterView {
   shown: { master: Master; layout: Master };
   /** Ids given to layouts in this view (so one deleted isn't given again). */
   ids: Set<LayoutId>;
+  /** Paragraph settings each layout was given on its page here, to tell one from the master's when the two are alike for a while. */
+  own: Map<Slide, Partial<Record<Placeholder, PlaceholderFmt>>>;
+  /** The deck's settings (guides and grid) as the view opened. */
+  settings: DeckSettings;
 }
 
 type HistoryEntry =
   /** (`anims`: the slide's animations before and after, where an edit of its text moved those of single paragraphs) */
   | { kind: 'slide'; slide: Slide; anims?: { was: Anim[]; now: Anim[] } }
-  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide };
+  /** `own`: how many steps of the slide's own drawing it holds (joinSlideSteps). */
+  | { kind: 'deck'; label: string; undo: () => void; redo: () => void; slide?: Slide; own?: number; /** The slides it changed, when several. */ slides?: Slide[] };
 
 /** A text box's paragraphs before and after an edit, for followParas; null when its text is the same, or it is new or gone. */
 function textChange(was: TextRun[] | undefined, now: TextRun[] | undefined): { was: string[]; now: string[] } | null {
@@ -1681,9 +1854,12 @@ export class Deck {
     this.onMotion();
   }
 
-  /** Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen. */
-  private record(label: string, undo: () => void, redo: () => void, slide?: Slide): void {
-    this.undoList.push({ kind: 'deck', label, undo, redo, slide });
+  /**
+   * Record a change to the deck; `slide` is the one slide it changed, gone to on undo and redo so the change is seen
+   * (`slides`: the several it changed, the first of them gone to unless one of them shows).
+   */
+  private record(label: string, undo: () => void, redo: () => void, slide?: Slide, slides?: Slide[]): void {
+    this.undoList.push({ kind: 'deck', label, undo, redo, slide, ...(slides ? { slides } : {}) });
     this.redoList.length = 0;
     this.edits++;
     this.onChange();
@@ -1732,6 +1908,28 @@ export class Deck {
   }
 
   /**
+   * The steps made since `token` (topStep then) become one, named `label`, when they are all on one
+   * slide: a change to its drawing and one to its animations that goes with it (3-D Rotation gives a
+   * structure its real shape, then turns it). The drawing's step stays in the drawing's own history.
+   */
+  joinSlideSteps(token: object | undefined, label: string): void {
+    const n = this.stepsSince(token);
+    if (n < 2) return;
+    const parts = this.undoList.slice(-n);
+    const slide = parts[0].slide;
+    if (!slide || parts.some((e) => e.slide !== slide)) return;
+    const own = parts.reduce((c, e) => c + (e.kind === 'slide' ? 1 : e.own ?? 0), 0);
+    const doc = () => this.docOf(this.slides.indexOf(slide));
+    this.undoList.length -= n;
+    this.undoList.push({
+      kind: 'deck', label, slide, own,
+      // (a step of the drawing takes the animations its text moved with it, as undone by itself)
+      undo: () => { for (const e of [...parts].reverse()) if (e.kind === 'deck') e.undo(); else { doc().undo(); if (e.anims) this.putAnims(slide, e.anims.was); } },
+      redo: () => { for (const e of parts) if (e.kind === 'deck') e.redo(); else { doc().redo(); if (e.anims) this.putAnims(slide, e.anims.now); } },
+    });
+  }
+
+  /**
    * Take back `step`, the newest step and one of the deck's own, as if it had never been made, with
    * nothing to redo (Cancel in the Add Section window). False, with nothing changed, when it is not
    * the newest.
@@ -1740,7 +1938,7 @@ export class Deck {
     const e = this.undoList[this.undoList.length - 1];
     if (!step || e !== step || e.kind !== 'deck') return false;
     this.undoList.pop();
-    this.showSlide(e.slide);
+    this.showSlide(e);
     e.undo();
     this.edits--;
     if (this.view) this.syncView();
@@ -1767,7 +1965,8 @@ export class Deck {
     const out: string[] = [];
     for (let i = list.length - 1; i >= 0; i--) {
       const e = list[i];
-      if (e.kind === 'deck') { out.push(e.label); continue; }
+      // (one that joins steps of the slide's drawing takes as many of that history's: joinSlideSteps)
+      if (e.kind === 'deck') { out.push(e.label); if (e.own && e.slide) seen.set(e.slide, (seen.get(e.slide) ?? 0) + e.own); continue; }
       const n = seen.get(e.slide) ?? 0;
       seen.set(e.slide, n + 1);
       const d = e.slide === this.current && this.attached ? this.host : e.slide.doc;
@@ -1823,7 +2022,9 @@ export class Deck {
       }
       if (e.anims) this.putAnims(e.slide, e.anims.was);
     } else {
-      this.showSlide(e.slide);
+      this.showSlide(e);
+      // (a step of the drawing in it waits while another is still being made, as the slide's own do)
+      if (e.own && this.host.inStep) { this.undoList.push(e); return false; }
       e.undo();
     }
     this.redoList.push(e);
@@ -1843,7 +2044,8 @@ export class Deck {
       if (!this.host.redo()) { this.redoList.push(e); return false; }
       if (e.anims) this.putAnims(e.slide, e.anims.now);
     } else {
-      this.showSlide(e.slide);
+      this.showSlide(e);
+      if (e.own && this.host.inStep) { this.redoList.push(e); return false; }
       e.redo();
     }
     this.undoList.push(e);
@@ -1854,7 +2056,8 @@ export class Deck {
   }
 
   /** Go to a slide (if it is still in the deck) before its change is undone or redone. */
-  private showSlide(s: Slide | undefined): void {
+  private showSlide({ slide, slides }: { slide?: Slide; slides?: Slide[] }): void {
+    const s = slide ?? (slides && !slides.includes(this.slides[this.index]) ? slides[0] : undefined);
     const i = s ? this.slides.indexOf(s) : -1;
     if (i >= 0 && i !== this.index) this.go(i);
   }
@@ -2162,7 +2365,9 @@ export class Deck {
         this.folded = new Set(st.folded);
       });
       this.refreshCites();
-      this.goFresh(Math.max(0, this.slides.indexOf(cur)));
+      // (the slide being edited went with its section: the slide now where the first one deleted was)
+      const at = this.slides.indexOf(cur);
+      this.goFresh(at >= 0 ? at : before.slides.findIndex((s) => !st.slides.includes(s)));
     };
     put(after);
     this.record(label, () => put(before), () => put(after));
@@ -2253,21 +2458,24 @@ export class Deck {
     this.onChange();
   }
 
-  /** Change the layout of the current slide: its placeholders move to the new layout's places. */
-  setLayout(layout: LayoutId, i = this.index): void {
-    const slide = this.slides[i];
-    if (!slide || slide.layout === layout) return;
-    const old = slide.layout;
-    this.contentEdit('Change Layout', [i], () => {
-      slide.layout = layout;
-      const d = this.docOf(i);
-      this.styleDoc(d, layout, slide.background);
-      d.bulk(() => {
-        this.fitPlaceholders(d, layout, this.master, { master: this.master, layout: old });
-        // a slide with its own copies of the layout items gets the new layout's instead
-        if (slide.ownItems) { dropItems(d, this.master, old, false); copyItems(d, this.master, layout, false); }
+  /** Change the layout of slides (the current one by default): their placeholders move to the new layout's places. One undo step. */
+  setLayout(layout: LayoutId, at: number | number[] = this.index): void {
+    const indices = [...new Set(typeof at === 'number' ? [at] : at)].filter((i) => this.slides[i] && this.slides[i].layout !== layout).sort((a, b) => a - b);
+    if (!indices.length) return;
+    const slides = indices.map((i) => this.slides[i]);
+    const old = slides.map((s) => s.layout);
+    const put = (lays: LayoutId[]) => slides.forEach((s, k) => { s.layout = lays[k]; this.styleDoc(this.docOf(this.slides.indexOf(s)), lays[k], s.background); });
+    this.contentEdit('Change Layout', indices, () => {
+      put(old.map(() => layout));
+      slides.forEach((s, k) => {
+        const d = this.docOf(indices[k]);
+        d.bulk(() => {
+          this.fitPlaceholders(d, layout, this.master, { master: this.master, layout: old[k] });
+          // a slide with its own copies of the layout items gets the new layout's instead
+          if (s.ownItems) { dropItems(d, this.master, old[k], false); copyItems(d, this.master, layout, false); }
+        });
       });
-    }, () => { slide.layout = old; this.styleDoc(this.docOf(this.slides.indexOf(slide)), old, slide.background); }, () => { slide.layout = layout; this.styleDoc(this.docOf(this.slides.indexOf(slide)), layout, slide.background); });
+    }, () => put(old), () => put(old.map(() => layout)));
   }
 
   /**
@@ -2296,9 +2504,12 @@ export class Deck {
         ?? (ph === 'subtitle' || ph === 'body' ? have.filter((x) => (x.ph === 'subtitle' || x.ph === 'body') && !used.has(x)).sort(readingOrder)[0] : undefined);
       if (c) { filled.set(k, c); used.add(c); }
     }
+    // (its own margins and alignment in its box stay, where the slide gave it any)
+    const texts = was ? layoutFrames(was.layout, this.size, was.master) : [];
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
-      const fields = frameFields(f, styles);
+      const own = c && c.ph === f.ph && was ? boxTextOf(c) : undefined;
+      const fields = frameFields(own && !texts.some((x) => x.ph === f.ph && sameData(x.text, own)) ? { ...f, text: own } : f, styles);
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
         // its paragraphs follow the layout's look where they had the old one's
@@ -2307,6 +2518,56 @@ export class Deck {
       } else d.addCaption({ ...fields, runs: [], ...startFields(master, layout, f.ph) });
     }
     for (const c of have) if (!used.has(c) && isEmptyText(c)) d.removeCaption(c.id);
+  }
+
+  /**
+   * A slide's placeholders after its master or layout changed: those standing where their layout
+   * had them go where it has them now, the rest (moved or resized on the slide) stay where they
+   * are; bullets and spacing that were the old look's take the new one's. A layout with other
+   * placeholders than it had is filled afresh.
+   */
+  private followMaster(d: Doc, layout: LayoutId, master: Master, was: Master): void {
+    const from = layoutFrames(layout, this.size, was), to = layoutFrames(layout, this.size, master);
+    if (from.length !== to.length || from.some((f, i) => f.ph !== to[i].ph)) { this.fitPlaceholders(d, layout, master, { master: was, layout }); return; }
+    const old = textStyles(was, layout), now = textStyles(master, layout);
+    const used = new Set<number>();
+    for (const c of [...d.captions.values()]) {
+      if (!c.ph) continue;
+      const k = from.findIndex((f, i) => !used.has(i) && f.ph === c.ph && inFrame(c, f, old[c.ph!]));
+      const patch: Partial<Caption> = refitParas(c, phFmt(was, layout, c.ph), phFmt(master, layout, c.ph));
+      if (k >= 0) {
+        used.add(k);
+        const f = to[k];
+        Object.assign(patch, frameFields(frameFor(c, from[k], f), now));
+        // (a box that hasn't moved: the text exactly where it was)
+        if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
+      } else if (!c.inBox) patch.y = c.y + ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18));
+      const next = newFields(c, patch);
+      if (Object.keys(next).length) d.updateCaption(c.id, next);
+    }
+    if (titleOnBand(was) !== titleOnBand(master)) this.titlesOnBand(d, layout, master);
+  }
+
+  /**
+   * A slide's title after a design template with a band behind titles came or went: on the band
+   * (moved there when it stood anywhere else, as its color can't be read off the band) and made
+   * smaller when it is too long for it; back at its own size without one.
+   */
+  private titlesOnBand(d: Doc, layout: LayoutId, m: Master): void {
+    const on = titleOnBand(m);
+    const f = layoutFrames(layout, this.size, m).find((x) => x.ph === 'title');
+    const band = decorShapes(this.size, m, layout)[0];
+    const styles = textStyles(m, layout);
+    let first = true;
+    for (const c of [...d.captions.values()]) {
+      if (c.ph !== 'title') continue;
+      if (!on) { if (c.fit) d.updateCaption(c.id, { fit: undefined }); continue; }
+      if (!f || !first || band?.kind !== 'rect') continue;
+      first = false;
+      const r = placeholderRect(c, styles.title);
+      const there = !c.rot && c.boxH !== undefined && r.y1 >= band.y1 - 1 && r.y2 <= band.y2 + 1;
+      d.updateCaption(c.id, there ? { fit: 'shrink' } : { ...frameFields({ ...f, justify: c.justify }, styles), rot: undefined, dir: undefined });
+    }
   }
 
   /**
@@ -2331,15 +2592,17 @@ export class Deck {
     const own = (next.layouts ?? []).filter((l) => !isBuiltinLayout(l.id) || !sameData(l, builtinLayout(l.id))).map(copyLayout);
     const after: Master = { ...next, layouts: own };
     if (!own.length) delete after.layouts;
-    if (sameData(before, after)) return;
+    // (nor is the order a file's layouts were read in)
+    if (sameData({ ...before, layouts: deckLayouts(before) }, { ...after, layouts: deckLayouts(after) })) return;
     const slides = this.slides.slice();
     const laysBefore = slides.map((s) => s.layout);
     const laysAfter = slides.map((s) => (hasLayout(after, s.layout) ? s.layout : 'title-content'));
-    const look = (m: Master, l: LayoutId) => JSON.stringify([layoutDef(m, l).boxes, titleLook(m, l), (['title', 'subtitle', 'body'] as const).map((ph) => phFmt(m, l, ph))]);
+    const look = (m: Master, l: LayoutId) => JSON.stringify([layoutDef(m, l).boxes, titleLook(m, l), titleOnBand(m), (['title', 'subtitle', 'body'] as const).map((ph) => phFmt(m, l, ph))]);
     const restyle = !sameStyle(before.drawing, after.drawing);
     // layout items: unlocked deck-wide, every slide has its own copies (locked again, the copies go)
     const ownBefore = slides.map((s) => !!s.ownItems);
     const ownAfter = slides.map((_, i) => (after.itemsUnlocked ? ownBefore[i] || hasItems(after, laysAfter[i]) : before.itemsUnlocked ? false : ownBefore[i]));
+    const itemsBefore = restyle ? restyleItems({ ...before, drawing: after.drawing }, before.drawing, 'restyle') : before;
     const refit = slides.map((_, i) => laysBefore[i] !== laysAfter[i] || look(before, laysBefore[i]) !== look(after, laysAfter[i]));
     const changed = slides.map((_, i) => i).filter((i) => restyle || refit[i] || ownBefore[i] !== ownAfter[i]);
     const use = (m: Master, lays: LayoutId[], own: boolean[]) => {
@@ -2353,9 +2616,11 @@ export class Deck {
         const d = this.docOf(i);
         d.bulk(() => {
           if (restyle) applyStyle(d, after.drawing, 'restyle');
-          if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
+          if (refit[i] && laysBefore[i] === laysAfter[i]) this.followMaster(d, slides[i].layout, after, before);
+          else if (refit[i]) this.fitPlaceholders(d, slides[i].layout, after, { master: before, layout: laysBefore[i] });
           if (ownAfter[i] && !ownBefore[i]) copyItems(d, after, laysAfter[i]);
-          else if (ownBefore[i] && !ownAfter[i]) dropItems(d, before, laysBefore[i]);
+          // (the slide's copies are in the new drawing style by now: so are the items they are matched with)
+          else if (ownBefore[i] && !ownAfter[i]) dropItems(d, itemsBefore, laysBefore[i]);
         });
       }
     }, () => use(before, laysBefore, ownBefore), () => use(after, laysAfter, ownAfter));
@@ -2391,17 +2656,28 @@ export class Deck {
       this.onSwitch();
     };
     this.onSwitch();
-    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined);
+    this.record(label, () => { undoDeck(); put(before); }, () => { redoDeck(); put(after); }, slides.length === 1 ? slides[0] : undefined, slides.length > 1 ? slides : undefined);
   }
 
   /** Change the master (fonts, colours, background, logo, numbers, drawing style). */
   setMaster(m: Master): void {
     const before = this.master;
-    if (this.view) {
+    const restyle = !sameStyle(before.drawing, m.drawing);
+    if (this.view && !restyle) {
       // Slide Master view: the master's settings beside its pages (fonts and the rest of the text's look are on its page)
       const put = (x: Master) => { this.master = x; this.syncView(); this.onSwitch(); };
       put(m);
       this.record('Change Slide Master', () => put(before), () => put(m));
+      return;
+    }
+    if (titleOnBand(before) !== titleOnBand(m) && sameStyle(before.drawing, m.drawing)) {
+      // a template with a band behind its titles came or went: the titles go with it, in the same step
+      const put = (x: Master) => { this.master = x; this.restyleAll(); };
+      const on = this.slides.map((_, i) => i).filter((i) => !this.slides[i].canvas);
+      this.contentEdit('Change Slide Master', on, () => {
+        put(m);
+        for (const i of on) { const d = this.docOf(i); d.bulk(() => this.titlesOnBand(d, this.slides[i].layout, m)); }
+      }, () => put(before), () => put(m));
       return;
     }
     const apply = (x: Master) => {
@@ -2409,13 +2685,15 @@ export class Deck {
       this.restyleAll();
       this.onSwitch();
     };
-    if (sameStyle(before.drawing, m.drawing)) {
+    if (!restyle) {
       apply(m);
       this.record('Change Slide Master', () => apply(before), () => apply(m));
       return;
     }
     // a new drawing style (Structures: bond length, fonts) redraws the structures already on the
-    // slides in it, as File > Drawing Style does, in the same step
+    // slides in it, as File > Drawing Style does, in the same step (with those on the master and its
+    // layouts; in Slide Master view those are on the pages)
+    const after = this.view ? m : restyleItems(m, before.drawing, 'restyle');
     const use = (x: Master) => {
       this.master = x;
       this.restyleAll();
@@ -2426,8 +2704,8 @@ export class Deck {
         const d = this.docOf(i);
         d.bulk(() => applyStyle(d, m.drawing, 'restyle'));
       }
-      use(m);
-    }, () => use(before), () => use(m));
+      use(after);
+    }, () => use(before), () => use(after));
   }
 
   /**
@@ -2435,7 +2713,9 @@ export class Deck {
    * what is there in it; 'new-only' keeps what is there looking as it does. One undo step.
    */
   setDrawingStyle(next: DocStyle, how: RestyleHow): void {
-    const before = this.master, after = { ...before, drawing: { ...next } };
+    const before = this.master;
+    // (the structures on the master and its layouts too; in Slide Master view those are on the pages)
+    const after = this.view ? { ...before, drawing: { ...next } } : restyleItems({ ...before, drawing: { ...next } }, before.drawing, how);
     const use = (m: Master) => {
       this.master = m;
       this.restyleAll();
@@ -2452,8 +2732,10 @@ export class Deck {
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */
   useMaster(m: Master): void {
+    const band = titleOnBand(this.master) !== titleOnBand(m);
     this.master = m;
     this.restyleAll();
+    if (band) this.slides.forEach((s, i) => { if (!s.canvas) this.titlesOnBand(this.docOf(i), s.layout, m); });
   }
 
   /**
@@ -2471,7 +2753,7 @@ export class Deck {
           const t = p.text[i] ?? '';
           const start = startFields(this.master, p.layout, f.ph);
           const paras = t && start.paras ? t.split('\n').map(() => ({ ...start.paras![0] })) : start.paras;
-          d.addCaption({ ...frameFields(f, styles), runs: t ? [{ text: t }] : [], ...start, paras });
+          d.addCaption(putInBox({ ...frameFields(f, styles), runs: t ? [{ text: t }] : [], ...start, paras }, styles[f.ph], this.master.drawing.captionSize));
         });
       });
       return { id: this.nextSlideId++, layout: p.layout, doc: d, notes: p.notes ?? '' };
@@ -2513,24 +2795,26 @@ export class Deck {
     const keysBefore = canvases.map((s) => copyCanvas(s.canvas!));
     const keysAfter = keysBefore.map((c) => ({ ...c, keys: c.keys.map((x) => scaleKeyframe(x, old, size, k)) }));
     const putKeys = (cs: CanvasData[]) => canvases.forEach((s, j) => { s.canvas = copyCanvas(cs[j]); });
+    // comments stay beside what they are about, and motion paths end where they did among the slides' things
+    const slides = this.slides.slice();
+    type Marks = { comments?: PinnedComment[]; anims?: Anim[] }[];
+    const marksBefore: Marks = slides.map((s) => ({ comments: s.comments, anims: s.anims }));
+    const marksAfter: Marks = slides.map((s) => ({ comments: s.comments && scaleComments(s.comments, old, size, k), anims: s.anims && scaleAnims(s.anims, old, size, k) }));
+    const putMarks = (ms: Marks) => slides.forEach((s, j) => {
+      const { comments, anims } = copyMotion(ms[j]);
+      if (comments) s.comments = comments; else delete s.comments;
+      if (anims) s.anims = anims; else delete s.anims;
+    });
     // what the master and its layouts draw (their items) and the guides go where the slides' own things go (F193)
-    const moved = (c: Contents | undefined): Contents | undefined => {
-      if (!c) return c;
-      const t = new Doc();
-      t.restoreContents(c);
-      t.bulk(() => scaleContents(t, old, size, k));
-      return t.contents();
-    };
     const masterBefore = this.master;
-    const masterAfter: Master = { ...masterBefore };
-    if (masterBefore.items) masterAfter.items = moved(masterBefore.items);
-    if (masterBefore.layouts?.some((l) => l.items)) masterAfter.layouts = masterBefore.layouts.map((l) => (l.items ? { ...l, items: moved(l.items) } : l));
+    const masterAfter = editItems(masterBefore, masterBefore.drawing, (t) => scaleContents(t, old, size, k));
     const viewBefore = this.settings.view;
     const mapX = (x: number) => size.w / 2 + (x - old.w / 2) * k, mapY = (y: number) => size.h / 2 + (y - old.h / 2) * k;
     const viewAfter = viewBefore ? { ...viewBefore, guides: { x: viewBefore.guides.x.map(mapX), y: viewBefore.guides.y.map(mapY) } } : undefined;
     const putView = (v: typeof viewBefore) => { if (v) this.settings.view = v; else delete this.settings.view; };
     this.contentEdit('Change Slide Size', all, () => {
       putKeys(keysAfter);
+      putMarks(marksAfter);
       this.master = masterAfter;
       putView(viewAfter);
       this.size = { ...size };
@@ -2538,10 +2822,10 @@ export class Deck {
         const d = this.docOf(i);
         d.bulk(() => {
           scaleContents(d, old, size, k);
-          this.fitPlaceholders(d, this.slides[i].layout);
+          this.fitPlaceholders(d, this.slides[i].layout, this.master, { master: masterBefore, layout: this.slides[i].layout });
         });
       }
-    }, () => { this.size = old; this.master = masterBefore; putView(viewBefore); putKeys(keysBefore); }, () => { this.size = { ...size }; this.master = masterAfter; putView(viewAfter); putKeys(keysAfter); });
+    }, () => { this.size = old; this.master = masterBefore; putView(viewBefore); putKeys(keysBefore); putMarks(marksBefore); }, () => { this.size = { ...size }; this.master = masterAfter; putView(viewAfter); putKeys(keysAfter); putMarks(marksAfter); });
   }
 
   /**
@@ -2742,10 +3026,15 @@ export class Deck {
 
   /** Slides made from copies out of a deck, for this one (and this deck's master with any layouts they bring). */
   private adopt(from: SlideSource, keep: boolean): { slides: Slide[]; master: Master | undefined } {
+    const dx = (this.size.w - from.size.w) / 2, dy = (this.size.h - from.size.h) / 2;
+    const resized = Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6;
+    const restyle = !sameStyle(from.master.drawing, this.master.drawing);
     // layouts made in the other deck's master come with its slides, as in PowerPoint
+    // (what is drawn on them restyled and moved as the slides' own things are)
+    const source = keep || !(restyle || resized) ? from.master : editItems(restyle ? restyleItems({ ...from.master, drawing: this.master.drawing }, from.master.drawing, 'restyle') : from.master, this.master.drawing, (t) => scaleContents(t, from.size, this.size, 1));
     const used = [...new Set(from.slides.map((c) => c.layout))].filter((id) => hasLayout(from.master, id));
     const missing = used.filter((id) => !hasLayout(this.master, id));
-    const added = missing.map((id) => copyLayout(layoutDef(from.master, id)));
+    const added = missing.map((id) => copyLayout(layoutDef(source, id)));
     // (a layout of its own with the id of another one here: each deck numbers its own u1, u2…, so the
     // same id can be another layout; it comes in under a new id, its slides with it)
     // (not from this deck itself: its slides follow its own layouts as they are now, edited in
@@ -2756,7 +3045,7 @@ export class Deck {
     const sameDeck = from.origin !== undefined && from.origin === this.uid;
     for (const id of used) {
       if (sameDeck || isBuiltinLayout(id) || missing.includes(id)) continue;
-      const theirs = layoutDef(from.master, id);
+      const theirs = layoutDef(source, id);
       if (sameLayout(layoutDef(this.master, id), theirs)) continue;
       const twin = all.find((l) => !isBuiltinLayout(l.id) && sameLayout(l, theirs));
       if (twin) { renamed.set(id, twin.id); continue; }
@@ -2785,9 +3074,6 @@ export class Deck {
     const target = master ?? this.master;
     /** A pasted slide's layout here. */
     const here = (id: LayoutId): LayoutId => { const to = renamed.get(id) ?? id; return hasLayout(target, to) ? to : 'title-content'; };
-    const dx = (this.size.w - from.size.w) / 2, dy = (this.size.h - from.size.h) / 2;
-    const resized = Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6;
-    const restyle = !sameStyle(from.master.drawing, this.master.drawing);
     const slides = from.slides.map((c) => {
       const motion = copyMotion(c.motion);
       const d = new Doc();
@@ -2803,17 +3089,22 @@ export class Deck {
           const styles = textStyles(from.master, c.layout);
           for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]) });
           // and its template's shapes (a band behind a white title, say) in place of this deck's
-          const theirs = masterGraphics(from.size, from.master, c.layout, 0);
+          // (with a PowerPoint template's artwork, and what is drawn on its master and layout, behind those)
+          const theirs = masterGraphics(from.size, from.master, c.layout, 0), behind = behindSlide(from.size, from.master, c.layout, !!motion.ownItems);
           const ours = masterGraphics(this.size, target, here(c.layout), 0);
-          if (!motion.hideGraphics && JSON.stringify(theirs) !== JSON.stringify(ours)) {
+          if (!motion.hideGraphics && (JSON.stringify(theirs) !== JSON.stringify(ours) || (resized && behind.length) || !sameData(behind, behindSlide(this.size, target, here(c.layout), !!motion.ownItems)))) {
             motion.hideGraphics = true;
-            const z = Math.min(0, ...[...d.shapes.values()].map((x) => x.z ?? 0)) - 1;
+            const z = lowestZ(d.shapes.values()) - 1;
             for (const g of masterGraphics(from.size, from.master, c.layout, z)) d.addShape(g);
+            copyContents(d, behind.map((b) => ({ ...b, shapes: b.shapes.map((x) => ({ ...x, locked: true })) })), z);
           }
         }
         if (restyle) applyStyle(d, this.master.drawing, keep ? 'new-only' : 'restyle');
         if (resized) scaleContents(d, from.size, this.size, 1, keep);
       });
+      // (so do its comments and motion paths, as Slide Size moves them)
+      if (resized && motion.comments) motion.comments = scaleComments(motion.comments, from.size, this.size, 1);
+      if (resized && motion.anims) motion.anims = scaleAnims(motion.anims, from.size, this.size, 1);
       // (a canvas slide's camera goes where the drawing under it went, as Slide Size moves it)
       if (resized && motion.canvas) motion.canvas = { ...motion.canvas, keys: motion.canvas.keys.map((x) => scaleKeyframe(x, from.size, this.size, 1)) };
       const lay = here(c.layout);
@@ -2822,7 +3113,15 @@ export class Deck {
       if (kept !== undefined && !this.slides.some((x) => x.id === kept)) made.id = kept;
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
       // white title on its band, say, rather than moving to this size's places off the band)
-      if (resized && !keep) made.doc.bulk(() => this.fitPlaceholders(made.doc, lay, target));
+      if (!keep) {
+        const was = { master: from.master, layout: c.layout };
+        made.doc.bulk(() => {
+          if (resized) this.fitPlaceholders(made.doc, lay, target, was);
+          else followLayout(made.doc, this.size, was, { master: target, layout: lay });
+          // (a title that comes onto a design template's band, or off one, as when the template is changed)
+          if (titleOnBand(from.master) !== titleOnBand(target)) this.titlesOnBand(made.doc, lay, target);
+        });
+      }
       if (from.version && from.origin !== undefined) this.takenFrom.set(made, from.origin);
       return made;
     });
@@ -3078,7 +3377,7 @@ export class Deck {
    */
   insertRefsSlide(at: number, spec: RefListSpec, title = 'References'): Slide {
     const s = this.insertSlide(at, 'title-only', (doc) => {
-      for (const c of [...doc.captions.values()]) if (c.ph === 'title') doc.updateCaption(c.id, { runs: applyBase([{ text: title }], textStyles(this.master, 'title-only').title) });
+      for (const c of [...doc.captions.values()]) if (c.ph === 'title') doc.updateCaption(c.id, { runs: [{ text: title }] });
     }, 'Insert References Slide');
     s.refList = { ...spec };
     this.looks++;
@@ -3251,7 +3550,7 @@ export class Deck {
     const m = this.master;
     const v: MasterView = {
       real: { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: m },
-      defs: new Map(), wrote: new Map(), boxOfId: new Map(), base: masterBase(m), shown: { master: m, layout: m }, ids: new Set(),
+      defs: new Map(), wrote: new Map(), boxOfId: new Map(), base: masterBase(m), shown: { master: m, layout: m }, ids: new Set(), own: new Map(), settings: copySettings(this.settings),
     };
     const pages: Slide[] = [{ id: this.nextSlideId++, layout: MASTER_PAGE, doc: masterPageDoc(m, this.size), notes: '' }];
     for (const def of deckLayouts(m)) {
@@ -3298,18 +3597,32 @@ export class Deck {
     this.sections = v.real.sections;
     this.master = v.real.master;
     if (was) this.attach();
+    const from = this.undoList.length;
     this.applyMaster(next, 'Slide Master');
+    // (guides and grid settings changed in the view stay: their steps went with the view's history, so they are part of this one)
+    if (!sameData(v.settings, this.settings)) {
+      const before = v.settings, after = copySettings(this.settings);
+      const put = (x: DeckSettings) => { this.settings = copySettings(x); this.onChange(); };
+      this.record('Slide Master', () => put(before), () => put(after));
+      this.joinSince(from, 'Slide Master');
+    }
     this.onSwitch();
     this.onChange();
   }
 
-  /** Do `fn` with the deck's own slides in place of Slide Master view's pages (saving while the view is open). */
+  /**
+   * Do `fn` with the deck's own slides in place of Slide Master view's pages (saving while the view is
+   * open). A step it makes goes in the slides' own history, there to undo once the view closes; the
+   * screen, which goes on showing the view, isn't told of it.
+   */
   outOfView<T>(fn: () => T): T {
     const v = this.view;
     if (!v) return fn();
-    const now = { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: this.master, attached: this.attached };
+    const now = { slides: this.slides, index: this.index, undo: this.undoList, redo: this.redoList, sections: this.sections, master: this.master, attached: this.attached, onChange: this.onChange, onSwitch: this.onSwitch, onMotion: this.onMotion };
     this.view = null;
     this.slides = v.real.slides; this.index = v.real.index; this.sections = v.real.sections; this.master = v.real.master;
+    this.undoList = v.real.undo; this.redoList = v.real.redo;
+    this.onChange = this.onSwitch = this.onMotion = () => {};
     // the deck's own slides are all in their own drawings while the view is open
     this.attached = false;
     try {
@@ -3318,6 +3631,7 @@ export class Deck {
       this.view = v;
       this.slides = now.slides; this.index = now.index; this.undoList = now.undo; this.redoList = now.redo; this.sections = now.sections; this.master = now.master;
       this.attached = now.attached;
+      this.onChange = now.onChange; this.onSwitch = now.onSwitch; this.onMotion = now.onMotion;
     }
   }
 
@@ -3357,11 +3671,12 @@ export class Deck {
   insertLayout(): void {
     const v = this.view;
     if (!v) return;
-    const id = newLayoutId([...v.ids].map((x) => ({ id: x }) as LayoutDef));
+    const id = this.freeLayoutId(v);
     const names = new Set(deckLayouts(this.master).map((l) => l.name));
     let name = 'Custom Layout';
     for (let n = 2; names.has(name); n++) name = `Custom Layout ${n}`;
-    this.addPage({ id, name, boxes: builtinLayout('title-content').boxes }, 'Insert Layout');
+    // (its title and text where the master's are)
+    this.addPage({ id, name, boxes: masterBoxes(this.master).map(({ lst: _lst, ...b }) => b) }, 'Insert Layout');
   }
 
   /** A copy of the layout being edited, after it (Duplicate Layout). */
@@ -3369,13 +3684,19 @@ export class Deck {
     const v = this.view;
     const def = this.pageLayout();
     if (!v || !def) return;
-    const id = newLayoutId([...v.ids].map((x) => ({ id: x }) as LayoutDef));
+    const id = this.freeLayoutId(v);
     const { pptType: _p, ...rest } = copyLayout(def);
     void _p;
-    this.addPage({ ...rest, id, name: `${def.name} copy` }, 'Duplicate Layout');
+    this.addPage({ ...rest, id, name: `${def.name} copy` }, 'Duplicate Layout', this.master.art?.layouts?.[def.id]);
   }
 
-  private addPage(def: LayoutDef, label: string): void {
+  /** An id for a new layout: not one a layout in this view had, nor one a template's artwork is kept under (a layout deleted before leaves its own). */
+  private freeLayoutId(v: MasterView): LayoutId {
+    return newLayoutId([...v.ids, ...Object.keys(this.master.art?.layouts ?? {})].map((x) => ({ id: x }) as LayoutDef));
+  }
+
+  /** A page for a new layout, after the page being edited; `art`: the template's artwork on the layout it is a copy of. */
+  private addPage(def: LayoutDef, label: string, art?: ArtLayer): void {
     const v = this.view!;
     v.ids.add(def.id);
     const { doc, wrote, boxOfId } = layoutPageDoc(this.master, def, this.size);
@@ -3385,7 +3706,12 @@ export class Deck {
     v.defs.set(s, meta);
     v.wrote.set(s, wrote);
     v.boxOfId.set(s, boxOfId);
-    this.insert(this.index + 1, [s], label);
+    const putArt = (layer: ArtLayer | undefined) => {
+      const all = { ...this.master.art!.layouts };
+      if (layer) all[def.id] = structuredClone(layer); else delete all[def.id];
+      this.master = { ...this.master, art: { ...this.master.art!, layouts: all } };
+    };
+    this.insert(this.index + 1, [s], label, undefined, undefined, art && { redo: () => putArt(art), undo: () => putArt(undefined) });
     this.syncView();
   }
 
@@ -3433,22 +3759,26 @@ export class Deck {
       const was = withLayout(before, meta), now = withLayout(m, meta);
       const oldBase = d.textStyles ?? textStyles(was, meta.id, false), newBase = textStyles(now, meta.id, false);
       d.bulk(() => {
+        const first = new Set<Placeholder>();
         for (const c of pagePlaceholders(d)) {
           const ph = c.ph!;
+          // (what the layout was given on its page stays when the master has the same for a while and then not: its undo is the master's alone)
+          const kept = first.has(ph) ? undefined : v.own.get(s)?.[ph];
+          first.add(ph);
           const patch: Partial<Caption> = {};
           // its box stays put when its text's size changes (a box's top is a line's ascent above its first baseline)
-          const dy = ASCENT * ((newBase[ph].size ?? 18) - (oldBase[ph]?.size ?? 18));
+          const dy = c.inBox ? 0 : ASCENT * ((newBase[ph].size ?? 18) - (oldBase[ph]?.size ?? 18));
           if (Math.abs(dy) > 1e-9) patch.y = c.y + dy;
           // where the master's box was, it follows it
           if (boxMoved && ph !== 'subtitle') {
             const r = placeholderRect(c, oldBase[ph]);
             const ob = oldBoxes.find((b) => b.ph === ph), nb = newBoxes.find((b) => b.ph === ph);
             const at = (b: PlaceholderBox) => ({ x1: b.x * this.size.w, y1: b.y * this.size.h, x2: (b.x + b.w) * this.size.w, y2: (b.y + b.h) * this.size.h });
+            const nf = nb && boxFrame(nb, this.size);
             if (ob && nb) {
               const o = at(ob);
               if (Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                const n = at(nb);
-                Object.assign(patch, frameFields({ ph, x: n.x1, y: n.y1, w: n.x2 - n.x1, h: n.y2 - n.y1, justify: c.justify }, newBase));
+                Object.assign(patch, frameFields({ ...nf!, justify: c.justify }, newBase));
                 delete patch.justify;
               }
             }
@@ -3459,7 +3789,7 @@ export class Deck {
             const to = { ...from };
             const oldM = masterFmt(was, ph, meta.id), newM = masterFmt(now, ph, meta.id);
             for (const k of FMT_PARA) {
-              if (meta.fmt?.[ph]?.[k] !== undefined || oldM[k] === newM[k]) continue;
+              if (meta.fmt?.[ph]?.[k] !== undefined || oldM[k] === newM[k] || kept?.[k] !== undefined) continue;
               if (captionLook(c).para[k] === from[k]) (to as Record<string, unknown>)[k] = newM[k];
             }
             if (JSON.stringify(to) !== JSON.stringify(from)) Object.assign(patch, refitParas(c, from, to));
@@ -3474,8 +3804,19 @@ export class Deck {
           for (const k of FMT_PARA) if (meta.fmt?.[ph]?.[k] === undefined && oldM[k] !== newM[k]) (from as Record<string, unknown>)[k] = newM[k];
         }
       });
+      const restyled = !sameData(d.textStyles, newBase);
       d.textStyles = newBase;
-      layouts.push(readLayoutPage(d, meta, m, w, this.size, v.boxOfId.get(s) ?? new Map()));
+      if (restyled) d.settleText();
+      const def = readLayoutPage(d, meta, m, w, this.size, v.boxOfId.get(s) ?? new Map());
+      layouts.push(def);
+      const own: Partial<Record<Placeholder, PlaceholderFmt>> = {};
+      for (const c of pagePlaceholders(d)) {
+        const ph = c.ph!;
+        if (own[ph]) continue;
+        const para = captionLook(c).para, had = v.own.get(s)?.[ph];
+        own[ph] = Object.fromEntries(FMT_PARA.filter((k) => def.fmt?.[ph]?.[k] !== undefined || (had?.[k] !== undefined && had[k] === para[k])).map((k) => [k, para[k]]));
+      }
+      v.own.set(s, own);
     });
     m.layouts = layouts;
     this.master = m;
