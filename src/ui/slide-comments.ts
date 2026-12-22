@@ -49,6 +49,9 @@ export function commentAnchor(sel: { atoms: Set<number>; captions: Set<number>; 
   return { x: b.x2 + 4, y: b.y1 };
 }
 
+/** The slide a comment's card was made for. */
+interface CardSlide { deck: Deck; slide: Deck['slides'][number] }
+
 /** A marker's size on screen, in pixels (with room for its initials and number). */
 const MARKER_W = 40, MARKER_H = 24;
 
@@ -146,11 +149,23 @@ export class SlideComments {
     this.hooks.deck()?.setComments(list.filter((c) => c.id !== d), label);
   }
 
-  private patch(id: number, fn: (c: PinnedComment) => PinnedComment, label: string): void {
+  /** Change a comment: on the slide showing, or on the slide its card was made for (`at`), which may no longer show. */
+  private patch(id: number, fn: (c: PinnedComment) => PinnedComment, label: string, at?: CardSlide): void {
+    if (at && this.gone(at)) {
+      const k = at.deck.slides.indexOf(at.slide);
+      if (k >= 0) at.deck.setComments((at.slide.comments ?? []).map((c) => (c.id === id ? fn(c) : c)), label, k);
+      return;
+    }
     let changed = false;
     const list = this.comments().map((c) => { if (c.id !== id) return c; const n = fn(c); changed ||= n !== c; return n; });
     // (nothing changed, as an Edit left as it was: no step)
     if (changed) this.change(list, label);
+  }
+
+  /** Whether another slide (or tab) shows than the one a card was made for: comments are numbered on each slide, so its number is another comment there. */
+  private gone(at: CardSlide): boolean {
+    const d = this.hooks.deck();
+    return d !== at.deck || d.current !== at.slide;
   }
 
   // ---------------------------------------------------------------- showing
@@ -163,8 +178,23 @@ export class SlideComments {
     this.update();
   }
 
+  /** The slide the cards showing were made for. */
+  private made: CardSlide | null = null;
+
+  /** Cards made for another slide, or for another open copy of the presentation (whose slides and comments have the same numbers), are made again: what is typed in one goes on its own slide first. */
+  private leaveOthers(): void {
+    if (!this.made || !this.gone(this.made)) return;
+    this.made = null;
+    this.key = '';
+    const typing = document.activeElement;
+    if (typing instanceof HTMLElement && this.list.contains(typing)) typing.blur();
+    this.draft = null;
+    this.editing = null;
+  }
+
   /** Show what there is for the mode and slide (the deck changed, or another slide is shown). */
   update(): void {
+    this.leaveOthers();
     const deck = this.hooks.deck();
     this.section.hidden = !(deck && this.shown);
     this.markers.hidden = !(deck && this.shown);
@@ -174,6 +204,7 @@ export class SlideComments {
     const key = `${deck.current?.id}|${this.active}|${this.editing}|${JSON.stringify(list)}`;
     if (key !== this.key) {
       this.key = key;
+      this.made = deck.current ? { deck, slide: deck.current } : null;
       this.list.replaceChildren(...list.map((c, i) => {
         const card = threadCard(c, { active: c.id === this.active, editing: c.id === this.editing, actions: this.actions(c.id), label: `Comment ${i + 1}`, rich: true });
         return card;
@@ -241,6 +272,8 @@ export class SlideComments {
   // ---------------------------------------------------------------- changes
 
   private actions(id: number): ThreadActions {
+    const deck = this.hooks.deck(), slide = deck?.current;
+    const at = deck && slide ? { deck, slide } : undefined;
     const note = (text: string, runs?: NoteRun[] | null) => withNoteRuns({ author: reviewAuthor() || 'Author', date: revisionDate(), text }, text, runs);
     return {
       edit: (text, reply, runs) => {
@@ -250,7 +283,8 @@ export class SlideComments {
         const d = this.draft;
         if (d && d.c.id === id) {
           this.draft = null;
-          this.hooks.deck()?.setComments([...(this.hooks.deck()?.current?.comments ?? []), withNoteRuns(d.c, text, runs)], 'New Comment');
+          const k = at ? at.deck.slides.indexOf(at.slide) : -1;
+          if (at && k >= 0) at.deck.setComments([...(at.slide.comments ?? []), withNoteRuns(d.c, text, runs)], 'New Comment', k);
           this.update();
           this.hooks.focus();
           return;
@@ -263,22 +297,22 @@ export class SlideComments {
           const replies = [...(c.replies ?? [])];
           replies[reply] = now!;
           return { ...c, replies };
-        }, 'Edit Comment');
+        }, 'Edit Comment', at);
         this.update();
         this.hooks.focus();
       },
       reply: async (text, runs) => {
         if (!reviewAuthor() && !(await this.hooks.askName())) return;
         this.active = id;
-        this.patch(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
+        this.patch(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment', at);
         this.update();
       },
-      removeReply: (i) => { this.patch(id, (c) => { const replies = (c.replies ?? []).filter((_, k) => k !== i); const { replies: _, ...rest } = c; return replies.length ? { ...rest, replies } : rest; }, 'Delete Reply'); this.update(); },
-      resolve: (done) => { this.patch(id, (c) => { const { done: _, ...rest } = c; return done ? { ...rest, done: true } : rest; }, done ? 'Resolve Comment' : 'Reopen Comment'); this.update(); },
+      removeReply: (i) => { this.patch(id, (c) => { const replies = (c.replies ?? []).filter((_, k) => k !== i); const { replies: _, ...rest } = c; return replies.length ? { ...rest, replies } : rest; }, 'Delete Reply', at); this.update(); },
+      resolve: (done) => { this.patch(id, (c) => { const { done: _, ...rest } = c; return done ? { ...rest, done: true } : rest; }, done ? 'Resolve Comment' : 'Reopen Comment', at); this.update(); },
       remove: () => this.remove(id),
       focus: () => { if (this.active !== id) { this.active = id; this.update(); } },
       // a new comment left empty goes as if never made
-      cancelNew: () => { this.editing = null; if (this.draft?.c.id === id) this.draft = null; else this.remove(id); this.update(); this.hooks.focus(); },
+      cancelNew: () => { this.editing = null; if (this.draft?.c.id === id) this.draft = null; else if (!at || !this.gone(at)) this.remove(id); this.update(); this.hooks.focus(); },
     };
   }
 
@@ -352,6 +386,9 @@ export class SlideComments {
 
   /** Another slide is shown: nothing on it is looked at yet. */
   slideChanged(): void {
+    // (a comment still being typed is kept, on the slide it was typed on)
+    const typing = document.activeElement;
+    if (typing instanceof HTMLElement && this.list.contains(typing)) typing.blur();
     this.draft = null;
     if (!this.comments().some((c) => c.id === this.active)) this.active = null;
     this.editing = null;

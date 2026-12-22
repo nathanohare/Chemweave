@@ -8,6 +8,9 @@ export interface ReactionParts<T> {
   products: T[];
 }
 
+/** A reaction SMILES at its two arrows: the > of a dative bond, N->[Cu], is a bond's. */
+const splitArrows = (t: string): string[] => t.replace(/->/g, '-\u0001').split('>').map((p) => p.replace(/\u0001/g, '>'));
+
 /** Is this text a reaction SMILES (two '>' and SMILES characters, nothing else)? */
 export function isReactionSmiles(text: string): boolean {
   // (CXSMILES extras, " |…|", taken off the end: found from the first white space, not by a pattern
@@ -20,7 +23,7 @@ export function isReactionSmiles(text: string): boolean {
     t = t.slice(0, sp);
   }
   if (!t) return false;
-  const parts = t.split('>');
+  const parts = splitArrows(t).map((p) => p.replace(/->|<-/g, '-'));
   return parts.length === 3 && (parts[0] !== '' || parts[2] !== '') && parts.every((p) => /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]*$/.test(p));
 }
 
@@ -198,7 +201,7 @@ export function cxLeftOutNote(text: string): string {
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
   const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
-  const [r, a, p] = (m ? m[1] : text.trim()).split('>');
+  const [r, a, p] = splitArrows(m ? m[1] : text.trim());
   const each = (s: string | undefined) => (s ?? '').split('.').filter(Boolean);
   const parts = { reactants: each(r), agents: each(a), products: each(p) };
   if (!m) return parts;

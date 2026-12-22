@@ -293,7 +293,7 @@ import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, isTypingField } from './editor/field-keys';
+import { fieldKeyHandler, isTypingField, leaveTypedBox } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -6492,6 +6492,9 @@ const ws: Workspace = new Workspace(doc, {
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
   leave: (tab) => {
+    // what is typed in a ribbon or panel box, or in Outline View, goes into this tab while it still shows
+    leaveTypedBox();
+    if (outlineView.shown) outlineView.show(false);
     // the template window belongs to the new file it opened over
     closeTemplateWindow();
     // (the Canvas ribbon's Symbol and Spacing drop-downs are over the window, not in the ribbon that goes)
@@ -6513,7 +6516,8 @@ const ws: Workspace = new Workspace(doc, {
   enter: (tab, opened) => enterTab(tab, opened),
   besideKeys: () => setSplitSide(true),
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
-  closing: () => finishTab(),
+  // (a box that takes its text only when left, such as a sheet's text box, is left first, so the tab reads unsaved)
+  closing: () => { leaveTypedBox(); finishTab(); },
   typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform still being drawn ends in it)
   paneLeave: () => { editor.finishUnfinished(); editor.closeCaption(); },
@@ -7599,11 +7603,12 @@ const slideListHooks = {
   go: (i: number) => {
     const d = masterViewNow();
     if (!d) return goSlide(i);
+    leaveSlideBox();
     finishTyping();
     d.go(i);
   },
   remove: (ix: number[]) => (masterViewNow() ? void command('delete-layout') : removeSlides(ix)),
-  duplicate: (ix: number[]) => { const d = deckNow(); if (!d) return; finishTyping(); if (d.inMasterView) d.duplicateLayout(); else d.duplicate(ix); },
+  duplicate: (ix: number[]) => { const d = deckNow(); if (!d) return; leaveSlideBox(); finishTyping(); if (d.inMasterView) d.duplicateLayout(); else d.duplicate(ix); },
   add: () => (masterViewNow() ? void command('insert-layout') : newSlide()),
   copy: (ix: number[]) => { if (!masterViewNow()) copySlides(ix, false); },
   cut: (ix: number[]) => { if (!masterViewNow()) copySlides(ix, true); },
@@ -7902,9 +7907,19 @@ function hideSlides(): void {
   flash(hide ? `${n > 1 ? `${n} slides are` : 'The slide is'} hidden: the slide show skips ${n > 1 ? 'them' : 'it'}, and PowerPoint will too.` : `${n > 1 ? `${n} slides` : 'The slide'} will show in the slide show again.`);
 }
 
+/**
+ * Before another slide shows: what is typed in a ribbon or panel box (a transition's time, a comment)
+ * goes onto the slide it was typed for. (Scrolling to the next slide leaves the focus in the box.) The
+ * speaker notes and Outline View keep the focus: they know which slide each word is for.
+ */
+function leaveSlideBox(): void {
+  if (!document.activeElement?.closest('#notes-pane, #slide-outline')) leaveTypedBox();
+}
+
 function goSlide(i: number): void {
   const d = deckNow();
   if (!d) return;
+  leaveSlideBox();
   // (Slide Master view shows layout pages in place of the slides: the slide asked for is in the deck itself)
   closeMasterView();
   if (i < 0 || i >= d.slides.length) return;
@@ -7915,6 +7930,7 @@ function goSlide(i: number): void {
 function newSlide(layout?: LayoutId): void {
   const d = deckNow();
   if (!d) { flash('Slides are for presentations: use File ▸ New ▸ Blank presentation, or open a PowerPoint file.'); return; }
+  leaveSlideBox();
   finishTyping();
   d.addSlide(layout);
 }
@@ -7922,6 +7938,7 @@ function newSlide(layout?: LayoutId): void {
 function removeSlides(ix: number[]): void {
   const d = deckNow();
   if (!d) return;
+  leaveSlideBox();
   finishTyping();
   if (!d.remove(ix)) flash('A presentation needs at least one slide.');
 }
@@ -7929,6 +7946,7 @@ function removeSlides(ix: number[]): void {
 function setLayout(l: LayoutId): void {
   const d = deckNow();
   if (!d) return;
+  leaveSlideBox();
   finishTyping();
   d.setLayout(l);
 }
@@ -9563,7 +9581,7 @@ async function zoteroSlides(command: ZoteroCommand): Promise<void> {
     change: (refs, slides) => { d.setRefState(refs, slides, 'Zotero', join); join = true; },
     addRefsSlide: () => { const s = d.insertRefsSlide(d.slides.length, { which: 'shown' }); join = false; return s.id; },
     removeSlide: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0) d.remove([i]); join = false; },
-    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) { finishTyping(); d.go(i); } },
+    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) { leaveSlideBox(); finishTyping(); d.go(i); } },
     choose: (text, labels) => chooseButtons('Zotero', text, labels, 0),
     activate: () => { void invoke('zotero_activate').catch(() => {}); },
   };
@@ -9592,6 +9610,7 @@ function zoteroSlidesMenu(): void {
 async function referencesSlide(): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
+  leaveSlideBox();
   finishTyping();
   const existing = d.slides.findIndex((s) => s.refList);
   if (existing >= 0) { d.go(existing); void referencesSlideOptions(); return; }
@@ -10654,7 +10673,7 @@ async function batchConvert(): Promise<void> {
   const lines: string[] = [];
   let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
   // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
-  const changed = new Map<string, number>();
+  const changed = new Map<string, number>(), unshown = new Map<string, number>();
   // (each molfile written, so what it holds differently from its drawing can be said)
   const mols: MolNoteSource[] = [];
   // (the files' atom lists and query bonds, said as opening them says them)
@@ -10669,6 +10688,8 @@ async function batchConvert(): Promise<void> {
     leftOut += got.leftOut;
     if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
     addQueryCounts(query, got.query);
+    // (what a ChemDraw file had that isn't shown, as opening it says)
+    for (const n of got.notes ?? []) unshown.set(n, (unshown.get(n) ?? 0) + 1);
     for (const it of got.items) {
       if (format === 'smi') {
         const line = await smilesLine(it, deps);
@@ -10689,7 +10710,7 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
-  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, mols, query };
+  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, unshown, mols, query };
   if (!done) { flash(batchSummary(tally).text, 8000); return; }
   try {
     if (format === 'smi') {
@@ -13902,7 +13923,7 @@ function goToIssue(p: IssuePlace): void {
   }
   if (p.kind !== 'drawing') return;
   const deck = deckNow();
-  if (deck && p.slide !== undefined) { finishTyping(); closeMasterView(); deck.go(p.slide); }
+  if (deck && p.slide !== undefined) { leaveSlideBox(); finishTyping(); closeMasterView(); deck.go(p.slide); }
   // brought into view (zoomed in to it), then picked whole
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);
@@ -14550,7 +14571,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'keyframe-unspot': () => keyframeCommands.unspot(),
   'keyframe-detour': () => keyframeCommands.detour(),
   'canvas-show-options': () => void keyframeCommands.showOptions(),
-  'duplicate-slide': () => { const d = deckNow(); if (d) { finishTyping(); d.duplicate(pickedSlides()); } },
+  'duplicate-slide': () => { const d = deckNow(); if (d) { leaveSlideBox(); finishTyping(); d.duplicate(pickedSlides()); } },
   'delete-slide': () => removeSlides(pickedSlides()),
   'cut-slides': () => copySlides(pickedSlides(), true),
   'copy-slides': () => copySlides(pickedSlides(), false),
@@ -21674,7 +21695,8 @@ editor.onScrollPast = (dir) => {
   if (!orientPrefs.slideScroll || !d || d.current?.canvas) return false;
   const i = d.index + dir;
   if (i < 0 || i >= d.slides.length) return false;
-  // (a label or text being typed is kept on its own slide first, as when a slide is picked in the list)
+  // (what is typed in a box, a label or a text is kept on its own slide first, as when a slide is picked in the list)
+  leaveSlideBox();
   finishTyping();
   d.go(i);
   return true;

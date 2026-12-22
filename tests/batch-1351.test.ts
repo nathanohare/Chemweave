@@ -75,7 +75,7 @@ it('selects a layout thumbnail without navigating to an ordinary slide', () => {
   const go = vi.fn();
   const ordinary = vi.fn();
   const select = run<(i: number) => void>(hooks, 'slideListHooks.go', {
-    masterViewNow: () => ({ go }), finishTyping: () => {}, goSlide: ordinary,
+    masterViewNow: () => ({ go }), leaveSlideBox: () => {}, finishTyping: () => {}, goSlide: ordinary,
   });
   select(3);
   expect(go).toHaveBeenCalledWith(3);
