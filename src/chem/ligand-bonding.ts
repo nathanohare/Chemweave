@@ -140,10 +140,13 @@ export function sameDonorAtoms(a: { label?: string | null; group?: string }): bo
   let same = false;
   if (named && kept && named.atoms.length && kept.atoms.length) {
     // (null for a name of the person's own with more donors than any ligand: not one counted here)
-    const want = donorSites(named, MOST_DONORS);
+    // (an anion spelled out, acac's or acetate's O⁻, is the O the name's own drawing has as OH: as
+    // many of them as the bonds the ligand shares, its X; coordinators #1627)
+    const x = ligandByAbbr(a.label)?.x ?? 0;
+    const want = donorSites(named, MOST_DONORS, x);
     // (the donors' kinds compared first, a sort of each list: the walks below are made only when the
     // group has as many donors as the name, a few, so a large group costs one pass over its atoms)
-    const got = want?.sites.length ? donorSites(kept, want.sites.length) : null;
+    const got = want?.sites.length ? donorSites(kept, want.sites.length, x) : null;
     same = !!want && !!got && String(want.kinds) === String(got.kinds)
       && (want.join === got.join || joinsByDonor(a.label, kept.atoms[0].z, got.join, want.kinds))
       && donorSpacing(named, want.sites) === donorSpacing(kept, got.sites);
@@ -166,9 +169,10 @@ const donorsSame = new Map<string, boolean>();
  * A ligand graph's donor atoms (DONOR_ELEMENTS, not dummies), each described by element, charge,
  * whether it gives a lone pair and its bonds' kind; `join`, the same for the joining atom (the first).
  * Null when there are more than `most` of them (no match for a name with that many). An aromatic five-ring's
- * N, O or S drawn Kekulé (pyrrole's NH, furan's O) is described as the aromatic spelling is.
+ * N, O or S drawn Kekulé (pyrrole's NH, furan's O) is described as the aromatic spelling is. The first
+ * `x` atoms spelled O⁻ or S⁻ on one single bond are described as the OH or SH they come from.
  */
-function donorSites(g: MiniGraph, most: number): { sites: number[]; kinds: string[]; join: string } | null {
+function donorSites(g: MiniGraph, most: number, x: number): { sites: number[]; kinds: string[]; join: string } | null {
   const sum = new Array<number>(g.atoms.length).fill(0);
   const kind = new Array<number>(g.atoms.length).fill(1);
   for (const b of g.bonds) for (const k of [b.a, b.b]) {
@@ -176,8 +180,9 @@ function donorSites(g: MiniGraph, most: number): { sites: number[]; kinds: strin
     kind[k] = Math.max(kind[k], b.order >= 3 ? 3 : b.order > 1 ? 2 : 1);
   }
   const near = neighborsOf(g);
+  const anions = new Set(g.atoms.flatMap((p, k) => (p.charge === -1 && (p.z === 8 || p.z === 16) && !p.hCount && sum[k] === 1 ? [k] : [])).slice(0, x));
   const describe = (k: number) => {
-    const x = g.atoms[k];
+    const x = anions.has(k) ? { ...g.atoms[k], charge: 0 } : g.atoms[k];
     const inRing = !x.aromatic && fiveRingPair(g, near, k);
     if (x.aromatic || inRing) kind[k] = Math.max(kind[k], 2);
     if (x.dummy || !DONOR_ELEMENTS.has(x.z)) return `${x.dummy ? '*' : x.z}${x.charge || ''}`;

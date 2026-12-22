@@ -3,6 +3,7 @@
 // the picture of a drawing shown to the assistant.
 
 import { readFile, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { OUT_FORMATS, figureTransformNote, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
@@ -159,7 +160,7 @@ export async function recordAt(path: string, args: Args, key = 'index'): Promise
   const left = unreadNote(path, { count: 0, which: [], ...(unread.partial ? { partial: unread.partial } : {}) });
   // (for the open window: each thing left out a short sentence of its own, without the file's path,
   // which a window note's 300 characters would otherwise be spent on; outside review of #1285)
-  const windowNotes = [...(unread.partial ?? []).map((p) => `${p[0].toUpperCase()}${p.slice(1).replace(/\.$/, '')}.`), ...(notes ?? [])];
+  const windowNotes = [...(unread.partial ?? []).map((p) => `${p[0].toUpperCase()}${p.slice(1).replace(/\.$/, '')}.`), ...(notes ?? []).map((n) => (n.startsWith(`${path}: `) ? n.slice(path.length + 2) : n.replaceAll(path, basename(path))))];
   if (d) return { d, i, total, notes: [...(left ? [left] : []), ...(notes ?? [])], windowNotes };
   if (empty?.includes(i)) throw new Error(`${path}: slide ${i + 1} (record ${i}) is empty.`);
   if (i < total) throw new Error(unreadNote(path, unread) || `${path}: record ${i} could not be read.`);
@@ -169,6 +170,23 @@ export async function recordAt(path: string, args: Args, key = 'index'): Promise
 /** A note for an input of several drawings when no index was given: which one was used. */
 export function recordNote(path: string, total: number, given: boolean, key = 'index'): string[] {
   return total > 1 && !given ? [`${path} holds ${total} drawings; record 0 of ${total} was used (give "${key}" for another)`] : [];
+}
+
+/**
+ * A tool's arguments with each true-or-false one given as text ("true", "False") made one, as numbers
+ * given as text are taken; anything else for one is refused, so that "overwrite": "yes" is not
+ * taken as false without a word. One left empty is as if left out.
+ */
+export function withBooleans(args: Args, properties: Record<string, unknown>): Args {
+  const out = { ...args };
+  for (const [key, p] of Object.entries(properties)) {
+    if ((p as { type?: unknown } | null)?.type !== 'boolean' || !Object.hasOwn(args, key) || typeof args[key] === 'boolean') continue;
+    const v = args[key], t = typeof v === 'string' ? v.trim().toLowerCase() : v;
+    if (t === undefined || t === null || t === '') delete out[key];
+    else if (t === 'true' || t === 'false') out[key] = t === 'true';
+    else throw new Error(`"${key}" must be true or false, not ${JSON.stringify(v)}.`);
+  }
+  return out;
 }
 
 export const str = (args: Args, key: string, required = true): string => {
