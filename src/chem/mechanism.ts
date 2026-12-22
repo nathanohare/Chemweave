@@ -254,12 +254,22 @@ export function symbolShown(doc: Doc, s: Shape): boolean {
   return !(s.hidden || s.ole?.hidden) && !ownerOf(doc, s).held;
 }
 
+/** The drawing's lone pairs, radical dots and circled minus signs (picked out once for each version of the drawing). */
+const electronShapes = new WeakMap<Doc, { stamp: string; list: Shape[] }>();
+function electronsDrawn(doc: Doc): Shape[] {
+  const got = electronShapes.get(doc);
+  if (got && got.stamp === doc.stamp) return got.list;
+  const list = [...doc.shapes.values()].filter(isElectrons);
+  electronShapes.set(doc, { stamp: doc.stamp, list });
+  return list;
+}
+
 /** The lone pairs (and radical dots and circled minus signs) drawn on an atom and shown (not hidden in the Layers panel or in PowerPoint). */
 export function pairsOn(doc: Doc, id: number): Shape[] {
   const a = doc.atoms.get(id);
   if (!a) return [];
   const L = doc.style.bondLength;
-  return [...doc.shapes.values()].filter((s) => isElectrons(s) && !s.hidden && !s.ole?.hidden
+  return electronsDrawn(doc).filter((s) => !s.hidden && !s.ole?.hidden
     // (stuck to it, it may be farther off, past the H of its label)
     && (dist(shapeCentre(s), a) < 0.7 * L || (s.pin?.on === 'atom' && s.pin.ref[0] === id)) && pairOwner(doc, s) === id);
 }
@@ -1211,6 +1221,20 @@ interface ClashScene {
   soft: (Vec & { r: number })[];
 }
 
+/**
+ * Does this sign or lone pair make way for a new arrow? Kept for each version of the drawing (`true` and `false` for one
+ * from a bond or not): an arrow being drawn asks it of the same symbols at every move of the pointer.
+ */
+const waysGiven = new WeakMap<Doc, { stamp: string; got: Map<string, boolean> }>();
+function givesWay(doc: Doc, m: Measure, s: Shape, bond: boolean): boolean {
+  let kept = waysGiven.get(doc);
+  if (kept?.stamp !== doc.stamp) waysGiven.set(doc, kept = { stamp: doc.stamp, got: new Map() });
+  const key = `${s.id}/${bond}`;
+  let is = kept.got.get(key);
+  if (is === undefined) kept.got.set(key, is = placedSign(doc, m, s) !== null || (bond && pairMoves(doc, m, s)));
+  return is;
+}
+
 /** The atoms, bonds and symbols drawn within 1.5 bond lengths of a rectangle. */
 function clashScene(doc: Doc, m: Measure, r: Rect, making = false, bond = false): ClashScene {
   const pad = 1.5 * doc.style.bondLength;
@@ -1223,7 +1247,7 @@ function clashScene(doc: Doc, m: Measure, r: Rect, making = false, bond = false)
     symbols: [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && !s.hidden && !s.ole?.hidden && near(shapeCentre(s)) && !symbolAtom(doc, s).unseen
       // (a charge's sign placed for its atom makes way for a new arrow: chargesByAtoms)
       // (and so does a lone pair the program placed, for one from a bond: pairsClearOf)
-      && !(making && (placedSign(doc, m, s) !== null || (bond && pairMoves(doc, m, s))) && soft.push(spot(s)))).map(spot),
+      && !(making && givesWay(doc, m, s, bond) && soft.push(spot(s)))).map(spot),
     soft,
   };
 }
@@ -1364,7 +1388,7 @@ export function pushEndAt(doc: Doc, m: Measure, p: Vec, drawn: 'tail' | 'head' |
  * from its atom, unless an atom is nearer the tail than the pair is and within half a bond of it (a tail by an atom is at
  * that atom, not at a pair beyond it).
  */
-function widePair(doc: Doc, p: Vec): { end: PushEnd; d: number; owner: number } | null {
+export function widePair(doc: Doc, p: Vec): { end: PushEnd; d: number; owner: number } | null {
   let far: { end: PushEnd; d: number; owner: number } | null = null, farD = 0.3 * doc.style.bondLength + ARROW_GAP_MAX;
   for (const s of doc.shapes.values()) {
     if (!isElectrons(s)) continue;

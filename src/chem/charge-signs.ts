@@ -3,7 +3,7 @@
 // Br−) stays in the label. A moved one is a sign of its own, stuck to the atom, as a charge dragged off
 // its label is, so it can be moved again and is kept in ChemDraw files.
 
-import type { Doc } from '../model';
+import type { Doc, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
@@ -22,8 +22,12 @@ const apart = (a: Rect, b: Rect) => Math.hypot(Math.max(a.x1 - b.x2, b.x1 - a.x2
 /** The size of a sign taken out of a label whose charge fills this box. */
 export const signSize = (box: Rect): number => Math.max(3, Math.min(box.x2 - box.x1, box.y2 - box.y1) * 0.8);
 
-/** Every shown symbol, sign or shape. */
-const shown = (doc: Doc) => [...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden);
+/** Every shown symbol, sign or shape with its middle within `r` of a point. */
+const shown = (doc: Doc, p: Vec, r: number): Shape[] => {
+  const out: Shape[] = [];
+  for (const s of doc.shapes.values()) if (Math.abs((s.x1 + s.x2) / 2 - p.x) < r && Math.abs((s.y1 + s.y2) / 2 - p.y) < r && !s.hidden && !s.ole?.hidden) out.push(s);
+  return out;
+};
 
 /** Does an arrow start at this atom's minus sign (as Settings may allow)? Then the sign stays where the arrow starts. */
 const startsAtMinus = (doc: Doc, id: number) => arrowRules.fromMinus && (doc.atoms.get(id)?.charge ?? 0) < 0 && !pairsOn(doc, id).some(isLonePair)
@@ -56,7 +60,7 @@ function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
     return crossed || arrows.some((p) => dist(p, c) < 0.3 * L) ? box : null;
   }
   const at = (p: Vec): Rect => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
-  const hit = shown(doc).some((s) => isElectrons(s) && dist(middle(s), a) < 1.5 * L && apart(charge, { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) < 0.04 * L)
+  const hit = shown(doc, a, 1.5 * L).some((s) => isElectrons(s) && dist(middle(s), a) < 1.5 * L && apart(charge, { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) < 0.04 * L)
     || arrows.some((p) => apart(charge, at(p)) < 0.08 * L);
   if (hit) return charge;
   // (below its atom: up beside it where there is room)
@@ -81,16 +85,18 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   const a = doc.atoms.get(id)!, L = doc.style.bondLength;
   const label = withoutCharge(m).atomBoxes(a), bonds = doc.neighbors(id).map((n) => angleOf(sub(n, a))), blocked = behindLabel(doc, withoutCharge(m), id);
   const things: Vec[] = [...taken], charges: Vec[] = [];
-  for (const s of shown(doc)) if (s.id !== self && isAtomSymbol(s)) for (const c of [middle(s), { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]) if (dist(c, a) < 1.5 * L) things.push(c);
+  const by = shown(doc, a, 2 * L).filter((s) => s.id !== self);
+  for (const s of by) if (isAtomSymbol(s)) for (const c of [middle(s), { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]) if (dist(c, a) < 1.5 * L) things.push(c);
   // (and other atoms' charges, which it could be read with)
-  for (const s of shown(doc)) if (s.id !== self && signReach(doc, s) > 0 && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
+  for (const s of by) if (signReach(doc, s) > 0 && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
   for (const n of doc.neighbors(id)) if (n.charge && !n.hideCharge) { const b = m.atomBoxes(n); if (b.length > 1) charges.push(middle(b[b.length - 1])); }
   const near = arrows.filter((p) => dist(p, a) < 1.5 * L);
   // (the ways its lone pairs and bonds go round it, for a corner between two pairs)
-  const pairs = shown(doc).filter((s) => s.id !== self && isLonePair(s) && dist(middle(s), a) < 0.9 * L && pairOwner(doc, s) === id).map((s) => angleOf(sub(middle(s), a)));
+  const pairs = by.filter((s) => isLonePair(s) && dist(middle(s), a) < 0.9 * L && pairOwner(doc, s) === id).map((s) => angleOf(sub(middle(s), a)));
   const byBond = (t: number) => pairs.length > 1 && [1, -1].some((sg) => { const next = (ways: number[]) => Math.min(...ways.map((w) => normAngle(sg * (w - t))), Infinity); return next(bonds) < next(pairs); });
-  const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L && atomDrawn(doc, o.id)).flatMap((o) => m.atomBoxes(o));
-  const labeled = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 1.8 * L && atomDrawn(doc, o.id) && m.atomBoxes(o).length);
+  const round = doc.atomsNear(a, 2 * L).filter((o) => o.id !== id && atomDrawn(doc, o.id));
+  const others = round.flatMap((o) => m.atomBoxes(o));
+  const labeled = round.filter((o) => dist(o, a) < 1.8 * L && m.atomBoxes(o).length);
   const rings = (doc.adj.get(id) ?? []).flatMap((b) => ringsThroughBond(doc, b)).map((ring) => ring.map((o) => sub(doc.atoms.get(o)!, a)));
   const corner = (t: number) => !label.length && bonds.length === 2 && bonds.reduce((sum, b) => { const g = normAngle(b - t); return sum + Math.min(g, 2 * Math.PI - g); }, 0) < 160 * DEG;
   let best = { x: a.x, y: a.y }, least = Infinity;
@@ -144,7 +150,7 @@ export function chargesByAtoms(doc: Doc, m: Measure, ids: Iterable<number>): num
     const c = middle(s), size = Math.abs(s.x2 - s.x1), reach = signReach(doc, s);
     // (a circled minus an arrow was drawn from stays where the arrow starts)
     if (s.symbol === 'CircleMinus' && [...doc.arrows.values()].some((r) => (r.sweep || r.bez) && arrowDrawn(doc, r) && dist(r.tail, c) < reach + 0.25 * L)) continue;
-    const pairs = shown(doc).filter((o) => o.id !== s.id && isElectrons(o)).map(middle);
+    const pairs = shown(doc, c, reach + 0.42 * L).filter((o) => o.id !== s.id && isElectrons(o)).map(middle);
     if (![...arrows, ...pairs].some((p) => dist(p, c) < reach + 0.42 * L) && !onAnother(doc, m, id, { x1: c.x - reach, y1: c.y - reach, x2: c.x + reach, y2: c.y + reach })) continue;
     const at = signSpot(doc, m, id, size, arrows, s.id, reach), pin = makePin(doc, 'atom', [id], at) ?? undefined;
     if (dist(at, c) > 0.01 * L) doc.updateShape(s.id, { ...box(at, size), ...(pin ? { pin } : {}) });

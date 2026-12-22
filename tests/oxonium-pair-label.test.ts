@@ -110,7 +110,7 @@ describe('hydronium on its own', () => {
     const a = doc.atoms.get(id)!, spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(id), doc.degree(id), !a.hideCharge, !!a.showCarbon)!;
     return labelDir(spec, labelBonds(doc, a), a.just);
   };
-  it('is written H3O+, and OH3+ when set to the right; water, ammonium and a bonded OH2+ stay as they were', () => {
+  it('is written H3O+, and OH3+ when set to the right; water is H2O; ammonium and a bonded OH2+ run to the right', () => {
     const doc = new Doc();
     const id = doc.edit('build', () => {
       const lone = (z: number, more: object = {}) => doc.addAtom(100, 100, z, more).id;
@@ -118,7 +118,7 @@ describe('hydronium on its own', () => {
       doc.addBond(c, oc, 1);
       return { h3o: lone(8, { charge: 1 }), set: lone(8, { charge: 1, just: 'right' }), water: lone(8), nh4: lone(7, { charge: 1 }), oc };
     });
-    expect([id.h3o, id.set, id.water, id.nh4, id.oc].map((x) => dir(doc, x))).toEqual(['left', 'right', 'right', 'right', 'right']);
+    expect([id.h3o, id.set, id.water, id.nh4, id.oc].map((x) => dir(doc, x))).toEqual(['left', 'right', 'left', 'right', 'right']);
   });
 
   it('is saved in a CDXML file as H3O+, told to run left, and opens again as an automatic label', () => {

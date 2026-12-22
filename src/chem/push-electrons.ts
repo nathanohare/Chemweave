@@ -15,7 +15,7 @@ import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
-import { chargesByAtoms } from './charge-signs';
+import { chargesByAtoms, chargeSpot } from './charge-signs';
 import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
 import { pairCount, pairDirs } from './lone-pairs';
 import { sproutDir } from './chemgeom';
@@ -448,9 +448,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const plain = now.hideCharge && list.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
       if (plain) out.updateAtom(id, { hideCharge: false });
       const circle = !plain && now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
-      const taken: Vec[] = [];
+      const taken: Vec[] = [], circled = (k: string) => k === 'CirclePlus' || k === 'CircleMinus';
       const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number, way?: Vec) => {
-        const spot = way ? { dir: way, at: symbolAt(out, pm, id, way, size) } : symbolSpot(out, pm, id, taken, size), { dir, at } = spot;
+        const spot = way ? { dir: way, at: symbolAt(out, pm, id, way, size) } : circled(kind) ? { dir: { x: 0, y: -1 }, at: chargeSpot(out, pm, id, size) } : symbolSpot(out, pm, id, taken, size), { dir, at } = spot;
         taken.push(at);
         const n = perp(dir);
         const two = kind === 'LonePair' || kind === 'LonePairBar';
@@ -463,11 +463,12 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         const pin = symbolPin(out, sh);
         if (pin) out.updateShape(sh.id, { pin });
       };
-      if (circle) put(circle, 4.5);
       // (a radical's dot is spaced with its pairs)
       const ways = nPairs ? pairDirs(out, pm, id, nPairs + nDots) : [];
       for (let i = 0; i < nPairs; i++) put(pairLooks[i] ?? pairLooks[0] ?? pairLook, 2.6, ways[i]);
       for (let i = 0; i < nDots; i++) put('Electron', 1.4, ways[nPairs + i]);
+      // (then its charge, as the + and − keys place one, in a corner they leave)
+      if (circle) put(circle, 4.5);
     }
     // each charge by its own atom, not after its hydrogens
     chargesByAtoms(out, pm, atoms);

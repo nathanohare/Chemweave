@@ -10,6 +10,8 @@
 import polygonClipping from 'polygon-clipping';
 import type { Vec } from '../geom';
 import type { HighlightStyle } from '../model';
+import { insideOutline } from '../design/geo';
+import { boxOf } from '../objects';
 import { piecePoints, type Piece } from './highlight';
 import { clipHalf, dotCentres, hatchLines, mix, patternAngles } from './fills';
 
@@ -246,16 +248,54 @@ export const polysMP = (polys: Vec[][]): MP => {
   try { return polygonClipping.union(ps[0], ...ps.slice(1)); } catch { return ps; }
 };
 
+/** The way round an outline runs (+1 or -1), and whether one lies inside another (most of its sides do: its corners may touch the other's edge). */
+const wayRound = (p: Vec[]): number => (p.reduce((t, a, i) => { const b = p[(i + 1) % p.length]; return t + a.x * b.y - b.x * a.y; }, 0) < 0 ? -1 : 1);
+const liesIn = (inner: Vec[], outer: Vec[]): boolean => {
+  const o = boxOf(outer), i = boxOf(inner);
+  return i.x1 >= o.x1 && i.y1 >= o.y1 && i.x2 <= o.x2 && i.y2 <= o.y2 && inner.filter((p, k) => { const q = inner[(k + 1) % inner.length]; return insideOutline([outer], { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }); }).length * 2 > inner.length;
+};
+
+/**
+ * One shape's outline parts, outermost first, each a filled part or a hole in the parts round it
+ * (where the ways round add up to none, as the shape's own fill leaves it clear).
+ */
+export function outlineHoles(polys: Vec[][]): { pts: Vec[]; hole: boolean }[] {
+  const ps = polys.filter((p) => p.length > 2), way = ps.map(wayRound);
+  if (ps.length < 2) return ps.map((pts) => ({ pts, hole: false }));
+  return ps.map((pts, i) => {
+    const round = ps.flatMap((o, j) => (j !== i && liesIn(pts, o) ? [way[j]] : []));
+    return { pts, depth: round.length, hole: round.length > 0 && round.reduce((t, w) => t + w, way[i]) === 0 };
+  }).sort((a, b) => a.depth - b.depth);
+}
+
+/** One shape's outline as an area with its holes left out, grown by about `g` all round (its holes taken in by as much). */
+export function outlineArea(polys: Vec[][], g = 0): MP {
+  let area: MP = [];
+  const parts = outlineHoles(polys);
+  // (runs of filled parts, or of holes, are taken together)
+  for (let i = 0; i < parts.length;) {
+    const hole = parts[i].hole, run: Vec[][] = [];
+    for (; i < parts.length && parts[i].hole === hole; i++) run.push(parts[i].pts);
+    const mp = polysMP(g ? grown(run, hole ? -g : g) : run);
+    if (hole) area = minus(area, mp);
+    else if (!area.length) area = mp;
+    else { try { area = polygonClipping.union(area, mp); } catch { area = [...area, ...mp]; } }
+  }
+  return area;
+}
+
 /**
  * A shape's drop shadow as filled areas: the shape's outline moved, blurred by fading out over
  * `blur` (half inside the edge, half outside), and, when `cut`, only where it sticks out past the
- * shape (so a see-through fill shows nothing under it).
+ * shape (so a see-through fill shows nothing under it). `polys` are the parts of one outline,
+ * holes and all, or with `separate` shapes of their own (fused rings), joined.
  */
-export function shapeShadow(polys: Vec[][], look: ShadowLook, cut: boolean): FxPaint[] {
+export function shapeShadow(polys: Vec[][], look: ShadowLook, cut: boolean, separate = false): FxPaint[] {
   if (!polys.length || look.opacity <= 0) return [];
   const a = (look.angle * Math.PI) / 180, d = { x: Math.cos(a) * look.distance, y: Math.sin(a) * look.distance };
-  const shape = cut ? polysMP(polys) : [];
-  const at = (g: number) => moveMP(polysMP(g ? grown(polys, g) : polys), d);
+  const areaAt = (g: number) => (separate ? polysMP(g ? grown(polys, g) : polys) : outlineArea(polys, g));
+  const shape = cut ? areaAt(0) : [];
+  const at = (g: number) => moveMP(areaAt(g), d);
   const out: FxPaint[] = [];
   const push = (mp: MP, alpha: number) => { const r = regionOf(cut ? minus(mp, shape) : mp); if (r.length) out.push({ region: r, colour: rgba(look.colour, alpha) }); };
   if (look.blur <= 0) { push(at(0), look.opacity); return out; }

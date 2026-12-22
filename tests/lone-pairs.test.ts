@@ -9,9 +9,10 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { isLonePair, pairsOn, pairWay, pushArrow, symbolAt } from '../src/chem/mechanism';
+import { arrowGaps, isLonePair, pairsOn, pairWay, pushArrow, symbolAt } from '../src/chem/mechanism';
 import { drawPairs, makeRoomForPair, pairCount, pairDirs, pairsMissing } from '../src/chem/lone-pairs';
 import { chargesByAtoms } from '../src/chem/charge-signs';
+import { makePin } from '../src/chem/pins';
 import { atomWarnings } from '../src/chem/warnings';
 import { applyCharge, Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
@@ -330,5 +331,145 @@ describe('Show/Hide Lone Pairs', () => {
     e.tool('select');
     expect(e.ed.toggleLonePairs()).toMatch(/has an arrow/);
     expect(pairs(doc, n)).toHaveLength(1);
+  });
+});
+
+describe('what the last reviews found', () => {
+  // no source needed: these compare the program's own placement before and after an action, and count what it may not take away
+  const setCharge = (doc: Doc) => (id: number, to: number) => applyCharge(doc, id, to, false, () => ({ x: 0, y: 0 }));
+  /** One more lone pair, as a click with the tool draws it. */
+  const click = (x: ReturnType<typeof center>) => { const ed = editor(x.doc); ed.place(x.doc.atoms.get(x.id)!); };
+  const editor = (doc: Doc) => {
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    document.body.append(host); host.append(scene, overlay);
+    Object.assign(overlay, { setPointerCapture: () => undefined, releasePointerCapture: () => undefined, hasPointerCapture: () => false });
+    const ed = new Editor(doc, new Renderer(scene, overlay), host), v = ed.r.view;
+    ed.paused = true; v.scale = 4; v.ox = 0; v.oy = 0;
+    const send = (type: string, p: Vec) => { const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: p.x * v.scale, clientY: p.y * v.scale, button: 0, buttons: type === 'pointerup' ? 0 : 1 }); Object.assign(e, { pointerId: 1, pointerType: 'mouse' }); overlay.dispatchEvent(e); };
+    return { ed, send, place: (p: Vec) => { ed.setTool('sym-lonepair'); send('pointerdown', p); send('pointerup', p); }, drag: (a: Vec, b: Vec) => { send('pointerdown', a); send('pointermove', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); send('pointermove', b); send('pointerup', b); } };
+  };
+
+  it('places pairs on an atom whose bonds are drawn over each other', () => {
+    for (const n of [1, 2, 3]) expect(ways(center(8, [90, 90]), n)).toHaveLength(n);
+  });
+
+  it('does not give borane a hydrogen with its lone pair', () => {
+    const x = center(5, []), before = x.doc.atoms.get(x.id)!.charge;
+    x.doc.edit('t', () => { expect(makeRoomForPair(x.doc, x.id, setCharge(x.doc))).toBe(false); });
+    expect(x.doc.atoms.get(x.id)!.charge).toBe(before);
+  });
+
+  it('gives no atom hydrogens when a click on C=O, C≡N, N=N or a nitro group has no room for the pair', () => {
+    // (at, charge, neighbor, its charge, bond order): the carbon of C=O, C≡N and C=S, an azo N, and an O of a nitro group
+    for (const [z, to, n, order] of [[6, 8, 0, 2], [6, 7, 0, 3], [6, 16, 0, 2], [7, 7, 0, 2], [8, 7, 1, 2]] as const) {
+      const x = center(z, z === 8 ? [90] : z === 6 && order === 2 ? [90, 210, 330] : [90, 210], {}, order), o = x.doc.atoms.get([...x.doc.adj.get(x.id)!].map((b) => x.doc.bonds.get(b)!).find((b) => b.order === order)!.a2)!;
+      x.doc.edit('t', () => { x.doc.updateAtom(o.id, { z: to, charge: n }); });
+      const drawn = () => JSON.stringify([[...x.doc.atoms.values()].map((a) => [a.z, a.charge]), [...x.doc.bonds.values()].map((b) => b.order)]), was = drawn();
+      for (let i = 0; i < 4; i++) click(x);
+      expect(pairs(x.doc, x.id), `${z} ${to}`).toHaveLength(4);
+      expect(drawn(), `${z} ${to}`).toBe(was);
+    }
+  });
+
+  it('still moves the π bond where the other atom can hold a positive charge: C=C, and the O of S=O and C=O', () => {
+    for (const [z, to] of [[6, 6], [8, 16], [8, 6]]) {
+      const x = center(z, [90], {}, 2), o = [...x.doc.atoms.values()].find((a) => a.id !== x.id)!;
+      x.doc.edit('t', () => { x.doc.updateAtom(o.id, { z: to }); if (z === 8) for (const d of [30, 150]) x.doc.addBond(o.id, x.doc.addAtom(o.x + L * Math.cos(d * Math.PI / 180), o.y - L * Math.sin(d * Math.PI / 180), 6).id); });
+      x.doc.edit('t', () => { makeRoomForPair(x.doc, x.id, setCharge(x.doc)); });
+      // (a carbon with a hydrogen loses that first)
+      if (z === 8) expect([x.doc.atoms.get(x.id)!.charge, x.doc.atoms.get(o.id)!.charge]).toEqual([-1, 1]);
+      else expect(x.doc.atoms.get(o.id)!.charge).toBe(0);
+    }
+  });
+
+  it('counts the hydrogens a label leaves unsaid: no pairs on Me, Et, Bn, iPr or CHO', () => {
+    for (const label of ['Me', 'Et', 'Bn', 'iPr', 'Bu', 'tBu', 'CHO', 'CF3']) for (const at of [[90], [30, 150]]) expect(pairCount(center(6, at, { label }).doc, center(6, at, { label }).id), `${label} ${at.length}`).toBe(0);
+    for (const [z, label, n] of [[8, 'OMe', 2], [7, 'NMe2', 1], [16, 'SMe', 2], [7, 'NO2', 0]] as const) { const x = center(z, [90], { label }); expect(pairCount(x.doc, x.id), label).toBe(n); }
+  });
+
+  it('spaces all the pairs again when a click breaks a double bond', () => {
+    const x = center(8, [90], {}, 2);
+    for (let i = 0; i < 3; i++) click(x);
+    expect(pairs(x.doc, x.id).map((s) => way(x.doc, x.id, s)).sort((a, b) => a - b)).toEqual([0, 180, 270]);
+  });
+
+  it('leaves a pair pulled away from its atom where it was put', () => {
+    const x = center(8, [90], {}, 2);
+    const [id] = x.doc.edit('t', () => drawPairs(x.doc, x.m, x.id, 1));
+    const s = x.doc.shapes.get(id)!, a = x.doc.atoms.get(x.id)!, c = mid(s), k = 3 / dist(c, a), off = { x: (c.x - a.x) * k, y: (c.y - a.y) * k };
+    x.doc.edit('t', () => { x.doc.updateShape(id, { x1: s.x1 + off.x, y1: s.y1 + off.y, x2: s.x2 + off.x, y2: s.y2 + off.y }); });
+    const put = mid(x.doc.shapes.get(id)!);
+    x.doc.edit('t', () => { drawPairs(x.doc, x.m, x.id, 1); });
+    expect(dist(mid(x.doc.shapes.get(id)!), put)).toBeLessThan(1e-6);
+  });
+
+  it('counts the pairs of an atom with a hydrogen, ionic or arrow bond', () => {
+    for (const [display, donor, acceptor] of [['hydrogen', 2, 2], ['ionic', 2, 2], ['dative', 1, 2]] as const) for (const out of [true, false]) {
+      const x = center(8, [30, 150]);
+      x.doc.edit('t', () => { const h = x.doc.addAtom(200, 200 - 1.5 * L, 5); x.doc.addBond(out ? x.id : h.id, out ? h.id : x.id, 1, display); });
+      expect(pairCount(x.doc, x.id), `${display} ${out}`).toBe(out ? donor : acceptor);
+    }
+  });
+
+  it('never takes away a deuterium, or a hydrogen an arrow is stuck to, to make room', () => {
+    for (const how of ['isotope', 'arrow'] as const) {
+      const x = center(8, [30]);
+      const h = x.doc.edit('t', () => {
+        const a = x.doc.addAtom(200, 200 - L, 1, how === 'isotope' ? { isotope: 2 } : {});
+        x.doc.addBond(x.id, a.id);
+        if (how === 'arrow') x.doc.addArrow({ tail: { x: 180, y: 180 }, head: { x: a.x, y: a.y }, sweep: 1, headStyle: 'full', pin: { head: makePin(x.doc, 'atom', [a.id], a)! } } as never);
+        return a.id;
+      });
+      x.doc.edit('t', () => { makeRoomForPair(x.doc, x.id, setCharge(x.doc)); });
+      expect(x.doc.atoms.has(h), how).toBe(true);
+    }
+  });
+
+  it('hides no pair an arrow starts from, however wide the gap Settings gives', () => {
+    const was = arrowGaps.start;
+    try {
+      for (const gap of [2, 8, 20]) {
+        arrowGaps.start = gap;
+        const doc = new Doc(), [n, c] = doc.edit('t', () => [doc.addAtom(200, 200, 7), doc.addAtom(200 + 6 * L, 200, 6, { charge: 1 })]), e = editor(doc);
+        e.ed.setTool('arrow-curved');
+        e.drag(n, c);
+        expect([doc.arrows.size, pairs(doc, n.id).length], `${gap}`).toEqual([1, 1]);
+        e.ed.sel.atoms.clear();
+        e.ed.toggleLonePairs();
+        expect(pairs(doc, n.id).length, `${gap}`).toBe(1);
+      }
+    } finally { arrowGaps.start = was; }
+  });
+
+  it('draws an arrow again from the same atom after it is undone, and moves nothing', () => {
+    const doc = new Doc();
+    const at = doc.edit('t', () => { const c = doc.addAtom(200, 200, 6), o = doc.addAtom(200, 200 - L, 8), a = doc.addAtom(200 - 0.87 * L, 200 + L / 2, 6), b = doc.addAtom(200 + 0.87 * L, 200 + L / 2, 6), n = doc.addAtom(200 - 2.6 * L, 200 - 0.6 * L, 8, { charge: -1 }); doc.addBond(c.id, o.id, 2); doc.addBond(c.id, a.id); doc.addBond(c.id, b.id); return { c: { x: c.x, y: c.y }, n: { x: n.x, y: n.y } }; });
+    const e = editor(doc);
+    e.ed.setTool('arrow-curved');
+    e.drag(at.n, at.c);
+    expect(doc.arrows.size).toBe(1);
+    e.ed.undo();
+    expect(doc.arrows.size).toBe(0);
+    e.drag(at.n, at.c);
+    expect([doc.arrows.size, doc.atoms.size]).toEqual([1, 5]);
+  });
+
+  it('survives its atom being undone while an arrow is dragged from a gray pair', () => {
+    const doc = new Doc(), o = doc.edit('t', () => doc.addAtom(200, 200, 8)), e = editor(doc);
+    e.ed.setTool('arrow-curved');
+    e.send('pointermove', o); e.send('pointermove', { x: 200, y: 194 });
+    e.send('pointerdown', { x: 200, y: 194 }); e.send('pointermove', { x: 230, y: 170 });
+    e.ed.undo();
+    expect(() => { e.send('pointermove', { x: 240, y: 160 }); e.ed.drawOverlay(); e.send('pointerup', { x: 240, y: 160 }); }).not.toThrow();
+  });
+
+  it('puts a circled charge from the tool where the + key puts it', () => {
+    const put = (tool: boolean) => {
+      const x = center(7, [90, 210]), e = editor(x.doc);
+      if (tool) { e.ed.setTool('sym-plus'); e.send('pointerdown', x.doc.atoms.get(x.id)!); e.send('pointerup', x.doc.atoms.get(x.id)!); }
+      else x.doc.edit('t', () => { e.ed.setCharge(x.id, 1, true); });
+      return mid([...x.doc.shapes.values()].find((s) => s.symbol === 'CirclePlus')!);
+    };
+    expect(dist(put(true), put(false))).toBeLessThan(1e-6);
   });
 });

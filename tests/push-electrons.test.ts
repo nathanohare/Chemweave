@@ -8,6 +8,7 @@ import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { pushArrow, pushPins, symbolPin, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { chargeSpot } from '../src/chem/charge-signs';
 import { implicitHydrogens } from '../src/chem/elements';
 import { makePin, shapeAxis } from '../src/chem/pins';
 import { dist, sub } from '../src/geom';
@@ -485,4 +486,25 @@ it('keeps a charge drawn as a plain sign plain in the next intermediate, and onl
   // one sign at most, and only on the O that has the charge now
   const signs = [...out.shapes.values()].filter((s) => s.symbol === 'Minus');
   expect(signs.length).toBe(out.atoms.get(ids.o)!.hideCharge ? 1 : 0);
+});
+
+it('puts a circled charge where the + and − keys do', () => {
+  // no source needed: where the sign is drawn, not what the charge is
+  // (nitromethane to its other resonance form: the nitrogen's bonds change and its charge does not)
+  const doc = new Doc();
+  const { n, o1, o2 } = doc.edit('build', () => {
+    const n = doc.addAtom(200, 200, 7, { charge: 1, hideCharge: true }).id, c = doc.addAtom(200, 200 + L, 6).id;
+    const o1 = doc.addAtom(200 - 0.87 * L, 200 - 0.5 * L, 8, { charge: -1 }).id, o2 = doc.addAtom(200 + 0.87 * L, 200 - 0.5 * L, 8).id;
+    doc.addBond(n, c, 1); doc.addBond(n, o1, 1); doc.addBond(n, o2, 2);
+    const s = doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: 206, y1: 202, x2: 210.5, y2: 206.5 });
+    doc.updateShape(s.id, { pin: symbolPin(doc, s) });
+    return { n, o1, o2 };
+  });
+  push(doc, atom(o1), bond(doc, n, o1));
+  push(doc, bond(doc, n, o2), atom(o2));
+  const { out, errors } = run(doc);
+  expect(errors).toEqual([]);
+  const sign = [...out.shapes.values()].find((s) => s.symbol === 'CirclePlus')!, size = sign.x2 - sign.x1;
+  out.edit('look', () => { out.removeShape(sign.id); });
+  expect(dist({ x: (sign.x1 + sign.x2) / 2, y: (sign.y1 + sign.y2) / 2 }, chargeSpot(out, plainMeasure(out), n, size))).toBeLessThan(0.05);
 });
