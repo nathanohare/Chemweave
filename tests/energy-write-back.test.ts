@@ -124,6 +124,50 @@ describe('a structure changed by hand on an energy diagram', () => {
     expect(g.stored(0).atoms.filter((a) => a.multi).map((p) => g.stored(0).bonds.filter((x) => x.a1 === p.id || x.a2 === p.id).length)).toEqual([1, 1]);
   });
 
+  it('keeps each of two variable attachments where it was when one is deleted and put back', () => {
+    for (const which of [0, 1]) {
+      const g = two();
+      const p = g.atoms(1).filter((x) => x.multi)[which], far = (doc: Doc) => { const b = doc.bonds.get(doc.adj.get(p.id)![0])!; return doc.atoms.get(b.a1 === p.id ? b.a2 : b.a1)!; };
+      const shown = g.words();
+      g.edit((doc) => {
+        const { id: _i, ...point } = structuredClone(p), x = far(doc), { id: _j, ...held } = structuredClone(x);
+        const crossing = doc.bonds.get(doc.adj.get(p.id)![0])!.crossing;
+        doc.removeAtom(p.id);
+        doc.removeAtom(x.id);
+        const at = doc.addAtom(point.x, point.y, 0, point).id;
+        doc.updateBond(doc.addBond(at, doc.addAtom(held.x, held.y, held.z).id, 1).id, { crossing });
+      });
+      g.redraw();
+      expect(g.words()[1].split('\n').filter((l) => l.includes(' on '))).toEqual(shown[1].split('\n').filter((l) => l.includes(' on ')));
+    }
+  });
+
+  it('keeps two variable attachments apart when their piece of the species is moved', () => {
+    for (const same of [false, true]) {
+      const doc = new Doc();
+      ed(doc, () => {
+        let last = doc.addAtom(-14 * L, 0, 6).id;
+        for (let i = 1; i < 16; i++) { const a = doc.addAtom((i - 14) * L * 0.6 - 6 * L, i % 2 ? 7 : 0, 6).id; doc.addBond(last, a, 1); last = a; }
+        const ring = Array.from({ length: 6 }, (_, i) => doc.addAtom(L * Math.cos((i * Math.PI) / 3), L * Math.sin((i * Math.PI) / 3), 6).id);
+        ring.forEach((a, i) => doc.addBond(a, ring[(i + 1) % 6], i % 2 ? 1 : 2));
+        for (const [k, z] of [[0, 9], [3, 17]]) doc.addBond(doc.addAtom(0, 0, 0, { multi: same ? ring.slice(0, 3) : ring.slice(k, k + 3), ringOf: ring, variable: true }).id, doc.addAtom(2.5 * L, k ? 9 : -9, z).id, 1);
+      });
+      const g = diagram(structuredClone(doc.contents()), species([and(1)]));
+      const pts = g.atoms(0).filter((x) => x.multi);
+      const piece = new Set(pts.flatMap((x) => [x.id, ...x.ringOf!, ...g.doc.adj.get(x.id)!.flatMap((b) => { const bd = g.doc.bonds.get(b)!; return [bd.a1, bd.a2]; })]));
+      const attached = () => g.words()[0].split('\n').filter((l) => l.includes(' on ')).map((l) => l.match(/(?:9|17)@/g)!.join());
+      expect(attached().sort()).toEqual(['17@', '9@']);
+      g.edit((d) => d.moveAtoms([...piece], 8, 5));
+      const shown = g.words();
+      for (let i = 0; i < 2; i++) {
+        g.redraw();
+        const ids = g.stored(0).atoms.map((a) => a.id);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(g.words()).toEqual(shown);
+      }
+    }
+  });
+
   it('keeps a stereo group set, changed or cleared by hand', () => {
     for (const enhStereo of [{ type: 'abs' as const }, or(1), and(9), undefined]) {
       const g = two();

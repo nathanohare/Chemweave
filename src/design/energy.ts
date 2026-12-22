@@ -1424,17 +1424,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       let nextAtom = 1 + maxOf([0, ...c.atoms.map((a) => a.id)]);
       if (byAtoms) for (const [x, id] of byAtoms) toDrawn.set(x, id ?? nextAtom++);
       if (!byAtoms) found.forEach((g, i) => {
-        // (atoms on one spot, two variable attachments of a ring: in the order placeContents drew them)
-        const keyAt = new Map<string, number[]>();
-        const corner = cornerOf(parts[i]);
-        for (const a of [...parts[i].filter((x) => !x.multi), ...parts[i].filter((x) => x.multi)]) {
-          const key = drawnKey(a, corner), list = keyAt.get(key);
-          if (list) list.push(a.id); else keyAt.set(key, [a.id]);
-        }
-        for (const x of [...g.atoms].sort((p, q) => p - q)) {
-          const list = keyAt.get(drawnKey(doc.atoms.get(x)!, g.corner));
-          if (list?.length) toDrawn.set(x, list.shift()!);
-        }
+        for (const [x, id] of pairBySpot(doc, g.atoms, g.corner, parts[i], c.bonds)) toDrawn.set(x, id);
       });
       const fromDrawn = new Map([...toDrawn].map(([x, id]) => [id, x] as const));
       let changed = false;
@@ -2132,12 +2122,7 @@ function byMostAtoms<F extends { atoms: number[]; first: number; sig: string; co
       if (d <= 3 * L && (!pick || d < pick.d)) pick = { g, d };
     }
     if (!pick) continue;
-    const keyAt = new Map(piece.map((a) => [drawnKey(a, corner), a] as const));
-    for (const x of pick.g.atoms) {
-      const a = doc.atoms.get(x);
-      const s = a && keyAt.get(drawnKey(a, pick.g.corner));
-      if (s) { map.set(x, s.id); taken.add(x); matchedIds.add(s.id); }
-    }
+    for (const [x, id] of pairBySpot(doc, pick.g.atoms, pick.g.corner, piece, c.bonds)) { map.set(x, id); taken.add(x); matchedIds.add(id); }
     found.push(pick.g);
     for (const x of pick.g.atoms) inFound.add(x);
   }
@@ -2273,6 +2258,36 @@ function ownNumbers(doc: Doc, c: Contents, atoms: Contents['atoms'], bonds: Cont
  */
 function drawnKey(a: { x: number; y: number; z: number }, from: Vec): string {
   return `${a.z}:${Math.round((a.x - from.x) * 10)}:${Math.round((a.y - from.y) * 10)}`;
+}
+
+/**
+ * The atoms `xs` of a structure on the diagram (its corner at `from`), each with the number of the stored atom of `piece` it
+ * is a copy of: the one of its element at its place. Atoms on one spot, two variable attachments of a ring, go by what
+ * they hold: the atoms each is bonded to, then those it stands for; of as many, in the order placeContents drew them.
+ */
+function pairBySpot(doc: Doc, xs: number[], from: Vec, piece: Contents['atoms'], bonds: Contents['bonds']): Map<number, number> {
+  const corner = cornerOf(piece), out = new Map<number, number>();
+  const mine = new Map(piece.map((a) => [a.id, a] as const));
+  const spots = new Map<string, { stored: Contents['atoms']; live: number[] }>();
+  for (const a of [...piece.filter((x) => !x.multi), ...piece.filter((x) => x.multi)]) {
+    const key = drawnKey(a, corner), spot = spots.get(key);
+    if (spot) spot.stored.push(a); else spots.set(key, { stored: [a], live: [] });
+  }
+  for (const x of [...xs].sort((p, q) => p - q)) spots.get(drawnKey(doc.atoms.get(x)!, from))?.live.push(x);
+  const keys = (ats: ({ x: number; y: number; z: number } | undefined)[], at: Vec) => ats.map((a) => (a ? drawnKey(a, at) : '')).sort().join();
+  for (const { stored, live } of spots.values()) {
+    if (stored.length < 2) { if (live.length) out.set(live[0], stored[0].id); continue; }
+    const was = stored.map((a) => [keys(bonds.filter((b) => b.a1 === a.id || b.a2 === a.id).map((b) => mine.get(b.a1 === a.id ? b.a2 : b.a1)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
+    const now = live.map((x) => [
+      keys([...(doc.adj.get(x) ?? [])].flatMap((id) => { const b = doc.bonds.get(id); return b ? [doc.atoms.get(b.a1 === x ? b.a2 : b.a1)] : []; }), from),
+      keys((doc.atoms.get(x)!.multi ?? []).map((m) => doc.atoms.get(m)), from),
+    ]);
+    const pairs = live.flatMap((x, i) => stored.map((a, k) => ({ x, id: a.id, like: 2 * Number(now[i][0] === was[k][0]) + Number(now[i][1] === was[k][1]) })));
+    const took = new Set<number>();
+    // (the sort is stable: pairs as alike stay in number order)
+    for (const { x, id } of pairs.sort((p, q) => q.like - p.like)) if (!out.has(x) && !took.has(id)) { out.set(x, id); took.add(id); }
+  }
+  return out;
 }
 
 /** A drawn structure's fingerprint wherever it is put: its atoms and where they sit from its corner (so it is found again to be drawn anew). */

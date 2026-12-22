@@ -12,6 +12,6 @@ Fixed: SI Project: two racemic structures in a scheme are no longer marked as on
 Fixed: SI Project: a structure with a variable attachment in a scheme keeps the attachment on its own ring.
 Fixed: Energy diagrams and diagram items: racemic structures of different species or items get stereo groups of their own.
 Fixed: Energy diagrams: a stereo group (&1, or1, abs) set, changed or cleared by hand on a species' structure, and a ring atom added to or taken out of its variable attachment, are kept when the diagram is drawn again.
-Fixed: Energy diagrams: changing a bond of a structure with two variable attachments on one ring no longer moves both groups to the same attachment.
+Fixed: Energy diagrams: changing a bond of a structure with two variable attachments on one ring, moving that part of it, or deleting one attachment and drawing it again no longer puts both groups on one attachment or swaps them.
 Fixed: Torsional energy charts: an energy that rounds to zero is written 0.0, not −0.0.
 Fixed: Generic structures: the copies drawn of a structure read from a ChemDraw file keep which bonds are said to cross, each on its own copy.
