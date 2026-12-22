@@ -5,6 +5,7 @@
 // with their lengths in Å.
 
 import { COVALENT } from './crystal';
+import { elementNumber, isMetal } from './elements';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import type { QmAtom } from './qm-output';
 
@@ -155,7 +156,8 @@ function guessOrders(atoms: QmAtom[], bonds: QmBond[], nb: number[][]): void {
 
 /**
  * The charges a geometry's bonds give its atoms, by index: + on a nitrogen with four bonds in one of
- * the groups guessOrders writes so (or an amine oxide), − on the bare O or N it is written with.
+ * the groups guessOrders writes so (or an amine oxide), − on the bare O or N it is written with. An N2
+ * bound to a metal by one end is N≡N with no charge, as CO and NH3 on a metal are written.
  */
 export function qmCharges(atoms: QmAtom[], bonds: QmBond[]): Map<number, number> {
   const out = new Map<number, number>();
@@ -167,7 +169,7 @@ export function qmCharges(atoms: QmAtom[], bonds: QmBond[]): Map<number, number>
       const t = b.i === k ? b.j : b.i;
       if (on[t].length !== 1) continue;
       if ((atoms[t].el === 'O' && b.order === 1) || (atoms[t].el === 'N' && b.order === 2)) { out.set(t, -1); out.set(k, 1); }
-      else if (atoms[t].el === 'N' && b.order === 3) out.set(k, 1);
+      else if (atoms[t].el === 'N' && b.order === 3 && !on[k].some((x) => isMetal(elementNumber(atoms[x.i === k ? x.j : x.i].el) ?? 0))) out.set(k, 1);
     }
   });
   return out;

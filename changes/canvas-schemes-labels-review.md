@@ -9,14 +9,14 @@ Fixed: Canvas: Expand Text keeps the drawn structure in the text's reaction step
 Fixed: Canvas: Contract Label no longer deletes the bond from a metal to the middle of a ring when only the ring is selected. It says why it can't make the label instead.
 Fixed: Canvas: Number Compounds on some of the structures no longer gives an ID that another structure already has.
 Fixed: Canvas: Number Compounds gives a cation and the counterion grouped with it one number.
-Fixed: Canvas: Number Compounds leaves a yield or a condition typed under a structure as it is and puts the number below it.
-Fixed: Canvas: Joining the bonds of two rings keeps the double bonds right, so cyclohexane on benzene gives tetralin and two benzenes give naphthalene.
+Fixed: Canvas: Number Compounds leaves a yield, a time or a condition typed under a structure (95%, 95, 2h) as it is and puts the number below it.
+Fixed: Canvas: Joining the bonds of two rings keeps the double bonds right, so cyclohexane on benzene gives tetralin, two benzenes give naphthalene, and furan on benzene gives isobenzofuran.
 Fixed: Energy diagrams: Structures drawn from a calculation show nitro groups, nitrates, azides and diazo groups with their double bonds and charges.
 Fixed: Canvas: The gap where one bond crosses another follows a new bold width or bond spacing as soon as the drawing style changes.
 Fixed: Canvas: Changing an orbital that is in a group within a group keeps it in its inner group.
 Fixed: Canvas: Place on Page works from behind on a ring fusion marked with H-Dots, which become H-Dashes.
 Fixed: Canvas: A ring drawn flat or as a chair again after 3-D Rotation no longer keeps its old turned shape in saved files.
-Fixed: Canvas: Arrange Scheme leaves locked pictures and figures where they are, with the steps that lead to them.
+Fixed: Canvas: Arrange Scheme leaves locked pictures and figures where they are, with the steps that lead to them, and says so when that leaves nothing to arrange.
 Fixed: Canvas: Arrows that run down the page in Arrange Scheme and Smart Schemes start below the number under a structure, not through it.
 Fixed: Canvas: Clean Up Reaction starts the later rows of each scheme under that scheme's own first row, not under another scheme's.
 Fixed: Canvas: Dragging a species in a cycle Smart Scheme takes the drawn reagents and reagent boxes of its steps along with their arrows, and Clean Up Cycle does too.

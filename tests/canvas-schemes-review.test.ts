@@ -4,6 +4,7 @@
 // Schemes when a species is dragged, the scheme is resized or a wrapped one is converted.
 import { describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow, type StepRoles } from '../src/model';
+import { ArrangeDialog } from '../src/ui/arrange-dialog';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import type { Selection } from '../src/editor/arrange';
@@ -77,6 +78,23 @@ describe('Arrange Scheme and locked items', () => {
     expect(doc.arrows.get(d.held)).toMatchObject({ tail: held0.tail, head: held0.head });
     const r = doc.arrows.get(d.free)!;
     expect(r.tail.y).toBeCloseTo(r.head.y, 6);
+  });
+
+  it('says that a locked item holds the scheme, where it can lay out none of it', () => {
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      const a = ethane(doc, 0, 0), b = ethane(doc, 120, 15), c = ethane(doc, 240, 0), pic = picture(doc, 60, -30, true);
+      arrow(doc, 20, 4, 95, 10, { step: step({ reactants: ['a' + a], products: ['a' + b], above: ['s' + pic] }) });
+      arrow(doc, 140, 10, 215, 4, { step: step({ reactants: ['a' + b], products: ['a' + c] }) });
+    });
+    const ed = editorOf(doc);
+    expect(ed.arrangeScheme({ ...opts })).toBe('locked');
+    const dialog = new ArrangeDialog({ apply: (o) => ed.arrangeScheme(o), undo: () => doc.undo() });
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    void dialog.open();
+    document.querySelector<HTMLButtonElement>('.arrange-tile')!.click();
+    expect(document.querySelector('.name-status')!.textContent).toMatch(/locked item/);
+    document.querySelector('.name-status')!.closest('dialog')!.remove();
   });
 });
 

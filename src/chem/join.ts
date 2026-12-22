@@ -276,12 +276,12 @@ export function joinBonds(doc: Doc, b1: number, b2: number): boolean {
   }
   const { turn, pairs } = best!;
   moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid));
-  // the moved ring with its double bonds the other way round, for where they would not fit
-  const shifted = shiftDoubles(doc, moveB.id);
+  // either ring with its double bonds the other way round, for where they would not fit
+  const shifted = shiftDoubles(doc, moveB.id), keepShifted = shiftDoubles(doc, keepB.id);
   const order = moveB.order;
   for (const [keep, drop] of pairs) mergeAtom(doc, keep, drop);
   const kept = new Map(pairs.map(([keep, drop]) => [drop, keep]));
-  fitDoubles(doc, keepB.id, order, shifted?.map(([u, v, o]) => [kept.get(u) ?? u, kept.get(v) ?? v, o]));
+  fitDoubles(doc, keepB.id, order, shifted?.map(([u, v, o]) => [kept.get(u) ?? u, kept.get(v) ?? v, o]), keepShifted);
   return true;
 }
 
@@ -330,30 +330,41 @@ function shiftDoubles(doc: Doc, at: number): Orders | undefined {
  * After two bonds became one (`bid`; the moved one had `order`), its double bonds put where both
  * atoms have room: the moved bond's own is kept when the one it lies on is single (benzene on a
  * cyclohexane bond gives tetralin), and where an atom would have too many bonds the moved ring takes
- * its other pattern (`shifted`; two benzenes give naphthalene, whichever bonds are joined).
+ * its other pattern (`shifted`; two benzenes give naphthalene, whichever bonds are joined). Where that
+ * does not do either, each shared atom having a double bond of the moved ring already (furan's C3–C4
+ * on benzene), the bond between them is single: isobenzofuran, the kept ring in the pattern
+ * (`keepShifted`) that allows it.
  */
-function fitDoubles(doc: Doc, bid: number, order: number, shifted: Orders | undefined): void {
+function fitDoubles(doc: Doc, bid: number, order: number, shifted: Orders | undefined, keepShifted: Orders | undefined): void {
   const bond = doc.bonds.get(bid);
   if (!bond || outsideValence(bond)) return;
   const now = bond.order;
-  const moved = new Map<number, number>();
-  for (const [u, v, o] of shifted ?? []) { const b = doc.bondBetween(u, v); if (b) moved.set(b.id, o); }
-  /** Do both atoms have room, with the shared bond of order `shared` and the moved ring as it is or shifted? */
-  const fits = (shared: number, turn: boolean) => [bond.a1, bond.a2].every((id) => {
+  const orders = (list: Orders | undefined) => {
+    const out = new Map<number, number>();
+    for (const [u, v, o] of list ?? []) { const b = doc.bondBetween(u, v); if (b) out.set(b.id, o); }
+    return out;
+  };
+  const moved = orders(shifted), stayed = orders(keepShifted);
+  const at = (id: number, changed: Map<number, number>) => (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!)
+    .filter((b) => b.id !== bid && !outsideValence(b)).map((b) => changed.get(b.id) ?? b.order);
+  /** Do both atoms have room, with the shared bond of order `shared` and these bonds changed? */
+  const fits = (shared: number, changed: Map<number, number>) => [bond.a1, bond.a2].every((id) => {
     const a = doc.atoms.get(id)!;
-    const orders = (doc.adj.get(id) ?? []).map((x) => doc.bonds.get(x)!).filter((b) => !outsideValence(b))
-      .map((b) => (b.id === bid ? shared : (turn ? moved.get(b.id) : undefined) ?? b.order));
-    const sum = Math.ceil(valenceOfBonds(orders, a.z, a.charge) + radicalElectrons(a) - 1e-6);
+    const sum = Math.ceil(valenceOfBonds([shared, ...at(id, changed)], a.z, a.charge) + radicalElectrons(a) - 1e-6);
     // (a nitrogen's five bonds are for a nitro group written N(=O)=O, not for a ring)
     return takesBonds(a, sum) && (a.z !== 7 || !!a.label || sum <= (lowestValence(7, a.charge) ?? sum));
   });
-  for (const turn of moved.size ? [false, true] : [false]) {
+  const none = new Map<number, number>();
+  const ways = (keep: boolean) => (moved.size ? [false, true] : [false]).map((turn) => ({ turn, keep, changed: new Map([...(turn ? moved : none), ...(keep ? stayed : none)]) }));
+  const apply = (shared: number, changed: Map<number, number>) => {
+    if (shared !== now) doc.updateBond(bid, { order: shared, ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
+    for (const [id, x] of changed) doc.updateBond(id, { order: x });
+  };
+  for (const { turn, changed } of ways(false)) {
     const own = turn ? 3 - order : order;
-    for (const o of now === 1 && own > 1 ? [own, now] : [now]) {
-      if (!fits(o, turn)) continue;
-      if (o !== now) doc.updateBond(bid, { order: o, ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
-      if (turn) for (const [id, x] of moved) doc.updateBond(id, { order: x });
-      return;
-    }
+    for (const o of now === 1 && own > 1 ? [own, now] : [now]) if (fits(o, changed)) return apply(o, changed);
+  }
+  for (const keep of stayed.size ? [false, true] : [false]) for (const { changed } of ways(keep)) {
+    if ([bond.a1, bond.a2].every((id) => at(id, changed).some((o) => o === 2)) && fits(1, changed)) return apply(1, changed);
   }
 }

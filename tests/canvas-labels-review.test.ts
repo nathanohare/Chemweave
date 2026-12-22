@@ -292,6 +292,49 @@ describe('Number Compounds', () => {
     expect(planNumbers(doc, m, new Set(), { start: 1 }).labels).toHaveLength(3);
   });
 
+  it('gives like-charged compounds in one group a number each, and a scheme\'s cation and anion too', () => {
+    let doc = new Doc();
+    const ion = (x: number, z: number, charge: number, grpPath: number[]) => doc.addAtom(x, 0, z, { charge, grp: grpPath[0], ...(grpPath.length > 1 ? { grpPath } : {}) }).id;
+    const count = () => planNumbers(doc, plainMeasure(doc), new Set(), { start: 1 }).labels.length;
+    // three cations and a neutral compound, all in one group
+    doc.edit('a', () => { ion(0, 7, 1, [1]); ion(60, 7, 1, [1]); ion(120, 15, 1, [1]); const n = mol(doc, 180); for (const a of doc.fragmentOf(n)) doc.updateAtom(a, { grp: 1 }); });
+    expect(count()).toBe(4);
+    // a cation and one bromide more: two of them can't be one salt with three cations
+    doc.edit('b', () => { ion(240, 35, -1, [1]); });
+    expect(count()).toBe(5);
+    // two salts, each a group of its own within one group
+    doc = new Doc();
+    doc.edit('c', () => { ion(0, 7, 1, [1, 2]); ion(20, 17, -1, [1, 2]); ion(100, 7, 1, [1, 3]); ion(120, 35, -1, [1, 3]); });
+    expect(count()).toBe(2);
+    // sodium sulfate's ions (2 Na+, one 2− ion) are one salt
+    doc = new Doc();
+    doc.edit('d', () => { ion(0, 11, 1, [1]); ion(20, 16, -2, [1]); ion(40, 11, 1, [1]); });
+    expect(count()).toBe(1);
+    // a cation and an anion that react, grouped with their arrow, are two compounds
+    doc = new Doc();
+    doc.edit('e', () => {
+      ion(0, 7, 1, [1]); ion(40, 17, -1, [1]);
+      doc.addArrow({ tail: { x: 70, y: 0 }, head: { x: 130, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5, grp: 1 });
+    });
+    expect(count()).toBe(2);
+  });
+
+  it('leaves a bare yield, time or concentration, and tells them from the drawing\'s own IDs', () => {
+    const after = (texts: string[], opts: { start: number; letters?: boolean } = { start: 1 }): string[] => {
+      const doc = new Doc();
+      const ed = editorOf(doc);
+      const caps = doc.edit('a', () => texts.map((t, i) => { const a = doc.addAtom(i * 200 - 30, 0), b = doc.addAtom(i * 200 + 30, 0); doc.addBond(a.id, b.id); return under(doc, i * 200, t); })) as unknown as number[];
+      ed.numberCompounds(opts);
+      return caps.map((id) => plainText(doc.captions.get(id)!.runs));
+    };
+    for (const t of ['95', '2h', '12h', '30s', '1M', '2eq', 'O', 'M']) expect(after([t, 'rt']), t).toEqual([t, 'rt']);
+    // IDs of a series, 2h among them
+    expect(after(['2a', '2g', '2h'])).toEqual(['1', '2', '3']);
+    expect(after(['45', '46', '47'])).toEqual(['1', '2', '3']);
+    expect(after(['a', 'b', 'c'])).toEqual(['1', '2', '3']);
+    expect(after(['(1)', 'cis-2'])).toEqual(['1', '2']);
+  });
+
   it('leaves a yield under a structure and puts the number below it', () => {
     const doc = new Doc();
     const ed = editorOf(doc);
@@ -308,7 +351,7 @@ describe('Number Compounds', () => {
   });
 
   it('tells an ID from a short condition', () => {
-    for (const t of ['1', '2a', '12ab', "3'", '(±)-4', 'rac-5', 'S1', 'SI-2', 'L3', 'a', 'B', 'iv', 'XII']) expect(readsAsId(t), t).toBe(true);
+    for (const t of ['1', '2a', '12ab', "3'", '(±)-4', 'rac-5', 'cis-4', '(R,R,S)-3', '(6)', 'S1', 'SI-2', 'L3', 'a', 'B', 'iv', 'XII']) expect(readsAsId(t), t).toBe(true);
     for (const t of ['95%', 'rt', '2 h', 'H2', 'N2', 'CO2', 'NH3', 'Me', '0 °C', '3 equiv', '−78 °C', 'mm', '']) expect(readsAsId(t), t).toBe(false);
     expect(readsAsId('cmpd 7 b', 'cmpd ', ' b')).toBe(true);
   });

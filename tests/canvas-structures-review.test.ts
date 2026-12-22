@@ -58,6 +58,14 @@ describe('joining the bonds of two rings', () => {
     // (phenanthrene, PubChem CID 995: a benzene on naphthalene's 1,2 bond)
     for (const j of [0, 1]) expect(joined('C1=CC2=CC=CC=C2C=C1', 'C1=CC=CC=C1', 3, j), String(j)).toBe(canon('c1ccc2c(c1)ccc1ccccc12'));
   });
+  it('gives isobenzofuran, isoindene and o-xylylene from a single bond between two double bonds', () => {
+    // (isobenzofuran C8H6O, PubChem CID 5147; the others are its carbon analogs, with the same o-quinoid ring)
+    for (const i of [0, 1]) {
+      expect(joined('C1=CC=CO1', 'C1=CC=CC=C1', 1, i), `furan ${i}`).toBe(canon('C1=C2C=CC=CC2=CO1'));
+      expect(joined('C1=CC=CC1', 'C1=CC=CC=C1', 1, i), `cyclopentadiene ${i}`).toBe(canon('C1=C2C=CC=CC2=CC1'));
+      expect(joined('C=CC=C', 'C1=CC=CC=C1', 1, i), `butadiene ${i}`).toBe(canon('C=C1C=CC=CC1=C'));
+    }
+  });
   it('leaves saturated rings alone, and takes back in one step', () => {
     const doc = new Doc();
     doc.edit('a', () => { add(doc, 'C1CCCCC1', 100); add(doc, 'C1CCCCC1', 300); });
@@ -100,6 +108,16 @@ describe('bonds read from a computed geometry', () => {
     // nitrate: three equal N–O bonds (1.24 Å; Greenwood and Earnshaw, 2nd ed., p. 459, 124 pm)
     const n = at('N', 0);
     expect(kinds([n, polar('O', n, 1.24, 0), polar('O', n, 1.24, 120), polar('O', n, 1.24, 240)])).toBe(canon('[N+](=O)([O-])[O-]')); // PubChem CID 943
+  });
+  it('draws an N2 on a metal by one end as N≡N, with no charge', () => {
+    // [Ru(NH3)5N2]2+ (textbook; N–N 1.12 Å, Greenwood and Earnshaw, 2nd ed., p. 414: N2 complexes 110 to 113 pm)
+    const n2 = [at('Ru', 0), at('N', 1.95), at('N', 3.07)];
+    const bonds = qmBonds(n2);
+    expect(bonds.find((b) => b.i === 1 && b.j === 2)!.order).toBe(3);
+    expect(qmCharges(n2, bonds).size).toBe(0);
+    // a diazonium ion's N has its charge still (C–N 1.38, N–N 1.10 Å)
+    const c = [at('C', 0), at('N', 1.38), at('N', 2.48)];
+    expect([...qmCharges(c, qmBonds(c))]).toEqual([[1, 1]]);
   });
   it('leaves an amide, ammonia and an amine as they were', () => {
     // formamide: C=O 1.219, C–N 1.352 Å; ammonia: N–H 1.012 Å
