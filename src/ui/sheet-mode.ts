@@ -76,6 +76,8 @@ import type { Tab } from '../workspace';
 import { paintCells, type RunLook } from '../format-painter';
 import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favorites';
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
+import { isSheetInk, recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, turnedInk, type SheetInk } from '../sheet/sheet-ink';
+import { PageInk, type InkPens } from './page-ink';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
 import { SheetSparklines } from './sheet-sparkline-ui';
@@ -123,6 +125,8 @@ export interface ClipboardCells {
 
 export interface SheetModeHost {
   flash(msg: string, ms?: number): void;
+  /** The Draw tab's pens. */
+  ink?: InkPens;
   /** Open the drawing tools on a structure (null to draw a new one). `done` gets the drawing, or null when cancelled. */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void): void;
   /** A key the sheet doesn't use itself (menu commands, hotkeys). True when it did something. */
@@ -337,7 +341,45 @@ export class SheetMode {
     this.dashUi = new DashboardUi({ view: this.view, charts: this.charts, flash: (m, ms) => this.host.flash(m, ms) });
     this.wireFormulaBar();
     this.wireRibbon();
+    if (this.host.ink) this.pageInk = this.inkOn(this.host.ink);
   }
+
+  /** The Draw tab's tools on the cells. */
+  pageInk: PageInk | null = null;
+
+  /** Whether the sheet can be drawn on (a dashboard is made of tiles). */
+  canInk(): boolean { return !!this.view.sheet && !this.view.sheet.dashboard; }
+
+  private inkOn(pens: InkPens): PageInk {
+    const v = this.view, PT = 0.75;
+    // (a line is measured in the pane it starts in, frozen or scrolled, all the way)
+    let pane: { row: number; col: number } | undefined;
+    const inks = (ids: number[], label: string, change: (o: SheetInk) => SheetObject | null) => {
+      const which = new Set(ids);
+      v.setObjects(label, (list) => list.flatMap((o) => { if (!which.has(o.id) || !isSheetInk(o)) return [o]; const got = change(o); return got ? [got] : []; }));
+    };
+    const at = (x: number, y: number) => v.anchorAt(x * v.zoom, y * v.zoom);
+    return new PageInk({
+      el: v.scroller,
+      ready: () => this.canInk(),
+      begin: (x, y, tool) => { v.commitEdit(); v.pickObject(null); v.focus(); pane = tool === 'eraser' ? undefined : v.paneCell(x, y); },
+      on: (x, y) => v.onCells(x, y),
+      toPage: (x, y) => { const p = v.sheetPoint(x, y, pane); return { x: p.x * PT, y: p.y * PT }; },
+      toClient: (p) => v.windowPoint(p.x / PT, p.y / PT),
+      scale: () => v.zoom / PT,
+      lines: () => (v.sheet?.objects ?? []).filter(isSheetInk).map((o) => { const p = v.placeOf(o); return { id: o.id, width: sheetInkLine(o).width, pts: turnedInk(o).map((q) => ({ x: q.x + p.x * PT, y: q.y + p.y * PT })) }; }),
+      add: (s) => { const o = sheetInkOf(s, at); if (o) v.setObjects(s.tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, o]); },
+      remove: (ids) => inks(ids, 'Erase Ink', () => null),
+      move: (ids, dx, dy) => inks(ids, 'Move', (o) => { const p = v.placeOf(o); return { ...o, at: at(p.x + dx / PT, p.y + dy / PT) }; }),
+      recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch)),
+      lookOf: (id) => { const o = v.sheet?.objects.find((x) => x.id === id); return isSheetInk(o) ? sheetInkLook(o) : null; },
+      preview: (p) => { if (!p) pane = undefined; v.inkPreview = p; v.render(); },
+      zoom: (k) => v.setZoom(v.zoom * k),
+    }, pens);
+  }
+
+  /** The Draw tab's tool changed. */
+  inkTool(): void { this.pageInk?.refresh(); }
 
   get book(): Workbook | null {
     return this.tab?.book ?? null;
@@ -350,12 +392,14 @@ export class SheetMode {
     if (this.tab && this.tab !== tab) this.leave();
     // a PivotTable's Fields window belongs to the sheet it was opened on
     if (!tab?.book) this.pivots.hideFields();
+    if (this.tab !== tab) this.pageInk?.clear();
     this.tab = tab;
     const wb = tab?.book ?? null;
     if (wb) {
       wb.chem = this.chem;
       wb.onChange = () => {
         this.view.refresh();
+        this.pageInk?.update();
         this.host.changed();
         this.schedulePanel();
       };
@@ -3051,6 +3095,7 @@ export class SheetMode {
     document.querySelector<HTMLElement>('#formula-bar')!.hidden = on || !formulaBarPrefs.shown;
     tab('home').hidden = on;
     tab('formulas').hidden = on;
+    tab('draw').hidden = on;
     tab('data').hidden = on;
     tab('dashboard').hidden = !on;
     if (!on) {
@@ -3063,7 +3108,7 @@ export class SheetMode {
     const t = this.view.dash.pickedTile;
     const chart = t?.kind === 'chart';
     tab('chart').hidden = !chart;
-    if (this.dashShown !== s || selected === 'home' || selected === 'formulas' || selected === 'data' || selected === 'pivot' || selected === 'table' || (selected === 'chart' && !chart)) this.showRibbonTab('dashboard');
+    if (this.dashShown !== s || selected === 'home' || selected === 'formulas' || selected === 'draw' || selected === 'data' || selected === 'pivot' || selected === 'table' || (selected === 'chart' && !chart)) this.showRibbonTab('dashboard');
     if (chart && this.chartShown !== t.id) this.showRibbonTab('chart');
     this.chartShown = chart ? t.id : null;
     this.dashShown = s;

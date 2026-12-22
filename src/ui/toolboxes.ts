@@ -144,7 +144,7 @@ export function withSideFolded(st: ToolboxState, mode: string, folded: boolean):
  * Smart Schemes, Diagrams, Tables and Charts, Biopolymers and Perspective and 3-D are context
  * toolboxes: hidden until opened, and brought out while their kind of object is selected.
  */
-export const TOOLBOX_IDS = ['main', 'structure', 'arrange', 'templates', 'colours', 'highlight', 'text', 'guides', 'custom', 'smart', 'schemes', 'diagrams', 'tables', 'biopolymers', 'perspective', 'details'] as const;
+export const TOOLBOX_IDS = ['main', 'structure', 'arrange', 'templates', 'colours', 'highlight', 'text', 'guides', 'custom', 'smart', 'schemes', 'diagrams', 'tables', 'biopolymers', 'perspective', 'ink', 'details'] as const;
 export type ToolboxId = (typeof TOOLBOX_IDS)[number];
 /** The context toolboxes (see TOOLBOX_IDS). */
 /**
@@ -160,11 +160,18 @@ function webToolboxes(): boolean {
   try { return !isTauri(); } catch { return true; }
 }
 
+/** Whether this is a tablet: a finger or a pen is what points here first (a laptop with a touch screen has its touchpad). */
+const tablet = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 export function defaultToolboxes(): ToolboxState {
   const places: Record<string, BoxPlace> = {};
   TOOLBOX_IDS.forEach((id, i) => { places[id] = { shown: id === 'main', dock: id === 'main' ? 'left' : 'float', x: 110 + i * 24, y: 90 + i * 64 }; });
   // the web app's Drawing Tools float at the top left of the drawing, with no dock beside it (maintainer, 2026-11-25)
   if (webToolboxes()) places.main = { ...places.main, dock: 'float', x: 70, y: 90, corner: 'left' };
+  // the Ink toolbox floats near the foot of the window, free to drag; on a tablet, where the ribbon is a
+  // reach away from the pen, it shows from the start, above the atom keypad
+  const pad = tablet(), [wide, high] = typeof innerWidth === 'number' ? [innerWidth, innerHeight] : [1280, 800];
+  places.ink = { ...places.ink, shown: pad, x: Math.max(8, Math.round(wide / 2) - (pad ? 330 : 280)), y: Math.max(90, high - (pad ? 260 : 130)), locked: false };
   // the side panel (Style, Warnings, Analysis) is always shown, floating at the top right of the drawing to start with
   places.details = { shown: true, dock: 'float', x: 900, y: 90, corner: true };
   // the Smart Scheme species list floats beside its scheme until docked (then it is a toolbox, at the right to start with)
@@ -680,7 +687,8 @@ export class Toolboxes {
     if (!p) return;
     const shown = show ?? !p.shown;
     this.change({ ...st, places: { ...st.places, [id]: { ...p, shown } } });
-    if (shown && !p.shown && p.dock === 'float') this.findRoom(id);
+    // (the Ink toolbox comes back where it was left: it goes by the hand that draws)
+    if (shown && !p.shown && p.dock === 'float' && id !== 'ink') this.findRoom(id);
     // a toolbox opened fades in
     if (shown && !p.shown) enter(this.frames.get(id), 'fade');
   }

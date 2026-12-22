@@ -315,7 +315,9 @@ import { appearanceSettingsPage } from './ui/appearance-settings';
 import { fileTypesPage, FILE_TYPES } from './ui/file-types-page';
 import { watchRibbons, registerRibbon, fitRibbons, setRibbonCollapsed, ribbonCollapsed, repaintArrows, foldWhen } from './ui/ribbon-fit';
 import { CANVAS_TABS, CanvasRibbon, INK_TIPS } from './ui/canvas-ribbon';
-import { inkOptions } from './ui/draw-tab';
+import { inkOptions, type InkOptionsHost } from './ui/draw-tab';
+import type { InkPens, PageInk, PageInkTool } from './ui/page-ink';
+import { buildInkToolbox } from './ui/ink-toolbox';
 import { AnalysisBox, WarningsBox } from './ui/canvas-ribbon-boxes';
 import { pageTitleStrip, placeTitleBar, placeWindowButtons, titleBarPlace } from './ui/title-bar';
 import { canScaleUi, setUiScale, stepUiScale, uiScale, UI_SCALES } from './ui/ui-scale';
@@ -990,7 +992,7 @@ function moTemplate(cmd: string, molecule?: string): PlateData {
 const inkRows: HTMLElement[] = [...document.querySelectorAll<HTMLElement>('[data-ink-options]')];
 /** The Draw tab's buttons, each pressed while its tool is in use. */
 const DRAW_TOOLS: Record<string, string> = { 'draw-select': 'select', 'draw-lasso': 'lasso', 'ink-eraser': 'ink-eraser', 'ink-pen': 'ink-pen', 'ink-highlighter': 'ink-highlighter' };
-for (const b of document.querySelectorAll<HTMLElement>('.rb-panel:is([data-sl-panel="draw"], [data-dz-panel="draw"]) button[data-cmd]')) b.querySelector('.rb-icon')!.innerHTML = commandIcon(b.dataset.cmd!) ?? '';
+for (const b of document.querySelectorAll<HTMLElement>('.rb-panel:is([data-sl-panel="draw"], [data-dz-panel="draw"], [data-doc-panel="draw"], [data-sh-panel="draw"]) button[data-cmd]')) b.querySelector('.rb-icon')!.innerHTML = commandIcon(b.dataset.cmd!) ?? '';
 const canvasRibbon = new CanvasRibbon({
   command: (cmd, arg) => {
     if (cmd === 'mo-diagram' && arg) { void plateFigure('mo', null, undefined, arg); return; }
@@ -1120,16 +1122,40 @@ function showGuides(): void {
   if (m === 'design') $<HTMLInputElement>('#dz-guides').checked = guidesOn.design;
 }
 
-const inkShown = inkRows.map((row) => inkOptions(row, { now: () => editor.inkNow(), set: (pen, patch) => { editor.setInkLook(pen, patch); showInk(); storeSettings(); } }));
+/** The Draw tab's tools as Document and Spreadsheet modes call them. */
+const PAGE_INK_TOOLS: Record<string, PageInkTool> = { 'ink-pen': 'pen', 'ink-highlighter': 'highlighter', 'ink-eraser': 'eraser', lasso: 'lasso' };
+/** Whether Document or Spreadsheet mode has been loaded (the Draw tab is set up before the tabs exist). */
+let pageModeUp = false;
+/** Whether a document's pages or a sheet's cells have the tools now, rather than a drawing (on its own, beside them or over them). */
+const onPageInk = (): boolean => pageModeUp && (docActive() || sheetActive());
+/** The ink of the document or sheet worked in; null while a drawing has the tools. */
+const pageInkNow = (): PageInk | null => (!onPageInk() ? null : docActive() ? docMode.pageInk : sheetMode.pageInk);
+/** The same pens as the drawing's, for a document's pages and a sheet's cells. */
+const pagePens: InkPens = {
+  tool: () => (onPageInk() ? PAGE_INK_TOOLS[editor.toolName] ?? null : null),
+  always: () => (onPageInk() && editor.options.penInk ? editor.inkNow().pen : null),
+  look: (pen) => editor.inkLooks[pen],
+  stop: () => pickTool('select'),
+  changed: () => showInk(),
+};
+const inkHost: InkOptionsHost = {
+  now: () => pageInkNow()?.now() ?? editor.inkNow(),
+  set: (pen, patch) => { if (!pageInkNow()?.set(patch)) editor.setInkLook(pen, patch); showInk(); storeSettings(); },
+};
+const inkShown = inkRows.map((row) => inkOptions(row, inkHost));
+/** Shows the Ink toolbox's options as they are now (null until it is built). */
+let inkToolbox: (() => void) | null = null;
 /** The Draw tab as things are: the tool pressed, and the options of the pen in use or the ink selected. */
 function showInk(): void {
   for (const f of inkShown) f();
-  for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`.ribbon button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
-  for (const b of document.querySelectorAll('[data-cmd="pen-draws-ink"]')) b.setAttribute(b.closest('.ribbon') ? 'aria-pressed' : 'aria-checked', String(editor.options.penInk));
+  inkToolbox?.();
+  for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`:is(.ribbon, .toolbox) button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
+  for (const b of document.querySelectorAll('[data-cmd="pen-draws-ink"]')) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(editor.options.penInk));
 }
 editor.onToolChange = (name) => {
   toolbar.setActive(name);
   showInk();
+  if (pageModeUp) { docMode?.inkTool(); sheetMode?.inkTool(); }
   for (const b of document.querySelectorAll<HTMLElement>('.tb-tool')) b.classList.toggle('active', b.dataset.tool === name);
   designLib?.setActive(name);
   toolStep = 0;
@@ -11258,8 +11284,10 @@ let sheetModeLoading: Promise<SheetMode> | null = null;
 /** Sheet mode's code loads the first time a sheet shows (or in idle time after start-up), not at start-up. */
 function loadSheetMode(): Promise<SheetMode> {
   sheetModeLoading ??= import('./ui/sheet-mode').then(({ SheetMode }) => {
+    pageModeUp = true;
     sheetMode = new SheetMode({
       flash,
+      ink: pagePens,
       editStructure: (contents, title, done) => editCellStructure(contents, title, done),
       key: (e) => sheetKey(e),
       command: (name) => command(name),
@@ -11761,6 +11789,13 @@ window.addEventListener('keydown', (e) => {
 
 /** Menu commands that work differently while a sheet shows. */
 const SHEET_COMMANDS: Record<string, () => unknown> = {
+  // (the Draw tab's commands are the same here as on a drawing)
+  'draw-select': () => COMMANDS['draw-select'](),
+  'draw-lasso': () => COMMANDS['draw-lasso'](),
+  'ink-pen': () => COMMANDS['ink-pen'](),
+  'ink-highlighter': () => COMMANDS['ink-highlighter'](),
+  'ink-eraser': () => COMMANDS['ink-eraser'](),
+  'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -11852,8 +11887,10 @@ let docModeLoading: Promise<DocumentMode> | null = null;
 /** Document mode's code loads the first time a document shows (or in idle time after start-up), not at start-up. */
 function loadDocMode(): Promise<DocumentMode> {
   docModeLoading ??= import('./ui/doc-mode').then(({ DocumentMode }) => {
+    pageModeUp = true;
     docMode = new DocumentMode({
       flash,
+      ink: pagePens,
       si: () => siAccess,
       siPicture: (link, key) => siPicture(link, key),
       revealSide: () => { if (sideIsFolded()) command('fold-side'); },
@@ -13685,6 +13722,13 @@ function pickedPictureSvg(): Promise<{ svg: string; missed: number } | null> {
 
 /** Menu commands that work differently while a document shows. */
 const DOC_COMMANDS: Record<string, () => unknown> = {
+  // (the Draw tab's commands are the same here as on a drawing)
+  'draw-select': () => COMMANDS['draw-select'](),
+  'draw-lasso': () => COMMANDS['draw-lasso'](),
+  'ink-pen': () => COMMANDS['ink-pen'](),
+  'ink-highlighter': () => COMMANDS['ink-highlighter'](),
+  'ink-eraser': () => COMMANDS['ink-eraser'](),
+  'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -13787,7 +13831,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 /** Menu commands that work the same whatever shows. */
-const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
+const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-library', 'knowledge-base', 'ligand-library', 'toolbox-text', 'toolbox-guides', 'toolbox-ink', 'insert-compound', 'add-to-compound-library', 'library-location', 'find-structure-files', 'new-from-template', 'check-accessibility', 'format-painter', 'insert-symbol', 'edit-palettes', 'preferences', 'export-settings', 'import-settings', 'customize-ribbon', 'toolbox-main', 'toolbox-structure', 'toolbox-arrange', 'toolbox-templates', 'toolbox-colours', 'toolbox-highlight', 'toolbox-custom', 'toolbox-schemes', 'toolbox-diagrams', 'toolbox-tables', 'toolbox-biopolymers', 'toolbox-perspective', 'fold-side', 'customize-toolbox', 'customize-quick-bar', 'lock-toolboxes', 'reset-toolboxes', 'new', 'new-slides', 'new-design', 'new-sheet', 'new-document', 'new-si-project', 'open', 'open-si-project', 'open-si-folder', 'open-workspace', 'save-workspace', 'save-workspace-as', 'batch-convert', 'save', 'save-as', 'autosave', 'version-history', 'recover-work', 'keep-options', 'close-tab', 'next-tab', 'prev-tab', 'undo', 'redo',
   'drawing-style', 'navigation-settings', 'dark-page', 'dark-colours', 'hotkeys', 'typing-spelling', 'mode-colours', 'dev-tools', 'inspect-element', 'annotate-window', 'style-check', 'round-trip-check', 'command-log', 'window-size', ...STRESS_SIZES.map((n) => `stress-${n}`), 'scroll-bars', 'ribbon-auto-fold', 'title-bar-in-menu', 'collapse-ribbon', 'ui-scale-in', 'ui-scale-out', 'ui-scale-reset', ...UI_SCALES.map((v) => `ui-scale-${Math.round(v * 100)}`), 'text-bar-docked', 'text-bar-floating', 'text-bar-hidden', 'theme-system', 'theme-light', 'theme-dark', 'theme-darkgray', 'density-snug', 'density-cozy', 'density-normal', 'density-standard', 'density-large', 'shadows-light', 'shadows-strong', 'shadows-off', 'icons-mode', 'icons-kind', 'shape-ink-accent', 'focus-view', 'one-column-tools', 'group-tips', 'tool-tips', 'touch-mode-auto', 'touch-mode-on', 'touch-mode-off', 'atom-keypad', 'show-stereo', 'clipboard-formats', 'close-split', 'command-search', 'next-region', 'prev-region', 'print',
   'assistant', 'help', 'about', 'user-guide', 'help-here', 'send-feedback', 'report-problem', 'support-project', 'copy-diagnostics', 'copy-ai-guide', 'save-ai-guide', 'open-log-folder', 'open-inspector', 'check-updates', 'whats-new']);
 
@@ -14791,6 +14835,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'toolbox-highlight': () => toolboxes.toggle('highlight'),
   'toolbox-text': () => toolboxes.toggle('text'),
   'toolbox-guides': () => toolboxes.toggle('guides'),
+  'toolbox-ink': () => toolboxes.toggle('ink'),
   'toolbox-custom': () => toolboxes.toggle('custom'),
   'toolbox-schemes': () => { contextBoxes.byHand('schemes'); },
   'toolbox-diagrams': () => { contextBoxes.byHand('diagrams'); },
@@ -20535,7 +20580,11 @@ function pickTool(name: string): void {
   if ((mode === 'document' || mode === 'sheet') && !b.contains('floating-drawing') && !b.contains('split-live')) {
     modeTool[mode] = name;
     editor.setTool(name);
-    if (name !== 'select' && name !== 'eraser') {
+    if (name in PAGE_INK_TOOLS) {
+      // (drawn on the pages or the cells themselves: no drawing opens)
+      if (mode === 'document' && docMode?.file && !docMode.canInk()) flash('Ink is drawn in Print Layout view (View ▸ Print Layout).');
+      else if (mode === 'sheet' && sheetMode && !sheetMode.canInk()) flash('Ink is drawn on a sheet, not on a dashboard.');
+    } else if (name !== 'select' && name !== 'eraser') {
       if (mode === 'document') docMode?.drawWithTool();
       else command('draw-structure');
     }
@@ -20617,7 +20666,7 @@ function looksList(vertical: boolean): HTMLElement {
 /** The toolboxes' names, as they come. */
 const BOX_TITLES: Record<string, string> = {
   main: 'Drawing Tools', structure: 'Structure', arrange: 'Object', templates: 'Templates', colours: 'Colors', highlight: 'Highlight', text: 'Text Formatting', guides: 'Guides', custom: 'Custom Toolbox', smart: 'Smart Scheme Species Table', details: 'Side Panel',
-  schemes: 'Smart Schemes', diagrams: 'Diagrams', tables: 'Tables and Charts', biopolymers: 'Biopolymers', perspective: 'Perspective and 3-D',
+  schemes: 'Smart Schemes', diagrams: 'Diagrams', tables: 'Tables and Charts', biopolymers: 'Biopolymers', perspective: 'Perspective and 3-D', ink: 'Ink',
 };
 /** What the toolboxes of buttons come with ("cmd:", "tool:", "pal:", "w:looks", "sep"): see toolbox-defaults.ts. */
 const BOX_ITEMS: Record<string, readonly string[]> = {
@@ -20776,6 +20825,7 @@ const SPECIAL_BOXES: Record<string, (body: HTMLElement, vertical: boolean) => vo
   },
   text: (body, vertical) => { textToolbox = buildTextToolbox(body, vertical, textToolboxHooks); },
   guides: (body, vertical) => { guidesToolbox = buildGuidesToolbox(body, vertical, guidesToolboxHooks); },
+  ink: (body, vertical) => { inkToolbox = buildInkToolbox(body, vertical, { button: (cmd) => commandButton(cmd, runFromToolbox), ink: inkHost }); showInk(); },
   // the Smart Scheme species list, docked (it floats beside the scheme otherwise)
   smart: (body) => { smartDockBody = body; queueMicrotask(() => { if (smartDockBody === body && body.isConnected) smartPane.dockInto(body); }); },
 };
@@ -21024,6 +21074,7 @@ function autoFoldRibbon(force = false): void {
 function tickToolboxes(): void {
   fillToolboxMenu();
   $('[data-cmd="lock-toolboxes"]')?.setAttribute('aria-checked', String(toolboxState.locked));
+  for (const b of document.querySelectorAll('.ribbon [data-cmd="toolbox-ink"]')) b.setAttribute('aria-pressed', String(!!toolboxState.places.ink?.shown));
   $('[data-cmd="fold-side"]')?.setAttribute('aria-checked', String(!sideIsFolded()));
   $('#status-side')?.setAttribute('aria-pressed', String(!sideIsFolded()));
   quickBar?.refresh();
@@ -22515,7 +22566,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#design-ribbon [da
   });
 }
 // the ribbon's buttons run the same commands as the menus
-for (const id of ['#ribbon', '#design-ribbon']) {
+for (const id of ['#ribbon', '#design-ribbon', '#doc-ribbon', '#sheet-ribbon']) {
   $(id).addEventListener('click', (e) => {
     const cmd = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-cmd]')?.dataset.cmd;
     if (cmd) command(cmd);
