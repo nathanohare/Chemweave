@@ -388,6 +388,7 @@ export class SheetView {
   /** Show a workbook (a sheet tab came to the front), with its selection and scroll if kept. */
   show(wb: Workbook | null, state?: ViewState | null): void {
     this.cancelEdit();
+    this.finishRename();
     this.chartSel = null;
     this.objSel = null;
     this.chartCache.clear();
@@ -491,7 +492,8 @@ export class SheetView {
   /** After the workbook changed (an edit, undo or redo): lay out and draw again. */
   refresh(): void {
     this.metricsKey = '';
-    this.renderTabs();
+    // (a tab being renamed keeps its box, however often answers arrive meanwhile: the tabs are drawn when it is done)
+    if (!this.renaming) this.renderTabs();
     this.render();
   }
 
@@ -701,13 +703,14 @@ export class SheetView {
     const paged = s.viewOpts?.layout === 'pageLayout';
     const fr = paged ? 0 : s.frozen.rows, fc = paged ? 0 : s.frozen.cols;
     const ft = fr ? Math.min(s.frozen.top ?? 0, fr - 1) : 0, fl = fc ? Math.min(s.frozen.left ?? 0, fc - 1) : 0;
-    const FY = this.rows.pos(ft), FX = this.cols.pos(fl);
+    // (with nothing frozen the window shows from the sheet's edge: in Page Layout view that is above the first page's header)
+    const FY = fr ? this.rows.pos(ft) : 0, FX = fc ? this.cols.pos(fl) : 0;
     const sp = !fr && !fc && !paged ? s.split : null;
     const vw = this.scroller.clientWidth || 800, vh = this.scroller.clientHeight || 600;
     // a split pane takes the height of its rows, but leaves room for the pane below it
     const SH = sp?.rows ? Math.max(8, Math.min(this.rows.pos(sp.rows), vh - this.HH - 60)) : 0;
     const SW = sp?.cols ? Math.max(8, Math.min(this.cols.pos(sp.cols), vw - this.HW - 60)) : 0;
-    return { fr, fc, ft, fl, FH: this.rows.pos(fr) - FY, FW: this.cols.pos(fc) - FX, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
+    return { fr, fc, ft, fl, FH: fr ? this.rows.pos(fr) - FY : 0, FW: fc ? this.cols.pos(fc) - FX : 0, FY, FX, SH, SW, x0: this.HW + (SW ? SW + SPLIT_BAR : 0), y0: this.HH + (SH ? SH + SPLIT_BAR : 0) };
   }
 
   /** How far a split window's upper and left panes are scrolled. */
@@ -1776,13 +1779,18 @@ export class SheetView {
   /** Is a point in the header or footer of a page in Page Layout view? */
   headerFooterAt(x: number, y: number): boolean {
     const pg = this.pageGrid;
-    if (!pg) return false;
+    // (the row numbers and column letters lie over the pages)
+    if (!pg || x < this.HW || y < this.HH) return false;
     const g = this.regionAt(x, y);
     const sy = y - g.y + g.oy;
     const r = this.rows.at(sy), k = pg.rowStarts.findIndex((st, i) => i + 1 < pg.rowStarts.length && r >= st && r < pg.rowStarts[i + 1]);
     if (k < 0) return false;
-    const top = this.rows.pos(pg.rowStarts[k]) - pg.margins.top, bottom = top + pg.paperH;
-    return sy >= top && sy < top + pg.margins.top || sy >= bottom - pg.margins.bottom && sy < bottom;
+    // (the header above a page's first row is past the last row of the page before it)
+    return [k, k + 1].some((i) => {
+      if (i + 1 >= pg.rowStarts.length) return false;
+      const top = this.rows.pos(pg.rowStarts[i]) - pg.margins.top, bottom = top + pg.paperH;
+      return sy >= top && sy < top + pg.margins.top || sy >= bottom - pg.margins.bottom && sy < bottom;
+    });
   }
 
   /** The values a sparkline charts (null for empty cells; hidden rows and columns left out unless the group shows them). */
@@ -2097,7 +2105,13 @@ export class SheetView {
       for (const line of lines) {
         // where the line is in the text, for its runs' looks
         const from = looks ? Math.max(at, text.indexOf(line, at)) : 0;
-        this.drawLine(line, style, x, w, pad, ty + lineH * 0.78, align, looks?.slice(from, from + line.length));
+        const base = ty + lineH * 0.78;
+        this.drawLine(line, style, x, w, pad, base, align, looks?.slice(from, from + line.length));
+        // (words with looks of their own are underlined by drawLine)
+        if (style.underline && !looks && line) {
+          const lw = style.chem ? this.piecesWidth(line, style) : this.textWidth(line, font);
+          ctx.fillRect(align === 'right' ? x + w - pad - lw : align === 'center' ? x + (w - lw) / 2 : x + pad, base + 2, lw, Math.max(1, this.zoom));
+        }
         at = from + line.length;
         ty += lineH;
       }
@@ -2551,7 +2565,16 @@ export class SheetView {
 
   // ---------------------------------------------------------------- sheet tabs
 
+  /** Finishes renaming a sheet's tab, while its name is being typed (and draws the tabs again). */
+  private renaming: ((keep: boolean) => void) | null = null;
+
+  /** A sheet tab's name still being typed is taken. */
+  finishRename(): void {
+    this.renaming?.(true);
+  }
+
   renderTabs(): void {
+    this.finishRename();
     const wb = this.wb;
     if (!wb) { this.tabsEl.replaceChildren(); return; }
     const items = wb.sheets.map((s, i) => {
@@ -2609,6 +2632,7 @@ export class SheetView {
   renameSheet(i: number): void {
     const wb = this.wb;
     if (!wb) return;
+    this.finishRename();
     const btn = this.tabListEl.children[i] as HTMLElement | undefined;
     if (!btn) return;
     const s = wb.sheets[i];
@@ -2623,8 +2647,9 @@ export class SheetView {
     const finish = (keep: boolean) => {
       if (done) return;
       done = true;
+      this.renaming = null;
       const name = box.value.trim().replace(/[\\/?*[\]:]/g, '').slice(0, 31);
-      if (keep && name && name !== s.name) {
+      if (keep && name && name !== s.name && wb.sheets.includes(s)) {
         const problem = sheetNameProblem(name, wb.sheets.filter((x) => x !== s).map((x) => x.name));
         if (problem) this.host.flash(problem);
         else wb.edit('Rename Sheet', () => s.rename(name), this.place());
@@ -2632,8 +2657,10 @@ export class SheetView {
       this.renderTabs();
       this.focus();
     };
+    this.renaming = finish;
     box.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter') finish(true);
       else if (e.key === 'Escape') finish(false);
     });
@@ -2712,10 +2739,22 @@ export class SheetView {
     if (reveal) this.reveal(r, c);
   }
 
+  /** The corner of the selection that Shift with an arrow or Home moves: the one away from the anchor. */
+  private movingCorner(): Cursor {
+    const { anchor, range } = this.sel;
+    return { r: anchor.r === range.r1 ? range.r2 : range.r1, c: anchor.c === range.c1 ? range.c2 : range.c1 };
+  }
+
   /** Every block selected: the one being worked in first. */
   areas(): Range[] {
     const sel = this.sel;
     return [sel.range, ...(sel.more ?? [])];
+  }
+
+  /** The blocks selected, to keep beside the one about to be. */
+  private areasKept(): Range[] {
+    const sel = this.sel;
+    return [...(sel.more ?? []), sel.range];
   }
 
   /** Select several blocks (Go To Special, Find All); the active cell is the first block's corner unless given. */
@@ -2752,8 +2791,7 @@ export class SheetView {
     const s = this.sheet!;
     const sel = this.sel;
     if (extend) {
-      // the moving corner is the one away from the anchor
-      const cur = { r: sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1, c: sel.anchor.c === sel.range.c1 ? sel.range.c2 : sel.range.c1 };
+      const cur = this.movingCorner();
       const to = jump ? this.edge(cur, dr, dc) : this.step(cur, dr, dc);
       this.extendTo(to.r, to.c);
       return;
@@ -2792,7 +2830,7 @@ export class SheetView {
     const { FH, y0 } = this.frozen();
     const room = Math.max(this.rows.def, sc.clientHeight - y0 - FH - 40);
     const sel = this.sel;
-    const from = extend ? (sel.anchor.r === sel.range.r1 ? sel.range.r2 : sel.range.r1) : sel.active.r;
+    const from = extend ? this.movingCorner().r : sel.active.r;
     const startPos = this.rows.pos(from);
     let to = dir > 0 ? this.rows.at(startPos + room) : this.rows.at(Math.max(0, startPos - room));
     // at least one row (the window may be shorter than the row)
@@ -2812,19 +2850,35 @@ export class SheetView {
       const v = s.value(r, c);
       return (v !== undefined && v !== null && v !== '') || !!s.cell(r, c)?.structure;
     };
-    let { r, c } = from;
-    const limitR = dr > 0 ? Math.max(s.lastRow, r) + 1 : 0, limitC = dc > 0 ? Math.max(s.lastCol, c) + 1 : 0;
-    const next = () => { r += dr; c += dc; };
-    const inside = () => r >= 0 && c >= 0 && (dr <= 0 || r <= limitR) && (dc <= 0 || c <= limitC) && r < MAX_ROWS && c < MAX_COLS;
-    const startFilled = filled(r, c);
-    next();
-    if (startFilled && inside() && filled(r, c)) {
-      while (inside() && filled(r + dr, c + dc)) next();
-      return { r: clampR(r), c: clampC(c) };
+    // (hidden rows and columns, filtered out ones too, are passed over as if they weren't there, as in Excel)
+    const hidden = (at: Cursor) => (dr ? s.hiddenRows.has(at.r) : s.hiddenCols.has(at.c));
+    const step = (at: Cursor, by: 1 | -1 = 1): Cursor => {
+      let { r, c } = at;
+      // bounded: one row or column a time, and only those on the sheet can be hidden
+      do { r += by * dr; c += by * dc; } while (hidden({ r, c }));
+      return { r, c };
+    };
+    const limitR = dr > 0 ? Math.max(s.lastRow, from.r) + 1 : 0, limitC = dc > 0 ? Math.max(s.lastCol, from.c) + 1 : 0;
+    const inside = ({ r, c }: Cursor) => r >= 0 && c >= 0 && (dr <= 0 || r <= limitR) && (dc <= 0 || c <= limitC) && r < MAX_ROWS && c < MAX_COLS;
+    const full = (at: Cursor) => inside(at) && filled(at.r, at.c);
+    let at = step(from);
+    if (filled(from.r, from.c) && full(at)) {
+      for (let on = step(at); full(on); on = step(on)) at = on;
+      return at;
     }
-    while (inside() && !filled(r, c)) next();
-    if (!inside()) return dr > 0 || dc > 0 ? { r: dr > 0 ? (s.lastRow < from.r ? MAX_ROWS - 1 : clampR(limitR)) : from.r, c: dc > 0 ? (s.lastCol < from.c ? MAX_COLS - 1 : clampC(limitC)) : from.c } : { r: Math.max(0, r), c: Math.max(0, c) };
-    return { r, c };
+    while (inside(at) && !filled(at.r, at.c)) at = step(at);
+    if (inside(at)) return at;
+    // nothing filled that way: past the last cell in use, the sheet's end or its first row or column
+    let end: Cursor = dr > 0 || dc > 0
+      ? { r: dr > 0 ? (s.lastRow < from.r ? MAX_ROWS - 1 : clampR(limitR)) : from.r, c: dc > 0 ? (s.lastCol < from.c ? MAX_COLS - 1 : clampC(limitC)) : from.c }
+      : { r: dr ? 0 : from.r, c: dc ? 0 : from.c };
+    // (a hidden one there: the next shown past it, else the last shown before it)
+    if (hidden(end)) {
+      const past = step(end);
+      end = past.r >= 0 && past.c >= 0 && past.r < MAX_ROWS && past.c < MAX_COLS ? past : step(end, -1);
+    }
+    // (none shown that way: it stays)
+    return (end.r - from.r) * dr + (end.c - from.c) * dc > 0 ? end : from;
   }
 
   // ---------------------------------------------------------------- typing in a cell
@@ -2980,6 +3034,13 @@ export class SheetView {
     this.copied = null;
     this.host.cancelCopy?.(true);
     if (changed || fillCells) {
+      // a line break typed in (Alt+Enter) turns Wrap Text on, as in Excel, so it shows (a wrap taken off afterwards stays off)
+      const breaks = (t: string) => t.split('\n').length;
+      const wrapsAt = (r: number, c: number) => {
+        // (a molfile typed in becomes a structure)
+        if (breaks(text.trimEnd()) <= breaks(e.original) || /^M {2}END/m.test(text) || (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') || s.styleAt(r, c)?.wrap) return;
+        s.patchStyle({ r1: r, c1: c, r2: r, c2: c }, { wrap: true });
+      };
       wb.edit('Typing', () => {
         if (allSelected) {
           // the same typing in every selected cell, in every block (formulas move with each cell)
@@ -2998,10 +3059,12 @@ export class SheetView {
               if (def && text.startsWith('=') && normalizeFormula(shiftFormula(text, r - e.r, c - e.c)) === normalizeFormula(shiftFormula(def.formula, r - def.firstRow, 0))) continue;
               if (text.startsWith('=') && s.styleAt(r, c)?.numFmt !== '@') s.paste({ row: r, col: c }, block, 'values');
               else s.typeInput(r, c, text, runs);
+              wrapsAt(r, c);
             }
           }
         } else {
           this.typeInto(s, e.r, e.c, text, runs);
+          wrapsAt(e.r, e.c);
           this.widenForDate(s, e.r, e.c, text);
         }
       }, this.place());
@@ -3214,6 +3277,8 @@ export class SheetView {
 
   private onInputKey(e: KeyboardEvent): void {
     e.stopPropagation();
+    // (Enter, Escape and the arrows meant for an input method's word are its own)
+    if (e.isComposing || e.keyCode === 229) return;
     const ed = this.editing;
     if (!ed) return;
     const k = e.key;
@@ -3265,15 +3330,21 @@ export class SheetView {
     if (k === 'Home' && !e.altKey) {
       e.preventDefault();
       const { fr, fc } = this.frozen();
-      if (ctrl) this.selectCell(fr, fc);
-      else if (e.shiftKey) this.extendTo(this.sel.active.r, 0);
-      else this.selectCell(this.sel.active.r, 0);
+      if (ctrl) { if (e.shiftKey) this.extendTo(fr, fc); else this.selectCell(fr, fc); }
+      else if (e.shiftKey) {
+        // (the row of the corner that moves, so the rows selected stay; a whole column stays in view where it is)
+        const r = this.movingCorner().r;
+        this.extendTo(r, 0, false);
+        this.reveal(r >= MAX_ROWS - 1 ? this.sel.active.r : r, 0);
+      } else this.selectCell(this.sel.active.r, 0);
       return;
     }
     if (k === 'End' && ctrl) {
       e.preventDefault();
       const s = this.sheet!;
-      this.selectCell(Math.max(0, s.lastRow), Math.max(0, s.lastCol));
+      const r = Math.max(0, s.lastRow), c = Math.max(0, s.lastCol);
+      if (e.shiftKey) this.extendTo(r, c);
+      else this.selectCell(r, c);
       return;
     }
     if ((k === 'PageDown' || k === 'PageUp') && !e.altKey) {
@@ -3385,7 +3456,6 @@ export class SheetView {
       return;
     }
     if (this.outlineClick(x, y)) return;
-    if (this.pageGrid && this.headerFooterAt(x, y) && e.detail >= 2) { this.commitEdit(); this.host.headerFooter?.(); return; }
     const pb = this.breakAt(x, y);
     if (pb) {
       this.commitEdit();
@@ -3461,7 +3531,8 @@ export class SheetView {
     if (this.editing) return;
     // a cell's link: Ctrl+click follows it (or a plain click, if Edit > Typing and Spelling says so)
     if (h.where === 'cell' && !e.shiftKey && !e.altKey) {
-      const link = this.linkOf(h.r, h.c);
+      const at = this.cellOf(h.r, h.c);
+      const link = this.linkOf(at.r, at.c);
       if (link && (e.ctrlKey || e.metaKey || !typingPrefs.linkCtrlClick)) {
         this.selectCell(h.r, h.c);
         void followLink(link);
@@ -3470,25 +3541,32 @@ export class SheetView {
     }
     this.scroller.setPointerCapture(e.pointerId);
     if (h.where === 'corner') { this.select({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: MAX_COLS - 1 }, this.sel.active, this.sel.active, false); return; }
+    // Ctrl+click: another block (whole columns or rows too), keeping those selected (as in Excel)
+    const kept = (e.ctrlKey || e.metaKey) && !e.altKey ? this.areasKept() : undefined;
     if (h.where === 'col') {
-      if (e.shiftKey) this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false);
-      else this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false);
+      if (e.shiftKey) this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false, this.sel.more);
+      else this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: this.firstVisibleRow(), c: h.c }, { r: 0, c: h.c }, false, kept);
       this.drag = { kind: 'cols', pointer: e.pointerId };
       return;
     }
     if (h.where === 'row') {
-      if (e.shiftKey) this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false);
-      else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() }, { r: h.r, c: 0 }, false);
+      if (e.shiftKey) this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false, this.sel.more);
+      else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: this.firstVisibleCol() }, { r: h.r, c: 0 }, false, kept);
       this.drag = { kind: 'rows', pointer: e.pointerId };
       return;
     }
     if (e.shiftKey) this.extendTo(h.r, h.c, false);
-    else if ((e.ctrlKey || e.metaKey) && !e.altKey) {
-      // Ctrl+click: another block, keeping those selected (as in Excel)
-      const sel = this.sel, m = this.sheet!.mergeAt(h.r, h.c);
-      this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, [...(sel.more ?? []), sel.range]);
+    else if (kept) {
+      const m = this.sheet!.mergeAt(h.r, h.c);
+      this.select(m ?? { r1: h.r, c1: h.c, r2: h.r, c2: h.c }, { r: m?.r1 ?? h.r, c: m?.c1 ?? h.c }, undefined, false, kept);
     } else this.selectCell(h.r, h.c);
     this.drag = { kind: 'select', pointer: e.pointerId };
+  }
+
+  /** The cell that holds what shows at a place: a merged block's is its top left one. */
+  private cellOf(r: number, c: number): Cursor {
+    const m = this.sheet!.mergeAt(r, c);
+    return m ? { r: m.r1, c: m.c1 } : { r, c };
   }
 
   /** How many rows (columns) of the standard size fit in the window. */
@@ -3538,18 +3616,20 @@ export class SheetView {
       const border = this.borderAt(x, y);
       const h = this.hit(x, y);
       const bar = this.splitBarAt(x, y);
-      this.setHovered(h.where === 'cell' && this.sheet?.noteAt(h.r, h.c) ? { r: h.r, c: h.c } : null);
+      const at = this.cellOf(h.r, h.c);
+      const noted = h.where === 'cell' && !!this.sheet?.noteAt(at.r, at.c);
+      this.setHovered(noted ? at : null);
       this.scroller.style.cursor = bar ? (bar === 'row' ? 'row-resize' : 'col-resize') : border ? (border.kind === 'col' ? 'col-resize' : 'row-resize')
         : this.filterButtonAt(x, y) !== null ? 'pointer'
           : !this.editing && h.where === 'cell' && this.onFillHandle(x, y) ? 'crosshair'
             : h.where === 'col' ? 's-resize' : h.where === 'row' ? 'e-resize'
               // a structure: a hand, since a double-click opens it for drawing
               : h.where === 'cell' && this.painter ? BRUSH
-                : h.where === 'cell' && this.sheet?.cell(h.r, h.c)?.structure ? 'pointer' : 'cell';
+                : h.where === 'cell' && this.sheet?.cell(at.r, at.c)?.structure ? 'pointer' : 'cell';
       const overDrop = this.overDrop(x, y);
       if (overDrop) this.scroller.style.cursor = 'pointer';
       // a note's card says what a tip would (and the drop-down's button what it is)
-      const tip = overDrop ? 'Choose from the list (Alt+Down)' : h.where === 'cell' && !this.sheet?.noteAt(h.r, h.c) ? this.tipFor(h.r, h.c) : '';
+      const tip = overDrop ? 'Choose from the list (Alt+Down)' : h.where === 'cell' && !noted ? this.tipFor(at.r, at.c) : '';
       if (tip !== this.hoverTip) { this.hoverTip = tip; this.scroller.title = tip; }
       return;
     }
@@ -3562,8 +3642,8 @@ export class SheetView {
     const h = this.hit(Math.max(this.HW + 1, x), Math.max(this.HH + 1, y));
     switch (d.kind) {
       case 'select': this.extendTo(h.r, h.c, false); break;
-      case 'cols': this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false); break;
-      case 'rows': this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false); break;
+      case 'cols': this.select({ r1: 0, c1: Math.min(this.sel.anchor.c, h.c), r2: MAX_ROWS - 1, c2: Math.max(this.sel.anchor.c, h.c) }, this.sel.active, this.sel.anchor, false, this.sel.more); break;
+      case 'rows': this.select({ r1: Math.min(this.sel.anchor.r, h.r), c1: 0, r2: Math.max(this.sel.anchor.r, h.r), c2: MAX_COLS - 1 }, this.sel.active, this.sel.anchor, false, this.sel.more); break;
       case 'resize-col': {
         const w = Math.max(0, d.size + (x - d.start) / this.zoom);
         this.previewSize('col', d.col, w);
@@ -3673,13 +3753,10 @@ export class SheetView {
       // put the old size back so the change is recorded (and undoable)
       if (d.orig === undefined) map.delete(p.index);
       else map.set(p.index, d.orig);
-      const sel = this.sel.range;
-      const whole = p.kind === 'col' ? sel.r1 === 0 && sel.r2 >= MAX_ROWS - 1 && p.index >= sel.c1 && p.index <= sel.c2 : sel.c1 === 0 && sel.c2 >= MAX_COLS - 1 && p.index >= sel.r1 && p.index <= sel.r2;
+      const lines = this.wholeLines(p.kind, p.index) ?? [[p.index, p.index]];
       wb.edit(p.kind === 'col' ? 'Column Width' : 'Row Height', () => {
         // with several whole columns (or rows) selected, they all get the new size
-        // (as far as the cells in use go, and always as far as the one dragged)
-        const from = whole ? (p.kind === 'col' ? sel.c1 : sel.r1) : p.index, to = whole ? lastLine(sel, p.kind === 'col' ? 'col' : 'row', p.kind === 'col' ? s.lastCol : s.lastRow) : p.index;
-        for (let i = from; i <= Math.max(from, to, p.index); i++) {
+        for (const [from, to] of lines) for (let i = from; i <= to; i++) {
           if (p.kind === 'col') s.setColWidth(i, p.size);
           else s.setRowHeight(i, p.size);
         }
@@ -3741,7 +3818,16 @@ export class SheetView {
     const onChart = this.chartAt(x, y);
     if (onChart) { this.host.editChart?.(onChart.chart.id); return; }
     const border = this.borderAt(x, y);
-    if (border) { this.autoFit(border.kind, border.index); return; }
+    if (border) {
+      const lines = this.wholeLines(border.kind, border.index);
+      if (lines) this.fitLines(border.kind, lines); else this.autoFit(border.kind, border.index);
+      return;
+    }
+    if (this.headerFooterAt(x, y)) {
+      this.commitEdit();
+      if (!this.editing) this.host.headerFooter?.();
+      return;
+    }
     const h = this.hit(x, y);
     if (h.where !== 'cell') return;
     if (this.onFillHandle(x, y)) { this.fillToEnd(); return; }
@@ -3799,11 +3885,27 @@ export class SheetView {
 
   /** Make columns (or rows) `from` to `to` as wide (tall) as their contents need: one step to undo, one drawing. */
   autoFitLines(kind: 'col' | 'row', from: number, to: number): void {
+    this.fitLines(kind, [[from, to]]);
+  }
+
+  /**
+   * The whole columns (or rows) selected, as [first, last] of each block, when `index` is one of
+   * them: what its border changes. As far as the cells in use go, and always as far as `index`.
+   */
+  private wholeLines(kind: 'col' | 'row', index: number): [number, number][] | null {
+    const s = this.sheet!, col = kind === 'col';
+    const whole = this.areas().filter((a) => (col ? a.r1 === 0 && a.r2 >= MAX_ROWS - 1 : a.c1 === 0 && a.c2 >= MAX_COLS - 1));
+    const lines = whole.map((a): [number, number, number] => (col ? [a.c1, a.c2, lastLine(a, 'col', s.lastCol)] : [a.r1, a.r2, lastLine(a, 'row', s.lastRow)]));
+    if (!lines.some(([from, to]) => index >= from && index <= to)) return null;
+    return lines.map(([from, to, last]) => [from, Math.max(from, last, index <= to ? index : 0)]);
+  }
+
+  private fitLines(kind: 'col' | 'row', lines: [number, number][]): void {
     const wb = this.wb!;
     const s = wb.sheet;
     this.commitEdit();
     wb.edit(kind === 'row' ? 'Row Height' : 'Column Width', () => {
-      for (let i = from; i <= to; i++) {
+      for (const [from, to] of lines) for (let i = from; i <= to; i++) {
         if (kind === 'row') s.setRowHeight(i, undefined);
         else s.setColWidth(i, Math.max(24, Math.min(600, this.fittedWidth(s, i) || DEFAULT_COL_W)));
       }
@@ -3815,20 +3917,39 @@ export class SheetView {
   /** How wide a column needs to be for what is in it (0 when it holds nothing). */
   private fittedWidth(s: Sheet, index: number): number {
     let w = 0;
+    // (as in Excel, a cell merged with the columns beside it doesn't count: its text has their room too)
+    const wide = s.merges.filter((m) => m.c1 <= index && m.c2 >= index && m.c2 > m.c1);
+    const across = (r: number) => wide.some((m) => r >= m.r1 && r <= m.r2);
+    // (wrapped text with line breaks: as wide as its widest line)
+    const textW = (r: number, style: CellStyle | undefined, chem = false) => {
+      const text = s.shownText(r, index);
+      let most = 0;
+      for (const line of style?.wrap ? text.split('\n') : [text]) most = Math.max(most, chem ? this.piecesWidth(line, style) / this.zoom : this.textWidth(line, this.font(style, 1)));
+      return most + 10;
+    };
     for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
       const r = rowOf(k);
+      if (across(r)) continue;
       const c = s.cells.get(k)!;
       const style = s.styleAt(r, index);
       if (c.structure) w = Math.max(w, this.host.structureBox(c.structure).w * STRUCTURE_SCALE + 2 * PAD);
       const value = s.values.get(k) ?? null;
       const look = this.chemLook(style, value, typeof value === 'string' ? runsOf(c) : undefined);
       if (c.structure) continue;
-      w = Math.max(w, (look?.chem ? this.piecesWidth(s.shownText(r, index), look) / this.zoom : this.textWidth(s.shownText(r, index), this.font(style, 1))) + 10);
+      w = Math.max(w, textW(r, look?.chem ? look : style, look?.chem));
+    }
+    // the values a formula's array spills into the column, in cells that hold nothing themselves
+    for (const sp of s.spills.values()) {
+      if (index < sp.c1 || index > sp.c2) continue;
+      for (let r = sp.r1; r <= sp.r2; r++) {
+        if (s.cell(r, index)?.input !== undefined || across(r)) continue;
+        const look = this.chemLook(s.styleAt(r, index), s.value(r, index));
+        w = Math.max(w, textW(r, look, look?.chem));
+      }
     }
     // property columns: their worked-out values count too
     if (s.colDefs.has(index)) for (let r = 0; r <= s.lastDataRow; r++) {
-      const style = s.styleAt(r, index);
-      w = Math.max(w, this.textWidth(s.shownText(r, index), this.font(style, 1)) + 10);
+      if (!across(r)) w = Math.max(w, textW(r, s.styleAt(r, index)));
     }
     return w;
   }
@@ -3853,10 +3974,20 @@ export class SheetView {
     }
     const h = this.hit(x, y);
     this.commitEdit();
-    const R = this.sel.range;
-    if (h.where === 'cell' && !inRange(R, h.r, h.c)) this.selectCell(h.r, h.c);
-    if (h.where === 'col' && !(h.c >= R.c1 && h.c <= R.c2 && R.r1 === 0 && R.r2 >= MAX_ROWS - 1)) this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: 0, c: h.c });
-    if (h.where === 'row' && !(h.r >= R.r1 && h.r <= R.r2 && R.c1 === 0 && R.c2 >= MAX_COLS - 1)) this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: 0 });
+    // a right-click on any of the blocks selected keeps them all; the one clicked becomes the one
+    // worked in, at the cell clicked, for the commands that take a single block or cell
+    const areas = this.areas();
+    const i = areas.findIndex((a) => (h.where === 'cell' ? inRange(a, h.r, h.c)
+      : h.where === 'col' ? h.c >= a.c1 && h.c <= a.c2 && a.r1 === 0 && a.r2 >= MAX_ROWS - 1
+        : h.where === 'row' && h.r >= a.r1 && h.r <= a.r2 && a.c1 === 0 && a.c2 >= MAX_COLS - 1));
+    if (i > 0) {
+      const a = areas[i];
+      const at = h.where === 'cell' ? this.cellOf(h.r, h.c) : h.where === 'col' ? { r: this.firstVisibleRow(), c: h.c } : { r: h.r, c: this.firstVisibleCol() };
+      this.select(a, at, { r: a.r1, c: a.c1 }, false, areas.filter((_, j) => j !== i));
+    } else if (i === 0 || h.where === 'corner') { /* (on the block worked in: as it is) */ }
+    else if (h.where === 'cell') this.selectCell(h.r, h.c);
+    else if (h.where === 'col') this.select({ r1: 0, c1: h.c, r2: MAX_ROWS - 1, c2: h.c }, { r: 0, c: h.c });
+    else this.select({ r1: h.r, c1: 0, r2: h.r, c2: MAX_COLS - 1 }, { r: h.r, c: 0 });
     this.host.contextMenu(e.clientX, e.clientY, h.where === 'col' ? 'col' : h.where === 'row' ? 'row' : 'cell');
   }
 
@@ -4000,6 +4131,13 @@ export class SheetView {
     // the same cells stay at the top left: the scroll is in pixels, and they are bigger or smaller now
     if (this.sheet && this.zoom !== was) {
       const top = sc.scrollTop / was, left = sc.scrollLeft / was;
+      // (a split window's upper and left panes, and the places kept for the other sheets, are in pixels too)
+      const k = this.zoom / was;
+      for (const s of this.wb!.sheets) {
+        const p = this.paneScroll.get(s), at = this.scrolls.get(s);
+        if (p) this.paneScroll.set(s, { top: p.top * k, left: p.left * k });
+        if (at) this.scrolls.set(s, { x: at.x * k, y: at.y * k });
+      }
       this.layout();
       sc.scrollTop = top * this.zoom;
       sc.scrollLeft = left * this.zoom;

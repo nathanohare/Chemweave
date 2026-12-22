@@ -116,6 +116,8 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   };
   box.addEventListener('keydown', (e) => {
     e.stopPropagation();
+    // (Enter and Escape meant for an input method's word are its own)
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(!value && !!read().text.trim()); }
   });
