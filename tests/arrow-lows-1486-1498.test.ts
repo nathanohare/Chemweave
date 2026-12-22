@@ -15,7 +15,7 @@ import { removableHydrogens } from '../src/chem/hydrogens';
 import { productDrawing, readPushes } from '../src/chem/push-electrons';
 import { arrowEllipse, ellipseArrow } from '../src/objects';
 import { atomMargin } from '../src/style';
-import { Editor } from '../src/editor/editor';
+import { applyCharge, Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -186,5 +186,18 @@ describe('Arrow fixes', () => {
       expect(now.bez).not.toEqual(r.bez);
       expect(arrowEllipse(now)).toBeTruthy();
     }
+  });
+
+  it('a circled charge is placed round its atom as the charge leaves it, clear of a hydrogen it adds', () => {
+    // (a trisubstituted nitrogen given a plus becomes an ammonium N with one H)
+    const doc = new Doc();
+    const n = doc.edit('b', () => {
+      const a = doc.addAtom(100, 100, 7).id;
+      for (const w of [30, 150, 270]) doc.addBond(a, doc.addAtom(100 + L * Math.cos((w * Math.PI) / 180), 100 + L * Math.sin((w * Math.PI) / 180), 6).id, 1);
+      return a;
+    });
+    const seen: unknown[] = [];
+    doc.edit('Charge', () => applyCharge(doc, n, 1, true, (a) => { seen.push(a.charge, !!a.hideCharge); return { x: a.x, y: a.y - 6 }; }));
+    expect(seen).toEqual([1, true]);
   });
 });
