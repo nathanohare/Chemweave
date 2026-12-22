@@ -612,8 +612,8 @@ export function shapeHit(s: Shape, p: Vec, tol: number): boolean {
 export type HandleId = 'tail' | 'head' | 'mid' | 'ea' | 'eb' | `b${number}` | 'p1' | 'p2' | 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 export interface Handle {
-  /** 'caption': a text box's corner or edge in Slides and Design (it resizes the box, as in PowerPoint). */
-  kind: 'arrow' | 'shape' | 'caption';
+  /** 'caption': a text box's corner or edge in Slides and Design (it resizes the box, as in PowerPoint). 'group': a whole group's (id: its number), which resizes every member. */
+  kind: 'arrow' | 'shape' | 'caption' | 'group';
   id: number;
   which: HandleId;
   at: Vec;
