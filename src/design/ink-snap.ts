@@ -8,7 +8,6 @@ import { pushAll } from '../io/min-max';
 import { drawnLines } from '../objects';
 import { ASCENT, DESCENT, offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
 import { lineNear, thinLine } from './ink';
-import { pushAll } from '../io/min-max';
 
 /** More points than this along a stroke tell nothing more. */
 const MOST_POINTS = 2000;
