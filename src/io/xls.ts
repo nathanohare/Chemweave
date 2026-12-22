@@ -468,7 +468,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const s = book.sheets[si];
       const recs = records(stream, sh.at);
       const merges: Range[] = [];
-      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[] }[] = [];
+      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[]; home: string }[] = [];
+      /** The cell of the last FORMULA record: the one a SHRFMLA record goes with. */
+      let lastFormula = '';
       // formulas made from a shared or array formula are read once the sheet's records are all in
       const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined; fv: FileValue | undefined }[] = [];
       // the same, by cell, for the STRING record that follows a formula
@@ -526,6 +528,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           case R.BOOLERR: if (d.length >= 8) put(r, c, xf, d[7] ? ERRORS[d[6]] ?? '#N/A' : d[6] ? 'TRUE' : 'FALSE'); break;
           case R.FORMULA: {
             if (d.length < 22) break;
+            lastFormula = `${r},${c}`;
             // the value it last worked out: a number, or (marked by FFFF at the top) text, TRUE/FALSE or an error
             let cached: string | undefined;
             const isNum = u16(d, 12) !== 0xffff;
@@ -577,7 +580,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             const r1 = u16(d, 0), r2 = u16(d, 2), c1 = d[4], c2 = d[5];
             const cceAt = rec.id === R.SHRFMLA ? 8 : 12;
             const at = cceAt + 2;
-            shared.push({ r1, r2, c1, c2, d, at, end: at + u16(d, cceAt), breaks: rec.breaks });
+            shared.push({ r1, r2, c1, c2, d, at, end: at + u16(d, cceAt), breaks: rec.breaks, home: lastFormula });
             if (rec.id === R.ARRAY) shared[shared.length - 1].r1 = -1 - r1; // array formulas aren't shared: kept as values
             break;
           }
@@ -600,16 +603,18 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
         }
       }
-      // shared formulas by their first cell, which each formula made from one names
+      // shared formulas by the cell each formula made from one names: that of the formula their record follows
+      // ([MS-XLS] PtgExp), which isn't the block's corner once the corner was typed over; else, for a writer that
+      // names it, the corner
       blanksLeft += blanks.finish(s);
       const sharedAt = new Map<string, typeof shared>();
-      for (const x of shared) {
-        const key = `${x.r1},${x.c1}`;
-        const list = sharedAt.get(key);
-        if (list) list.push(x); else sharedAt.set(key, [x]);
+      for (const at of [(x: (typeof shared)[number]) => x.home, (x: (typeof shared)[number]) => `${x.r1},${x.c1}`]) for (const x of shared) {
+        if (x.r1 < 0) continue;
+        const list = sharedAt.get(at(x));
+        if (list) list.push(x); else sharedAt.set(at(x), [x]);
       }
       for (const p of pending) {
-        const def = sharedAt.get(`${p.anchor[0]},${p.anchor[1]}`)?.find((x) => p.r <= x.r2 && p.c >= x.c1 && p.c <= x.c2);
+        const def = sharedAt.get(`${p.anchor[0]},${p.anchor[1]}`)?.find((x) => p.r >= x.r1 && p.r <= x.r2 && p.c >= x.c1 && p.c <= x.c2);
         let input: string | undefined;
         if (def) {
           try { input = normalizeFormula('=' + formulaText(def.d, def.at, def.end, p.r, p.c, world, def.breaks)); } catch { input = undefined; }

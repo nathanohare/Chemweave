@@ -324,7 +324,9 @@ export class SheetFormatting {
       { name: 'nocolor', label: 'No text color', type: 'checkbox', value: String(!!l && !l.color) },
       ...fontFields(l),
     ];
-    const lookOf = (g: Record<string, string>): CfLook => ({ ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
+    // (what an Excel file's look sets besides these stays with the rule)
+    const kept = start && 'look' in start ? start.look.fileLook : undefined;
+    const lookOf = (g: Record<string, string>): CfLook => ({ ...(kept ? { fileLook: kept } : {}), ...(g.nofill === 'true' ? {} : { fill: g.fill }), ...(g.nocolor === 'true' ? {} : { color: g.color }), ...fontLook(g) });
     const opOptions = [
       { value: 'gt', label: 'greater than' }, { value: 'ge', label: 'greater than or equal to' }, { value: 'lt', label: 'less than' },
       { value: 'le', label: 'less than or equal to' }, { value: 'eq', label: 'equal to' }, { value: 'ne', label: 'not equal to' },
@@ -406,8 +408,14 @@ export class SheetFormatting {
       }
       case 'average': {
         const a = r?.kind === 'average' ? r : null;
-        fields = [{ name: 'which', label: 'Values', value: a?.below ? 'below' : 'above', options: [{ value: 'above', label: 'Above average' }, { value: 'below', label: 'Below average' }] }, ...lookFields(a?.look)];
-        build = (g) => ({ kind: 'average', ...(g.which === 'below' ? { below: true } : {}), look: lookOf(g) });
+        fields = [{ name: 'which', label: 'Values', value: `${a?.below ? 'below' : 'above'}${a?.stdDev ? ` ${a.stdDev}` : a?.equal ? ' equal' : ''}`, options: [
+          { value: 'above', label: 'Above average' }, { value: 'below', label: 'Below average' }, { value: 'above equal', label: 'Equal to or above average' }, { value: 'below equal', label: 'Equal to or below average' },
+          ...[...new Set([1, 2, 3, ...(a?.stdDev ? [a.stdDev] : [])])].flatMap((n) => ['above', 'below'].map((side) => ({ value: `${side} ${n}`, label: `${n} standard deviation${n === 1 ? '' : 's'} ${side} average` }))),
+        ] }, ...lookFields(a?.look)];
+        build = (g) => {
+          const [side, more] = g.which.split(' ');
+          return { kind: 'average', ...(side === 'below' ? { below: true } : {}), ...(more === 'equal' ? { equal: true } : more ? { stdDev: Number(more) } : {}), look: lookOf(g) };
+        };
         break;
       }
       case 'duplicates': {

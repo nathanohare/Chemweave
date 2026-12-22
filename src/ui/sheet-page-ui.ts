@@ -208,7 +208,8 @@ export class SheetPage {
     const ps = this.setup ?? {};
     const m = ps.margins ?? DEFAULT_MARGINS;
     const fields: Field[] = [
-      { name: 'paper', label: 'Paper size', value: ps.paper ?? defaultPaper(navigator.language), options: PAPER_KEYS.map((k) => ({ value: k, label: SHEET_PAPERS[k].name })) },
+      { name: 'paper', label: 'Paper size', value: ps.paper ?? (ps.paperCode ? 'file' : defaultPaper(navigator.language)),
+        options: [...(ps.paperCode ? [{ value: 'file', label: 'From the Excel file' }] : []), ...PAPER_KEYS.map((k) => ({ value: k as string, label: SHEET_PAPERS[k].name }))] },
       { name: 'orientation', label: 'Orientation', value: ps.orientation ?? 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
       { name: 'scaling', label: 'Scaling', value: ps.fit ? 'fit' : 'scale', options: [{ value: 'scale', label: 'Adjust to a percentage' }, { value: 'fit', label: 'Fit to pages' }] },
       { name: 'scale', label: 'Adjust to', value: String(ps.scale ?? 100), type: 'number', unit: '% of normal size' },
@@ -250,7 +251,7 @@ export class SheetPage {
     const scale = Math.round(num('scale', 100, 10, 400));
     const first = got.firstPage.trim() ? Math.round(num('firstPage', 1, 1, 10000)) : undefined;
     this.set('Page Setup', {
-      paper: got.paper === defaultPaper(navigator.language) && !ps.paper ? undefined : (got.paper as PaperName),
+      paper: got.paper === 'file' || (got.paper === defaultPaper(navigator.language) && !ps.paper && !ps.paperCode) ? undefined : (got.paper as PaperName),
       orientation: got.orientation === 'landscape' ? 'landscape' : undefined,
       fit: fit && (fit.wide || fit.tall) ? fit : undefined,
       scale: fit || scale === 100 ? undefined : scale,

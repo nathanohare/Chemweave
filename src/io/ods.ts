@@ -1,12 +1,13 @@
 // OpenDocument spreadsheets (.ods: LibreOffice Calc, Google Sheets, Numbers' exports), read
 // from the zip's content.xml as the OpenDocument 1.3 standard (OASIS) lays it out. Cells,
 // values, formulas (OpenFormula, turned into Excel's way of writing them), merged cells, column
-// widths, row heights, defined names, links, and bold, italic, colours and alignment are read. Files are only read:
+// widths, row heights, defined names, links, comments, and bold, italic, colours and alignment are read. Files are only read:
 // saving writes .xlsx.
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
 import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
+import type { CellNote } from '../sheet/notes';
 import { parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, normalizeFormula, parseFormula } from '../sheet/formula';
 import { dateSerial } from '../sheet/dates';
@@ -84,9 +85,59 @@ export function excelFromOpenFormula(f: string, renamed?: ReadonlyMap<string, st
     else out += ch;
   }
   // functions under another program's name, and names LibreOffice gives Excel's newer ones
-  out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|_xlfn)\.([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
+  if (!excel) out = cumulativeNames(out, /^oooc:/i.test(f));
+  out = outsideQuotes(out, (t) => t.replace(/\b(?:COM\.MICROSOFT|ORG\.OPENOFFICE|ORG\.LIBREOFFICE|LEGACY|_xlfn)\.([A-Z][A-Z0-9.]*)\s*\(/gi, '$1('));
   // OpenFormula writes TRUE and FALSE as functions
   return outsideQuotes(out, (t) => t.replace(/\b(TRUE|FALSE)\(\)/gi, (_, b: string) => b.toUpperCase()));
+}
+
+/**
+ * OpenFormula's own distribution functions that Excel has under another name (OpenDocument 1.3 Part 4, 6.18.12,
+ * 6.18.14, 6.18.22 and 6.18.24): FDIST and FINV there are the left tail, where Excel's functions of those names are the
+ * right one (OpenFormula's LEGACY.FDIST and LEGACY.FINV). The Cumulative argument Excel needs is TRUE where left out.
+ */
+const CUMULATIVE: Record<string, { name: string; args?: number }> = {
+  FDIST: { name: 'F.DIST', args: 4 }, FINV: { name: 'F.INV' }, CHISQDIST: { name: 'CHISQ.DIST', args: 3 }, CHISQINV: { name: 'CHISQ.INV' },
+};
+
+/** A formula with those functions under Excel's names. `old`: from OpenOffice 2 and before, whose FDIST and FINV are Excel's. */
+function cumulativeNames(f: string, old: boolean): string {
+  if (!/\b(?:FDIST|FINV|CHISQDIST|CHISQINV)\s*\(/i.test(f)) return f;
+  let out = '';
+  // each open bracket: how many arguments are done, and what to put before it closes
+  const open: { commas: number; args?: number }[] = [];
+  // bounded: each step takes one or more characters of the formula
+  for (let i = 0; i < f.length;) {
+    const ch = f[i];
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < f.length && !(f[j] === ch && f[j + 1] !== ch)) j += f[j] === ch ? 2 : 1;
+      out += f.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    const word = /[A-Z_a-z][\w.]*/y;
+    word.lastIndex = i;
+    const m = word.exec(f);
+    if (m) {
+      const rest = /\s*\(/y;
+      rest.lastIndex = i + m[0].length;
+      const call = rest.exec(f);
+      const to = call && Object.hasOwn(CUMULATIVE, m[0].toUpperCase()) && !(old && /^F/i.test(m[0])) ? CUMULATIVE[m[0].toUpperCase()] : undefined;
+      out += to ? to.name : m[0];
+      i += m[0].length;
+      if (call) { out += '('; i += call[0].length; open.push({ commas: 0, ...(to?.args ? { args: to.args } : {}) }); }
+      continue;
+    }
+    if (ch === '(' || ch === '{') open.push({ commas: 0 });
+    else if (ch === ')' || ch === '}') {
+      const was = open.pop();
+      if (was?.args !== undefined && was.commas === was.args - 2) out += ',TRUE';
+    } else if (ch === ',' && open.length) open[open.length - 1].commas++;
+    out += ch;
+    i++;
+  }
+  return out;
 }
 
 /** What to do with an OpenFormula's references besides writing them as Excel's, and what was found in them. */
@@ -212,6 +263,19 @@ function matrixSpan(cell: Element): { rows: number; cols: number } | null {
   return { rows: repeats(rows), cols: repeats(cols) };
 }
 
+/** A cell's comment (office:annotation, OpenDocument 1.3 Part 3, 14.1) as a note, with its author. */
+function readAnnotation(el: Element): CellNote {
+  const author = kid(el, 'creator')?.textContent?.trim() ?? '', date = kid(el, 'date')?.textContent?.trim() ?? '';
+  // (its paragraphs, those of a list in it included; no more than a cell's characters)
+  const left = { n: CELL_CHARS };
+  const lines = Array.from(el.getElementsByTagNameNS(TEXT, 'p')).map((p) => paraText(p, left));
+  return {
+    kind: 'note', author, date: Number.isNaN(Date.parse(date)) ? '' : date, text: lines.join('\n'),
+    ...(author ? { noAuthorLine: true as const } : {}),
+    ...(oAttr(el, 'display') === 'true' ? { shown: true } : {}),
+  };
+}
+
 /** Runs of spaces shortened to fit their cell, in the file being read (reset by readOds). */
 let spacesCut = 0;
 
@@ -284,6 +348,8 @@ interface Styles {
   cells: Map<string, CellStyle>;
   colWidths: Map<string, number>;
   rowHeights: Map<string, number>;
+  /** The table styles whose sheets are hidden (table:display="false" on their table properties, 17.15). */
+  hidden: Set<string>;
 }
 
 /**
@@ -292,7 +358,7 @@ interface Styles {
  * LibreOffice saves ce1, ce2... with only what differs from a named style such as Heading 1 or Accent).
  */
 function readStyles(docs: (Document | null)[]): Styles {
-  const out: Styles = { cells: new Map(), colWidths: new Map(), rowHeights: new Map() };
+  const out: Styles = { cells: new Map(), colWidths: new Map(), rowHeights: new Map(), hidden: new Set() };
   // each cell style's own settings (false or null: set off here, over the parent's) and its parent
   const own = new Map<string, { s: Record<string, unknown>; parent: string | null }>();
   for (const doc of docs) {
@@ -304,6 +370,8 @@ function readStyles(docs: (Document | null)[]): Styles {
       if (family === 'table-column') {
         const w = lengthPx(kid(st, 'table-column-properties')?.getAttributeNS(STYLE, 'column-width') ?? null);
         if (w !== null) out.colWidths.set(name, w);
+      } else if (family === 'table') {
+        if (kid(st, 'table-properties')?.getAttributeNS(TABLE, 'display') === 'false') out.hidden.add(name); else out.hidden.delete(name);
       } else if (family === 'table-row') {
         const p = kid(st, 'table-row-properties');
         const h = lengthPx(p?.getAttributeNS(STYLE, 'row-height') ?? null);
@@ -489,7 +557,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const warnings: string[] = [];
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
   const lostNames: LostNames = { refused: 0, unread: 0 };
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
+  let pictures = 0, hiddenSheets = 0, filterRows = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
@@ -498,7 +566,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
-      if (/^(collapse|hidden|false)$/.test(tAttr(t, 'display') ?? '') || tAttr(t, 'visibility') === 'collapse') hiddenSheets++;
+      if (/^(collapse|hidden|false)$/.test(tAttr(t, 'display') ?? '') || tAttr(t, 'visibility') === 'collapse' || styles.hidden.has(tAttr(t, 'style-name') ?? '')) hiddenSheets++;
       pictures += t.getElementsByTagNameNS('urn:oasis:names:tc:opendocument:xmlns:drawing:1.0', 'frame').length;
       // columns: widths, hiding, and the look of their cells
       const colStyle: (string | null)[] = [];
@@ -593,7 +661,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           });
         });
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
-        const hidden = tAttr(row, 'visibility') === 'collapse';
+        // ('filter': hidden by the sheet's filter, which isn't read: said below)
+        const vis = tAttr(row, 'visibility'), hidden = vis === 'collapse' || vis === 'filter';
+        if (vis === 'filter') filterRows += rn;
         // values and formulas go in every copy, each copy holding the same cells, while the file's
         // repeated rows come to no more than REPEATED_CELLS cells in all (the rest of a run is left
         // out, and said); a look on cells that hold nothing in the first 1000
@@ -704,6 +774,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         s.loadRepeatedRows(r, lookCopies, lookOnly);
         for (const { cell, at, first } of read) {
           if (!first) continue;
+          // (a comment goes on the cell's first copy, as only a damaged file repeats a cell with one)
+          const note = kid(cell, 'annotation');
+          if (note) s.setNote(r, at, readAnnotation(note));
           // (whole numbers of at least 1, kept inside the sheet: a damaged span can't reach past its edge; review of PR #1085)
           const cs = Math.min(repeats(tAttr(cell, 'number-columns-spanned')), MAX_COLS - at), rs = Math.min(repeats(tAttr(cell, 'number-rows-spanned')), MAX_ROWS - r);
           if (cell.localName !== 'table-cell' || (cs <= 1 && rs <= 1)) continue;
@@ -736,6 +809,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // (values and formatting alone each have a budget of their own, and each warning names its own)
   const VALUES = `values the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`;
   const LOOKS = `formatting alone that the file repeats is read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all, besides the cells with values.`;
+  if (filterRows) warnings.push(`${filterRows.toLocaleString('en-US')} row${filterRows > 1 ? 's' : ''} hidden by a filter ${filterRows > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${filterRows > 1 ? 'them' : 'it'} with Show Hidden Rows.`);
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   const leftOut = (n: number, why: (many: boolean) => string) => { if (n) warnings.push(`${n} name${n > 1 ? 's were' : ' was'} left out, ${why(n > 1)}.`); };
   leftOut(lostNames.refused, (many) => `as Excel can't use ${many ? 'them (names' : 'it (a name'} that can be read as a cell, or with a character Excel doesn't take)`);

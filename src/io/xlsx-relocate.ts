@@ -22,7 +22,7 @@ import { isCard } from '../sheet/compound';
 import { structurePrint } from '../sheet/structure-doc';
 import { minOf } from './min-max';
 import { xml } from './ooxml';
-import type { ModelSheet, Wrote } from './xlsx';
+import type { ModelCell, ModelSheet, Wrote } from './xlsx';
 
 /** The hidden name, one for each sheet (scoped to it), listing the columns and rows its part points at. */
 export const GRID_NAME = '_ChemIllustrator_Grid';
@@ -876,6 +876,8 @@ export function restoreSheet(
   s: Sheet, ms: ModelSheet, raw: Map<number, Wrote>, m: Mover, pictures: Map<string, { r: number; c: number }>,
   same: (a: Wrote, b: Wrote) => boolean, hidden: string,
   inArray: (r: number, c: number) => boolean = () => false,
+  /** The workbook's saved structures by the SMILES each was saved as, for cells copied in Excel (restoreCopies). */
+  copies?: ReadonlyMap<string, ModelCell>,
 ): Restored {
   const out: Restored = { structures: 0, changed: 0, put: [] };
   for (const col of ms.chemCols) {
@@ -1093,8 +1095,10 @@ export function restoreSheet(
         // (no further than the sheet goes, and through the sheet's cells there rather than every
         // place where those are fewer, so a damaged or made-up block can't hold the opening up)
         const spill = Array.isArray(x.spill) ? x.spill.map(Number) : [];
-        const r2 = Math.min(MAX_ROWS - 1, Math.max(p.r + spill[0] - x.r, m.row(spill[0]) ?? 0));
-        const c2 = Math.min(MAX_COLS - 1, Math.max(p.c + spill[1] - x.c, m.col(spill[1]) ?? 0));
+        // (and no further than its last one, where the grid's name lists every row of it and Excel took some out:
+        // the cells past it are the person's own)
+        const r2 = Math.min(MAX_ROWS - 1, Math.max(blockEnd(x.r, spill[0], p.r, m.rowListed?.bind(m)), m.row(spill[0]) ?? 0));
+        const c2 = Math.min(MAX_COLS - 1, Math.max(blockEnd(x.c, spill[1], p.c, m.colListed?.bind(m)), m.col(spill[1]) ?? 0));
         const places: number[] = [];
         // (none for a block that can't be read)
         if (!(r2 >= p.r && c2 >= p.c)) places.length = 0;
@@ -1151,10 +1155,46 @@ export function restoreSheet(
     const to = m.row(r);
     if (to !== null && s.rowHeights.get(to) === px) { s.setRowHeight(to, undefined); s.setFittedRow(to, px); }
   }
+  if (copies) out.structures += restoreCopies(s, raw, copies, hidden, inArray);
   // a structure's SMILES that couldn't be put back is shown (its cell's format hid it under the picture)
   const shown = [...s.cells].filter(([k, cell]) => !cell.structure && cell.style?.numFmt === hidden && structureCols.has(colOf(k)) && typeof raw.get(k) === 'string');
   for (const [k, cell] of shown) s.setCell(rowOf(k), colOf(k), { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) });
   return out;
+}
+
+/**
+ * Structure cells copied in Excel, to another column or sheet too: each cell with the SMILES a structure was saved as, still
+ * in the format that hides it, is that structure again. Gives how many.
+ */
+export function restoreCopies(s: Sheet, raw: ReadonlyMap<number, Wrote>, copies: ReadonlyMap<string, ModelCell>, hidden: string, inArray: (r: number, c: number) => boolean = () => false): number {
+  let n = 0;
+  for (const [k, v] of raw) {
+    const x = typeof v === 'string' && v !== '' ? copies.get(v) : undefined;
+    if (!x?.structure) continue;
+    const r = rowOf(k), c = colOf(k), cell = s.cell(r, c);
+    if (!cell || cell.structure || cell.input?.startsWith('=') || cell.style?.numFmt !== hidden || inArray(r, c)) continue;
+    s.setCell(r, c, { structure: makeStructure(x.structure), style: tidy({ ...cell.style, numFmt: x.fix?.numFmt ?? undefined }) });
+    n++;
+  }
+  return n;
+}
+
+/**
+ * The last row (or column) of a spilled block now that began at `from` and ended at `to`, its formula being at `now`:
+ * as long as it was, less the rows Excel took out of it, and to the last of them that is there. A row the grid doesn't
+ * list (`listed`) counts as still there.
+ */
+function blockEnd(from: number, to: number, now: number, listed: ((i: number) => number | null | undefined) | undefined): number {
+  let gone = 0, last = 0;
+  // bounded: a block is no longer than the sheet
+  if (listed && to - from < MAX_ROWS) {
+    for (let i = from + 1; i <= to; i++) {
+      const at = listed(i);
+      if (at === null) gone++;
+      else if (at !== undefined && at > last) last = at;
+    }
+  }
+  return Math.max(last, now + to - from - gone);
 }
 
 /** A style without its unset parts (undefined when nothing is set); Formula Style set off (chem: false) is a setting, and stays. */

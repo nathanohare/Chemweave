@@ -16,6 +16,8 @@ export type PaperName = 'letter' | 'a4' | 'legal' | 'a3' | 'a5' | 'tabloid';
 
 export interface PageSetup {
   paper?: PaperName;
+  /** Excel's number of a paper from a file that isn't one of SHEET_PAPERS: saved back while `paper` isn't set (pages print here on the usual paper). */
+  paperCode?: number;
   orientation?: 'portrait' | 'landscape';
   margins?: Margins;
   /** Percentage, 10 to 400 (unset: 100), used when not fitting to pages. */
@@ -37,6 +39,8 @@ export interface PageSetup {
   firstHeader?: HeaderFooter;
   firstFooter?: HeaderFooter;
   differentFirst?: boolean;
+  /** Even pages' own header and footer from an Excel file, as its text: saved back (every page prints the others' here). */
+  even?: { header?: string; footer?: string };
   /** The number of the first page (unset: 1). */
   firstPage?: number;
   centerH?: boolean;
