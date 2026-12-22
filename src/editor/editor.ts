@@ -1035,10 +1035,17 @@ export class Editor {
     type Place = InkPlace & { color: (t: InkText) => void };
     const colored = (runs: TextRun[], t: InkText) => t.spans.reduce((r, [from, to]) => rt.applyStyle(r, from, to, { highlight: look.color }), runs);
     // each text the stroke may be on, back to front, and which of its places a point is on
-    const texts: ((p: Vec) => Place | null)[] = [];
-    const lines = (place: Place) => { const on = onText(place, stroke); texts.push((p) => (on(p) ? place : null)); };
-    for (const { kind, ids: [id] } of stackItems(doc)) {
+    const texts: ((p: Vec) => Place | null | undefined)[] = [];
+    // (a picture, or a shape filled in, hides what is behind it: a line on it is a mark on it, not on what can't be seen)
+    const covers: { n: number; s: Shape }[] = [], layer = new Map<number, number>();
+    const hides = (s: Shape) => !isHidden(s) && !isInk(s) && !s.transparency && (s.kind === 'picture' || !!s.picture || !!s.chart || (!!s.filled && (s.kind === 'geo' || s.kind === 'rect' || s.kind === 'oval')));
+    const lines = (place: Place) => { const on = onText(place, stroke); texts.push((p) => (on(p) ? place : undefined)); };
+    for (const [n, { kind, ids }] of stackItems(doc).entries()) {
+      const [id] = ids;
+      if (kind === 'structure') { for (const a of ids) layer.set(a, n); continue; }
       const c = kind === 'caption' ? doc.captions.get(id) : undefined, s = kind === 'shape' ? doc.shapes.get(id) : undefined;
+      // (its own words are on it)
+      if (s && hides(s)) { covers.push({ n, s }); texts.push((p) => (shapeHit(s, p, 0) ? null : undefined)); }
       if (c && !isHidden(c) && !held.captions.has(id) && c.runs.some((r) => r.text)) {
         lines({ lay: this.r.captionLayout(c), to: (p) => { const q = c.rot ? turnAbout(p, c, -c.rot) : p; return { x: q.x - c.x, y: q.y - c.y }; }, color: (t) => doc.updateCaption(id, { runs: colored(c.runs, t) }) });
       } else if (s?.text && this.shapePickable(id)) {
@@ -1049,7 +1056,7 @@ export class Editor {
         const table = s.table, lay = this.r.tableLayout(table), cells = new Map<string, Place | null>();
         texts.push((p) => {
           const part = partAt(table, lay, { x: p.x - s.x1, y: p.y - s.y1 });
-          if (!part) return null;
+          if (!part) return undefined;
           const key = JSON.stringify(part);
           if (!cells.has(key)) {
             const text = part === 'title' ? lay.title : part === 'notes' ? lay.notes : lay.cells[part.r]?.[part.c];
@@ -1058,14 +1065,14 @@ export class Editor {
               this.updateTable(id, setPart(now, part, { runs: colored(was.runs, t), paras: was.paras }));
             } } : null);
           }
-          return cells.get(key) ?? null;
+          return cells.get(key) ?? undefined;
         });
       }
     }
     texts.reverse();
-    const got = textsUnder(stroke, (p) => { for (const at of texts) { const place = at(p); if (place) return place; } return null; });
+    const got = textsUnder(stroke, (p) => { for (const at of texts) { const place = at(p); if (place !== undefined) return place; } return null; });
     if (got) { doc.edit('Highlight', () => { for (const { place, t } of got) place.color(t); }); return true; }
-    const hit = structureUnder(doc, stroke, look.width, doc.style.bondLength, this.pickableAtom);
+    const hit = structureUnder(doc, stroke, look.width, doc.style.bondLength, (id) => this.pickableAtom(id) && !covers.some(({ n, s }) => n > (layer.get(id) ?? 0) && shapeHit(s, doc.atoms.get(id)!, 0)), (a) => this.r.atomInfo(doc, a).boxes);
     if (!hit) return false;
     doc.edit('Highlight', () => {
       for (const id of hit.atoms) doc.updateAtom(id, { highlight: look.color });

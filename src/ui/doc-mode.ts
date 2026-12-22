@@ -2107,7 +2107,7 @@ export class DocumentMode {
   /** Word's highlighter colours, then no colour and any other colour. */
   private highlightMenu(): void {
     // the text being typed in (a table cell, a text box or a note too), as the Text Highlight Color button
-    showHighlightMenu(this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter }, (c) => {
+    showHighlightMenu(this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter, word: true }, (c) => {
       if (c) this.highlighter = c;
       this.paintHighlighter();
       if (this.file) this.setTextStyle({ highlight: c });

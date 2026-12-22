@@ -33,7 +33,7 @@ export function highlightUnder(t: DocText, lay: DocLayout, stroke: Vec[], color:
   const lines = flat.map((place) => ({ place, on: onText(place, stroke) }));
 
   // what floats or sits in the text, front to back: a text box's words, or something with no words to color (a picture, a chart)
-  const boxes = lay.objects.filter((at) => { const o = t.objects[at.id]; return o && o.kind !== 'table' && !isInkObject(o); }).reverse();
+  const boxes = lay.objects.filter((at) => { const o = t.objects[at.id]; return o && o.kind !== 'table' && o.kind !== 'note' && !isInkObject(o); }).reverse();
   const words = new Map<number, Place | null>();
   const boxAt = (p: Vec, behind: boolean): Place | null | undefined => {
     const at = boxes.find((b) => (b.wrap === 'behind') === behind && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);

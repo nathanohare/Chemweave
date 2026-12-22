@@ -1,6 +1,7 @@
 // The Draw tab's Ink group, the same in every mode: the color, thickness and transparency of the
 // pen in use (the Pen and the Highlighter each keep their own), and of the ink selected.
 
+import { inkOn } from '../design/diagrams';
 import { HIGHLIGHT_COLORS, INK_WIDTHS, PEN_COLORS, CONVERT_TIP, SNAP_TIP, type InkLook, type InkPen } from '../design/ink';
 import { ICONS } from '../icons';
 
@@ -69,8 +70,8 @@ export function inkOptions(row: HTMLElement, host: InkOptionsHost): () => void {
     if (key === shown) return;
     shown = key;
     const presets = pen === 'highlighter' ? HIGHLIGHT_COLORS : PEN_COLORS;
-    // (the swatch pressed keeps the keyboard's focus when the row is drawn again)
-    const focus = swatches.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.color : undefined;
+    // (the swatch or button pressed keeps the keyboard's focus when the row is drawn again)
+    const had = swatches.contains(document.activeElement) ? document.activeElement as HTMLElement : null, focus = had?.dataset.color;
     swatches.replaceChildren(...presets.map((c) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -85,7 +86,8 @@ export function inkOptions(row: HTMLElement, host: InkOptionsHost): () => void {
     }), more, ...(pen === 'highlighter' ? [snap] : []));
     snap.setAttribute('aria-pressed', String(on));
     snap.style.setProperty('--hl', look.color);
-    if (focus) swatches.querySelector<HTMLElement>(`[data-color="${focus}"]`)?.focus();
+    snap.style.setProperty('--hl-text', inkOn(look.color));
+    (focus ? swatches.querySelector<HTMLElement>(`[data-color="${focus}"]`) : had)?.focus();
     more.value = look.color;
     more.classList.toggle('on', !presets.includes(look.color));
     fill(width.s, INK_WIDTHS[pen], look.width, (v) => `${v} pt`);

@@ -945,7 +945,8 @@ export class SheetView {
   private spilledFrom(row: number, col: number, x: number): number {
     const s = this.sheet!, empty = (c: number) => { const v = s.values.get(keyOf(row, c)); return (v === undefined || v === null || v === '') && !s.cell(row, c)?.structure && !s.mergeAt(row, c); };
     let c = col;
-    while (c > 0 && col - c < 60 && empty(c)) c--; // bounded: 60 columns, as far as a text runs on
+    // (a hidden column shows none of its text)
+    while (c > 0 && col - c < 60 && (empty(c) || (c !== col && s.hiddenCols.has(c)))) c--; // bounded: 60 columns, as far as a text runs on
     const v = s.values.get(keyOf(row, c)), style = s.shownStyleAt(row, c);
     if (c === col || typeof v !== 'string' || !v || style?.wrap || style?.rotate || s.mergeAt(row, c)) return col;
     const shown = formatValue(v, style?.numFmt);
@@ -958,10 +959,11 @@ export class SheetView {
     const s = this.sheet, by = new Map<string, { area: Range; n: number }>();
     if (!s || stroke.length < 2) return [];
     // (a chart, picture or shape is over the cells: a line on it is a mark on it)
-    const over = [...s.charts, ...this.objectsShown().filter((o) => !isSheetInk(o))].map((o) => ({ x: this.cols.pos(o.at.col) + o.at.dx * this.zoom, y: this.rows.pos(o.at.row) + o.at.dy * this.zoom, w: o.w * this.zoom, h: o.h * this.zoom }));
+    const boxOf = (o: Chart | SheetObject): Box => ({ x: this.cols.pos(o.at.col) + o.at.dx * this.zoom, y: this.rows.pos(o.at.row) + o.at.dy * this.zoom, w: o.w * this.zoom, h: o.h * this.zoom });
+    const charts = s.charts.map(boxOf), objects = this.objectsShown().filter((o) => !isSheetInk(o)).map((o) => ({ o, b: boxOf(o) }));
     for (const p of stroke) {
       const x = p.x * this.zoom, y = p.y * this.zoom;
-      if (over.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) continue;
+      if (charts.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || objects.some(({ o, b }) => this.onObject(o, b, x, y))) continue;
       const { row, col: on } = this.anchorAt(x, y), col = this.spilledFrom(row, on, x), area = s.mergeAt(row, col) ?? { r1: row, c1: col, r2: row, c2: col };
       const key = `${area.r1},${area.c1}`, had = by.get(key);
       if (had) had.n++; else by.set(key, { area, n: 1 });
@@ -1358,30 +1360,33 @@ export class SheetView {
       for (const [hx, hy, how] of this.objectHandles(sel, this.chartBox(sel))) if (Math.abs(x - hx) <= HANDLE && Math.abs(y - hy) <= HANDLE) return { o: sel, how };
     }
     for (let i = list.length - 1; i >= 0; i--) {
-      const o = list[i], b = this.chartBox(o);
-      if (isLine(o)) {
-        const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
-        const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
-        const t = Math.max(0, Math.min(1, ((x - b.x - x1) * dx + (y - b.y - y1) * dy) / len2));
-        if (Math.hypot(b.x + x1 + t * dx - x, b.y + y1 + t * dy - y) <= 5) return { o, how: 'move' };
-        continue;
-      }
-      // (ink is clicked on its line, so the cells under its box can still be clicked)
-      if (isSheetInk(o)) {
-        const k = 0.75 / this.zoom, at = { x: (x - b.x) * k, y: (y - b.y) * k };
-        if (lineNear(turnedInk(o), sheetInkLine(o).width, at, 4 * k)) return { o, how: 'move' };
-        continue;
-      }
-      // a point turned back by the object's turn, to test against its box
-      let px = x, py = y;
-      if (o.rot) {
-        const cx = b.x + b.w / 2, cy = b.y + b.h / 2, a = (-o.rot * Math.PI) / 180;
-        px = cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a);
-        py = cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a);
-      }
-      if (px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h) return { o, how: 'move' };
+      const o = list[i];
+      if (this.onObject(o, this.chartBox(o), x, y)) return { o, how: 'move' };
     }
     return null;
+  }
+
+  /** Whether a point is on an object whose box is `b`: on a line's own line, and in any other's box as it is turned. */
+  private onObject(o: SheetObject, b: Box, x: number, y: number): boolean {
+    if (isLine(o)) {
+      const [x1, y1, x2, y2] = lineEnds(o, b.w, b.h);
+      const dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - b.x - x1) * dx + (y - b.y - y1) * dy) / len2));
+      return Math.hypot(b.x + x1 + t * dx - x, b.y + y1 + t * dy - y) <= 5;
+    }
+    // (ink is clicked on its line, so the cells under its box can still be clicked)
+    if (isSheetInk(o)) {
+      const k = 0.75 / this.zoom, at = { x: (x - b.x) * k, y: (y - b.y) * k };
+      return lineNear(turnedInk(o), sheetInkLine(o).width, at, 4 * k);
+    }
+    // a point turned back by the object's turn, to test against its box
+    let px = x, py = y;
+    if (o.rot) {
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, a = (-o.rot * Math.PI) / 180;
+      px = cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a);
+      py = cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a);
+    }
+    return px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h;
   }
 
   /** A view point as a point on the sheet (pixels at this zoom), for an object at `at`. */

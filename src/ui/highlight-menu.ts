@@ -14,8 +14,8 @@ let close: (() => void) | null = null;
 /** Takes the menu away, where it is showing (its document or tab is going). */
 export function closeHighlightMenu(): void { close?.(); }
 
-/** Drops the menu down under `anchor` (or takes it away, when it is there already). `now` is the highlighting of the text in hand, `other` the color offered first for any other. */
-export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; other: string }, use: (c: string | undefined) => void): void {
+/** Drops the menu down under `anchor` (or takes it away, when it is there already). `now` is the highlighting of the text in hand, `other` the color offered first for any other; `word` in a document, for what its tooltip says. */
+export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; other: string; word?: boolean }, use: (c: string | undefined) => void): void {
   if (close) { close(); return; }
   const menu = document.createElement('div');
   menu.className = 'hl-menu';
@@ -23,7 +23,12 @@ export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; o
   // (a click in it leaves the text being typed open)
   menu.dataset.keepsTyping = '';
   const outside = (e: Event) => { if (!menu.contains(e.target as Node) && !anchor.contains(e.target as Node)) close?.(); };
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close?.(); } };
+  // (typing on the page, or a shortcut that brings another tab or mode forward, puts it away)
+  const esc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close?.(); return; }
+    const by = menu.contains(e.target as Node) || anchor.contains(e.target as Node), shortcut = e.ctrlKey || e.metaKey;
+    if (!/^(Shift|Control|Alt|Meta)$/.test(e.key) && (shortcut || (!by && e.key !== 'Tab'))) close?.();
+  };
   close = () => {
     close = null;
     menu.remove();
@@ -36,6 +41,7 @@ export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; o
   for (const [name, c] of Object.entries(WORD_HIGHLIGHTS)) {
     const b = document.createElement('button');
     b.type = 'button';
+    b.setAttribute('role', 'menuitem');
     b.style.background = c;
     b.title = name.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, (x) => x.toUpperCase());
     b.setAttribute('aria-label', b.title);
@@ -48,6 +54,7 @@ export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; o
   row.className = 'hl-row';
   const none = document.createElement('button');
   none.type = 'button';
+  none.setAttribute('role', 'menuitem');
   none.textContent = 'No Color';
   none.title = 'Remove highlighting from the selected text';
   none.addEventListener('mousedown', (e) => e.preventDefault());
@@ -55,7 +62,7 @@ export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; o
   const other = document.createElement('input');
   other.type = 'color';
   other.value = colors.other;
-  other.title = 'Any other color (saved to Word as shading, which it shows the same way)';
+  other.title = colors.word ? 'Any other color (saved to Word as shading, which it shows the same way)' : 'Any other color';
   other.setAttribute('aria-label', 'Any other color');
   other.addEventListener('change', () => pick(other.value));
   row.append(none, other);
