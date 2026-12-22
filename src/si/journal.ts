@@ -176,8 +176,10 @@ export class JournalFolder implements SiFolder {
   private trim(): UndoStep[] {
     const out: UndoStep[] = [];
     const size = (list: UndoStep[]): number => list.reduce((n, s) => n + s.changes.reduce((m, c) => m + (c.kind === 'write' && c.before ? c.before.length : 0), 0), 0);
+    // (the Redo steps kept in case the last step is taken back are in memory too)
+    const kept = size(this.dropped?.redos ?? []);
     while (this.undos.length > MAX_STEPS) out.push(this.undos.shift()!);
-    while (this.undos.length > 1 && size(this.undos) + size(this.redos) > this.maxHeldBytes) out.push(this.undos.shift()!);
+    while (this.undos.length > 1 && size(this.undos) + size(this.redos) + kept > this.maxHeldBytes) out.push(this.undos.shift()!);
     return out;
   }
 
@@ -428,9 +430,9 @@ export class JournalFolder implements SiFolder {
     // DiskFolder.readOrLink), that still reads so once written: a file in a linked folder, there
     // before or new, which the write puts in the place the link leads to, outside the project.
     // Taking it away would take that file away, and what it held isn't known. A file that is a link
-    // itself is replaced by a file of the project's own (the write puts its temporary file in its
-    // place), which reads now: that is recorded as a new file, so Undo takes it away with the
-    // step's other changes)
+    // itself is refused by the desktop app (folders.rs not_over_project_link), as the link would be
+    // lost; where it isn't, the file of the project's own put in its place, which reads now, is
+    // recorded as a new file, so Undo takes it away with the step's other changes)
     if (got === 'link') unreadable = (await this.inner.readBytes(path).catch(() => null)) === null;
     const before = got === 'link' ? null : got;
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));

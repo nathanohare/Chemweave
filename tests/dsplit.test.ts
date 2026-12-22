@@ -4,7 +4,7 @@
 // expected values come from Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson,
 // 2014), chapter 10, never from running the code: cited at each one ("MFT", book page numbers).
 import { describe, expect, it } from 'vitest';
-import { D_GEOMETRIES, DSPLIT_PRESETS, dCount, dFill, dGeometry, dReadout, dSplitChemWarning, deltaMarkup, dShell, followDrawn, freeAtomD, fromDSplit, fromDSplitPreset, ionD, lfseMarkup, newDSplit, parseIon, readoutLines, resetDSplitLevels, sanitizeDSplit, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../src/design/dsplit';
+import { D_GEOMETRIES, DSPLIT_PRESETS, dCount, dFill, dGeometry, dReadout, dSplitChemWarning, deltaMarkup, dShell, followDrawn, freeAtomD, fromDSplit, fromDSplitPreset, ionD, lfseMarkup, newDSplit, parseIon, readoutLines, resetDSplitLevels, sampleOf, sanitizeDSplit, setDSplit, spinMatters, splitLevels, withTitle, type DGeometry, type DSplit } from '../src/design/dsplit';
 import { StylePanel } from '../src/ui/style-panel';
 import type { Selection } from '../src/editor/editor';
 import { Editor } from '../src/editor/editor';
@@ -652,5 +652,83 @@ describe('a sample complex given another metal ion', () => {
     expect(typed.titles[1]).toBe('[Co(en)_{3}]^{3+}');
     // the same metal written again keeps the formula
     expect(setDSplit(preset, { ion: 'Co3+' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
+  });
+
+  it('keeps a title typed by hand that is a sample complex\'s own formula', async () => {
+    // [Co(NH3)6]3+ as typed by the person on a diagram not made from the sample (Miessler, Fischer and Tarr,
+    // 5th ed., chapter 10): theirs to keep when the ion changes, or the geometry
+    const own = newDSplit();
+    const typed = { ...own, titles: [own.titles[0], '[Co(NH_{3})_{6}]^{3+}', own.titles[2]] as typeof own.titles };
+    expect(setDSplit(typed, { ion: 'Fe3+' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
+    expect(setDSplit(typed, { geometry: 'td' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
+    // while the sample's own title, as picked, still goes with another geometry
+    expect(setDSplit(fromDSplitPreset('co-nh3-6')!, { geometry: 'td' }).titles[1]).toBe(dGeometry('td').name);
+    // and the mark that the title is the sample's goes with the diagram through PowerPoint
+    const preset = fromDSplitPreset('co-nh3-6')!;
+    expect(sanitizeDSplit(JSON.parse(JSON.stringify(preset.dsplit)))!.presetTitle).toBe('[Co(NH_{3})_{6}]^{3+}');
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    const d = newDSplitPlate(doc.style.bondLength);
+    d.mo = preset;
+    doc.edit('d-Orbital Splitting', () => { putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+    const { Deck } = await import('../src/deck/deck');
+    const deck = Deck.blank(new Doc());
+    const file = await writePptx({ slides: [{ layout: 'blank', doc, notes: '' }], size: deck.size, master: deck.master }, pptxOpts);
+    const back = readPptx(file).slides[0].contents.shapes.find((s) => s.plate?.mo)!.plate!.mo!;
+    expect(back.dsplit!.presetTitle).toBe('[Co(NH_{3})_{6}]^{3+}');
+    expect(setDSplit(back, { ion: 'Fe3+' }).titles[1]).toBe('Octahedral');
+  });
+
+  // a diagram as saved before there was a presetTitle mark
+  const unmarked = (spec: MoSpec): MoSpec => {
+    const { presetTitle: _, ...ds } = spec.dsplit!;
+    return { ...spec, dsplit: ds };
+  };
+
+  it('on a diagram saved before the mark, takes the sample\'s formula as the automatic title while all its choices are the sample\'s', () => {
+    // [Co(NH3)6]3+: octahedral low-spin d6 cobalt(III) (Miessler, Fischer and Tarr, 5th ed., chapter 10, p. 374)
+    const old = unmarked(fromDSplitPreset('co-nh3-6')!);
+    expect(setDSplit(old, { ion: 'Fe3+' }).titles[1]).toBe('Octahedral');
+    expect(setDSplit(old, { geometry: 'td' }).titles[1]).toBe('Tetrahedral');
+    // another choice changed first (the spin, or electrons clicked on a level): still the sample's title, now with the mark
+    expect(setDSplit(setDSplit(old, { spin: 'high' }), { ion: 'Fe3+' }).titles[1]).toBe('Octahedral');
+    const at = old.levels.findIndex((l) => l.column === 'middle');
+    const clicked = followDrawn(withLevel(old, at, { electrons: 5 }));
+    expect(clicked.dsplit!.d).toBe(5);
+    expect(setDSplit(clicked, { ion: 'Fe3+' }).titles[1]).toBe('Octahedral');
+    // the formula on a diagram that is not the sample's (Fe3+) was typed there: it stays
+    const typed = unmarked(newDSplit());
+    const fe = { ...typed, titles: ['', '[Co(NH_{3})_{6}]^{3+}', ''] as MoSpec['titles'], dsplit: { ...typed.dsplit!, ion: 'Fe^{3+}', d: 5 } };
+    expect(setDSplit(fe, { ion: 'Mn3+' }).titles[1]).toBe('[Co(NH_{3})_{6}]^{3+}');
+  });
+
+  it('keeps the sample\'s formula once it is typed by hand over another title', () => {
+    const formula = '[Co(NH_{3})_{6}]^{3+}';
+    const again = withTitle(withTitle(fromDSplitPreset('co-nh3-6')!, 1, 'My complex'), 1, formula);
+    expect(setDSplit(again, { ion: 'Fe3+' }).titles[1]).toBe(formula);
+    // (on a diagram saved before the mark too), while another column's title leaves the mark
+    expect(setDSplit(withTitle(unmarked(fromDSplitPreset('co-nh3-6')!), 1, formula), { ion: 'Fe3+' }).titles[1]).toBe(formula);
+    expect(setDSplit(withTitle(fromDSplitPreset('co-nh3-6')!, 0, 'Free ion'), { ion: 'Fe3+' }).titles).toEqual(['Free ion', 'Octahedral', '']);
+    // a typed one is no sample, for the setup window's list
+    expect(sampleOf(again)).toBeUndefined();
+    expect(sampleOf(fromDSplitPreset('co-nh3-6')!)?.id).toBe('co-nh3-6');
+  });
+
+  it('keeps whether the title is a sample\'s through CDXML', () => {
+    const through = (mo: MoSpec): MoSpec => {
+      const doc = new Doc();
+      doc.style = { ...ACS_1996 };
+      const d = newDSplitPlate(doc.style.bondLength);
+      d.mo = mo;
+      doc.edit('d-Orbital Splitting', () => { putPlate(doc, POINTS, d, { x: 100, y: 100 }); });
+      return [...readCdxml(writeCdxml(doc, { name: 't.cdxml' })).doc.shapes.values()].find((s) => s.plate?.mo)!.plate!.mo!;
+    };
+    const preset = fromDSplitPreset('co-nh3-6')!, formula = preset.titles[1];
+    const picked = through(preset);
+    expect(picked.dsplit!.presetTitle).toBe(formula);
+    expect(setDSplit(picked, { ion: 'Fe3+' }).titles[1]).toBe('Octahedral');
+    const typed = through(withTitle(newDSplit(), 1, formula));
+    expect(typed.dsplit!.presetTitle).toBe('');
+    expect(setDSplit(typed, { ion: 'Fe3+' }).titles[1]).toBe(formula);
   });
 });

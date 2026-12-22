@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { Doc } from '../src/model';
+import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { itemsToEmf, withDrawing, drawingInEmf } from '../src/render/emf';
 import { emfToSvg } from '../src/render/emf-read';
 import { VecPath } from '../src/render/vector';
@@ -19,6 +20,7 @@ import { newDocument, objectRun, paraFromStyle, runStyleOf } from '../src/docume
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { Deck } from '../src/deck/deck';
+import { wedgedChairCdxml } from './chair-wedge-files';
 
 /** Ethanol with a charged O and a caption, as CDXML. */
 function ethanol(): string {
@@ -82,6 +84,38 @@ describe('Word and PowerPoint files', () => {
     async picture() { return { png: PNG, w: 80, h: 40 }; },
     async smiles(contents) { return contents.atoms.length ? 'CC[O-]' : null; },
   };
+
+  it('opens embedded CDXML with a wedge that conflicts with the chair in both formats', async () => {
+    const chair = new Doc();
+    chair.bulk(() => placeTemplate(chair, templateById('b-glc-chair')!, freePlacement({ x: 200, y: 200 }, chair.style.bondLength)));
+    const xml = wedgedChairCdxml(chair);
+    // β-D-glucopyranose (PubChem CID 64689), as an earlier version saved it, with one wedge reversed.
+    const changed = xml.replace(/Display="Wedge(Begin|End)"/, 'Display="WedgedHash$1"');
+    expect(changed).not.toBe(xml);
+    const src = dataUrl(withDrawing(picture(), changed), 'image/x-emf');
+    const d = newDocument();
+    d.objects = { 1: { kind: 'picture', src, w: 60, h: 20, px: { w: 80, h: 27 } } };
+    d.runs = [objectRun(1, runStyleOf(d.styles.Normal))];
+    d.paras = [paraFromStyle(d.styles.Normal, {})];
+    const word = await readDocx(await writeDocx(d, deps), { cdxml: (text) => readCdxml(text).doc.contents() });
+    const o = Object.values(word.doc.objects)[0];
+    if (o.kind !== 'drawing') throw new Error('Missing embedded drawing');
+
+    const host = new Doc(), deck = Deck.blank(host);
+    deck.attach();
+    deck.addSlide('blank');
+    host.edit('Paste', () => host.addShape({ kind: 'picture', x1: 100, y1: 100, x2: 160, y2: 120, src, px: { w: 80, h: 27 } }));
+    const opts: PptxOptions = {
+      async picture() { return null; },
+      async svgToPng() { return PNG; },
+    };
+    const bytes = await writePptx({ size: deck.size, master: deck.master, slides: deck.slides.map((s, i) => ({ layout: s.layout, doc: deck.docOf(i), notes: '' })) }, opts);
+    for (const contents of [o.contents, readPptx(bytes).slides[1].contents]) {
+      expect(contents.atoms).toHaveLength(chair.atoms.size);
+      expect(contents.bonds).toHaveLength(chair.bonds.size);
+      expect(contents.bonds.every((b) => b.display === 'solid')).toBe(true);
+    }
+  });
 
   it('opens a picture pasted into Word from here as a structure', async () => {
     const d = newDocument();

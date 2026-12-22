@@ -4,7 +4,7 @@
 
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
-import { tablePosition } from './elements';
+import { SYMBOLS, tablePosition } from './elements';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
@@ -124,25 +124,76 @@ function crowding(doc: Doc, p: Vec, L: number, ignore: Set<number>): number {
  * Whether an atom of element `z` whose two bonds have these orders is linear (sp) and so drawn
  * with its bonds at 180°, as the IUPAC graphical representation recommendations (2008) ask: a
  * triple bond and one other (an alkyne or nitrile carbon, a diazonium N), or two double bonds on
- * C or N (an allene, ketene, CO2, isocyanate or azide centre; not S or Se, as SO2 is bent).
+ * a main-group atom with no electrons left over (an allene, ketene, CO2, isocyanate or azide centre,
+ * Si or P⁺; not S or Se, as SO2 is bent, nor P or S⁺, which has room for a third bond: lonePairBent).
  */
 export function linearOrders(z: number, orders: number[], charge = 0): boolean {
   if (orders.length !== 2) return false;
   if (orders.includes(3)) return true;
-  // (a C or N with a lone pair left, C2− or N−, is bent too: the same rule Clean Up uses; #797 review)
-  return orders[0] === 2 && orders[1] === 2 && (z === 6 || z === 7) && !lonePairBent(z, charge);
+  // (a C or N with a lone pair left, C2− or N−, is bent too: the same rule Clean Up uses; #797 review.
+  // Any other main-group atom with no electrons left over, Si or P⁺, is straight too, as Clean Up
+  // draws it; coordinators #1151. A transition metal gets no answer here, so it is left as drawn)
+  return orders[0] === 2 && orders[1] === 2 && mainGroup(z) && !lonePairBent(z, charge);
+}
+
+/** Whether element `z` is a main-group element (groups 1, 2 and 13 to 18; not helium's 1s shell alone). */
+function mainGroup(z: number): boolean {
+  const at = tablePosition(z);
+  return !!at && at.row <= 7 && z !== 2 && (at.col <= 2 || at.col >= 13);
+}
+
+const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const digitOf = (c: string): number => (c >= '0' && c <= '9' ? c.charCodeAt(0) - 48 : SUP_DIGITS.indexOf(c));
+const PLUS = '+⁺', MINUS = '-−⁻';
+
+/**
+ * The element and charge an atom's label shows when it is the atom's own element, with a mass
+ * number typed before it or a charge after it (³⁴S, S+, S2+, S⁻): the bent rule and straightening
+ * read these, not the label's text (coordinators #1174). Null for a group label (SO, Ph, CO2Me).
+ * A charge set on the atom counts over one typed into the label. A charge's digits are all of one
+ * kind: S2²⁻ is a count and a charge, a group label.
+ */
+export function labelElement(a: { z: number; label?: string | null; charge?: number }): { z: number; charge: number } | null {
+  const own = a.charge ?? 0;
+  const t = a.label?.trim();
+  const sym = SYMBOLS[a.z];
+  if (!t || t === sym) return { z: a.z, charge: own };
+  let i = 0, j = t.length;
+  while (i < j && digitOf(t[i]) >= 0) i++;
+  // (bounded: j only goes down, to i)
+  while (j > i && (digitOf(t[j - 1]) >= 0 || PLUS.includes(t[j - 1]) || MINUS.includes(t[j - 1]))) j--;
+  if (t.slice(i, j) !== sym) return null;
+  const tail = t.slice(j);
+  if (!tail) return { z: a.z, charge: own };
+  // (a charge is digits then one sign, 2+ or ²⁺, or a sign alone: digits with no sign are a count,
+  // S2 or O3, a group of atoms, not this atom; two signs, S+-, are not a charge either)
+  const last = tail[tail.length - 1];
+  const sign = PLUS.includes(last) ? 1 : MINUS.includes(last) ? -1 : 0;
+  if (!sign) return null;
+  const digits = tail.slice(0, -1);
+  if (/[0-9]/.test(digits) && [...digits].some((c) => SUP_DIGITS.includes(c))) return null;
+  let n = 0;
+  for (const c of digits) {
+    const d = digitOf(c);
+    if (d < 0) return null;
+    n = n * 10 + d;
+  }
+  return { z: a.z, charge: own || sign * (n || 1) };
 }
 
 /**
- * Whether a main-group atom with two double bonds keeps a lone pair (VSEPR: AX2E, bent, as the S of
- * SO2), counting its valence electrons from its group less its charge. Transition metals, the
- * f-block and helium give no answer here (false).
+ * Whether a main-group atom with two double bonds is bent for what else it holds, counting its valence
+ * electrons from its group less its charge: a lone pair (VSEPR: AX2E, as the S of SO2), or, on an atom
+ * other than C or N, one electron, for an implied H or a third bond still to be drawn (AX3, trigonal, as
+ * a neutral P, As or Sb, or S⁺; coordinators #1473). C and N hold no more than four bonds, so one
+ * electron over there leaves them straight (an azide's middle N drawn before its charge). Transition
+ * metals, the f-block and helium give no answer here (false).
  */
 export function lonePairBent(z: number, charge = 0): boolean {
   const at = tablePosition(z);
   if (!at || at.row > 7 || z === 2) return false;
   const shell = at.col <= 2 ? at.col : at.col >= 13 ? at.col - 10 : 0;
-  return shell > 0 && shell - charge - 4 >= 2;
+  return shell > 0 && shell - charge - 4 >= (z === 6 || z === 7 ? 2 : 1);
 }
 
 /**
@@ -155,7 +206,8 @@ export function linearDir(doc: Doc, atomId: number, order = 1): Vec | null {
   if (!a || bids.length !== 1) return null;
   const b = doc.bonds.get(bids[0])!;
   const n = doc.atoms.get(b.a1 === atomId ? b.a2 : b.a1)!;
-  if (n.multi || !linearOrders(a.z, [b.order, order], a.charge)) return null;
+  const el = labelElement(a);
+  if (n.multi || !el || !linearOrders(el.z, [b.order, order], el.charge)) return null;
   return norm(sub(a, n));
 }
 
@@ -367,15 +419,15 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
     for (const bid of doc.adj.get(id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
     const k = ids.indexOf(id);
     for (const j of [k - 1 + n, k + 1]) if (!between(id, ids[j % n])) used++;
-    return !takesBonds(a, Math.ceil(used - 1e-6) + radicalElectrons(a) + 1);
+    return !takesBonds(a, Math.ceil(used - 1e-6) + radicalElectrons(a) + 1, doc);
   };
   const hasDouble = (id: number | undefined, skip: Bond | undefined) =>
     id !== undefined && ((doc.adj.get(id) ?? []).some((bid) => { const bb = doc.bonds.get(bid)!; return bb !== skip && bb.order >= 1.5; }) || full(id));
-  const tryPhase = (ph: number) => {
+  const tryDoubles = (wanted: (edge: number) => boolean) => {
     let bad = 0;
     const d = new Array<boolean>(n).fill(false);
     for (let i = 0; i < n; i++) {
-      const want = i % 2 === ph && !(n % 2 === 1 && i === n - 1);
+      const want = wanted(i);
       d[i] = want;
       if (!want) continue;
       const a1 = ids[i], a2 = ids[(i + 1) % n];
@@ -385,9 +437,17 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
     }
     return { bad, d };
   };
+  const tryPhase = (ph: number) => tryDoubles((i) => i % 2 === ph && !(n % 2 === 1 && i === n - 1));
   const first = opts.shiftPhase ? 1 : 0;
   const p0 = tryPhase(first), p1 = tryPhase(1 - first);
-  const pick = p1.bad < p0.bad ? p1 : p0;
+  let pick = p1.bad < p0.bad ? p1 : p0;
+  // An odd ring has a place for the atom with no double bond at each of its atoms, not only the two
+  // tried: a C=O already on another atom takes that place (cyclopentadienone from Cyclopentadiene
+  // drawn on it), so neither double bond is dropped.
+  for (let lone = 0; n % 2 === 1 && pick.bad && lone < n; lone++) {
+    const at = tryDoubles((i) => (i - lone + n) % n % 2 === 1);
+    if (at.bad < pick.bad) pick = at;
+  }
   // Drop doubles that would still give an atom two double bonds.
   for (let i = 0; i < n; i++) {
     if (!pick.d[i]) continue;
@@ -494,7 +554,9 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const x = doc.atoms.get(id);
   if (!x || x.xyz || x.depth !== undefined) return;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
-  if (!linearOrders(x.z, bonds.map((b) => b.order), x.charge)) return;
+  // (a label that is its element with a charge typed in, P+, read as the charge it shows; a group label is left as drawn)
+  const el = labelElement(x);
+  if (!el || !linearOrders(el.z, bonds.map((b) => b.order), el.charge)) return;
   const [p, q] = bonds.map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
   if (p.multi || q.multi || p.xyz || q.xyz) return;
   // the turn that puts q opposite p

@@ -9,47 +9,19 @@
 // At the end of the show the presenter is asked whether to keep it; kept ink becomes shapes on
 // the slides (inkShape), which go to PowerPoint as freeforms.
 
-import type { Vec, Rect } from '../geom';
-import type { Shape } from '../model';
-import { inkId } from '../design/geo';
+import type { Vec } from '../geom';
+import { HIGHLIGHT_COLORS, PEN_COLORS, inkShape, strokeNear, type Stroke } from '../design/ink';
 import { dragPress } from './drag-press';
 
 export type InkTool = 'arrow' | 'laser' | 'pen' | 'highlighter' | 'eraser';
 
-/** A line of ink: drawn with the pen or highlighter, in its colour and width (points), through points on the slide. */
-export interface Stroke { tool: 'pen' | 'highlighter'; color: string; width: number; pts: Vec[] }
-
-export const PEN_COLOURS = ['#e53935', '#1e5bd8', '#2e8b57', '#111111', '#ffffff'];
-export const HIGHLIGHT_COLOURS = ['#ffeb3b', '#7cf27c', '#5ee0ff', '#ff8ad8'];
+export { inkShape, strokeNear, type Stroke };
+export const PEN_COLOURS = PEN_COLORS;
+export const HIGHLIGHT_COLOURS = HIGHLIGHT_COLORS;
 const PEN_WIDTH = 2.5, HIGHLIGHT_WIDTH = 14;
 
 /** Points closer together than this (in points) aren't kept, so a line isn't heavier than it need be. */
 const STEP = 0.75;
-
-/** A stroke as a shape to keep on the slide (null for one too small to see). */
-export function inkShape(s: Stroke): Omit<Shape, 'id'> | null {
-  if (!s.pts.length) return null;
-  const r = s.width / 2 + 0.5;
-  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-  for (const p of s.pts) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
-  const box: Rect = { x1: x1 - r, y1: y1 - r, x2: x2 + r, y2: y2 + r };
-  return {
-    kind: 'geo', geo: inkId(s.width, s.pts, box), ...box, filled: true, fillColor: s.color, color: s.color, lineWidth: 0,
-    ...(s.tool === 'highlighter' ? { transparency: 0.5 } : {}), name: s.tool === 'highlighter' ? 'Highlighter ink' : 'Ink',
-  };
-}
-
-/** Whether a stroke passes within `tol` points of a point (for the eraser). */
-export function strokeNear(s: Stroke, p: Vec, tol: number): boolean {
-  const d = tol + s.width / 2;
-  for (let i = 0; i < s.pts.length; i++) {
-    const a = s.pts[i], b = s.pts[Math.min(s.pts.length - 1, i + 1)];
-    const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
-    const t = L ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L)) : 0;
-    if (Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y) <= d) return true;
-  }
-  return false;
-}
 
 export interface InkHooks {
   /** The slide showing, and where it sits on the canvas (CSS pixels; k pixels per point). */
@@ -95,6 +67,9 @@ export class ShowInk {
     o.addEventListener('pointermove', (e) => this.move(e));
     o.addEventListener('pointerup', (e) => this.up(e));
     o.addEventListener('pointercancel', (e) => this.up(e));
+    // (a pointer whose capture goes without a pointerup, as when the window loses it, ends its stroke too:
+    // otherwise the stroke would stay open and no other pointer could draw until that one came back)
+    o.addEventListener('lostpointercapture', (e) => this.up(e));
     // a click that drew doesn't go on through the show
     o.addEventListener('click', (e) => e.stopPropagation());
     o.addEventListener('pointerleave', () => { if (this.tool === 'laser') this.setLaser(null); });

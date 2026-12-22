@@ -290,7 +290,7 @@ describe('F790: a zoom that comes back', () => {
     a.follow('#slide=6');
     player.i = 6;
     expect(player.beforeNextSlide!()).toBe(true);
-    expect(player.zoom).toHaveBeenLastCalledWith(1, rect, true);
+    expect(player.zoom).toHaveBeenLastCalledWith(1, rect, true, undefined);
   });
 
   it('is forgotten by Last Slide', () => {
@@ -344,4 +344,38 @@ describe('F791 to F793: ink in the show', () => {
     expect([...t.i.all().keys()]).toEqual([1]);
     expect(t.changed).toEqual([1]);
   });
+});
+
+it('drops a previous recording when its latest visit is silent even if the old recording finishes late', async () => {
+  let finishOld!: (b: Blob | null) => void;
+  const old = new Promise<Blob | null>((resolve) => { finishOld = resolve; });
+  const rec = { finish: vi.fn().mockReturnValueOnce(old).mockResolvedValueOnce(null) };
+  const r = { i: 0, before: 0, rec, times: new Map<number, number>(), recordings: new Map<number, Blob>(), pending: [] as Promise<void>[], latest: new Map<number, Promise<void>>() };
+  const fake = { rehearse: r, elapsed: () => 2 };
+  const p = Presenter.prototype as unknown as { closeSlide(): void };
+  p.closeSlide.call(fake);
+  r.i = 0;
+  p.closeSlide.call(fake);
+  finishOld(new Blob(['example']));
+  await Promise.all(r.pending);
+  expect(r.recordings.has(0)).toBe(false);
+  expect(r.times.get(0)).toBe(2);
+});
+
+it('keeps a slide\'s time and recording when it is only looked at while recording is paused', () => {
+  const blob = new Blob(['example']);
+  const rec = { finish: vi.fn().mockResolvedValue(null) };
+  const r = { i: 0, before: 7, paused: 1, looking: true, rec, times: new Map([[0, 4], [1, 3]]), recordings: new Map([[0, blob]]), pending: [] as Promise<void>[], latest: new Map<number, Promise<void>>() };
+  (Presenter.prototype as unknown as { closeSlide(): void }).closeSlide.call({ rehearse: r, elapsed: () => 0 });
+  expect(r).toMatchObject({ i: -1, before: 7 });
+  expect(r.times.get(0)).toBe(4);
+  expect(r.recordings.get(0)).toBe(blob);
+  // Repeat, then left while still paused: started again, so the old ones go
+  const again = { ...r, i: 0, looking: true, rec: { ...rec, start: vi.fn() } };
+  const p = Presenter.prototype as unknown as { repeatSlide(): void; closeSlide(): void };
+  const fake = { rehearse: again, elapsed: () => 0, updateRehearsal() {} };
+  p.repeatSlide.call(fake);
+  p.closeSlide.call(fake);
+  expect(again.times.get(0)).toBe(0);
+  expect(again.recordings.has(0)).toBe(false);
 });

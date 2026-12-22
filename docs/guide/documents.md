@@ -22,10 +22,10 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 
 ## Formatting text
 
-- **Home** tab: font, size, color, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), subscript (Ctrl+=), superscript (Ctrl+Shift+=), bigger and smaller (Ctrl+] and Ctrl+[).
+- **Home** tab: font, size, color, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), subscript (Ctrl+=), superscript (Ctrl+Shift+=), bigger and smaller (Ctrl+Shift+> and Ctrl+Shift+<, or Ctrl+] and Ctrl+[).
 - **C₉H₈** sets the selection in formula style: numbers lowered, charges raised.
 - **Strikethrough** and **Small Caps** (Ctrl+Shift+K) are beside them. The small arrow at the corner of the **Font** group (its dialog box launcher) has the rest: **Change Case**, **All Caps**, character spacing and kerning, and text effects (fill, outline, shadow).
-- **Clear All Formatting** puts the selected text and its paragraphs back to plain Normal text. Links, comments and formulas stay.
+- **Clear All Formatting** puts the selected text and its paragraphs back to plain Normal text; with nothing selected, the whole paragraph the cursor is in. Links, comments and formulas stay. In a table cell, text box, note, header or footer, the paragraphs go back to how a new one there looks.
 - **Show/Hide ¶** (Ctrl+Shift+8) shows the paragraph marks, spaces and tabs, to see why text sits where it does. They show on screen only, never in print or in the saved file.
 - **Format Painter** (beside **Copy**) copies the formatting of the selected text, or of the paragraph the cursor is in, to the next text you click or drag over; double-click it to keep painting until Esc. See [Getting started](getting-started.md#format-painter-every-mode).
 - **Insert** tab ▸ **Symbol** types Greek letters, arrows, °, Å and other signs, found by name; see [Insert ▸ Symbol](getting-started.md#insert--symbol-every-mode).
@@ -42,16 +42,16 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 - The arrow beside **Bullets** opens the **Bullet Library**, to choose the bullet of the selected items. **Multilevel List** sets how each level of a numbered list is numbered (1. a. i., 1. 1.1. 1.1.1., I. A. 1., Step 1. a. i. and others).
 - **Tabs…** sets tab stops for the selected paragraphs: left, center, right or decimal, with a leader (dots, dashes or a line up to the stop) if you want one. After the last stop, tabs go to the document's default tab stops, every 0.5 in unless you change **Default tab stops** in the same window; a Word, RTF or OpenDocument file keeps its own. In a text box, table cell, footnote or header, **Tabs…** sets the stops of the paragraphs there. With the ruler showing (**View** tab ▸ **Ruler**), a click on the ruler sets a stop, and the paragraph's indents can be dragged there.
 - The small arrow in the corner of a ribbon group (its dialog box launcher) opens all of that group's settings. Its pin button docks the box in the right-hand panel so it stays open while you work.
-- **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; the shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
-- **Sort** (A↓Z) puts the selected paragraphs in order (as text, numbers or dates, by the whole paragraph or by a field cut at tabs or commas), or, with the cursor in a table, the table's rows by a column. A heading row stays at the top; rows with cells merged down can't be sorted.
+- **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; a ticked side or shading goes on every selected paragraph, and one that already has it keeps its own line or color unless you change the line or color there, so changing only the shading keeps every side's own line. When only some of the selected paragraphs have a side or shading, its box shows a dash, and they stay as they are until you tick or clear it. The shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
+- **Sort** (A↓Z) puts the selected paragraphs in order (as text, numbers or dates, by the whole paragraph or by a field cut at tabs or commas), or, with the cursor in a table, the table's rows by a column. Lines made with Shift+Enter stay with their paragraph. A heading row stays at the top; rows with cells merged down can't be sorted.
 
 ## Styles
 
 The **Home** tab has **Normal**, **Title**, **Heading 1–3** and **Caption**. Shortcuts: Ctrl+Alt+1, 2 and 3 for headings, Ctrl+Shift+N for Normal.
 
-To change a style, click the small arrow in the corner of **Styles** (or the **Format** panel on the right). Change the font, size, bold, spacing and so on, and every paragraph in that style follows, apart from anything you formatted by hand.
+To change a style, click the small arrow in the corner of **Styles** (or the **Format** panel on the right). Change the font, size, bold, spacing and so on, and every paragraph in that style follows, also in table cells, text boxes, notes, headers and footers, apart from anything you formatted by hand.
 
-- **Match This Paragraph** makes the style look like the paragraph the cursor is in.
+- **Match This Paragraph** makes the style look like the paragraph the cursor is in, with its borders and shading.
 - **Reset Style** puts the style back as it first was.
 - The **Styles pane** (Ctrl+Alt+Shift+S, or the last button of the Styles group) lists every paragraph and character style, with Heading 4 to 9 and your own. Apply, change and make new ones there.
 
@@ -101,8 +101,8 @@ A structure pasted as a picture (from ChemDraw as a picture, or from a paper) ca
 - **Use Default Style** draws it in the document's drawing style, so it matches your other structures.
 - The **▾** beside the button picks the style, and the button uses the style you picked last. **▾** ▸ **Compare…** (and right-click ▸ **Make Editable…**) reads the picture first and shows a window with the picture and the structure side by side and how sure the reader was. Switch the style there to see the difference, clear **Keep original picture** if you don't want it kept, then press **Make Editable** or **Cancel**. To change the style afterwards, use the **▾** menu or right-click ▸ **Original Picture**. The picture is not read again.
 - **Compare with Original** opens a card beside the structure. It shows the picture and the structure side by side at the same size, with who read it and how sure the reader was. From the card you can **Revert to Picture**, **Edit Structure** (the drawing tools), or **Keep** the structure. The card opens by itself when the reader was unsure or the chemistry checks find something odd.
-- **Revert to Picture** puts the picture back as it was, with the same size, place and wrapping. Make Editable and Revert to Picture are each one step to undo.
-- A picture of a whole scheme is made editable as a whole. Each structure is read on its own, straight arrows (with solid, open or half heads, and equilibrium arrows) become arrows, and reagents, conditions and compound numbers become text you can edit, with the numbers in formulas such as CH2Cl2 subscripted. The text is read on your computer by Tesseract, which comes with the app, so nothing is sent anywhere. Anything it can't read with confidence (curved or dashed arrows, faint or unusual text, other drawings) stays as a picture behind, in the same place, so nothing is lost.
+- **Revert to Picture** puts the picture back as it was, with the same size, place and wrapping. Make Editable and Revert to Picture are each one step to undo. Both work on a picture or structure in a table cell too.
+- A picture of a whole scheme is made editable as a whole. Each structure is read on its own, straight arrows (with solid, open or half heads, and equilibrium arrows) become arrows, and reagents, conditions and compound numbers become text you can edit, with the numbers in formulas such as CH2Cl2 subscripted. The text is read on your computer by Tesseract, which comes with the app, so nothing is sent anywhere. Anything it can't read with confidence (curved or dashed arrows, faint or unusual text, other drawings) stays as a picture behind, in the same place, so nothing is lost. Light gray or tinted paper is taken as white.
 - The original picture is saved with the structure in Word files, so Compare and Revert still work after you reopen the document. In Word, and when the structure is copied to Canvas or saved as CDXML, it is an ordinary structure.
 
 ### Drawing over a picture: Convert to Figure
@@ -127,7 +127,7 @@ Pick a structure, picture or text box, then use **Layout** tab ▸ **Wrap Text**
 | **Top and Bottom** | Text only above and below |
 | **Behind Text** / **In Front of Text** | Floats over or under the text |
 
-A floating item can be dragged anywhere and moves with the paragraph it is dropped beside. One in line with the text is dragged to another place in the text, as in Word: the cursor shows where it will land (Ctrl+Z restores it).
+A floating item can be dragged anywhere, to another page too, and moves with the paragraph it is dropped beside. (A page that one long paragraph fills has no paragraph starting on it to hold the item: a message says so, and it stays on its own page.) One in line with the text is dragged to another place in the text, as in Word: the cursor shows where it will land (Ctrl+Z restores it).
 
 **Insert** tab ▸ **Text Box** (also on the **Layout** tab) puts a box at the left margin with the text wrapping around it. Type in it, then press Esc to pick the box. Drag its edge to move it and its corner to make it wider. Fill color, frame and wrapping are in the panel.
 
@@ -135,10 +135,10 @@ A floating item can be dragged anywhere and moves with the paragraph it is dropp
 
 On the **Layout** tab, **Arrange** (folded into one **Arrange ▾** button when the window is narrow):
 
-- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line.
+- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line (not offered for a text box, which always floats). A group goes to the place as one; **In Line with Text** puts all its figures in the text, and a text box in it stays floating. A figure in a table cell, header, footer, note or text box stays in its line, as does an embedded object.
 - **Bring Forward ▾** and **Send Backward ▾** put one floating figure over or under another, a step at a time or to the front or back of all.
 - **Rotate ▾** turns a picture 90° right or left, flips it, or turns it by any angle (**More Rotation Options…**).
-- **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order.
+- **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order of the figure selected in the list.
 - **Group ▾** joins the figures selected in the Selection Pane so they move together; **Ungroup** parts them.
 
 Word gets the position, order, rotation, names and hidden figures as its own; groups come back as groups when the file opens here again.
@@ -161,13 +161,15 @@ While you are in a table, the **Table** tab offers:
 - **Lines** (grid, ACS rules or none) and **Header Rows**;
 - **Shading** and **No Shading**;
 - alignment **Horizontal** (Left, Center, Right, for the column) and **Vertical** (Top, Middle, Bottom, for the cell);
-- **Column Width**, **Fit to Contents**, **Fit to Page** and **Distribute Columns**.
+- **Column Width**, **Fit to Contents**, **Fit to Page** and **Distribute Columns**. Or drag a border: the one between two columns moves width from one to the other, and the table's right border changes the last column (Esc stops the drag);
 - **Merge Cells** (joins the cells you dragged across), **Split Table** (a new table from this row down) and **Cell Margins…** (the room between a cell's edge and its text);
 - **Table Styles**: a gallery of ready-made looks, with check boxes for **Header Row**, **Total Row**, **Banded Rows**, **First Column**, **Last Column** and **Banded Columns**. They are saved as Word table styles;
 - **Borders**: pick the line, its weight and color, then **Borders ▾** puts it on the selected cells' edges, or **Border Painter** draws it on each edge you click or drag along (Esc stops). **View Gridlines** shows faint dotted lines where a table has no borders, on screen only;
 - **Convert to Text**, which turns the rows into paragraphs, with tabs, commas or another character between the cells.
 
 Going the other way, **Insert** tab ▸ **Text to Table** makes a table of the selected paragraphs: each paragraph becomes a row, cut into cells at tabs, commas or another character.
+
+Drag across cells to choose a block of them: Delete, Cut, Copy and the font, alignment and case commands then act on all of them, and a copied block pastes back as a table.
 
 The same commands are on the right-click menu. Esc picks the whole table, and Delete then removes it.
 
@@ -299,7 +301,7 @@ On the **Layout** tab:
 In the Header and Footer settings (the small arrow in the corner of the group, or **Header…**):
 
 - **Different first page** gives the first page of the section its own header and footer (or none), as a title page has.
-- **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has.
+- **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has. It is one setting for the whole document, as in Word; each section can still have its own even-page header and footer.
 - **Picture…** puts a picture (a logo or a crest) at the left, center or right of the header or footer, on every page, the first page or even pages, at the height you give.
 - Headers and footers from Word with pictures, tables or formatting are shown and saved as they are. The settings say which ones; **Plain Text** turns them back into plain text you can type in the boxes.
 
@@ -324,7 +326,7 @@ To remove a section break, put the cursor at the start of the paragraph after it
 
 ## Table of contents
 
-Give your headings **Heading 1**, **2** or **3**, put the cursor where the contents should go, and choose **References** tab ▸ **Table of Contents** (also **Insert ▸ Tables and Indexes ▸ Table of Contents…**). Pick how many heading levels to show.
+Give your headings **Heading 1**, **2** or **3**, put the cursor where the contents should go, and choose **References** tab ▸ **Table of Contents** (also **Insert ▸ Tables and Indexes ▸ Table of Contents…**). Pick how many heading levels to show. With the cursor at the start of a paragraph with text, the contents go in before it, otherwise after it; a table of figures, an index and a table of authorities do the same.
 
 The contents keep themselves up to date: page numbers change as text moves, and renamed headings change as you type. There is no Update button. Double-click the contents to change the number of levels. With S1, S2 page numbering, the contents use the same numbers. Contents from a Word file keep the font and style Word gave their lines; to use the TOC 1 to 3 styles instead (as Word does after Update Table), double-click the contents and set **Entry formatting** to **TOC 1 to 3 styles**.
 
@@ -359,7 +361,7 @@ For legal writing (cases, statutes, rules and other authorities), as Word does i
 - **Insert Endnote** (Ctrl+Alt+D) does the same with a note after the end of the text.
 - Click a note to change it; double-click a number in the text to go to its note. Delete a note by deleting its number.
 - **Note Options…** chooses how footnotes and endnotes are numbered (1, 2, 3; i, ii, iii; a, b, c; *, †, ‡) and turns all footnotes into endnotes or back. Right-click a number to convert just that one.
-- A line and its footnote stay on the same page. In Draft, Web Layout and Outline the footnotes show after the text.
+- A line and its footnote stay on the same page. In columns, a footnote is at the foot of the column its number is in (one too tall for a column goes under all of them). In Draft, Web Layout and Outline the footnotes show after the text.
 - Word files keep them as Word's own footnotes and endnotes, both ways, with any citations in them (as Zotero, Mendeley and EndNote put citations in footnotes).
 
 ## Links and bookmarks
@@ -394,7 +396,7 @@ Changes made by other people in Word open here as changes, in a different color 
 ### Compare and Combine
 
 - **Review** tab ▸ **Compare…** takes an original and a revised version (open tabs, or **Choose a Document File…**) and opens a new document: the revised version with what changed marked as tracked changes, under the name you give in **Label changes with**. Both versions are compared with their own tracked changes accepted.
-- **Combine…** puts two reviewers' copies of the same document together in a new document. Each reviewer's tracked changes keep their name; anything changed in the revised copy without tracking is marked with the label you give.
+- **Combine…** puts two reviewers' copies of the same document together in a new document. Each reviewer's tracked changes keep their name; anything changed in the revised copy without tracking is marked with the label you give. The comments of both copies are kept; one that is in both is kept once, with the replies of each.
 - **Show changes at** compares whole words (as Word does by default) or letter by letter.
 
 A structure, picture, table or equation counts as one word: if it changed, the old one shows deleted and the new one inserted. Changes of formatting alone are not marked; the revised version's formatting is kept. Headers, footers and the text inside tables and text boxes come from the revised version (Compare) or the original (Combine) and are not compared.
@@ -414,7 +416,7 @@ Give a password if you want one: it is needed to stop the protection. Click **Re
 
 ## Comments
 
-1. Select some words (or just click in a word) and choose **Review** tab ▸ **New Comment** (Ctrl+Alt+M, or right-click ▸ **New Comment**). The first time, it asks for the name to put on your comments.
+1. Select some words (or just click in a word) and choose **Review** tab ▸ **New Comment** (Ctrl+Alt+M, **Insert ▸ New Comment**, or right-click ▸ **New Comment**). The first time, it asks for the name to put on your comments.
 2. Type the comment in the card that opens beside the page and press Enter (Shift+Enter starts a new line). Escape on an empty card removes it again.
 3. The words a comment is on are shaded. Click in them, or click the card, to see that comment; the cards line up beside their words.
 
@@ -441,9 +443,9 @@ Letters are set in italic as variables. Use `\mathrm{…}` for element symbols, 
 
 ## Find and replace
 
-**Home** tab ▸ **Find** (Ctrl+F) opens a box at the top right of the pages. Every match is lit up; Enter and Shift+Enter step through them, and **Match case** and **Whole words** narrow the search. **Replace** (Ctrl+H) adds the replace part, with **Replace** for one at a time and **Replace All** for every match.
+**Home** tab ▸ **Find** (Ctrl+F) opens a box at the top right of the pages. Every match is lit up, in the cells of tables too; Enter and Shift+Enter step through them, and **Match case** and **Whole words** narrow the search. **Replace** (Ctrl+H) adds the replace part, with **Replace** for one at a time and **Replace All** for every match.
 
-The **Make it** buttons change how the replacement looks: formula, bold, italic, underline, subscript, superscript, or plain. Leave "Replace with" empty to change only the style: for example, find `CH2Cl2`, choose the formula look, then **Replace All**, and every CH2Cl2 in the text becomes CH₂Cl₂. Each Replace All is one step to undo. Finding goes by the letters alone, so CH2Cl2 is found however it is formatted.
+The **Make it** buttons change how the replacement looks: formula, bold, italic, underline, subscript, superscript, or plain. Leave "Replace with" empty to change only the style: for example, find `CH2Cl2`, choose the formula look, then **Replace All**, and every CH2Cl2 in the text becomes CH₂Cl₂. Each Replace All is one step to undo. Finding goes by the letters alone, so CH2Cl2 is found however it is formatted, and nBuLi finds ⁿBuLi. A search typed with subscript or superscript characters looks at the formatting too: O²⁻ finds O2- with its 2- set in superscript or on the line, but not one with its 2 set in subscript. Replace All leaves a raised or lowered letter that a plain one found (the footnote marker ᵃ, for `a`) as it is, and says so; **Replace** changes it.
 
 **Go To** (Ctrl+G or F5) goes to a page, section, line, bookmark, comment, footnote, endnote, field, table, figure, equation or heading: type its number, `+` or `-` with a number to go on or back from the cursor, or a bookmark's name. **Select ▾** selects everything, the figures, or all the text formatted like the text at the cursor (then change its formatting in one go).
 
@@ -465,11 +467,13 @@ The **View** tab has Word's ways of looking at a document. The text is the same 
 - **Outline** shows the headings indented by level, each with the text under it. A **⊕** beside a heading means there is something under it, **⊖** means there is nothing, and a dot marks body text. Click a **⊕** to pick the heading with everything under it. Double-click it to fold or unfold the heading; a folded heading is underlined in gray. The **Outlining** tab that appears has Promote (Alt+Shift+←) and Demote (Alt+Shift+→), the level of the paragraph, Move Up (Alt+Shift+↑) and Move Down (Alt+Shift+↓), Expand (Alt+Shift++) and Collapse (Alt+Shift+−), **Show Level** (Alt+Shift+1 to 9, or Alt+Shift+A for all), **Show Text Formatting** and **Show First Line Only**. A folded heading moves, promotes and demotes together with everything under it. Headings are paragraphs in the Heading 1 to 9 styles.
 - **Draft** (Ctrl+Alt+N) shows the text on one long page at its printed width, without headers and footers. Page and column breaks show as dotted lines.
 
+In Web Layout, Outline and Draft, a table of contents, an index and page number fields show the page numbers of the printed pages, brought up to date a moment after you stop typing. A figure placed from the margin or the page shows at its own paragraph there and is dragged sideways only; move it up or down in Print Layout.
+
 **Page Movement** sets how the pages sit in Print Layout: **Vertical**, one under another, or **Side to Side**, two at a time in a row that the mouse wheel scrolls across. Under **Zoom**, **One Page** fits a whole page in the window, **Multiple Pages** puts two pages in each row, and **Page Width** fits the page across the window.
 
 **Split** (Ctrl+Alt+S) divides the window into two panes on the same document, one above the other, each scrolled and zoomed on its own. Drag the bar between them to move it. Double-click the bar, or click Split again, to go back to one pane. You can type in either pane.
 
-The **Show** group has two check boxes. **Ruler** puts a ruler above the page with the paragraph's indents and tab stops, to drag and click. **Navigation Pane** lists the headings beside the pages: click one to go to it, drag the headings into another order, and use its search box to list every place a word is found.
+The **Show** group has two check boxes. **Ruler** puts a ruler above the page with the paragraph's indents and tab stops, to drag and click. **Navigation Pane** lists the headings beside the pages: click one to go to it, drag the headings into another order, and use its search box to list every place a word is found, in tables, text boxes and notes too.
 
 **New Window** opens the document in a second tab, named as Word names windows: Report.docx:1 and Report.docx:2. Each tab keeps its own view and place, so one can be in Outline while the other shows the pages. Typing in either shows in both, and Save in either saves the one file. Closing one leaves the document open in the other.
 
@@ -481,7 +485,7 @@ Saving, printing and PDFs always use the pages of Print Layout, whatever view is
 - Structures show as pictures in Word. Open the file here again and they are editable drawings, even after Word has saved it.
 - The free fonts that come with the app are saved inside the file when you use them.
 - Opening a Word file made in Word brings in its text, styles, lists, tables, pictures, captions and cross-references. ChemDraw drawings embedded in it keep their formatting and become editable structures when you double-click them. Anything left out is listed in a note. Text is laid out as Word lays it out: list numbers take their heading's bold, letter pairs such as AV and Te are kerned where the file turns on Word's **Kerning for fonts**, and fonts embedded in the file (Word's **Embed fonts in the file**) are used on screen while the document is open, unless their maker doesn't allow it. Documents saved here turn kerning on, as Word's new documents do.
-- **File ▸ Save As…** can also write **Rich Text (.rtf)**, which every word processor opens, or **OpenDocument Text (.odt)** for LibreOffice and Google Docs. Both keep the text and its formatting, headings, lists, tables, pictures, footnotes, the page size, and the headers and footers with their page numbers (.rtf keeps each section's own too; .odt the document's). Structures go as pictures. Live fields and citations are kept only as their text, and comments are left out. An .rtf keeps inserted and deleted text as tracked changes; an .odt is saved with its tracked changes accepted (the text as it will read; the save note says so). Save as .docx to keep everything.
+- **File ▸ Save As…** can also write **Rich Text (.rtf)**, which every word processor opens, or **OpenDocument Text (.odt)** for LibreOffice and Google Docs. Both keep the text and its formatting, headings, lists, tables, pictures, footnotes, the page size, and the headers and footers with their page numbers (.rtf keeps each section's own too; .odt the document's). Structures go as pictures. A table of contents, caption numbers and index entries stay live; citations and most other fields are kept only as their text, and comments are left out. An .rtf keeps inserted and deleted text as tracked changes; an .odt is saved with its tracked changes accepted (the text as it will read; the save note says so). Save as .docx to keep everything.
 - **File ▸ Open** opens .rtf, .odt and old Word files (.doc, Word 97–2003) too. An old .doc brings in its text, formatting, headings, tables, links, bookmarks (so a link to one goes to it) and footnotes; its pictures are left out (a note says so; open and save it in Word as .docx to keep them). Saving it again writes a .docx.
 - **File ▸ Export ▸ Export PDF…** saves the pages exactly as they look on screen, with sharp structures, text and equations.
 - **File ▸ Print…** (Ctrl+P) prints the pages as laid out, or the ones you pick. **Print Markup** prints tracked changes marked; without it the document prints as if every change were accepted.

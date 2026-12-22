@@ -128,7 +128,7 @@ describe('a reaction SMILES with a racemic species', () => {
     const leftOut: string[] = [];
     const p = splitReactionSmiles('CC(=O)O.OC>[H+]>CC(=O)OC.O |f:0.1,&1:20|', leftOut);
     expect(p).toEqual({ reactants: ['CC(=O)O', 'OC'], agents: ['[H+]'], products: ['CC(=O)OC', 'O'] });
-    expect(leftOut).toEqual(['f', '&']);
+    expect(leftOut).toEqual(['fragment groups', 'stereo groups']);
   });
 
   it('is plain when no species has extras', () => {
@@ -141,6 +141,11 @@ describe('a SMILES list with CXSMILES', () => {
     expect(splitSmilesList('C[C@H](N)C(=O)O |&1:1|\tDL-alanine\nCCO ethanol\n')).toEqual([
       { smiles: 'C[C@H](N)C(=O)O |&1:1|', name: 'DL-alanine' }, { smiles: 'CCO', name: 'ethanol' }]);
     expect(splitSmilesList('C[C@H](N)C(=O)O |&1:1|')).toEqual([{ smiles: 'C[C@H](N)C(=O)O |&1:1|', name: '' }]);
+  });
+
+  it('with old Mac line ends, is read line by line by the command line too (coordinators #1546)', async () => {
+    const { drawings, total } = await readDrawings('x.smi', new TextEncoder().encode('CCO first\r# note\rCCC second\r'));
+    expect([drawings.map((d) => d.name), total]).toEqual([['first', 'second'], 2]);
   });
 
   it('written by the command line, reads back with the and group and the name', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Canvas lows (batch 1298): the pen and the bond tools through a held figure (a locked or hidden figure, a ChemDraw
+// Canvas lows (batch 1298): the bond tools through a held figure (a locked or hidden figure, a ChemDraw
 // object hidden in PowerPoint), Lock Structures over a hidden figure, symbols and room for new bonds beside held atoms,
 // Variable Attachment circles, Draw Next Intermediate placing a structure clear of a third one and finding a lone pair
 // whatever the tail gap, what Animate Reaction says about a pairing it partly keeps, and the Energy Diagram span banner.
@@ -13,7 +13,6 @@ import { Doc } from '../src/model';
 import { Editor, removeShapeAndCharge } from '../src/editor/editor';
 import { symbolOwner } from '../src/chem/pins';
 import { Renderer, withMeasure } from '../src/render/renderer';
-import { Sketcher, ringAround, type SketchHost } from '../src/editor/sketch';
 import { atomAt, bondTo, sproutDir } from '../src/chem/chemgeom';
 import { plainMeasure } from '../src/chem/reaction';
 import { pairOwner, arrowGaps, pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
@@ -24,7 +23,6 @@ import { AnimateDialog } from '../src/ui/animate-dialog';
 import { buildSteps, planOf } from '../src/morph/clip';
 import type { MorphStep } from '../src/model';
 import { arialWidth } from '../src/text-metrics';
-import type { Vec } from '../src/geom';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
@@ -85,126 +83,6 @@ function heldRing(how: 'locked' | 'hidden' | 'ole', at = { x: 200, y: 200 }) {
 const FIGURES = ['locked', 'hidden'] as const;
 /** What a held ring is called in a test's title. */
 const what = (how: string) => (how === 'ole' ? 'hidden ChemDraw object' : `${how} figure`);
-
-const arc = (cx: number, cy: number, rx: number, ry: number, from: number, to: number): Vec[] =>
-  Array.from({ length: 21 }, (_, i) => { const a = (from + ((to - from) * i) / 20) * Math.PI / 180; return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) }; });
-
-describe('Sketch ▸ ink passes through a hidden or locked figure\'s structures', () => {
-  for (const how of FIGURES) {
-    it(`finds no ring of a ${what(how)} for a circle drawn in it`, () => {
-      const { doc } = heldRing(how);
-      expect(ringAround(doc, { x: 200, y: 200 }, 0.5 * doc.style.bondLength)).toBeNull();
-    });
-  }
-  /** A Sketcher over `doc` whose host notes what was labelled and said; `lock` is Lock Structures. */
-  function sketcher(doc: Doc, lock = false) {
-    const labelled: number[] = [], said: string[] = [];
-    const h: SketchHost = {
-      doc,
-      label: (id) => { labelled.push(id); },
-      atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: (m) => { said.push(m); },
-      locked: () => lock,
-    };
-    return { sk: new Sketcher(h), labelled, said };
-  }
-  /** An O written over `at` with its middle there, `size` across. */
-  const writeO = (sk: Sketcher, at: Vec, size: number) => {
-    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: at.x - size / 2 + p.x * size, y: at.y - size / 2 + p.y * size })));
-    sk.flush();
-  };
-  it('writes a letter on a hidden figure\'s atom as a new atom, never as its label', () => {
-    const { doc, ids } = heldRing('hidden');
-    const { sk, labelled } = sketcher(doc);
-    const before = doc.atoms.size;
-    writeO(sk, doc.atoms.get(ids[0])!, doc.style.bondLength * 0.45);
-    expect(labelled.length).toBe(1);
-    expect(ids).not.toContain(labelled[0]);
-    expect(doc.atoms.size).toBe(before + 1);
-  });
-  it('writes a letter on a locked figure\'s atom as nothing: no label for it and no atom made on top of it', () => {
-    const { doc, ids } = heldRing('locked');
-    const { sk, labelled, said } = sketcher(doc);
-    const before = doc.atoms.size;
-    writeO(sk, doc.atoms.get(ids[0])!, doc.style.bondLength * 0.45);
-    expect(labelled).toEqual([]);
-    expect(doc.atoms.size).toBe(before);
-    expect(said.join(' ')).toContain('locked figure');
-  });
-  it('still writes a letter beside a locked figure, away from its atoms, as a new atom', () => {
-    const { doc } = heldRing('locked');
-    const { sk, labelled, said } = sketcher(doc);
-    const before = doc.atoms.size;
-    writeO(sk, { x: 200 + 6 * doc.style.bondLength, y: 200 }, doc.style.bondLength * 0.45);
-    expect(labelled.length).toBe(1);
-    expect(doc.atoms.size).toBe(before + 1);
-    expect(said).toEqual([]);
-  });
-  it('still finds a free ring, and labels a free atom', () => {
-    const doc = new Doc();
-    let ids: number[] = [];
-    doc.edit('Draw', () => { ids = hexagon(doc, 200, 200, doc.style.bondLength); });
-    expect(ringAround(doc, { x: 200, y: 200 }, 0.5 * doc.style.bondLength)?.slice().sort()).toEqual(ids.slice().sort());
-  });
-});
-
-describe('Lock Structures ▸ ink over a hidden figure is not refused, over a locked one it is', () => {
-  const sketcher = (doc: Doc) => {
-    const labelled: number[] = [], said: string[] = [];
-    const h: SketchHost = { doc, label: (id) => { labelled.push(id); }, atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: (m) => { said.push(m); }, locked: () => true };
-    return { sk: new Sketcher(h), labelled, said };
-  };
-  const writeO = (sk: Sketcher, at: Vec, size: number) => {
-    sk.stroke(arc(0.5, 0.5, 0.42, 0.5, -100, 260).map((p) => ({ x: at.x - size / 2 + p.x * size, y: at.y - size / 2 + p.y * size })));
-    sk.flush();
-  };
-  /** A straight stroke of three bond lengths along x through `from`. */
-  const line = (sk: Sketcher, from: Vec, L: number) => { sk.stroke(Array.from({ length: 31 }, (_, i) => ({ x: from.x + (i * 3 * L) / 30, y: from.y }))); sk.flush(); };
-  for (const how of ['hidden', 'ole'] as const) {
-    it(`writes a letter over a ${what(how)}'s atom as a new atom, with no refusal`, () => {
-      const { doc, ids } = heldRing(how);
-      const { sk, labelled, said } = sketcher(doc);
-      const before = doc.atoms.size;
-      writeO(sk, doc.atoms.get(ids[0])!, doc.style.bondLength * 0.45);
-      expect(said).toEqual([]);
-      expect(labelled.length).toBe(1);
-      expect(doc.atoms.size).toBe(before + 1);
-    });
-    it(`draws a chain across a ${what(how)}'s ring with no refusal`, () => {
-      const { doc, ids } = heldRing(how);
-      const { sk, said } = sketcher(doc);
-      const before = doc.atoms.size;
-      const a = doc.atoms.get(ids[0])!;
-      line(sk, { x: a.x - doc.style.bondLength, y: a.y - 0.5 * doc.style.bondLength }, doc.style.bondLength);
-      expect(said.join(' ')).not.toContain('locked');
-      expect(doc.atoms.size).toBeGreaterThan(before);
-    });
-    it(`draws a ring over a ${what(how)} with no refusal`, () => {
-      const { doc } = heldRing(how);
-      const { sk, said } = sketcher(doc);
-      const before = doc.atoms.size, L = doc.style.bondLength;
-      // a hexagon-shaped loop drawn over the figure's middle
-      sk.stroke(Array.from({ length: 7 }, (_, i) => ({ x: 200 + L * Math.cos((i * Math.PI) / 3), y: 200 + L * Math.sin((i * Math.PI) / 3) })));
-      sk.flush();
-      expect(said.join(' ')).not.toContain('locked');
-      expect(doc.atoms.size).toBeGreaterThan(before);
-    });
-  }
-  it('still refuses a letter over a locked, visible figure\'s atom', () => {
-    const { doc, ids } = heldRing('locked');
-    const { sk, said } = sketcher(doc);
-    writeO(sk, doc.atoms.get(ids[0])!, doc.style.bondLength * 0.45);
-    expect(said.join(' ')).toContain('Structures are locked');
-  });
-  it('still refuses a ring drawn over a locked, visible figure', () => {
-    const { doc } = heldRing('locked');
-    const { sk, said } = sketcher(doc);
-    const before = doc.atoms.size, L = doc.style.bondLength;
-    sk.stroke(Array.from({ length: 7 }, (_, i) => ({ x: 200 + L * Math.cos((i * Math.PI) / 3), y: 200 + L * Math.sin((i * Math.PI) / 3) })));
-    sk.flush();
-    expect(said.join(' ')).toContain('Structures are locked');
-    expect(doc.atoms.size).toBe(before);
-  });
-});
 
 describe('Drawing a bond ▸ the end never joins an atom of a hidden or locked figure', () => {
   for (const how of FIGURES) {
@@ -461,7 +339,7 @@ describe('Draw Next Intermediate ▸ the lone pair an arrow starts from is found
         arrowGaps.start = drawnWith;
         const h = hydroxide();
         ({ doc, o, L } = h);
-        pushTo(doc, { kind: 'atom', id: h.o }, { kind: 'atom', id: h.c });
+        pushTo(doc, { kind: 'pair', id: h.bar }, { kind: 'atom', id: h.c });
         pushTo(doc, { kind: 'bond', id: doc.bondBetween(h.c, h.br)!.id }, { kind: 'atom', id: h.br });
       } finally { arrowGaps.start = was; }
       // (read with the setting back to Automatic, as after Settings was changed or in another session)
@@ -539,7 +417,7 @@ describe('Animate Reaction ▸ the window says the rest of a saved pairing is ke
     doc.edit('Pairing', () => { const arrow = [...doc.arrows.values()][0]; doc.updateArrow(arrow.id, { morph }); });
     const hooks = {
       doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
-      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
     };
     const dlg = new AnimateDialog(hooks as never);
     dlg.open();

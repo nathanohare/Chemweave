@@ -150,7 +150,7 @@ export function rulesOf(css, nested = []) {
           if (!/^(?:--[\w-]+|-?[a-z][a-z0-9-]*)$/i.test(prop)) continue;
           const value = d.slice(k + 1).trim();
           // (a custom property's name keeps its case: --Bg and --bg are two properties)
-          decls.push({ prop: prop.startsWith('--') ? prop : prop.toLowerCase(), important: /!\s*important\s*$/i.test(value) });
+          decls.push({ prop: prop.startsWith('--') ? prop : prop.toLowerCase(), value, important: /!\s*important\s*$/i.test(value) });
         }
         // selectors from the text as written, so quoted values in them ([data-k="a"]) still differ
         out.push({ line: lineOf(startAt), media, selectors: splitList(css.slice(startAt, open).replace(/\/\*[\s\S]*?\*\//g, ' ')).map(normalSelector), decls });

@@ -228,7 +228,6 @@ Acrolein
 Formaldehyde
 Acrylonitrile
 Allyl alcohol
-Ethylene glycol dimethyl ether | CID:8071
 Methyl isocyanate
 Phenyl isocyanate
 

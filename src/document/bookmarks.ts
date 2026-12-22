@@ -7,8 +7,8 @@ import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import type { LinkPlace } from '../links';
-import type { DocText } from './document';
-import { innerMarks } from './inner-objects';
+import type { DocText, HeaderFooter, HfKey } from './document';
+import { innerMarks, type InnerPlace } from './inner-objects';
 import { tocEntries, tocMarkPara } from './toc';
 
 /** Word's built-in bookmark for the start of the document. */
@@ -16,10 +16,16 @@ export const TOP = '_top';
 /** The start of a hidden bookmark put on a heading for a link. */
 const HEADING_MARK = '_Heading';
 
-export interface Bookmark { name: string; para: number }
+export interface Bookmark {
+  name: string; para: number;
+  /** One in a table's cell, a text box or a note in the text: the place in it. */
+  inner?: InnerPlace;
+  /** One in a header or footer, which is at the start of its section. */
+  hf?: boolean;
+}
 
 /** What the bookmark search needs: the paragraphs, and (to look in table cells) the runs and objects. */
-type Marked = Pick<DocText, 'paras'> & Partial<Pick<DocText, 'runs' | 'objects'>>;
+type Marked = Pick<DocText, 'paras'> & Partial<Pick<DocText, 'runs' | 'objects' | 'hf'>>;
 
 /** The bookmarks on paragraphs inside table cells, text boxes and notes, as last found for these runs and objects (a link is looked up often: see bookmarkPara). */
 const cellMarked = new WeakMap<object, { runs: unknown; found: Bookmark[] }>();
@@ -30,9 +36,29 @@ function cellBookmarks(t: Marked): Bookmark[] {
   const kept = cellMarked.get(t.objects);
   if (kept && kept.runs === t.runs) return kept.found;
   // (a text box's or a note's paragraphs too: a link to one goes to the paragraph the box or the note's mark is in)
-  const out: Bookmark[] = innerMarks({ runs: t.runs, objects: t.objects }).map((m) => ({ name: m.name, para: m.para }));
+  const out: Bookmark[] = innerMarks({ runs: t.runs, objects: t.objects }).map((m) => ({ name: m.name, para: m.para, inner: m.at }));
   cellMarked.set(t.objects, { runs: t.runs, found: out });
   return out;
+}
+
+/** The bookmarks in headers and footers (also in their tables, text boxes and cells), as last found for these paragraphs. */
+const hfMarked = new WeakMap<object, { hf: unknown; objects: unknown; length: number; found: Bookmark[] }>();
+
+/** The bookmarks in the headers and footers of the document and of its later sections, each at the paragraph its section starts at. */
+function hfBookmarks(t: Marked): Bookmark[] {
+  const kept = hfMarked.get(t.paras);
+  if (kept && kept.hf === t.hf && kept.objects === t.objects && kept.length === t.paras.length) return kept.found;
+  const found: Bookmark[] = [];
+  const take = (hf: HeaderFooter | undefined, para: number) => {
+    for (const b of Object.values(hf?.bodies ?? {})) {
+      for (const p of b?.paras ?? []) for (const name of p?.marks ?? []) found.push({ name, para, hf: true });
+      if (b && t.objects) for (const m of innerMarks({ runs: b.runs, objects: t.objects })) found.push({ name: m.name, para, hf: true });
+    }
+  };
+  take(t.hf, 0);
+  t.paras.forEach((p, i) => take(p?.section?.hf, i));
+  hfMarked.set(t.paras, { hf: t.hf, objects: t.objects, length: t.paras.length, found });
+  return found;
 }
 
 /** The first paragraph of each lower-case name among the cell bookmarks found (kept for that list: a link is looked up by name, not by a walk of every bookmark). */
@@ -48,11 +74,11 @@ function cellFirst(found: Bookmark[]): Map<string, number> {
   return m;
 }
 
-/** Every bookmark, in the order of the text (one on a paragraph in a table's cell is at the table's paragraph). */
+/** Every bookmark, in the order of the text (one on a paragraph in a table's cell is at the table's paragraph, one in a header or footer at the start of its section). */
 export function bookmarksOf(t: Marked): Bookmark[] {
   const out: Bookmark[] = [];
   t.paras.forEach((p, i) => { for (const name of p?.marks ?? []) out.push({ name, para: i }); });
-  const inCells = cellBookmarks(t);
+  const inCells = [...cellBookmarks(t), ...hfBookmarks(t)];
   if (!inCells.length) return out;
   return [...out, ...inCells].map((b, k) => ({ b, k })).sort((x, y) => x.b.para - y.b.para || x.k - y.k).map((x) => x.b);
 }
@@ -69,7 +95,7 @@ function firstMarks(paras: Marked['paras']): Map<string, number> {
   return first;
 }
 
-/** The paragraph a bookmark is on (0 for _top; for one in a table's cell, the table's paragraph), or -1 if there is no such bookmark. */
+/** The paragraph a bookmark is on (0 for _top; for one in a table's cell, the table's paragraph; for one in a header or footer, its section's first), or -1 if there is no such bookmark. */
 export function bookmarkPara(t: Marked, name: string): number {
   if (name.toLowerCase() === TOP) return 0;
   const low = name.toLowerCase();
@@ -78,7 +104,14 @@ export function bookmarkPara(t: Marked, name: string): number {
   // a contents line's link to its heading (made from the heading's paragraph, see tocMark); looked for before the cells, which cost a walk of the text
   const head = tocMarkPara(name);
   if (head >= 0 && head < t.paras.length) return head;
-  return cellFirst(cellBookmarks(t)).get(low) ?? -1;
+  return cellFirst(cellBookmarks(t)).get(low) ?? cellFirst(hfBookmarks(t)).get(low) ?? -1;
+}
+
+/** Where inside a table's cell, a text box or a note a bookmark is; null for one on a paragraph of the text itself, in a header or footer, or none. */
+export function bookmarkInner(t: Marked, name: string): InnerPlace | null {
+  const low = name.toLowerCase();
+  if (firstMarks(t.paras).has(low)) return null;
+  return cellBookmarks(t).find((b) => b.name.toLowerCase() === low)?.inner ?? null;
 }
 
 /** The paragraphs with one bookmark more or fewer. */
@@ -119,7 +152,17 @@ export function removeBookmark(t: DocText, name: string): DocText {
     const rows = o.table.rows.map((row) => row.map((c) => (c.paras?.some(has) ? { ...c, paras: c.paras.map((p) => (has(p) ? without(p) : p)) } : c)));
     objects = { ...objects, [Number(id)]: { ...o, table: { ...o.table, rows } } };
   }
-  return objects === out.objects ? out : { ...out, objects };
+  if (objects !== out.objects) out = { ...out, objects };
+  // (and one in a header or footer)
+  const clear = (hf: HeaderFooter): HeaderFooter => {
+    let bodies = hf.bodies;
+    for (const [k, b] of Object.entries(hf.bodies ?? {})) if (b?.paras?.some(has)) bodies = { ...bodies, [k as HfKey]: { ...b, paras: b.paras.map((p) => (has(p) ? without(p) : p)) } };
+    return bodies === hf.bodies ? hf : { ...hf, bodies };
+  };
+  if (out.hf && clear(out.hf) !== out.hf) out = { ...out, hf: clear(out.hf) };
+  const cleared = (p: ParaStyle): ParaStyle => { const hf = p?.section?.hf; return hf && clear(hf) !== hf ? { ...p, section: { ...p.section!, hf: clear(hf) } } : p; };
+  if (out.paras.some((p) => cleared(p) !== p)) out = { ...out, paras: out.paras.map(cleared) };
+  return out;
 }
 
 /** The places in a document a link can go to: the top, the headings, and the bookmarks you named. */

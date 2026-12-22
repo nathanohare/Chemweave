@@ -109,8 +109,9 @@ export class CaseFoldingFolder extends MemoryFolder {
     const f = this.spelled(from), t = this.spelled(to);
     if (f !== t) return super.move(f, t);
     // renaming a name to itself in other letters, as such a disk allows: the files and the kept
-    // hidden copies take the new spelling, and the project is asked first, as for any move
-    const dest = to.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    // hidden copies take the new spelling, and the project is asked first, as for any move. Only the
+    // last name changes: the folders above it keep the spelling they have
+    const dest = f.slice(0, f.lastIndexOf('/') + 1) + to.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop()!;
     if (dest === f) return;
     if (this.beforeChange) await this.beforeChange(f);
     if (!(await this.exists(f))) throw new Error(`${f} is not there (it may have been moved or deleted).`);
@@ -178,6 +179,21 @@ export function overBudget<T>(fn: () => T, budget: Budget): { result: T; ms: num
   if (budget.ms !== undefined && ms > budget.ms) problems.push(`took ${Math.round(ms)} ms (budget ${budget.ms} ms)`);
   if (budget.size !== undefined && size > budget.size) problems.push(`gave a result of size ${size} (budget ${budget.size})`);
   return { result, ms, size, problems };
+}
+
+/**
+ * How long `fn` takes at its quickest, in ms: run again (up to `tries` times) while it is over
+ * `budget`, so a runner that stalls for a moment doesn't fail a test, while work that really is
+ * too slow is over it every time.
+ */
+export function quickestMs(fn: () => void, budget: number, tries = 3): number {
+  let best = Infinity;
+  for (let i = 0; i < tries && best > budget; i++) {
+    const t = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - t);
+  }
+  return best;
 }
 
 /**

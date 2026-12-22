@@ -98,7 +98,7 @@ export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder
  * remove_lock_file does (src-tauri/src/keep.rs, lock_session).
  */
 export function lockSession(text: string): string | null {
-  const f = text.replace(/[\s\uFEFF]+$/, '').replace(/;$/, '').split(',');
+  const f = text.trimEnd().replace(/;$/, '').split(',');
   if (f.length < 5) return null;
   // (trim() takes off what \s matches, a byte-order mark among it)
   const url = f.slice(4).join(',').trim();
@@ -117,18 +117,25 @@ export function parseLock(text: string): Holder | null {
 
 /**
  * An Office owner file: the user name's length in the first byte, then the name (in the
- * computer's code page) padded to 54 bytes, then the length and the name again in UTF-16.
+ * computer's code page) padded, to 54 bytes in all in Word's 162-byte file and 55 in Excel's and
+ * PowerPoint's 165-byte ones; then the length again in two bytes and the name in UTF-16, which
+ * fill the rest (162 = 54 + 2 + 53 x 2, 165 = 55 + 2 + 54 x 2).
  */
 export function parseOfficeOwner(bytes: Uint8Array): Holder | null {
   if (bytes.length < 2) return null;
   const n = bytes[0];
   let user = '';
-  if (n > 0 && bytes.length >= 55 + 2 * n) {
-    const u16 = new Uint16Array(n);
-    for (let i = 0; i < n; i++) u16[i] = bytes[55 + 2 * i] | (bytes[56 + 2 * i] << 8);
+  for (const at of bytes.length >= 165 ? [55, 54] : [54, 55]) {
+    if (bytes.length < at + 2) continue;
+    // (as long as the first name or, in a code page of two-byte characters, shorter; anything else isn't the length)
+    const long = bytes[at] | (bytes[at + 1] << 8);
+    if (!long || long > n || bytes.length < at + 2 + 2 * long) continue;
+    const u16 = new Uint16Array(long);
+    for (let i = 0; i < long; i++) u16[i] = bytes[at + 2 + 2 * i] | (bytes[at + 3 + 2 * i] << 8);
     user = String.fromCharCode(...u16);
+    break;
   }
-  if (!/^[\p{L}\p{N} ._'@-]+$/u.test(user) && n > 0 && n < 54) user = new TextDecoder('latin1').decode(bytes.slice(1, 1 + n));
+  if (!/^[\p{L}\p{M}\p{N} ._'’@-]+$/u.test(user) && n > 0 && n < 54) user = new TextDecoder('latin1').decode(bytes.slice(1, 1 + n));
   user = user.replace(/[\0-\x1f]/g, '').trim();
   return { user: user || 'someone', host: '', since: '', by: 'office' };
 }

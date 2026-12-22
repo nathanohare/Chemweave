@@ -162,12 +162,19 @@ interface GapCache {
   swept: boolean;
   /** The made-up bonds (a line to each atom of a hapto bond's ring, with negative ids) that have an entry. */
   spokes: Set<number>;
+  /** The drawing style the gaps were worked out in: they depend on the front bonds' widths and spacing too. */
+  style: Doc['style'];
 }
 const gapCache = new WeakMap<Doc, GapCache>();
 
 function freshCache(doc: Doc): GapCache {
   let c = gapCache.get(doc);
-  if (!c) gapCache.set(doc, (c = { watch: doc.watchAtoms(), bonds: new Map(), users: new Map(), swept: false, spokes: new Set() }));
+  if (!c) gapCache.set(doc, (c = { watch: doc.watchAtoms(), bonds: new Map(), users: new Map(), swept: false, spokes: new Set(), style: doc.style }));
+  // (another style, its undo included, is another object: which bonds cross stays, each gap is worked out again)
+  if (c.style !== doc.style) {
+    c.style = doc.style;
+    for (const e of c.bonds.values()) { delete e.half; delete e.gaps; }
+  }
   const w = c.watch;
   if (w.all) {
     w.all = false;

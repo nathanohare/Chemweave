@@ -464,7 +464,7 @@ describe('our tags carry what was written beside them (CDXML audit E1–E5)', ()
     doc.edit('Add', () => { doc.addShape({ kind: 'geo', geo: 'star5', x1: 0, y1: 0, x2: 40, y2: 40, filled: true, color: '#1f5fbf' } as never); });
     const g = all(parse(writeCdxml(doc)), 'group')[0];
     const curve = all(g, 'curve')[0];
-    expect(tagOf(g, GEO_TAG).seen).toEqual({ curve: curve.getAttribute('CurvePoints') });
+    expect(tagOf(g, GEO_TAG).seen).toEqual({ curve: curve.getAttribute('CurvePoints'), curves: 2, fill: [0, '#1f5fbf'], line: [1, '#1f5fbf', 1, null] });
   });
 
   it('a curved arrow\'s tag holds the CurveType written (E2)', () => {
@@ -807,6 +807,19 @@ describe('the new bond types and variable attachments (ChemDraw parity)', () => 
     expect(writeCdxml(d2)).toContain('{&quot;line2&quot;:&quot;hash&quot;}');
     d2.edit('Style', () => d2.updateBond(b.id, { order: 1 } as never));
     expect(attrs(writeCdxml(d2))[3].slice(2)).toEqual([null, null, null]);
+  });
+
+  it('writes a dashed third line as a plain triple bond, with our tag, and reads it back, through CDX too', () => {
+    const doc = newDoc();
+    doc.edit('Draw', () => { const a = doc.addAtom(0, 0).id, b = doc.addAtom(14.4, 0, 7).id; doc.addBond(a, b, 3, 'solid', { line2: 'dash', dpos: 'right' } as never); });
+    const xml = writeCdxml(doc);
+    for (const out of [xml, viaCdx(xml)]) {
+      expect(attrs(out)[0].slice(2)).toEqual(['3', null, null]);
+      expect([...readCdxml(out).doc.bonds.values()][0]).toMatchObject({ order: 3, line2: 'dash', dpos: 'right' });
+      // made a double bond in ChemDraw, which keeps the tag, it is a plain one
+      const changed = [...readCdxml(out.replace('Order="3"', 'Order="2"')).doc.bonds.values()][0];
+      expect([changed.order, changed.line2]).toEqual([2, undefined]);
+    }
   });
 
   it('writes a variable attachment as ChemDraw\'s VariableAttachment node, with its ring in our tag', () => {

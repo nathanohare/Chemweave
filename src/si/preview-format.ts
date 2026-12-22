@@ -26,7 +26,7 @@ import * as rt from '../richtext';
 import { plainLook } from '../links';
 import type { SiFolder } from './folder';
 import { parseMarkup, writeMarkup, type Run as MarkupRun } from './markup';
-import { lineUp, printedOf } from './preview-edit';
+import { hiddenObjects, lineUp, printedOf } from './preview-edit';
 import type { SourceBlock, SourceSpan } from './source-map';
 
 export const PREVIEW_FORMAT_FILE = 'chemweave-preview-format.json';
@@ -388,6 +388,10 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
  */
 export function addFormat(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number, look: FormatLook): PreviewFormat[] {
   if (b <= a) return [...items];
+  // (a subscript takes the place of a superscript and the other way round, and says so in the piece: turned
+  // off later, on some of the words or beside others, the one before doesn't come back)
+  if (look.sub && !look.sup) look = { ...look, sup: false };
+  else if (look.sup && !look.sub) look = { ...look, sub: false };
   const keys = Object.keys(look) as (keyof FormatLook)[];
   const out: PreviewFormat[] = [];
   for (const f of items) {
@@ -437,6 +441,16 @@ export function clearFormats(items: readonly PreviewFormat[], src: string, print
     if (fb > b) out.push(pieceAt(src, printed, b, fb, f.look));
   }
   return out;
+}
+
+/**
+ * The pieces before Subscript or Superscript goes in the field itself on [a, b): one that sets the
+ * other there loses it (it is put on after the field's text, so would win over it).
+ */
+export function clearRaised(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number, look: FormatLook): PreviewFormat[] {
+  const other = look.sub ? 'sup' : look.sup ? 'sub' : null;
+  if (!other) return [...items];
+  return items.flatMap((f) => (f.src === src && f.look[other] ? clearFormats([f], src, printed, a, b, [other]) : [f]));
 }
 
 /** The link of a look, with the blue and underline that came with it. */
@@ -494,7 +508,10 @@ export function markupFormat(raw: string, printed: string, a: number, b: number,
   // the stored text's characters, each with where it is (a link counts as one character that lines up with nothing)
   const where: { p: number; r: number; o: number }[] = [];
   let plain = '';
+  // (a figure's or table's line of which nothing is printed here: its words are not the ones formatted)
+  const hidden = new Set(hiddenObjects(raw, printed).map((l) => l.line));
   paras.forEach((para, pi) => {
+    if (hidden.has(pi)) return;
     if (pi) { plain += '\n'; where.push({ p: -1, r: -1, o: -1 }); }
     para.runs.forEach((run, ri) => {
       if (run.ref) { plain += '\uFFFC'; where.push({ p: -1, r: -1, o: -1 }); return; }

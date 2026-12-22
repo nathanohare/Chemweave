@@ -6,10 +6,10 @@
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-const drags: { drop(w: { kind: string; at?: number }): void }[] = [];
+const drags: { drop(w: { kind: string; at?: number }): void; cancel?(): void }[] = [];
 vi.mock('../src/ui/tile-drag', async (orig) => {
   const real = await orig<Record<string, unknown>>();
-  return { ...real, dragTile: (_e: unknown, o: { drop(w: { kind: string; at?: number }): void }) => { drags.push(o); } };
+  return { ...real, dragTile: (_e: unknown, o: { drop(w: { kind: string; at?: number }): void; cancel?(): void }) => { drags.push(o); } };
 });
 
 beforeAll(() => {
@@ -70,6 +70,31 @@ describe('Customize the Ribbon ▸ a command dropped from the list back where it
     drags.pop()!.drop({ kind: 'at', at: 0 });
     document.querySelectorAll<HTMLElement>('.rbe-tab')[1].dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     drags.pop()!.drop({ kind: 'at', at: 1 });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('a drag of a tab or a command taken away (pointercancel) draws the editor again, changing nothing', async () => {
+    // (batch 1455: the drag's cancel, which puts the grid back, was not tried)
+    const { readRibbons } = await import('../src/ui/ribbon-custom');
+    const { RibbonEditor } = await import('../src/ui/ribbon-editor');
+    docRibbon();
+    let prefs: Record<string, unknown> = { doc: { own: { x: { title: 'Mine', items: ['doc:paste'] } } } };
+    const set = vi.fn((p: Record<string, unknown>) => { prefs = p; });
+    const ed = new RibbonEditor({ ribbons: () => readRibbons(['doc']), get: () => prefs, set, menus: () => [], jiggle: () => false } as never);
+    ed.open('doc');
+    const inside = ed as unknown as { group: string | null; draw(): void; press(e: unknown, key: string, from: number | null, el: HTMLElement): void };
+    inside.group = null;
+    inside.draw();
+    const draw = vi.spyOn(inside, 'draw');
+    document.querySelector<HTMLElement>('.rbe-tab')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    drags.pop()!.cancel!();
+    expect(draw).toHaveBeenCalledTimes(1);
+    inside.group = 'own:x';
+    inside.draw();
+    draw.mockClear();
+    inside.press(new MouseEvent('pointerdown'), 'doc:paste', 0, document.createElement('div'));
+    drags.pop()!.cancel!();
+    expect(draw).toHaveBeenCalledTimes(1);
     expect(set).not.toHaveBeenCalled();
   });
 });

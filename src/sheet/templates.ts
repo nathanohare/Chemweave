@@ -6,6 +6,7 @@ import { Workbook } from './workbook';
 import { fillReagentTable } from './reagents';
 import { chartFromRange } from './chart';
 import { newCondFormat } from './conditional';
+import { todaySerial } from './dates';
 import { formatUnitColumn, headingFor, type UnitPlace } from './template-units';
 
 /** The categories in the template window, in order. */
@@ -448,6 +449,16 @@ function orders(): Workbook {
   return wb;
 }
 
+/**
+ * The Monday of the week a template is made in, as a fixed date: a formula of TODAY() would move the names written
+ * under it to a later week.
+ */
+function thisMonday(): string {
+  const today = todaySerial();
+  // (day 2, 2 January 1900, is a Monday in Excel's count)
+  return String(today - ((today - 2) % 7));
+}
+
 /** A week of instrument slots: write your name in a slot. */
 function booking(): Workbook {
   const wb = new Workbook(['Booking']);
@@ -456,7 +467,7 @@ function booking(): Workbook {
     sh.setInput(0, 0, 'Instrument');
     sh.setInput(0, 1, '[NMR 400 / HPLC / GC-MS / glove box]');
     sh.setInput(1, 0, 'Week of');
-    sh.setInput(1, 1, '=TODAY()-WEEKDAY(TODAY(),3)');
+    sh.setInput(1, 1, thisMonday());
     sh.patchStyle({ r1: 1, c1: 1, r2: 1, c2: 1 }, { numFmt: 'yyyy-mm-dd', align: 'left' });
     sh.patchStyle({ r1: 0, c1: 0, r2: 1, c2: 0 }, { bold: true });
     const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -480,7 +491,7 @@ function rota(): Workbook {
     const sh = wb.sheets[0];
     const duties = ['Solvent system', 'Waste', 'Glassware and oven', 'NMR tubes', 'Gas cylinders', 'Orders', 'Group meeting snacks'];
     heads(sh, 0, ['Week of', ...duties], [90, ...duties.map(() => 110)]);
-    sh.setInput(1, 0, '=TODAY()-WEEKDAY(TODAY(),3)');
+    sh.setInput(1, 0, thisMonday());
     for (let r = 2; r <= 26; r++) sh.setInput(r, 0, `=A${r}+7`);
     sh.patchStyle({ r1: 1, c1: 0, r2: 26, c2: 0 }, { numFmt: 'yyyy-mm-dd', bold: true });
     sh.condFormats = [newCondFormat([{ r1: 1, c1: 0, r2: 26, c2: duties.length }], { kind: 'formula', formula: '=AND($A2<=TODAY(),TODAY()<$A2+7)', look: { fill: '#fff2cc' } })];

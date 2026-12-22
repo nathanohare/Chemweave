@@ -6,6 +6,7 @@ import { popupHost } from './popup-host';
 import { cmdSel } from './escape';
 import { COMMAND_NAMES } from '../editor/keymap';
 import { commandIcon } from './command-icons';
+import { keyForWindowOver } from './window-drop';
 
 /** One of the buttons in a row of them (Cut, Copy, Paste, Delete at the top of the Canvas menu). */
 export interface MenuRowButton { cmd: string; label?: string }
@@ -22,6 +23,21 @@ export type MenuItem =
   | { label: string; items: MenuItem[] }
   | { row: MenuRowButton[] }
   | null;
+
+/**
+ * The webview's own right-click menu (Back, Refresh, Save as, Inspect) is no use in the desktop app, and
+ * its Refresh reloads it: left out wherever the app gives no menu of its own, except in text boxes
+ * (cut, copy, paste and spelling there). Caught on the way in, before anything over the slide
+ * (a shape's own handler, say) can stop it reaching the window (laptop bench pp-effects-masters).
+ * So in the desktop app every other right-click arrives with defaultPrevented already set.
+ */
+export function leaveOutWebviewMenu(w: Window): void {
+  w.addEventListener('contextmenu', (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
+    e.preventDefault();
+  }, true);
+}
 
 export interface MenuHooks {
   run(cmd: string): void;
@@ -50,7 +66,7 @@ export function closeContextMenu(): void {
 
 const outside = (e: Event) => { if (!open.some((m) => m.contains(e.target as Node))) closeContextMenu(); };
 const escape = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || (open.length && keyForWindowOver(e, open[0]))) return;
   e.preventDefault();
   e.stopPropagation();
   // Esc closes the innermost group first

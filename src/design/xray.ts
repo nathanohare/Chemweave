@@ -15,6 +15,7 @@ import type { Doc, Shape } from '../model';
 import type { Measure } from '../editor/arrange';
 import type { Vec } from '../geom';
 import { COVALENT, eigSym3, ident3, MAX_ATOMS, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
+import { xmlChars } from '../io/xml';
 import { inkId } from './geo';
 import { VectorContext, type Item } from '../render/vector';
 
@@ -158,7 +159,7 @@ export function crystalPartialNote(c: Pick<CrystalSpec, 'partial' | 'unitAtoms' 
   // (a CIF with no symmetry operations for its space group: its symmetry-related molecules are missing, not only cut short)
   // (one whose other operations could not be read lists some: said once, not as none and then as unreadable)
   const sym = c.noSymmetry && c.unreadOps
-    ? `The symmetry operations the file lists for its space group (${c.noSymmetry}) could not be read, so only the asymmetric unit is shown.`
+    ? `${c.unreadOps === 1 ? 'One' : c.unreadOps} of the symmetry operations the file lists for its space group (${c.noSymmetry}) could not be read, so only the asymmetric unit is shown.`
     : c.noSymmetry ? `The file lists no symmetry operations for its space group (${c.noSymmetry}), so only the asymmetric unit is shown.` : null;
   const unread = c.unreadOps && !c.noSymmetry ? `${c.unreadOps === 1 ? 'One of the symmetry operations the file lists' : `${c.unreadOps} of the symmetry operations the file lists`} could not be read and ${c.unreadOps === 1 ? 'was' : 'were'} left out.` : null;
   // (a site shared by two or more elements is drawn as one atom: which, and each element's share; review of PR #1074)
@@ -741,7 +742,7 @@ function fittedShapes(c: CrystalSpec, w: number, h: number): XShape[] {
 }
 
 const svgNum = (x: number) => String(Math.round(x * 100) / 100);
-const svgEsc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const svgEsc = (t: string) => xmlChars(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * The structure as one SVG picture, `w` × `h` points (one point to one unit), drawn as the

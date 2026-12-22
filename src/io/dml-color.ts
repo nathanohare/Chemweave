@@ -40,6 +40,15 @@ export function opacityOf(clr: Element | null | undefined, base = 1): number {
   }
   return a;
 }
+/**
+ * A system color's RRGGBB (sysClr, ECMA-376 Part 1, 20.1.2.3.33): the color it last was, or, where the file has none
+ * or a damaged one, white for the window's and black for the rest.
+ */
+export function systemColorHex(el: Element): string {
+  const last = el.getAttribute('lastClr') ?? '';
+  return /^[0-9a-f]{6}$/i.test(last) ? last : el.getAttribute('val') === 'window' ? 'FFFFFF' : '000000';
+}
+
 /** sRGB's transfer curve (IEC 61966-2-1), each way. */
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
@@ -63,6 +72,16 @@ function fromHsl(h: number, s: number, l: number): Rgb {
     return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p;
   };
   return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
+}
+
+/**
+ * A theme color ("RRGGBB") lightened or darkened as Word does it for its own attributes (w:themeFillTint, w:themeFillShade,
+ * w:themeTint, w:themeShade: ECMA-376 Part 1, 17.3.4), not as DrawingML's a:tint and a:shade: the luminance of its HSL form is
+ * moved toward white or black. `tint` and `shade` are the attribute's value as a fraction of 255, 1 for no change.
+ */
+export function wordTintShade(hex: string, tint: number, shade: number): string {
+  const [h, s, l] = hsl([0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb);
+  return hexOf(fromHsl(h, s, clamp((l * clamp(tint) + 1 - clamp(tint)) * clamp(shade))));
 }
 
 const hexOf = (c: Rgb): string => c.map((v) => Math.round(clamp(v) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();

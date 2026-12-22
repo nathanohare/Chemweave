@@ -7,7 +7,7 @@ import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { hasWildcard } from '../chem/formula';
-import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
+import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, rangesOverlap, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { pubchemCard, PubChemError } from '../chem/pubchem';
@@ -120,6 +120,8 @@ export class SheetCompounds {
     this.busy = true;
     const found: { r: number; c: number; card: CompoundCard; shown: string; was: unknown; sid?: number }[] = [];
     const missed: string[] = [];
+    /** Why the lookup stopped partway, and how many it left (empty when it reached the end). */
+    let stopped = '';
     try {
       for (let i = 0; i < list.length; i++) {
         const t = list[i];
@@ -130,8 +132,9 @@ export class SheetCompounds {
         try {
           card = await pubchemCard(t.q, want);
         } catch (e) {
-          this.host.flash(e instanceof PubChemError ? e.message : 'Could not reach PubChem.', 8000);
-          if (!found.length) return;
+          const left = list.length - i;
+          stopped = `${e instanceof PubChemError ? e.message : 'Could not reach PubChem.'}${list.length > 1 ? ` ${left} of ${list.length} cells ${left === 1 ? 'was' : 'were'} not looked up.` : ''}`;
+          if (!found.length) { this.host.flash(stopped, 8000); return; }
           break;
         }
         if (card) found.push({ ...t, card: { ...card, name: t.shown } });
@@ -161,9 +164,9 @@ export class SheetCompounds {
       }
     });
     if (!wrote) return;
-    if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.', 6000); return; }
+    if (!made) { this.host.flash('The cells changed during the PubChem lookup, so they were left unchanged. Try again.' + (stopped && ` ${stopped}`), stopped ? 9000 : 6000); return; }
     const header = missed.length === 1 && list[0].shown === missed[0];
-    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote ? 9000 : 5000);
+    this.host.flash(`${onlyCards ? 'Refreshed' : 'Converted'} ${made} compound${made > 1 ? 's' : ''}.${stopped && ` ${stopped}`}${missed.length && !header ? ` No PubChem match for: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}` : ''} Their cards are in the side panel; Insert Data adds a property column.${wildNote}`, (missed.length && !header) || wildNote || stopped ? 9000 : 5000);
   }
 
   refreshCards(): Promise<void> {
@@ -204,6 +207,11 @@ export class SheetCompounds {
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     let used = false;
     for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;
+    // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
+    if (table && table.range.c2 === col - 1) {
+      const grown = { ...table.range, c1: col, c2: col };
+      if (s.merges.some((m) => rangesOverlap(m, grown)) || s.tables.some((t) => rangesOverlap(t.range, grown))) used = true;
+    }
     if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(`Insert ${field}`, (sh) => {
       if (used) sh.insertCols(col, 1);

@@ -16,8 +16,10 @@ import { dist } from '../src/geom';
 
 window.requestAnimationFrame = () => 0;
 const noop = () => undefined;
+/** How wide each letter measures. */
+let wide = 5;
 const ctx: unknown = new Proxy({}, {
-  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * wide, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
     : k === 'getTransform' ? () => new DOMMatrix()
     : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
     : noop),
@@ -26,7 +28,7 @@ const ctx: unknown = new Proxy({}, {
 (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
 
 let last: Editor | null = null;
-afterEach(() => { if (last) last.paused = true; });
+afterEach(() => { wide = 5; if (last) last.paused = true; });
 
 function setup() {
   document.body.innerHTML = '';
@@ -67,6 +69,23 @@ function addition(doc: Doc) {
 }
 
 describe('the drawn intermediate', () => {
+  // no source needed: where the arrow is drawn
+  it('starts its reaction arrow past the end of a long label', () => {
+    wide = 60;
+    const { doc, ed } = setup(), L = doc.style.bondLength;
+    const ids = doc.edit('build', () => {
+      const b = doc.addAtom(100, 100, 8, { charge: -1 }).id, h = doc.addAtom(100 + 3 * L, 100, 1).id, o = doc.addAtom(100 + 4 * L, 100, 8, { label: 'OCH2CH2CH2CH3' }).id;
+      doc.addBond(h, o);
+      return { b, h, o };
+    });
+    push(doc, { kind: 'atom', id: ids.b }, { kind: 'atom', id: ids.h });
+    push(doc, { kind: 'bond', id: doc.bondBetween(ids.h, ids.o)!.id }, { kind: 'atom', id: ids.o });
+    const end = Math.max(...ed.measure().atomBoxes(doc.atoms.get(ids.o)!).map((x) => x.x2));
+    expect(end).toBeGreaterThan(doc.atoms.get(ids.o)!.x + 2 * L);
+    expect((ed.drawFromArrows() as { drawn: boolean }).drawn).toBe(true);
+    expect([...doc.arrows.values()].find((x) => !isCurved(x))!.tail.x).toBeGreaterThan(end);
+  });
+
   it('keeps the starting structure\'s layout, and lines its reaction centre up with the starting one', () => {
     const { doc, ed } = setup();
     const ids = addition(doc);

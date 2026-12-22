@@ -46,6 +46,10 @@ import * as rt from '../src/richtext';
 import { chordLocal, ellipseArcPoints } from '../src/objects';
 import { Workbook, type Cell } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
+import { hybridsOnPage } from '../src/chem/hybrid';
+
+// (hybrids on the page are not offered yet: chem/hybrid.ts; what they do there is tested all the same)
+hybridsOnPage.allowed = true;
 
 // ---------------------------------------------------------------------------------------------
 // The fields, read from the model's own source
@@ -176,6 +180,8 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     cdxInner: { v: { label: 'OMe', type: 'Fragment', xml: '<fragment id="900"><n id="901" p="0 0"/></fragment>' }, with: { label: 'OMe' }, cmp: (w, g) => same({ label: 'OMe', type: 'Fragment' }, g) && /^<fragment/.test(String((g as { xml?: string } | undefined)?.xml)) },
     alt: { v: 'Ethanol, a two-carbon alcohol' },
     showCarbon: { v: true },
+    // (a drawn resonance hybrid's charge, shown beside its brackets)
+    hybrid: { v: true, with: { charge: -1, hideCharge: true, z: 8 } },
     asTyped: { v: true, with: { label: 'NH2' }, alone: true },
     bare: { v: true, alone: true },
     // (a ChemDraw label that gave no hydrogen count: its N is an amine's, as ChemDraw reads it)
@@ -222,6 +228,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     hashSpacing: { v: 3.5 },
     marginWidth: { v: 2.5 },
     bondLength: { v: 20 },
+    hybrid: { v: 1.5 },
     circle: { v: true, with: { order: 1.5 } },
     plain: { v: true, with: { order: 1.5 } },
     z: { v: 3 },
@@ -445,11 +452,11 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   },
   // ---- the types inside the fields above, walked field by field (set inside the outer field's sample)
   ArrowTextLook: { align: { v: { above: 'left' } } },
-  Attachment: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, show: { v: ['formula', 'mw'] } },
+  Attachment: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, show: { v: ['formula', 'mw'] }, outer: { v: true, with: { role: 'label' } } },
   BackgroundRemoval: { drop: { v: [[0.2, 0.3]] }, keep: { v: [[0.6, 0.5]] } },
   // (a metal's ligand types set by hand, by the ligand's name)
   ElectronCountSettings: { types: { v: { Cl: 'L', PPh3: 'L2X' } } },
-  Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] }, empty: { v: true, with: { atoms: [] } } },
+  Frame: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, speciesAtoms: { v: (i) => [[i.a1, i.a2], [i.a3]] }, arrows: { v: (i) => [i.arrow] }, captions: { v: [] }, shapes: { v: (i) => [i.shape] }, empty: { v: true, with: { atoms: [] } } },
   HighlightStyle: { pattern: { v: 'crosshatch' } },
   StereoLabel: { typedOver: { v: { text: '(S)', fromFile: true } } },
   MadeLabel: { runs: { v: [{ text: 'OMe', bold: true }] } },
@@ -586,6 +593,9 @@ const NOT_WALKED: Record<string, Record<string, string>> = {
     section: "a slide's section is saved as the deck's list of sections (PptxRead.sections, how many slides each) and set again from it when the deck is opened (tests/sections.test.ts)",
     notesKept: "the notes page as read from a file (needs one from a file): its notes written back as they were while unchanged (tests/pptx-lost-edits-b6.test.ts, tests/pptx-fidelity.test.ts), and its pictures, text boxes and shapes (NotesKept.shapes) whatever the notes say, also through Deck.setNotes (tests/pptx-mediums-1223.test.ts)",
   },
+  ParaStyle: {
+    leftOut: "never in a file: the SI Live Preview's own note of the pages it leaves out (tests/c-si-1582-contents.test.ts)",
+  },
   TextRun: {
     text: 'the text itself: checked in every case',
     obj: 'a document object character: only in Document text, never in a drawing',
@@ -652,9 +662,11 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'TextRun.smallCaps': "Document text only (src/model.ts \"Documents:\"); drawings' captions never have it, and Word files keep it",
     'TextRun.wfx': "Document text only (src/model.ts \"Documents:\"); drawings' captions never have it, and Word files keep it",
     'Caption.pbox': "a PowerPoint text box's frame as the file had it (src/model.ts \"Slides:\"): slides are saved as PowerPoint",
+    'Caption.inBox': "where text sits in a PowerPoint box (src/model.ts \"Slides:\"): slides are saved as PowerPoint",
     'TableCell.borders': "Documents only (src/model.ts \"Documents:\"): a Word table's cell borders",
     'TableCell.pad': "Documents only (src/model.ts \"Documents:\"): a Word table's cell margins",
     'TableCell.valign': "Documents only (src/model.ts \"Documents:\"): a Word table's text up and down in a cell",
+    'TableCell.textDir': "Documents only (src/model.ts \"Documents:\"): the way a Word table cell's text runs",
     'TableData.autofit': "Documents only (src/model.ts \"Documents:\"): a Word table's AutoFit",
     'TableData.float': "Documents only (src/model.ts \"Documents:\"): a Word table's place on the page (a floating table)",
     'TableData.indent': "Documents only (src/model.ts \"Documents:\"): a Word table's indent from the margin",
@@ -674,8 +686,10 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'ParaStyle.numType': "Slides only (src/model.ts \"Slides:\"): PowerPoint's numbering type; Word lists use their scheme",
     'ParaStyle.ppx': "Slides only: PowerPoint's own paragraph settings as the file had them",
     'TableCell.fig': "Drawings only (src/model.ts \"Drawings:\"): room for a structure dropped into a drawing's table",
+    'TableCell.noFill': "Slides and drawings only (src/model.ts \"Slides and drawings:\"): No Fill over a PowerPoint table style's fill; a Word table never has one of those styles",
     'TableData.notes': "a drawing table's footnotes; in a document they are paragraphs of their own",
     'TableData.size': "a drawing table's text size; a Word table's text carries its own sizes",
+    'TableData.styleColor': "Slides and drawings only (src/model.ts): the color of a PowerPoint table style, which a Word table never has",
     'TableData.title': "a drawing table's title; in a document a table's caption is a paragraph of its own",
     'TableData.lineW': "a drawing table's line width; a Word table's cells carry their own borders",
     'TextRun.cite': "Slides only (src/model.ts \"Slides:\"): a citation of the presentation's references; a document's citations are fields of their own",

@@ -8,7 +8,9 @@ import type { ReadResult } from '../recognise/reader';
 import type { Checked } from '../recognise/check';
 import type { Pixels } from '../recognise/picture';
 import { recordPicture, pictureSvg } from '../render/picture';
+import type { Doc } from '../model';
 import { svgDataUrl } from '../io/xml';
+import { canvasPngUrl } from '../render/canvas-url';
 
 export interface FoundPicture {
   /** Where it was found: "Page 3", or the file's name. */
@@ -52,6 +54,8 @@ interface Row {
   settled?: number;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
+  /** The reading asked for with the row's own button, while it runs: the background reading waits for it rather than taking its place. */
+  asked?: Promise<void>;
   /** The check of a typed correction still running (Place waits for it), and the text it checks. */
   pending?: Promise<void>;
   typedText?: string;
@@ -67,9 +71,17 @@ export function pixelsCanvas(p: Pixels): HTMLCanvasElement {
   return c;
 }
 
-/** The picture as a PNG, base64 (for an AI model). */
+/** The picture as a PNG, base64 (for an AI model). An error when the browser can't make one, so an empty picture is never sent. */
 export function pixelsPng(p: Pixels): string {
-  return pixelsCanvas(p).toDataURL('image/png').split(',')[1];
+  const url = canvasPngUrl(pixelsCanvas(p));
+  if (!url) throw new Error('This picture could not be prepared for the AI model (it may be too large)');
+  return url.split(',')[1];
+}
+
+/** What was read, as a review window shows it (also Convert Ink with AI's); null when nothing is drawn. */
+export function resultPicture(doc: Doc, alt: string): HTMLImageElement | null {
+  const pic = recordPicture(doc, 4);
+  return pic && el('img', { className: 'import-structure', alt, draggable: false, src: svgDataUrl(pictureSvg(pic)) });
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -119,7 +131,7 @@ export function openReview(o: ReviewOptions): void {
     const side = el('div', { className: 'import-side' }, el('div', { className: 'import-where', textContent: found.where }), smiles, notes);
     if (o.alt) {
       row.aiButton = el('button', { type: 'button', textContent: `Read with ${o.alt.name}`, title: sends });
-      row.aiButton.addEventListener('click', () => void readRow(row, o.alt!.read));
+      row.aiButton.addEventListener('click', () => { row.asked = readRow(row, o.alt!.read); });
       side.append(row.aiButton);
     }
     row.el.append(tick, img, out, side);
@@ -167,11 +179,9 @@ export function openReview(o: ReviewOptions): void {
       }
     }, (e) => {
       if (!closed && row.gen === gen) {
-        row.out.textContent = 'Not read';
-        row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
-        // (the reading before it is no longer what the box says: it isn't placed)
+        // (the reading before it is no longer what the box says: it isn't kept, so it can't be ticked again and placed)
+        failed(row, e);
         row.failed = true;
-        row.tick.checked = false;
         count();
       }
     });
@@ -221,8 +231,8 @@ export function openReview(o: ReviewOptions): void {
     row.result = result;
     row.checked = checked;
     row.out.textContent = '';
-    const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
-    if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: svgDataUrl(pictureSvg(pic)) }));
+    const pic = checked.doc.atoms.size ? resultPicture(checked.doc, checked.smiles ?? 'Structure read') : null;
+    if (pic) row.out.append(pic);
     else row.out.textContent = 'Nothing read';
     // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
     if (row.smiles.value === boxThen && checked.smiles !== null) row.smiles.value = checked.smiles;
@@ -297,7 +307,7 @@ export function openReview(o: ReviewOptions): void {
   none.addEventListener('click', () => { for (const r of rows) r.tick.checked = false; count(); });
   aiAll?.addEventListener('click', async () => {
     aiAll.disabled = true;
-    for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed) await readRow(r, o.alt!.read);
+    for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed && !busy(r)) await readRow(r, o.alt!.read);
     aiAll.disabled = false;
   });
   count();
@@ -306,10 +316,18 @@ export function openReview(o: ReviewOptions): void {
 
   void (async () => {
     let i = 0;
+    // (a picture the person is already having read with its own button is left to that reading, and
+    // read here only when it fails: started now, this one would take its place)
+    const asked: Row[] = [];
     for (const row of rows) {
       if (closed) return;
       status.textContent = `Reading ${++i} of ${rows.length}…`;
-      if (!row.result && !row.typed) await readRow(row, o.read);
+      if (busy(row)) { if (!row.typed) asked.push(row); } else if (!row.result && !row.typed) await readRow(row, o.read);
+    }
+    for (const row of asked) {
+      await row.asked;
+      if (closed) return;
+      if (!row.result && !row.typed && !busy(row)) await readRow(row, o.read);
     }
     if (!closed) {
       const doubtful = rows.filter((r) => r.checked?.problems.length).length;

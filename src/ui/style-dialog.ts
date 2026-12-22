@@ -7,7 +7,7 @@ import { clampSchemeDistance, SCHEME_LIMITS, type DocStyle, type SchemeDistance,
 import { Doc } from '../model';
 import { cleanTiedLook, fullLook, USUAL } from '../editor/tied-look';
 import { colourButton } from './colour-picker';
-import { infoIcon } from './info-tip';
+import { addInfo, dialogTitle, infoIcon, withInfo } from './info-tip';
 import { schemePrefs, spacing } from '../chem/scheme-layout';
 import { SINGLE } from '../text/layout';
 import { keepInRange, stepButtons } from './num-range';
@@ -248,7 +248,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     if ((o.current.scheme && Object.keys(o.current.scheme).length > 0) || o.current.resultsTextFont !== undefined || o.current.resultsTextSize !== undefined) {
       schemeDetails.open = true;
     }
-    const schemeSummary = el('summary', {}, 'Scheme spacing overrides for this style ', el('span', { className: 'muted', textContent: '(blank uses Schemes and Reactions defaults)' }));
+    const schemeSummary = withInfo(el('summary', {}, 'Scheme spacing overrides for this style '), 'A box left blank uses the Schemes and Reactions default.');
     const scGrid = el('div', { className: 'md-grid style-scheme-grid' });
     schemeDetails.append(schemeSummary, scGrid);
     if (o.onOpenSchemes) {
@@ -311,7 +311,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       beyondHead.style.opacity = fit.checked ? '' : '0.5';
     };
     fit.addEventListener('change', showScheme);
-    textGap.addEventListener('input', showScheme);
+    // (after showArrowSize above, whose size a blank Results box follows)
+    for (const i of [textGap, captionSize, arrowSize]) i.addEventListener('input', showScheme);
     inputs.get('bondLength')!.addEventListener('input', showScheme);
     const showArrowLook = () => {
       const lw = parseFloat(arrowWidth.value) > 0 ? parseFloat(arrowWidth.value) : parseFloat(inputs.get('lineWidth')!.value);
@@ -428,7 +429,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     grid.append(said);
 
     // what happens
-    if (o.hasStructures || !o.noForNew) grid.append(el('h3', { textContent: 'When you apply it' }));
+    const applying = el('h3', { textContent: 'When you apply it' });
+    if (o.hasStructures || !o.noForNew) grid.append(applying);
     const redraw = el('input', { type: 'radio', name: 'how', value: 'restyle', checked: true });
     const keepLook = el('input', { type: 'radio', name: 'how', value: 'new-only' });
     if (o.hasStructures) {
@@ -439,7 +441,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     }
     const forNew = el('input', { type: 'checkbox', checked: o.isDefault });
     if (!o.noForNew) grid.append(el('label', { className: 'style-radio' }, forNew, ` Use this style for new ${o.kindPlural}`));
-    if (o.note) grid.append(el('p', { className: 'muted', textContent: o.note }));
+    // (what applying it does here, behind an "i": docs/ui-style.md rule 3)
+    if (o.note) addInfo(applying.parentElement ? applying : dialogTitle(d), o.note);
 
     const cancel = el('button', { type: 'button', textContent: 'Cancel' });
     const ok = el('button', { type: 'submit', className: 'primary', textContent: 'Apply' });
@@ -450,6 +453,14 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     let shown: DocStyle = { ...o.current };
     // the bond length a proportional change scales from: whatever was last filled in or typed
     let lastBond = shown.bondLength;
+    // the style last chosen, and what the boxes read back for it: a value of its own that is the same as
+    // Settings' reads as none, and numbers are rounded, so boxes left as they were give the style itself
+    let untouched: { style: DocStyle; read: DocStyle } | null = null;
+    const choose = (st: DocStyle) => { fill(st); untouched = { style: { ...st }, read: read() }; };
+    const result = (): DocStyle => {
+      const st = read();
+      return untouched && sameLook(st, untouched.read) ? { ...untouched.style, name: st.name } : st;
+    };
     const fill = (st: DocStyle) => {
       shown = { ...st };
       lastBond = st.bondLength;
@@ -584,10 +595,10 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       : presetLike(o.current) ? 'preset:' + presetLike(o.current)!.style.name
       : 'file:';
     fillPick(now);
-    fill(o.current);
+    choose(o.current);
     describe();
 
-    pick.addEventListener('change', () => { fill(chosen()); describe(); said.textContent = ''; });
+    pick.addEventListener('change', () => { choose(chosen()); describe(); said.textContent = ''; });
     const bondIn = inputs.get('bondLength')!;
     bondIn.addEventListener('focus', () => { lastBond = parseFloat(bondIn.value) || shown.bondLength; });
     bondIn.addEventListener('change', () => {
@@ -612,7 +623,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     const names = (l: DocStyle[]) => l.map((s) => s.name).sort().join('\n');
     const unapplied = () => form.toggleAttribute('data-unapplied', names(own) !== names(kept));
     save.addEventListener('click', () => {
-      const st = read();
+      const st = result();
       if (!name.value.trim()) { said.textContent = 'Type a name for your style first.'; name.focus(); return; }
       const had = own.findIndex((s) => s.name === st.name);
       if (had >= 0) own[had] = st; else own.push(st);
@@ -630,7 +641,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       if (!v.startsWith('own:')) return;
       own = own.filter((s) => s.name !== v.slice(4));
       fillPick(now.startsWith('own:') && now.slice(4) === v.slice(4) ? 'file:' : now);
-      fill(chosen());
+      choose(chosen());
       describe();
       unapplied();
       said.textContent = `Removed "${v.slice(4)}" from the list. Apply deletes it; Cancel keeps it.`;
@@ -648,7 +659,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       e.preventDefault();
       // (applied: nothing left to apply)
       form.removeAttribute('data-unapplied');
-      done({ style: read(), how: keepLook.checked ? 'new-only' : 'restyle', forNew: forNew.checked, own });
+      done({ style: result(), how: keepLook.checked ? 'new-only' : 'restyle', forNew: forNew.checked, own });
     });
     cancel.addEventListener('click', () => done(null));
     d.addEventListener('close', () => done(null));
@@ -675,7 +686,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       form.addEventListener('focusin', (e) => { focused = spanOf(e.target); moved(); });
       form.addEventListener('focusout', (e) => { if (!spanOf(e.relatedTarget)) { focused = undefined; moved(); } });
     }
-    pick.focus();
+    // (a page of the Settings window takes no focus: src/ui/dialog-host.ts)
+    if (!d.classList.contains('embedded')) pick.focus();
   });
 }
 

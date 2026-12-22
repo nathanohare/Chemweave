@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
@@ -180,7 +180,7 @@ describe('Newman projection of the drawing as drawn', () => {
     const drawn = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
       model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
       depthCues: () => [], srcDoc: { style: { bondLength: 14.4 } }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
-      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1],
+      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], conformerRuns: { want: () => {} },
       newmanView: (m: { atoms: { charge: number }[] }) => { seen = m; return {}; }, drawn: () => null,
     }).drawn;
     await drawn(false);
@@ -189,7 +189,7 @@ describe('Newman projection of the drawing as drawn', () => {
     const refused = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
       model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
       depthCues: () => [], srcDoc: { style: {} }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
-      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], newmanView: () => ({}), drawn: () => null,
+      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], conformerRuns: { want: () => {} }, newmanView: () => ({}), drawn: () => null,
     }).drawn;
     expect(await refused(false)).toBe('mismatch');
   });
@@ -300,7 +300,7 @@ describe('Add ID Label and Add Caption', () => {
       sameDrawing: () => ({ left: () => false }), numbering: { same: true, style: 'numbers', prefix: '', suffix: '' },
       // (the structure is deleted while its key is being worked out)
       structureKeys: async () => { doc.edit('Delete', () => { for (const a of [...f]) doc.removeAtom(a); }); return new Map(); },
-      doc, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
+      doc, oneBySalt: (await import('../src/ui/shell-guards')).oneBySalt, saltFragment: (await import('../src/chem/species')).saltFragment, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
     });
     await addTiedText('label');
     expect(doc.atoms.size).toBe(0);
@@ -419,13 +419,15 @@ describe('Settings that change how labels are drawn', () => {
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
     'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'withRenamedTools', 'RENAMED_TOOLS',
+    'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
-    'arrowGaps', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
+    'arrowGaps', 'arrowRules', 'resonanceTips', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
     'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
     'haptoLook', 'iPadApp', 'keymap', 'labelPrefs', 'liveLink', 'livePrefs', 'matchStructure', 'modeColours',
     'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',
@@ -434,7 +436,7 @@ describe('Settings that change how labels are drawn', () => {
     'setMotion', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
-    'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
+    'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
     'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
     'slidePanes', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
     'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'
@@ -451,7 +453,7 @@ describe('Settings that change how labels are drawn', () => {
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
       renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
-      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, depthShadePrefs: { on: false }, chemText: {},
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
     answer.haptoDeloc = 'false';
@@ -491,7 +493,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const mapLookPrefs = { look: 'plain', custom: {} };
     const run = runWithStandIns<(s: unknown) => void>(mainBody('function applySettings('), 'applySettings', {
-      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, depthShadePrefs: {}, focalPrefs: {},
+      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, chargePrefs: {}, depthShadePrefs: {}, focalPrefs: {},
     }, APPLY_STAND_INS);
     doc.allDirty = false;
     // (every other setting is whatever the stand-in gives)
@@ -678,7 +680,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
-      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
+      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
     return { text: copied[0], said, reaction, v3000Builds };
@@ -751,7 +753,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
       placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
       pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
-      moveWithBrackets: runnable(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape: (await later('chem/reaction')).moveItemShape }),
+      moveStructure: (await later('chem/move-structure')).moveStructure,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);
@@ -788,6 +790,8 @@ describe('Copy as RXN keeps AND and OR groups', () => {
 });
 
 describe('Smart Scheme gallery height', () => {
+  // (loaded first, on its own time: on a busy machine the gallery's modules alone can take most of a test's 5 s)
+  beforeAll(async () => { await later('ui/smart-gallery'); }, 60000);
   it('Smart Scheme gallery height ▸ the gallery is fitted again when a taller tab is shown, keeping where it was scrolled to', async () => {
     const { showSmartGallery, closeSmartGallery } = await later('ui/smart-gallery');
     const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
@@ -934,6 +938,8 @@ describe('Pane edges and the ruler', () => {
 });
 
 describe('The Live Preview grip', () => {
+  // (the SI Project code is large: loading it is not part of the first test's time)
+  beforeAll(async () => { await import('../src/ui/si-mode'); }, 60000);
   const pointer = (type: string, x: number, o: { button?: number; buttons?: number } = {}) => {
     const e = new MouseEvent(type, { bubbles: true, clientX: x, button: o.button ?? 0, buttons: o.buttons ?? 0 }) as MouseEvent & { pointerId: number };
     Object.assign(e, { pointerId: 1 });

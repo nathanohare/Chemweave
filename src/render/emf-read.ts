@@ -8,17 +8,21 @@
 // records sit in comments, and "dual" files, which is what Windows programs write, repeat
 // everything as ordinary records; the EMF+ is played (emf-plus.ts) only when those draw nothing.
 
+import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { zlibSync } from 'fflate';
 import { playEmfPlus } from './emf-plus';
 import { rasterSize } from './image-header';
 import { hasRtl, visualText } from '../text/bidi';
+import { pushAll } from '../io/min-max';
 
 export interface EmfSvg {
   svg: string;
   /** The picture's size in points (from the file's frame). */
   w: number;
   h: number;
+  /** The area it shows, in its own device pixels (what an EMF+ drawing of it counts its source rectangle in). */
+  frame: { x: number; y: number; w: number; h: number };
   /** How many lines, shapes and pieces of text it has (0: only bitmaps, a photo rather than a chart). */
   vectors: number;
 }
@@ -38,7 +42,8 @@ const mul = (p: M, q: M): M => [
 const num = (v: number): string => String(Math.round(v * 100) / 100);
 /** A value in a unit square (a crop of a picture), to a millionth: two places would move a crop by up to half a percent. */
 const fine = (v: number): string => String(Math.round(v * 1e6) / 1e6);
-const esc = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// (a character XML can't hold becomes a space, as a text here may give a place for each of its characters)
+const esc = (t: string): string => xmlChars(t, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const colorRef = (v: number): string => '#' + [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff].map((c) => c.toString(16).padStart(2, '0')).join('');
 
 function base64(bytes: Uint8Array): string {
@@ -271,21 +276,41 @@ const symbolChar = (c: number): string => {
 
 /** An EMF file as an SVG picture, or null when it isn't one or holds nothing that can be drawn. */
 export function emfToSvg(bytes: Uint8Array): EmfSvg | null {
+  return playEmf(bytes, 0);
+}
+
+/**
+ * How deep metafiles inside a metafile's EMF+ records are drawn (a program puts one in, as Word for Mac does):
+ * each level is written inside the next as base64, a third longer, so a small damaged file nested tens deep
+ * would grow to hundreds of megabytes.
+ */
+const MOST_DEEP = 3;
+
+function playEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   // a damaged picture (a record shorter than its contents) is no picture, rather than a failed paste or open
   try {
-    return readEmf(bytes);
+    return readEmf(bytes, depth);
   } catch {
     return null;
   }
 }
 
-function readEmf(bytes: Uint8Array): EmfSvg | null {
+function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   if (bytes.length < 88) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== 1 || dv.getUint32(40, true) !== 0x464d4520) return null;
   const i32 = (o: number) => dv.getInt32(o, true);
   const u32 = (o: number) => dv.getUint32(o, true);
-  const headerSize = u32(4);
+  // (the record's size counts the description and pixel format kept after the header's own fields, so the fields end where
+  // the first of those begins: [MS-EMF] 2.3.4.2, how a reader tells which of the three headers it has)
+  let headerSize = u32(4);
+  // (wherever an offset points inside the record, even one with nothing said to be there or a length that is too long)
+  const recordSize = headerSize, offDescription = u32(64);
+  if (offDescription >= 88 && offDescription < recordSize) headerSize = offDescription;
+  if (headerSize >= 100 && bytes.length >= 100) {
+    const offFormat = u32(92);
+    if (offFormat >= 100 && offFormat < recordSize) headerSize = Math.min(headerSize, offFormat);
+  }
 
   // the reference device: pixels per millimetre, from its size (in micrometres when given)
   let pxmmX = i32(72) / Math.max(1, i32(80)), pxmmY = i32(76) / Math.max(1, i32(84));
@@ -311,6 +336,8 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   const body: string[] = [];
   let clipIds = 0;
   let drawn = 0, images = 0;
+  // of `drawn`, the backgrounds of texts (ETO_OPAQUE): alone they don't say the ordinary records hold the drawing
+  let backs = 0;
   let openClip: string | null = null;
 
   // logical units → page → device
@@ -502,8 +529,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   const ROP = { SRCCOPY: 0xcc0020, SRCAND: 0x8800c6, SRCPAINT: 0xee0086, SRCINVERT: 0x660046, NOTSRCCOPY: 0x330008, PATCOPY: 0xf00021, BLACKNESS: 0x42, WHITENESS: 0xff0062 };
   // a bitmap is read only from its own record, and a picture decodes at most 50 million pixels in all
   let pixels = 0;
+  // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
+  // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
   const bitmap = (off: number, size: number, bmiOff: number, bmiSize: number, bitsOff: number, bitsSize: number, rop: number,
-    dest: [number, number, number, number], src: [number, number, number, number], blend?: { constant: number; perPixel: boolean }) => {
+    dest: [number, number, number, number], src: [number, number, number, number], blend?: { constant: number; perPixel: boolean }, fromTop = false) => {
     const [dx, dy, dw, dh] = dest;
     if (!bmiSize) {
       // no bitmap: fill the area with the brush, black or white
@@ -539,12 +568,12 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         return;
       }
     } else {
-      // the part of the bitmap that is drawn (rows counted from the bottom, as Windows does, unless
-      // the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
+      // the part of the bitmap that is drawn (rows counted from the bottom, as Windows does, unless the record counts
+      // them from the top or the bitmap is stored top row first); nothing when it lies wholly outside the bitmap
       const [sx, sy, sw, sh] = src;
       let { w, h, rgba } = dib;
       const x0 = Math.max(0, Math.min(w, sx));
-      const y0 = Math.max(0, Math.min(h, dib.topDown ? sy : h - sy - (sh || h)));
+      const y0 = Math.max(0, Math.min(h, fromTop || dib.topDown ? sy : h - sy - (sh || h)));
       if (w - x0 <= 0 || h - y0 <= 0) return;
       const w2 = Math.max(1, Math.min(w - x0, sw || w)), h2 = Math.max(1, Math.min(h - y0, sh || h));
       if (x0 || y0 || w2 !== w || h2 !== h) {
@@ -570,16 +599,18 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   };
 
   // ---- text
-  const text = (o: number, wide: boolean) => {
-    const ref: [number, number] = [i32(o + 36), i32(o + 40)];
-    const n = u32(o + 44), offString = u32(o + 48), options = u32(o + 52), offDx = u32(o + 72);
-    if (!n || options & 0x10) return; // glyph numbers, not characters: the font file would be needed
+  /** `n` characters from `p` on, of one or two bytes, as far as the record goes. */
+  const codesAt = (p: number, n: number, wide: boolean): number[] => {
     const codes: number[] = [];
-    for (let i = 0; i < n; i++) {
-      const p = o + offString + (wide ? i * 2 : i);
-      if (p + (wide ? 2 : 1) > recEnd) break;
-      codes.push(wide ? dv.getUint16(p, true) : bytes[p]);
-    }
+    const step = wide ? 2 : 1, most = Math.min(n, Math.floor((recEnd - p) / step));
+    for (let i = 0; i < most; i++) codes.push(wide ? dv.getUint16(p + i * step, true) : bytes[p + i]);
+    return codes;
+  };
+  /** The text an EmrText object at `at` describes ([MS-EMF] 2.2.5), its string and advances counted from the start of the record at `o`. How many characters it read. */
+  const text = (o: number, wide: boolean, at = o + 36): number => {
+    if (at + 40 > recEnd) return 0;
+    const n = u32(at + 8), options = u32(at + 16), offDx = u32(at + 36);
+    const codes = options & 0x10 ? [] : codesAt(o + u32(at + 12), n, wide); // (glyph numbers, not characters: the font file would be needed)
     const pdy = (options & 0x2000) !== 0;
     const dx: number[] = [];
     if (offDx) for (let i = 0; i < codes.length; i++) {
@@ -587,6 +618,31 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       if (p + 4 > recEnd) break;
       dx.push(i32(p));
     }
+    letters([i32(at), i32(at + 4)], codes, wide, options, [i32(at + 20), i32(at + 24), i32(at + 28), i32(at + 32)], dx);
+    return codes.length;
+  };
+  /** EMR_SMALLTEXTOUT ([MS-EMF] 2.3.5.37): text with no advances; its rectangle is there unless ETO_NO_RECT, its characters one byte each with ETO_SMALL_CHARS: the low bytes of UTF-16, the high ones 0 (2.1.11), so not Windows-1252 (0x80 is U+0080, no euro sign). */
+  const smallText = (o: number) => {
+    if (o + 36 > recEnd) return;
+    const n = u32(o + 16), options = u32(o + 20), bare = (options & 0x100) !== 0, small = (options & 0x200) !== 0;
+    const p = o + (bare ? 36 : 52);
+    if (p > recEnd) return;
+    // (glyph numbers aren't characters, as in text())
+    letters([i32(o + 8), i32(o + 12)], options & 0x10 ? [] : codesAt(p, n, !small), true, options, bare ? [0, 0, 0, 0] : [i32(o + 36), i32(o + 40), i32(o + 44), i32(o + 48)], []);
+  };
+  /** EMR_POLYTEXTOUTA and EMR_POLYTEXTOUTW ([MS-EMF] 2.3.5.32 and 2.3.5.33): several texts, one EmrText object after another. */
+  const polyText = (o: number, wide: boolean) => {
+    if (o + 40 > recEnd) return;
+    const n = u32(o + 36);
+    // (never more characters than the record has room for: a damaged one could have thousands of texts all naming one long string)
+    let left = recEnd - o;
+    for (let i = 0; i < n && left > 0 && o + 40 + (i + 1) * 40 <= recEnd; i++) left -= text(o, wide, o + 40 + i * 40);
+  };
+  /** Draw characters at `ref`, by the state's font, color and alignment; `r` and `options`: the record's rectangle and ETO_ flags. */
+  const letters = (ref: [number, number], codes: number[], wide: boolean, options: number, r: [number, number, number, number], dx: number[]) => {
+    // ETO_OPAQUE: the rectangle filled with the background color first, text or not (programs fill a plain rectangle by drawing no text)
+    const rectOk = r[2] > r[0] && r[3] > r[1];
+    if (options & 0x2 && rectOk) { fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 }); backs++; }
     const f = s.font;
     const symbol = /^symbol$/i.test(f.face);
     // characters (joining surrogate pairs), each with its advance
@@ -595,7 +651,11 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       let c = codes[i];
       if (c === 0) continue;
       let d = dx[i] ?? 0;
-      if (wide && c >= 0xd800 && c < 0xdc00 && i + 1 < codes.length) { c = 0x10000 + ((c - 0xd800) << 10) + (codes[i + 1] - 0xdc00); d += dx[i + 1] ?? 0; i++; }
+      if (wide && c >= 0xd800 && c < 0xe000) {
+        // (half a pair without its other half, in a damaged file, is a replacement character)
+        const low = c < 0xdc00 ? codes[i + 1] : undefined;
+        if (low !== undefined && low >= 0xdc00 && low < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00); d += dx[i + 1] ?? 0; i++; } else c = 0xfffd;
+      }
       const ch = symbol ? symbolChar(c) : wide ? String.fromCodePoint(c) : c >= 0x80 && c < 0xa0 ? String.fromCharCode(WIN1252[c - 0x80] ?? c) : String.fromCharCode(c);
       chars.push(ch < ' ' ? ' ' : ch);
       adv.push(d);
@@ -628,8 +688,6 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
     const v = s.textAlign & 24;
     const base = v === 24 ? 0 : v === 8 ? -0.212 * size : 0.905 * size;
     const tf = `translate(${num(px)} ${num(py)})${Math.abs(angle) > 0.01 ? ` rotate(${num(angle)})` : ''}`;
-    const r = [i32(o + 56), i32(o + 60), i32(o + 64), i32(o + 68)];
-    const rectOk = r[2] > r[0] && r[3] > r[1];
     // ETO_CLIPPED (0x4): the text, and the background behind it, cut to the record's rectangle as well as the clip
     // (one clip for each rectangle within one clip: an Office table's cells clip every text to its cell)
     let clip = s.clip;
@@ -638,10 +696,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       clip = textClips.get(key) ?? addClip(d);
       textClips.set(key, clip);
     }
-    if (options & 0x2) {
-      // opaque: the given rectangle filled with the background colour first
-      if (rectOk) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
-    } else if (s.bkOpaque) {
+    if (!(options & 0x2) && s.bkOpaque) {
       put(`<rect transform="${tf}" x="${num(start)}" y="${num(base - 0.905 * size)}" width="${num(total)}" height="${num(1.117 * size)}" fill="${s.bkColor}"/>`, clip);
     }
     let xs = '';
@@ -905,7 +960,10 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       }
       case 93: case 94: { // CreateMonoBrush, CreateDIBPatternBrushPt: the pattern's average colour
         const inside = u32(o + 16) + u32(o + 20) <= size && u32(o + 24) + u32(o + 28) <= size;
-        const dib = inside ? decodeDib(bytes.subarray(o + u32(o + 16), o + u32(o + 16) + u32(o + 20)), bytes.subarray(o + u32(o + 24), o + u32(o + 24) + u32(o + 28))) : null;
+        const bmi = inside ? bytes.subarray(o + u32(o + 16), o + u32(o + 16) + u32(o + 20)) : null, bits = inside ? bytes.subarray(o + u32(o + 24), o + u32(o + 24) + u32(o + 28)) : null;
+        // (a pattern's pixels count toward the most a picture decodes, as its bitmaps' do)
+        const n = bmi && bits ? dibPixels(bmi, bits) : null;
+        const dib = bmi && bits && n !== null && (pixels += n) <= 50e6 ? decodeDib(bmi, bits) : null;
         let color = '#808080';
         if (dib?.kind === 'rgba') {
           const sum = [0, 0, 0];
@@ -941,6 +999,9 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
       // ---- text
       case 83: text(o, false); break;
       case 84: text(o, true); break;
+      case 96: polyText(o, false); break;
+      case 97: polyText(o, true); break;
+      case 108: smallText(o); break;
       // ---- bitmaps
       case 76: case 77: case 114: { // BitBlt, StretchBlt, AlphaBlend
         const dest: [number, number, number, number] = [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)];
@@ -949,7 +1010,7 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
         const src: [number, number, number, number] = [i32(o + 44), i32(o + 48), stretch ? i32(o + 100) : dest[2], stretch ? i32(o + 104) : dest[3]];
         // AlphaBlend's BLENDFUNCTION ([MS-EMF] 2.3.1.1): SrcConstantAlpha at byte 42, AlphaFormat (1: AC_SRC_ALPHA) at 43
         const blend = type === 114 ? { constant: bytes[o + 42], perPixel: bytes[o + 43] === 1 } : undefined;
-        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, src, blend);
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, src, blend, true);
         break;
       }
       case 80: { // SetDIBitsToDevice
@@ -970,18 +1031,23 @@ function readEmf(bytes: Uint8Array): EmfSvg | null {
   }
   flush();
   if (openClip) body.push('</g>');
-  if (!drawn && plus.length) {
-    const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile: (b) => emfToSvg(b) }, clipIds);
-    defs.push(...got.defs);
-    body.push(...got.body);
+  // (a background fills its rectangle even where the letters over it can't be drawn, being glyph numbers: then the EMF+
+  // has the drawing, over what the backgrounds filled)
+  if (drawn === backs && plus.length) {
+    const metafile = (b: Uint8Array) => (depth < MOST_DEEP ? playEmf(b, depth + 1) : null);
+    const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile }, clipIds);
+    pushAll(defs, got.defs);
+    pushAll(body, got.body);
     drawn += got.images;
     images += got.images;
+    // (and the picture is what the EMF+ drew, not its background: a photo is still a photo)
+    if (got.images) images += backs;
   }
   if (!drawn) return null;
   const W = fw / pxPerPt, H = fh / pxPerPt;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${num(W)}pt" height="${num(H)}pt" viewBox="${num(fx)} ${num(fy)} ${num(fw)} ${num(fh)}">` +
     (defs.length ? `<defs>${defs.join('')}</defs>` : '') + body.join('') + '</svg>';
-  return { svg, w: W, h: H, vectors: drawn - images };
+  return { svg, w: W, h: H, frame: { x: fx, y: fy, w: fw, h: fh }, vectors: drawn - images };
 }
 
 /** The size of an EMF picture in points, from its frame. */

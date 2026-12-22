@@ -87,26 +87,75 @@ pub fn ole_close(id: u32) -> Result<(), String> {
 /// file keeps its name.
 #[tauri::command]
 pub fn ole_object_folder() -> Result<String, String> {
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = objects_parent().join(format!("{stamp:x}"));
-    private_dir(&dir).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
+    crate::test_copy::refuse("Word and PowerPoint")?;
+    let dir = object_folder_in(&std::env::temp_dir(), &objects_name()).map_err(|e| format!("Could not make a folder for the object: {e}"))?;
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// The folder the objects' folders are made in. On Linux and other Unix systems the temporary
-/// folder is shared by every user, so it is named for this user ("Chemweave objects 1000"): one
-/// made by another user, first or on purpose, never stops this one's objects from opening.
-fn objects_parent() -> std::path::PathBuf {
+/// Remove a folder `ole_object_folder` made, with the object's file in it, once the document's tab
+/// is closed. Nothing else can be removed: only a real folder with a name object_folder_in gives.
+#[tauri::command]
+pub fn ole_object_folder_remove(dir: String) -> Result<(), String> {
+    let dir = std::path::Path::new(&dir);
+    if !is_object_folder(&std::env::temp_dir(), &objects_name(), dir) || !std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_dir() {
+        return Err("Not a folder of an embedded object".into());
+    }
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
+/// Whether `dir` is a place object_folder_in puts an object in: a folder directly inside `name`, or,
+/// where something else had that name, one in `temp` itself named `name` and 32 random digits.
+fn is_object_folder(temp: &std::path::Path, name: &str, dir: &std::path::Path) -> bool {
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let Some(own) = dir.file_name().and_then(|n| n.to_str()) else { return false };
+    if dir.parent() == Some(temp.join(name).as_path()) {
+        return hex(own);
+    }
+    dir.parent() == Some(temp) && own.strip_prefix(name).and_then(|r| r.strip_prefix(' ')).is_some_and(|r| r.len() == 32 && hex(r))
+}
+
+/// The name of the folder the objects' folders are made in. On Linux and other Unix systems the
+/// temporary folder is shared by every user, so each user has their own ("Chemweave objects 1000").
+fn objects_name() -> String {
     #[cfg(unix)]
     {
         // (SAFETY: getuid has no preconditions and cannot fail)
         let me = unsafe { libc::getuid() };
-        std::env::temp_dir().join(format!("Chemweave objects {me}"))
+        format!("Chemweave objects {me}")
     }
     #[cfg(not(unix))]
     {
-        std::env::temp_dir().join("Chemweave objects")
+        "Chemweave objects".into()
     }
+}
+
+/// A new folder for one object in the folder `name` of the temporary folder `temp`. That name is the
+/// same every time, so something else can be there already (a folder of another user's, a link, a
+/// file): private_dir refuses it, and the object goes in a new folder with a random name instead,
+/// just as private. A random name that is taken is refused too, and another one tried.
+fn object_folder_in(temp: &std::path::Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = temp.join(name).join(format!("{stamp:x}"));
+    let mut failed = match private_dir(&dir) {
+        Ok(()) => return Ok(dir),
+        Err(e) => e,
+    };
+    for _ in 0..4 {
+        // (made in `temp` itself, never through a folder found there)
+        let dir = temp.join(format!("{name} {:016x}{:016x}", random_part(), random_part()));
+        match new_private_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
+}
+
+/// A number no other program can guess: the standard library seeds each thread's hash keys from the
+/// system's random numbers (and moves on one for each new set of keys).
+fn random_part() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish()
 }
 
 /// A new folder that only this user can open: on Linux the system's temporary folder is shared by
@@ -116,13 +165,13 @@ fn objects_parent() -> std::path::PathBuf {
 /// the object's own folder must not be there already. Windows and macOS give each user a temporary
 /// folder of their own.
 fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    let mut b = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        b.mode(0o700);
-    }
     if let Some(parent) = dir.parent() {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
         b.recursive(true);
         b.create(parent)?;
         #[cfg(unix)]
@@ -136,9 +185,20 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
             }
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
-        b.recursive(false);
     }
-    // (fails if something is there already, so a folder or link made beforehand is never used)
+    new_private_dir(dir)
+}
+
+/// Make one folder, only this user's to open, in a folder that is there. It fails if something is
+/// there already, so a folder or link made beforehand is never used.
+fn new_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
     b.create(dir)?;
     #[cfg(unix)]
     {
@@ -162,6 +222,24 @@ mod private_dir_tests {
     }
 
     #[test]
+    fn an_object_folder_is_removed_and_nothing_else_is() {
+        let d = super::ole_object_folder().unwrap();
+        let p = std::path::Path::new(&d);
+        std::fs::write(p.join("notes.txt"), "x").unwrap();
+        super::ole_object_folder_remove(d.clone()).unwrap();
+        assert!(!p.exists());
+        // not the folder they are all in, one outside it, or a way back out of it
+        let parent = p.parent().unwrap();
+        let other = std::env::temp_dir().join(format!("abc{:x}", std::process::id()));
+        std::fs::create_dir_all(&other).unwrap();
+        for bad in [parent.to_path_buf(), other.clone(), parent.join(".."), parent.join("abc").join("..")] {
+            assert!(super::ole_object_folder_remove(bad.to_string_lossy().into_owned()).is_err());
+        }
+        assert!(other.exists() && parent.exists());
+        let _ = std::fs::remove_dir(&other);
+    }
+
+    #[test]
     fn each_user_has_a_folder_of_their_own_for_objects() {
         // (SAFETY: getuid has no preconditions and cannot fail)
         let me = unsafe { libc::getuid() };
@@ -169,6 +247,94 @@ mod private_dir_tests {
         let parent = std::path::Path::new(&d).parent().unwrap();
         assert_eq!(parent.file_name().unwrap().to_string_lossy(), format!("Chemweave objects {me}"));
         let _ = std::fs::remove_dir(&d);
+    }
+
+    /// An empty folder standing in for the shared temporary folder.
+    fn shared(name: &str) -> std::path::PathBuf {
+        let base = std::env::temp_dir().join(format!("chemweave-objects-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[test]
+    fn an_object_still_opens_when_its_usual_folder_is_taken() {
+        use std::os::unix::fs::MetadataExt;
+        let base = shared("taken");
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        // what can be at that name: a link to a folder, a link to nothing, a file, and another
+        // user's folder (which only root can make here, so elsewhere that part is skipped)
+        std::os::unix::fs::symlink(&elsewhere, base.join("link")).unwrap();
+        std::os::unix::fs::symlink(base.join("nothing"), base.join("dangling")).unwrap();
+        std::fs::write(base.join("file"), b"x").unwrap();
+        let mut names = vec!["link", "dangling", "file"];
+        let theirs = base.join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        if std::os::unix::fs::chown(&theirs, Some(12345), None).is_ok() {
+            names.push("theirs");
+        }
+        // (SAFETY: getuid has no preconditions and cannot fail)
+        let me = unsafe { libc::getuid() };
+        for name in names {
+            let a = super::object_folder_in(&base, name).unwrap();
+            let b = super::object_folder_in(&base, name).unwrap();
+            assert_ne!(a, b, "{name}");
+            for d in [&a, &b] {
+                // a real folder of this user's, straight in the temporary folder and closed to the others
+                assert_eq!(d.parent().unwrap(), base, "{name}");
+                assert!(!d.starts_with(base.join(name)), "{name}");
+                let m = std::fs::symlink_metadata(d).unwrap();
+                assert!(m.file_type().is_dir(), "{name}");
+                assert_eq!(m.uid(), me, "{name}");
+                assert_eq!(m.permissions().mode() & 0o777, 0o700, "{name}");
+                // closing the document's tab may remove it, and nothing else named much like it
+                assert!(super::is_object_folder(&base, name, d), "{name}");
+                assert!(!super::is_object_folder(&base, "other", d), "{name}");
+            }
+            for no in [base.join(name), base.join(format!("{name} notes")), base.join(format!("{name} abc"))] {
+                assert!(!super::is_object_folder(&base, name, &no), "{name}");
+            }
+        }
+        // nothing was put in what was there
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
+        assert!(!base.join("nothing").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_usual_folder_is_used_when_it_is_this_users() {
+        let base = shared("own");
+        let usual = base.join("usual");
+        std::fs::create_dir(&usual).unwrap();
+        std::fs::set_permissions(&usual, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let d = super::object_folder_in(&base, "usual").unwrap();
+        assert_eq!(d.parent().unwrap(), usual);
+        assert!(super::is_object_folder(&base, "usual", &d));
+        // (a looser mode from an earlier version is put right)
+        assert_eq!(std::fs::metadata(&usual).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_made_anywhere_is_an_error() {
+        let base = shared("none");
+        std::fs::write(base.join("not a folder"), b"x").unwrap();
+        assert!(super::object_folder_in(&base.join("not a folder"), "usual").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_new_folder_never_takes_over_what_is_there() {
+        let base = shared("new");
+        let real = base.join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("link")).unwrap();
+        for name in ["real", "link"] {
+            assert!(super::new_private_dir(&base.join(name)).is_err(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -256,6 +422,7 @@ pub fn ole_registered() -> bool {
 /// Register the object type with Windows, pointing at this copy of the app, or take it away.
 #[tauri::command]
 pub fn ole_register(on: bool) -> Result<(), String> {
+    crate::test_copy::refuse("Word")?;
     #[cfg(windows)]
     {
         if on {
@@ -270,6 +437,53 @@ pub fn ole_register(on: bool) -> Result<(), String> {
         let _ = on;
         Err("Only the Windows app puts editable drawings in other programs.".into())
     }
+}
+
+/// At start, when the object type is registered: point it at this copy of the app again (an update
+/// or a move may have changed where it is), unless it is another copy's to keep (`takes_registration`).
+#[tauri::command]
+pub fn ole_refresh() -> Result<(), String> {
+    crate::test_copy::refuse("Word")?;
+    #[cfg(windows)]
+    {
+        win::refresh()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(())
+    }
+}
+
+/// The program a LocalServer32 command line starts (`"C:\...\Chemweave.exe" /x`): what is in the
+/// quotes, or, when it has none, all up to the ".exe" that ends a word (`C:\...\Chemweave.exe -Embedding`).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn server_exe(command: &str) -> &str {
+    let c = command.trim();
+    match c.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => {
+            // (capitals changed in ASCII only, so the places are the same in both)
+            let lower = c.to_ascii_lowercase();
+            let end = lower.match_indices(".exe").map(|(i, m)| i + m.len()).find(|&i| c[i..].chars().next().is_none_or(char::is_whitespace));
+            &c[..end.unwrap_or(c.len())]
+        }
+    }
+}
+
+/// Whether the copy of the app at `exe` writes itself into the registration at start. An installed
+/// copy always does. A portable copy leaves the computer as it is: it does so only when the
+/// registration (`command`, its LocalServer32) is its own already, or names a program that is no
+/// longer there (this copy before its folder was moved, or an app since removed), never when it is
+/// the installed app's: Word could not open a drawing once the portable copy's drive was unplugged.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn takes_registration(portable: bool, command: Option<&str>, exe: &str, is_there: impl Fn(&str) -> bool) -> bool {
+    if !portable {
+        return true;
+    }
+    let Some(theirs) = command.map(server_exe).filter(|t| !t.is_empty()) else { return false };
+    // (Windows reads a path the same in capitals, and with either slash)
+    let same = |p: &str| p.replace('/', "\\").to_lowercase();
+    same(theirs) == same(exe) || !is_there(theirs)
 }
 
 /// At start (Windows): run the object server, so Word can reach this app whether or not it
@@ -304,7 +518,7 @@ fn hand_over(app: &tauri::AppHandle, edit: Edit) {
 pub(crate) mod win {
     use super::{hand_over, Edit};
     use crate::ole_pres;
-    use crate::file_types::win::{delete_tree, exists, set_string};
+    use crate::file_types::win::{delete_tree, exists, read_string, set_string};
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::mem::ManuallyDrop;
@@ -361,6 +575,17 @@ pub(crate) mod win {
 
     pub fn registered() -> bool {
         exists(&format!(r"{}\LocalServer32", class_key()), None)
+    }
+
+    pub fn refresh() -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|e| format!("Could not find the app: {e}"))?;
+        let command = read_string(&format!(r"{}\LocalServer32", class_key()), None);
+        // (one that can't be looked at, not merely missing, is left alone)
+        let there = |p: &str| std::path::Path::new(p).try_exists().unwrap_or(true);
+        if super::takes_registration(crate::portable::is_portable(), command.as_deref(), &exe.to_string_lossy(), there) {
+            register()?;
+        }
+        Ok(())
     }
 
     pub fn register() -> Result<(), String> {
@@ -1188,5 +1413,42 @@ pub(crate) mod win {
             }
             read_stream(&stg).ok().map(String::into_bytes)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{server_exe, takes_registration};
+
+    #[test]
+    fn reads_the_program_out_of_a_registration() {
+        assert_eq!(server_exe(r#""C:\Program Files\Chemweave\Chemweave.exe""#), r"C:\Program Files\Chemweave\Chemweave.exe");
+        assert_eq!(server_exe(r#" "C:\a b\Chemweave.exe" -Embedding"#), r"C:\a b\Chemweave.exe");
+        assert_eq!(server_exe(r"C:\Apps\Chemweave.exe"), r"C:\Apps\Chemweave.exe");
+        assert_eq!(server_exe(""), "");
+        // unquoted, with arguments (and a folder with .exe in its name)
+        assert_eq!(server_exe(r"C:\Program Files\Chemweave\Chemweave.EXE -Embedding"), r"C:\Program Files\Chemweave\Chemweave.EXE");
+        assert_eq!(server_exe(r"C:\my.exe.files\Chemweave.exe /x"), r"C:\my.exe.files\Chemweave.exe");
+        assert_eq!(server_exe(r"C:\Apps\Chemweave /x"), r"C:\Apps\Chemweave /x");
+    }
+
+    #[test]
+    fn a_portable_copy_leaves_the_installed_apps_registration_alone() {
+        let installed = r#""C:\Program Files\Chemweave\Chemweave.exe""#;
+        let own = r"E:\Chemweave\Chemweave.exe";
+        let there = |_: &str| true;
+        let gone = |_: &str| false;
+        // an installed copy points it at itself, whatever it says
+        assert!(takes_registration(false, Some(r#""E:\Chemweave\Chemweave.exe""#), r"C:\Program Files\Chemweave\Chemweave.exe", there));
+        // a portable one: not the installed app's
+        assert!(!takes_registration(true, Some(installed), own, there));
+        assert!(!takes_registration(true, Some(r"C:\Program Files\Chemweave\Chemweave.exe -Embedding"), own, |p| p == r"C:\Program Files\Chemweave\Chemweave.exe"));
+        // its own, however it is written
+        assert!(takes_registration(true, Some(r#""e:/chemweave/CHEMWEAVE.EXE""#), own, there));
+        // one whose program has gone (this copy, from before its folder was moved)
+        assert!(takes_registration(true, Some(r#""F:\Chemweave\Chemweave.exe""#), own, gone));
+        // nothing it can read: left alone
+        assert!(!takes_registration(true, None, own, gone));
+        assert!(!takes_registration(true, Some("\"\""), own, gone));
     }
 }

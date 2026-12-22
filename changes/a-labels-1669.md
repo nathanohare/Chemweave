@@ -1,0 +1,4 @@
+Fixed: A phosphate or phosphonate label with a 2− charge beside it (OPO3, PO3, CH2OPO3) is read with one charge on each of two oxygens, so it has a structure, formula, and name again, no red box, and Expand Label draws it. Both charges went on one oxygen.
+Fixed: BF3− and similar labels with the minus typed after the halogen (F3B−, CH2BF3−, BCl3−) are read as the borate, [B−]F3, on the Canvas too, as they already were in a reopened file.
+Fixed: Expand Label draws out a BF3 or CH2BF3 label with a − charge beside it, and CH2BF3 has the charge on its boron, not its carbon.
+Fixed: A label with a − charge beside it whose first atom is full, such as OPO3H−, CH2CO2−, CH2SO3− or NHCO2−, has the charge on its acid oxygen (or sulfur) in every file, name and formula and in Expand Label, with no red box.

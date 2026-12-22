@@ -2,6 +2,8 @@
 // explanations never get a line of their own. Rest the pointer on it (or focus it with Tab) to
 // read the tip; click or tap it to pin the tip open, which is how it reads on a touch screen.
 
+import { keyForWindowOver } from './window-drop';
+
 /** The tip on screen: `pinned` when clicked (stays until a click elsewhere or Escape). */
 let open: { icon: HTMLElement; pop: HTMLElement; pinned: boolean } | null = null;
 let anchorObserver: MutationObserver | undefined;
@@ -39,6 +41,15 @@ export const TIP_SHOWING = '.info-pop:not([hidden])';
 export const TIP_HELD = '.info-pop:not([hidden]):not(.info-hover)';
 /** Whether a tip is on screen (in `root`, else anywhere on the page). */
 export const tipShowing = (root: ParentNode = document): boolean => !!root.querySelector(TIP_SHOWING);
+/**
+ * Whether something matching `sel` (a tip, unless told otherwise) is in the same window as `el`, or
+ * on the page itself when `el` is in no window or null. One left showing in another window, as the
+ * Knowledge Base's Sources card, doesn't count: Esc here is not for it.
+ */
+export function showingBeside(el: Element | null, sel: string = TIP_SHOWING): boolean {
+  const win = el?.closest('dialog') ?? null;
+  return [...document.querySelectorAll(sel)].some((x) => x.closest('dialog') === win);
+}
 
 export function closeTip(): void {
   clearTimers();
@@ -63,7 +74,7 @@ function outside(e: Event): void {
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && open) {
+  if (e.key === 'Escape' && open && !keyForWindowOver(e, open.pop)) {
     // (a tip whose "i" has gone lets the key through to whatever is on screen now)
     if (!anchorShown(open.icon)) { closeTip(); return; }
     e.stopPropagation();

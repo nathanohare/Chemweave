@@ -11,24 +11,28 @@ import { drawLayout, drawMarks } from '../text/draw';
 import { BOX_PAD, SHADOWS, borderRect, lookOf, styleOf, watermarkPlace, type DocText, type HeaderFooter, type NumberPlace, type PageBorder, type Watermark } from './document';
 import { withStack, type TextLayout } from '../text/layout';
 import { geoDef, moveSteps, traceSteps } from '../design/geo';
+import { inkSteps } from '../design/ink';
+import { inkObjectLine, isInkObject, type InkObject } from './ink-objects';
 import type { DocLayout, PageBox, PlacedHf, PlacedObject, TableBox } from './doc-layout';
-import { boxTextTop, mathsIn } from './doc-layout';
+import { boxObjects, boxTextTop, mathsIn } from './doc-layout';
 import type { BorderLine, TableData } from '../model';
 import { coveringCell, rowSpanOf, spanOf } from '../table';
 import { DEFAULT_MARGINS, hasLines, resolveTable, strokeOf, type TableStyleDef } from './table-styles';
 import { docMeasure } from './doc-file';
 import { fontKind, publishedAdvances } from '../text/font-measure';
 import { drawMath } from './math';
-import { paintChartBox, chartPictureNow } from '../render/chart-box-paint';
-import { fxSrcToShare, hasFx, traceShape } from '../render/picture-fx';
+import { paintChartBox, chartPictureAs } from '../render/chart-box-paint';
+import { fxSrcToShare, hidesPart, showsFx, traceShape } from '../render/picture-fx';
+import { fillLeftOut } from '../render/fx-ready';
 import { drawParaBorders, drawParaShading } from './para-borders';
-import { hfKeyFor, numbersFor, zonesFor } from './hf-bodies';
+import { hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
 import { linkKind, linkSpans, type LinkSpan } from '../links';
 import { bookmarkPara } from './bookmarks';
 import { tocEntries } from './toc';
+import { pushAll } from '../io/min-max';
 
 /** One piece of a header or footer line: its text, where it goes, and its font (as CSS reads it: quoted, with fallbacks). */
 export interface HfPart { where: 'header' | 'footer'; align: 'left' | 'center' | 'right'; text: string; font: string; size: number; w: number }
@@ -43,7 +47,7 @@ export function headerFooterText(t: DocText, label: string, hf: HeaderFooter = t
   const st = styleOf(t, undefined);
   // (quoted, with its fallbacks: a font such as Source Serif 4 is no valid CSS font unquoted, and the
   // canvas then ignores it, measuring and drawing in another font)
-  const font = withStack(st.font), size = Math.min(10, st.size);
+  const font = withStack(st.font), size = plainSize(st.size, hf);
   const out: HfPart[] = [];
   const aligns = ['left', 'center', 'right'] as const;
   for (const w of ['header', 'footer'] as const) {
@@ -66,9 +70,12 @@ export function headerFooterText(t: DocText, label: string, hf: HeaderFooter = t
 /** Draw a page's header and footer (the page's top left corner is at `p.x`, `p.top`), in its section's margins. */
 export function drawHeaderFooter(ctx: CanvasRenderingContext2D, t: DocText, p: PageBox): void {
   const pg = p.setup;
+  // (where the part before it on the line ends: a long one moves the next along, as text does at a tab stop, never under it)
+  const ends = { header: -Infinity, footer: -Infinity };
   for (const part of headerFooterText(t, p.label, p.hf, p)) {
     const y = part.where === 'header' ? p.top + pg.header + part.size * 0.8 : p.top + p.h - pg.footer - part.size * 0.25;
-    const x = p.x + (part.align === 'left' ? pg.left : part.align === 'center' ? (pg.left + p.w - pg.right) / 2 - part.w / 2 : p.w - pg.right - part.w);
+    const x = Math.max(ends[part.where], p.x + (part.align === 'left' ? pg.left : part.align === 'center' ? (pg.left + p.w - pg.right) / 2 - part.w / 2 : p.w - pg.right - part.w));
+    ends[part.where] = x + part.w;
     ctx.font = `${part.size}px ${part.font}`;
     ctx.fillStyle = '#000';
     ctx.fillText(part.text, x, y);
@@ -77,17 +84,18 @@ export function drawHeaderFooter(ctx: CanvasRenderingContext2D, t: DocText, p: P
 
 /**
  * Draw a page's headers and footers that have pictures, tables or formatted text: their text,
- * their tables, then their pictures (`object` draws one, as the page's own figures are drawn).
+ * their tables, then their pictures, those behind the text first (`object` draws one, as the page's own figures are drawn).
  */
 export function drawHfBodies(ctx: CanvasRenderingContext2D, t: DocText, lay: DocLayout, page: number, object: (o: PlacedObject) => void): void {
   for (const h of lay.hfs) {
     if (h.page !== page) continue;
+    for (const o of h.objects) if (o.wrap === 'behind') object(o);
     for (const l of h.texts) drawLayout(ctx, l, 0, 0);
     for (const { id, tb } of h.tables) {
       const o = t.objects[id];
       if (o?.kind === 'table') drawDocTable(ctx, o.table, tb, page, null, t.tableStyles);
     }
-    for (const o of h.objects) object(o);
+    for (const o of h.objects) if (o.wrap !== 'behind') object(o);
   }
 }
 
@@ -296,13 +304,13 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
     const obj = t.objects[o.id];
     if (obj?.kind !== 'textbox') return;
     const bl = lay.boxes.get(o.id);
-    if (bl) found.push(...layoutLinks(bl, obj.runs, o.x + BOX_PAD.x, boxTextTop(obj, o, bl)));
+    if (bl) pushAll(found, layoutLinks(bl, obj.runs, o.x + BOX_PAD.x, boxTextTop(obj, o, bl)));
   };
   for (const o of lay.objects) if (o.page === p.index) boxLinks(o);
   // (a note's lines are laid out in place)
   for (const n of lay.notes.values()) {
     const obj = t.objects[n.id];
-    if (n.page === p.index && obj?.kind === 'note') found.push(...layoutLinks(n.lay, obj.runs, 0, 0));
+    if (n.page === p.index && obj?.kind === 'note') pushAll(found, layoutLinks(n.lay, obj.runs, 0, 0));
   }
   // each cell where drawDocTable draws it
   for (const [id, tb] of lay.tables) {
@@ -314,7 +322,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
         const cell = obj.table.rows[r]?.[c];
         if (!cl || !cell) return;
         const m = tb.pads[r]?.[c] ?? DEFAULT_MARGINS;
-        found.push(...layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
+        pushAll(found, layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
       });
     });
   }
@@ -322,7 +330,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
   for (const h of hfs) {
     const body = p.hf.bodies?.[h.key];
     if (!body) continue;
-    found.push(...layoutLinks(h.whole, body.runs, 0, 0));
+    pushAll(found, layoutLinks(h.whole, body.runs, 0, 0));
     // (and the text boxes in them)
     for (const o of h.objects) boxLinks(o);
     for (const { id, tb } of h.tables) {
@@ -332,7 +340,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
         const cell = obj.table.rows[r]?.[c];
         if (!cl || !cell) return;
         const m = tb.pads[r]?.[c] ?? DEFAULT_MARGINS;
-        found.push(...layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
+        pushAll(found, layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
       }));
     }
   }
@@ -347,7 +355,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
 /** The headings (Heading 1 to 9) starting on each page, for the PDF's outline. */
 function headingsByPage(t: DocText, lay: DocLayout): Map<number, PdfHeading[]> {
   const out = new Map<number, PdfHeading[]>();
-  for (const e of tocEntries(t, 9)) {
+  for (const e of tocEntries(t, 9, lay.fields)) {
     const top = lay.paraTops[e.para];
     const page = top ? lay.pages[top.page] : undefined;
     if (!top || !page) continue;
@@ -361,9 +369,10 @@ function headingsByPage(t: DocText, lay: DocLayout): Map<number, PdfHeading[]> {
 /**
  * Every page of a document as shapes and text. `drawing` records a structure or table (its
  * picture's own coordinates and the box it shows); each is scaled into the place it has on
- * its page.
+ * its page. `missed`, when given, is told of pictures left out of a page because the settings that
+ * hide part of them couldn't be worked in; one in a header or footer once, not for every page it is on.
  */
-export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, style: DocStyle) => Picture | null): PrintPage[] {
+export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, style: DocStyle) => Picture | null, missed?: (n: number) => void): PrintPage[] {
   const width = (ch: string, size: number, family: string, bold: boolean, italic: boolean) =>
     docMeasure(ch, size, family, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`);
   // (Times New Roman, Arial and their stand-ins: letter by letter, kerned as laid out)
@@ -376,6 +385,8 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
   // (each page's headers and footers, found once)
   const hfsOn = new Map<number, PlacedHf[]>();
   for (const h of lay.hfs) hfsOn.set(h.page, [...(hfsOn.get(h.page) ?? []), h]);
+  const told = new Set<number>();
+  const leftOut = (id: number, n: number) => { if (!told.has(id)) { told.add(id); missed?.(n); } };
   return lay.pages.map((p) => {
     const ctx = new VectorContext(width, advances);
     const c = ctx as unknown as CanvasRenderingContext2D;
@@ -388,7 +399,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
     // tables go under the figures in their cells
     // (a table in a cell after the table holding it)
     const depth = (id: number) => (t.objects[id]?.kind === 'table' ? lay.tables.get(id)?.depth ?? 0 : 1e9);
-    const mine = lay.objects.filter((o) => o.page === p.index).sort((a, b) => depth(a.id) - depth(b.id));
+    const mine = lay.objects.filter((o) => o.page === p.index && o.box === undefined).sort((a, b) => depth(a.id) - depth(b.id));
     const order = [...mine.filter((o) => o.wrap === 'behind'), null, ...mine.filter((o) => o.wrap !== 'behind')];
     const drawObject = (o: PlacedObject) => {
       const obj = t.objects[o.id];
@@ -397,6 +408,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (n) {
           drawLayout(c, n.lay, 0, 0);
           for (const q of mathsIn(n.lay, lay.maths)) drawMath(c, q.m, q.x, q.y, q.m.family, q.m.color);
+          for (const q of boxObjects(t, lay, o)) drawObject(q);
         }
         return;
       }
@@ -422,7 +434,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         outline(s.off);
         c.fill();
         done();
-        if (!(obj?.kind === 'picture' && hasFx(obj.fx))) {
+        if (!(obj?.kind === 'picture' && showsFx(obj))) {
           c.fillStyle = '#fff';
           outline(0);
           c.fill();
@@ -433,29 +445,38 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         const tb = lay.tables.get(o.id);
         if (tb) drawDocTable(c, obj.table, tb, p.index, null, t.tableStyles);
       } else if (obj?.kind === 'textbox') {
-        if (obj.fill) { c.fillStyle = obj.fill; if (obj.geo) { c.beginPath(); traceGeo(c, obj.geo, o); c.fill(); } else c.fillRect(o.x, o.y, o.w, o.h); }
+        if (isInkObject(obj)) drawInk(c, obj, o);
+        else if (obj.fill) { c.fillStyle = obj.fill; if (obj.geo) { c.beginPath(); traceGeo(c, obj.geo, o); c.fill(); } else c.fillRect(o.x, o.y, o.w, o.h); }
         const bl = lay.boxes.get(o.id);
         if (bl) {
           const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
           drawLayout(c, bl, bx, by);
           for (const q of mathsIn(bl, lay.maths)) drawMath(c, q.m, bx + q.x, by + q.y, q.m.family, q.m.color);
+          for (const q of boxObjects(t, lay, o)) drawObject(q);
         }
       } else if (obj?.kind === 'math') {
         const m = lay.maths.get(o.id);
         if (m) drawMath(c, m, o.x, o.y + m.ascent, m.family, m.color);
       } else if (obj?.kind === 'picture' && obj.chart && !obj.rot) {
         // a chart drawn from its data at its size now, as on screen (its saved picture is only made again in its dialog)
+        const from = ctx.items.length;
         paintChartBox(c as unknown as CanvasRenderingContext2D, obj.chart, o.x, o.y, o.w, o.h);
+        // (flipped as on screen: its shapes mirrored in place, as a figure's are)
+        if (turn) pushAll(ctx.items, turnItems(ctx.items.splice(from), o, turn));
       } else if (obj?.kind === 'picture') {
         // (a picture whose effects hide part of it and can't be worked in now is left out, never printed whole: fxSrcToShare)
-        const src = obj.chart && !obj.fx ? chartPictureNow(obj.chart, o.w, o.h, obj.src) : fxSrcToShare(obj);
-        if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px: obj.px, ...(obj.crop ? { crop: obj.crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
+        const { src, px, crop } = obj.chart ? chartPictureAs(obj.chart, o.w, o.h, obj.src) : { src: fxSrcToShare(obj), px: obj.px, crop: obj.crop };
+        if (!src && obj.src) leftOut(o.id, 1);
+        if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px, ...(crop ? { crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       } else if (obj?.kind === 'drawing') {
         const drawn = drawing(obj.contents, t.drawingStyle);
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
         const fr = obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
-        if (pic) ctx.items.push(...(turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o)));
+        // (a figure of nothing but pictures left out has no picture at all: they are counted from the figure)
+        const gone = drawn ? drawn.missed ?? 0 : obj.contents.shapes.filter((s) => (s.kind === 'picture' ? !s.hidden && !!s.src && showsFx(s) && hidesPart(s.fx) : fillLeftOut(s))).length;
+        if (gone) leftOut(o.id, gone);
+        if (pic) pushAll(ctx.items, turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o));
       }
       if (look?.frame) {
         c.strokeStyle = look.frameColor ?? '#000';
@@ -474,6 +495,20 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
     const outline = heads.get(p.index);
     return { w: p.w, h: p.h, items: ctx.items, origin: { x: p.x, y: p.top }, ...(links.length ? { links } : {}), ...(outline ? { outline } : {}) };
   });
+}
+
+/** A line of ink, drawn as one: round-ended, in its own color, thickness and transparency. */
+export function drawInk(ctx: Pick<CanvasRenderingContext2D, 'save' | 'restore' | 'beginPath' | 'moveTo' | 'lineTo' | 'bezierCurveTo' | 'closePath' | 'stroke' | 'globalAlpha' | 'strokeStyle' | 'lineWidth' | 'lineCap' | 'lineJoin'>, o: InkObject, at: { x: number; y: number; w: number; h: number }): void {
+  const line = inkObjectLine(o, at);
+  ctx.save();
+  ctx.globalAlpha *= 1 - (o.clear ?? 0);
+  ctx.strokeStyle = o.fill ?? '#000000';
+  ctx.lineWidth = line.width;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.beginPath();
+  traceSteps(ctx, inkSteps(line.pts));
+  ctx.stroke();
+  ctx.restore();
 }
 
 /**

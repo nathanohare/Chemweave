@@ -5,6 +5,7 @@
 // Each reads a drawing from a file (or starts an empty one) and writes a new file, so a tester can
 // chain them: add a figure, save it as CDX, have ChemDraw save it again, compare.
 
+import { plainText } from './plain-text';
 import { existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { Doc } from '../model';
@@ -13,7 +14,9 @@ import { insertDrawing } from '../io/clipboard';
 import { OUT_FORMATS, IN_EXTENSIONS, writeDrawing, type OutFormat, type Drawing, type Written, type WriteOptions } from './ops';
 import { writeNew, FileExists, extensionNote } from './files';
 import { type PngOptions } from './png';
-import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type FigureType } from './figures';
+import { addFigure, setStereo, isFigureType, figureKind, FIGURE_TYPES, type Added, type FigureType } from './figures';
+import { figureAtoms } from './figure-kind';
+import { structureDoc } from '../sheet/structure-doc';
 import { installDom } from './engine';
 import { drawingObjects, compareDrawings, type CompareResult } from './compare';
 import { view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
@@ -48,6 +51,27 @@ async function startFrom(input: string, output: string, args: Args): Promise<{ d
   const doc = new Doc();
   const stem = output === '-' ? '' : (output.split(/[\\/]/).pop() ?? '').replace(/\.[^.]+$/, '');
   return { d: { name: stem || 'drawing', doc }, notes: [] };
+}
+
+/**
+ * Add a figure to a drawing read from a file. A Newman projection or torsion chart brings a structure
+ * of its own: a drawing that was one record of a structure file (one compound, with its data fields
+ * and atom numbers) then holds two: SD and SMILES files get a record for each, the first as it was.
+ */
+async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Added> {
+  const had = new Set(d.doc.atoms.keys());
+  if (!had.size || !d.record || (type !== 'newman' && type !== 'torsion')) return addFigure(d.doc, type, settings);
+  // (the record as it is, for SD and SMILES files, which hold one record for each compound)
+  const before = structureDoc(d.doc.contents(), d.doc.style), shapes = new Set(d.doc.shapes.keys());
+  // (numbered by its own copy too: the drawing gets the figure's atoms)
+  const record: Drawing = { ...d, doc: before, ...(d.numbered?.doc === d.doc ? { numbered: { ...d.numbered, doc: before } } : {}) };
+  const added = await addFigure(d.doc, type, settings);
+  const doc = structureDoc(d.doc.contents(), d.doc.style);
+  // (nor the first compound's chiral flag, which would be taken for this one's)
+  doc.bulk(() => { for (const id of shapes) if (doc.shapes.has(id)) doc.removeShape(id); for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
+  for (const k of ['record', 'fields', 'numbered', 'numbering'] as const) delete d[k];
+  d.each = doc.atoms.size ? [record, { name: `${type === 'newman' ? 'Newman projection' : 'Torsion chart'} structure`, doc, record: true }] : [record];
+  return added;
 }
 
 export type SaveOptions = WriteOptions & { png?: PngOptions };
@@ -236,14 +260,14 @@ const OUTPUT_PROPS = {
 };
 const INPUT_PROPS = {
   input: { type: 'string', description: `A drawing to start from (${IN_EXTENSIONS.join(', ')}); left out, a new empty drawing.` },
-  index: { type: 'integer', minimum: 0, description: 'For an input of several drawings (an SD or SMILES file\'s records, a PowerPoint file\'s slides, a Word file\'s figures): which one, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
+  index: { type: ['integer', 'string'], minimum: 0, description: 'For an input of several drawings (an SD or SMILES file\'s records, a PowerPoint file\'s slides, a Word file\'s figures): which one, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
 };
 
 const SETTINGS_HELP = 'Settings by type (all optional unless said): '
   + 'tlc {"lanes": [{"label", "spots": [Rf, or {"rf", "strength": "faint"|"strong", "spot_size": "small"|"large", "streak": true, "color"}]}], "solvent", "stain": "pencil"|"uv"|"kmno4"|"anisaldehyde"|"cam"|"pma"|"vanillin"|"ninhydrin"|"iodine", "show_rf", "lines", "width", "height"}; '
   + 'gel {"lanes": [{"label", "bands": [size, or {"size", "strength"}], "ladder": true|"1kb"|"100bp"|"protein"}], "unit": "bp"|"kb"|"kDa", "dye": "etbr"|"sybr"|"inverted"|"coomassie"|"silver", "note"}. DNA markers are converted to the gel unit. Use a separate gel for protein markers. '
   + 'mo {"atoms": ["N", "N"]} or {"molecule": "H2O"|"NH3"|"CO2"|"BF3"…} or {"levels": [{"column": "left"|"middle"|"right", "label", "energy" (0 bottom to 1 top, or any units), "orbitals", "electrons", "from"}], "titles": [left, middle, right]}, "electrons"; '
-  + 'energy {"levels": [{"label", "energy"}]} or {"paths": [{"name", "color", "levels": [...]}]}, "quantity" ("ΔG"), "unit" ("kcal/mol"), "style": "levels"|"curve", "barrier", "overall", "theory"; '
+  + 'energy {"levels": [{"label", "energy"}]} or {"paths": [{"name", "color" (a name or "#rrggbb"), "levels": [...]}]}, "quantity" ("ΔG"), "unit" ("kcal/mol"), "style": "levels"|"curve", "barrier", "overall", "theory"; '
   + 'torsion {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] different whole atom numbers from 1 in the SMILES (default: the first inner single bond), "step" (degrees that divide 360, 10 by default), "points": [{"phi", "energy"}] to fit energies from another program (each angle once; in "unit", kcal/mol by default), "unit", "insets", "names"}; '
   + 'newman {"smiles" (required; at most 40 atoms other than hydrogen), "bond": [front, back] as for torsion, "dihedral" (degrees between the largest groups; default: the most stable conformer), "kind": "newman"|"sawhorse", "conformer"}; '
   + 'crystal {"cif" (its text) or "cif_path", "block", "style": "ortep"|"ball"|"stick"|"fill"|"wire", "hydrogens", "labels", "width", "height"}; '
@@ -276,7 +300,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
       const output = resolve(str(args, 'output'));
       const format = outFormat(args, output);
       const { d, notes: readNotes } = await startFrom(input, output, args);
-      const added = await addFigure(d.doc, type, settingsOf(args.settings));
+      const added = await addTo(d, type, settingsOf(args.settings));
       const notes = await saveTo(d, output, format, { overwrite: args.overwrite === true, inputs: [...(input ? [input] : []), ...added.read] });
       const n = objectNumber(d, added.id);
       const text = [`Added ${article(added.kind)} ${added.kind}${n ? ` (object #${n})` : ''} and wrote ${output} (${format}).`, ...NOTE([...readNotes, ...added.notes, ...notes])].join('\n');
@@ -295,7 +319,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
         index: INPUT_PROPS.index,
         structure: { type: ['integer', 'string'], minimum: 1, description: 'Which structure of the drawing, counting from 1 (default 1): the "structure" number read_drawing gives each one.' },
         flag: { type: 'string', enum: ['abs', 'rel', 'rac', 'none'] },
-        groups: { type: ['array', 'string'], description: 'The groups, or their JSON text.', items: { type: 'object', properties: { type: { type: 'string', enum: ['abs', 'and', 'or', 'none'] }, group: { type: 'integer', minimum: 1 }, atoms: { type: ['array', 'string'], items: { type: 'integer', minimum: 1 } } }, required: ['type'] } },
+        groups: { type: ['array', 'string'], description: 'The groups, or their JSON text.', items: { type: 'object', properties: { type: { type: 'string', enum: ['abs', 'and', 'or', 'none'] }, group: { type: ['integer', 'string'], minimum: 1 }, atoms: { type: ['array', 'string'], items: { type: ['integer', 'string'], minimum: 1 } } }, required: ['type'] } },
         ...OUTPUT_PROPS,
       },
       required: ['input', 'output'],
@@ -322,7 +346,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
         ...OUTPUT_PROPS,
         v3000: { type: 'boolean', description: 'Molfiles, SD and RXN files as V3000 (default false: V2000 unless it can\'t hold the structure).' },
         chemdraw_objects: { type: 'boolean', description: 'PowerPoint and Word: structures as ChemDraw objects (default false: pictures).' },
-        dpi: { type: 'number', minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
+        dpi: { type: ['number', 'string'], minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
         background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
       },
       required: ['input', 'output'],
@@ -345,7 +369,8 @@ export const FIGURE_TOOLS: FigureTool[] = [
     async run(args) {
       const path = resolve(str(args, 'path'));
       const { d, notes } = await readOne(path, args);
-      return JSON.stringify({ name: d.name, ...(notes.length ? { note: notes.join(' ') } : {}), objects: await drawingObjects(d) }, null, 1);
+      const objects = await drawingObjects(d, notes);
+      return JSON.stringify({ name: d.name, ...(notes.length ? { note: notes.join(' ') } : {}), objects }, null, 1);
     },
   },
   {
@@ -357,9 +382,9 @@ export const FIGURE_TOOLS: FigureTool[] = [
       properties: {
         original: { type: 'string', description: 'The file as it was written first.' },
         copy: { type: 'string', description: 'The file another program saved from it.' },
-        original_index: { type: 'integer', minimum: 0, description: 'Which drawing of the original, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
-        copy_index: { type: 'integer', minimum: 0, description: 'Which drawing of the copy (a record, a slide, a Word figure), by its place in the file counting from 0 (default 0).' },
-        tolerance: { type: 'number', minimum: 0, description: 'How far, in points, an object may move or change size and still be the same (default 3).' },
+        original_index: { type: ['integer', 'string'], minimum: 0, description: 'Which drawing of the original, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
+        copy_index: { type: ['integer', 'string'], minimum: 0, description: 'Which drawing of the copy (a record, a slide, a Word figure), by its place in the file counting from 0 (default 0).' },
+        tolerance: { type: ['number', 'string'], minimum: 0, description: 'How far, in points, an object may move or change size and still be the same (default 3).' },
         all: { type: 'boolean', description: 'List the objects that are the same too (default false).' },
       },
       required: ['original', 'copy'],
@@ -452,6 +477,17 @@ export const FIGURE_OPTIONS = {
   v3000: { type: 'boolean' }, 'chemdraw-objects': { type: 'boolean' },
 } as const;
 
+const SAVES = ['output', 'to', 'index', 'force', 'v3000', 'chemdraw-objects', 'dpi', 'background'];
+/** The options each of these commands takes (--max-nesting goes with every command) and how many files or other words. */
+const TAKES: Record<string, { options: string[]; files: number }> = {
+  figure: { options: [...SAVES, 'input'], files: 2 },
+  stereo: { options: [...SAVES, 'flag', 'groups', 'structure'], files: 1 },
+  save: { options: SAVES, files: 1 },
+  objects: { options: ['index', 'json'], files: 1 },
+  compare: { options: ['original-index', 'copy-index', 'tolerance', 'all', 'json'], files: 2 },
+  sampler: { options: ['out-dir', 'which', 'split', 'cdx', 'force'], files: 0 },
+};
+
 /** The options as parseArgs gives them. */
 export interface FigureOpts {
   output?: string; to?: string; 'out-dir'?: string; force?: boolean; json?: boolean; input?: string; index?: string; flag?: string; groups?: string; structure?: string;
@@ -459,7 +495,7 @@ export interface FigureOpts {
   tolerance?: string; which?: string; split?: boolean; cdx?: boolean; v3000?: boolean; 'chemdraw-objects'?: boolean;
 }
 
-const log = (s: string) => process.stderr.write(s + '\n');
+const log = (s: string) => process.stderr.write(plainText(s) + '\n');
 
 /** A command given wrongly (exit code 2). */
 class Usage extends Error {}
@@ -477,6 +513,8 @@ function cliFormat(to: string | undefined, output: string): OutFormat {
 
 /** Formats that are not text, which a terminal can't show. */
 const BINARY = new Set<OutFormat>(['cdx', 'png', 'pdf', 'emf', 'pptx', 'docx']);
+/** Why a format is not written to standard output as it is (a terminal would be filled with a binary file's bytes), or null. */
+export const notForTerminal = (format: OutFormat): string | null => (BINARY.has(format) && process.stdout.isTTY ? `A ${format} file is not text: send it to a file with -o <file>, or pipe standard output into another program.` : null);
 
 /**
  * Write a command's drawing: to standard output for "-o -" (as draw does), else to the file
@@ -484,7 +522,8 @@ const BINARY = new Set<OutFormat>(['cdx', 'png', 'pdf', 'emf', 'pptx', 'docx']);
  */
 async function cliSave(d: Drawing, output: string, format: OutFormat, o: SaveOptions & { force: boolean; inputs: string[] }, head: string, notes: string[]): Promise<void> {
   if (output === '-') {
-    if (BINARY.has(format) && process.stdout.isTTY) throw new Usage(`A ${format} file is not text: send it to a file with -o <file>, or pipe standard output into another program.`);
+    const why = notForTerminal(format);
+    if (why) throw new Usage(why);
     const w = await writeAs(d, format, o);
     process.stdout.write(typeof w.data === 'string' ? w.data : Buffer.from(w.data));
     if (head) log(head);
@@ -509,11 +548,14 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
   const needOut = () => { if (!output) throw new Usage('Give the file to write with -o (or -o - and --to for standard output).'); };
   const notFor = (what: string[]) => { for (const w of what) throw new Usage(`${w} is not an option of chemweave ${command}.`); };
   const writeOpts: SaveOptions = { png, v3000: !!v.v3000, chemdrawObjects: !!v['chemdraw-objects'] };
-  const given = (o: Record<string, unknown>) => Object.entries(o).filter(([, x]) => x !== undefined && x !== false).map(([k]) => k);
+  const given = (o: Record<string, unknown>) => Object.entries(o).filter(([k, x]) => k !== 'max-nesting' && x !== undefined && x !== false).map(([k]) => k);
   try {
-    // (an option meant for another command is a mistake, not ignored)
-    if (command !== 'save' && command !== 'figure' && command !== 'stereo') notFor(given({ '--v3000': v.v3000, '--chemdraw-objects': v['chemdraw-objects'], ...(png.dpi !== undefined || png.background ? { '--dpi and --background': true } : {}) }));
-    if (command !== 'compare') notFor(given({ '--original-index': v['original-index'], '--copy-index': v['copy-index'], '--all': v.all, '--tolerance': v.tolerance }));
+    // (an option meant for another command, or a file too many, is a mistake, not ignored)
+    const takes = Object.hasOwn(TAKES, command) ? TAKES[command] : undefined;
+    if (takes) {
+      notFor(given(v as Record<string, unknown>).filter((k) => !takes.options.includes(k)).map((k) => `--${k}`));
+      if (rest.length > takes.files) throw new Usage(`chemweave ${command} takes ${takes.files === 0 ? 'no file' : takes.files === 1 ? 'one file' : command === 'figure' ? 'a figure type and its settings' : 'two files'}: ${rest[takes.files]} is one too many.`);
+    }
     switch (command) {
       case 'figure': {
         const [type, settings] = rest;
@@ -529,7 +571,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         }
         const input = v.input ? resolve(v.input) : '';
         const { d, notes: readNotes } = await startFrom(input, output, ix(v.index, 'index'));
-        const added = await addFigure(d.doc, type.toLowerCase() as FigureType, s);
+        const added = await addTo(d, type.toLowerCase() as FigureType, s);
         await cliSave(d, output, format, { force: !!v.force, inputs: [...inputs, ...(input ? [input] : []), ...added.read], ...writeOpts }, `Added ${article(added.kind)} ${added.kind}`, [...readNotes, ...added.notes]);
         return 0;
       }
@@ -563,12 +605,12 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         if (!file) return usage('Give the drawing to list.');
         const path = resolve(file);
         const { d, notes } = await readOne(path, ix(v.index, 'index'));
+        const objects = await drawingObjects(d, notes);
         for (const n of notes) log(`Note: ${n}`);
-        const objects = await drawingObjects(d);
         if (v.json) { process.stdout.write(JSON.stringify({ name: d.name, objects }, null, 2) + '\n'); return 0; }
         for (const o of objects) {
           const b = o.box;
-          process.stdout.write(`#${o.n} ${o.kind} at ${b.x1}, ${b.y1} to ${b.x2}, ${b.y2}${o.text ? `: ${o.text}` : ''}${o.details && Object.keys(o.details).length ? ` ${JSON.stringify(o.details)}` : ''}\n`);
+          process.stdout.write(`${plainText(`#${o.n} ${o.kind} at ${b.x1}, ${b.y1} to ${b.x2}, ${b.y2}${o.text ? `: ${o.text}` : ''}${o.details && Object.keys(o.details).length ? ` ${JSON.stringify(o.details)}` : ''}`)}\n`);
         }
         return 0;
       }
@@ -585,7 +627,7 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
           const db = await readOne(resolve(b), ix(v['copy-index'], 'copy_index'), 'copy_index');
           const r = await compareDrawings(da.d, db.d, tol);
           for (const n of [...da.notes, ...db.notes, ...r.notes]) log(`Note: ${n}`);
-          process.stdout.write((v.json ? JSON.stringify(r, null, 2) : compareText(r, a, b, !!v.all)) + '\n');
+          process.stdout.write((v.json ? JSON.stringify(r, null, 2) : plainText(compareText(r, a, b, !!v.all))) + '\n');
           return r.summary.changed + r.summary['changed kind'] + r.summary.lost + r.summary.added ? 1 : 0;
         } catch (e) {
           // (an error is not a difference: exit code 3, so a script can tell them apart)

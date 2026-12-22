@@ -189,8 +189,8 @@ describe('Name to Structure leaves a text box whose text changed during the look
 describe('a library entry takes its drawing together with its molfile', () => {
   const src = body('structuresFor', 'async function structuresFor(');
   it('takes the drawings before waiting for the weights', () => {
-    expect(src.indexOf('extractDrawing(')).toBeGreaterThan(-1);
-    expect(src.indexOf('extractDrawing(')).toBeLessThan(src.indexOf('await weighMolfiles'));
+    expect(src.indexOf('copiedDrawing(')).toBeGreaterThan(-1);
+    expect(src.indexOf('copiedDrawing(')).toBeLessThan(src.indexOf('await weighMolfiles'));
   });
   it('keeps each structure\'s own drawing even when the document changes while the weights are worked out', async () => {
     // a drawing of two structures; while the weights come back another drawing takes the place of the first
@@ -198,7 +198,7 @@ describe('a library entry takes its drawing together with its molfile', () => {
     const d = { bonds };
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ drawing: unknown; smiles: string }[]>>(src, 'structuresFor', {
       weighMolfiles: async (mbs: string[]) => { bonds.clear(); bonds.set(9, { id: 9, a1: 7, a2: 8 }); return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
-      extractDrawing: (_d: unknown, sel: { atoms: Set<number>; bonds: Set<number> }) => ({ contents: () => ({ atoms: [...sel.atoms], bonds: [...sel.bonds] }) }),
+      copiedDrawing: (_d: unknown, sel: { atoms: Set<number>; bonds: Set<number> }) => ({ contents: () => ({ atoms: [...sel.atoms], bonds: [...sel.bonds] }) }),
       // (the structure's atoms and the bonds between them, as libraryPart picks them)
       libraryPart: (dd: typeof d, p: { atoms: number[] }) => ({ atoms: new Set(p.atoms), bonds: new Set([...dd.bonds.values()].filter((b) => p.atoms.includes(b.a1) && p.atoms.includes(b.a2)).map((b) => b.id)) }),
       // (no ions grouped with these structures)
@@ -210,6 +210,7 @@ describe('a library entry takes its drawing together with its molfile', () => {
       genericNamesOf: () => [],
       // (no numbered repeat groups in it)
       numberedLeft: () => false,
+      repeatGroups: () => [],
     });
     const got = await structuresFor(d, [{ atoms: [1, 2] }, { atoms: [3, 4] }]);
     expect(got.map((g) => g.smiles)).toEqual(['mb1-2', 'mb3-4']);
@@ -262,7 +263,7 @@ describe('AutoSave leaves a drawing alone while a structure is drawn in its plac
 
 describe('a project answered "Don\'t Save" for stays as it was when closing is cancelled', () => {
   it('a cancelled close of the window clears the discarded mark of every open project', () => {
-    const b = block('if (!(await ws.closeAll())) {', "void invoke('quit_cancelled')");
+    const b = block('!(await ws.closeAll())) {', "void invoke('quit_cancelled')");
     expect(b).toContain('st.discarded = false');
     expect(b).toContain('siFileStates.get(t.si) ?? siWebStates.get(t.si)');
   });
@@ -310,13 +311,14 @@ describe('a library entry is called generic by the drawing as it was taken (outs
     const d = { bonds, hasR: true };
     const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ formula: string; mw: number }[]>>(src, 'structuresFor', {
       weighMolfiles: async (mbs: string[]) => { d.hasR = false; return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
-      extractDrawing: () => ({ contents: () => ({}) }),
+      copiedDrawing: () => ({ contents: () => ({}) }),
       libraryPart: () => ({}),
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
       flagOwners: () => new Map(),
       genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
       numberedLeft: () => false,
+      repeatGroups: () => [],
     });
     const [got] = await structuresFor(d, [{ atoms: [1, 2] }]);
     expect(got.formula).toBe('');

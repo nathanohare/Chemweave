@@ -204,7 +204,7 @@ describe('Clean Up Cycle ▸ a cycle of text alone is cleaned up under Lock Stru
   });
   it('is not a locked command for a cycle of text alone, though structures are drawn elsewhere on the page', () => {
     const lockedCommand = (holds: boolean, selected: number | null = 7) => runnable<(n: string) => boolean>(mainBody('function lockedCommand('), 'lockedCommand', {
-      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds },
+      editor: { structuresLocked: true, sel: { atoms: { size: 0 } }, hasSelection: () => false, selectedSmart: () => selected, smartHoldsStructures: () => holds, reactionHoldsStructures: () => holds, arrangeHoldsStructures: () => holds },
       doc: { atoms: { size: 6 } },
     });
     expect(lockedCommand(false)('clean-up-cycle')).toBe(false);
@@ -215,6 +215,25 @@ describe('Clean Up Cycle ▸ a cycle of text alone is cleaned up under Lock Stru
     expect(lockedCommand(false)('clean-up-reaction')).toBe(false);
     expect(lockedCommand(true)('clean-up-reaction')).toBe(true);
     expect(lockedCommand(false)('clean-up-reaction-orient')).toBe(true);
+    // (Arrange Scheme too: held where the scheme has a structure, with the reason, before its window opens)
+    expect(lockedCommand(false)('arrange-scheme')).toBe(false);
+    expect(lockedCommand(true)('arrange-scheme')).toBe(true);
+  });
+  it('copies and pastes nothing when Lock Structures holds the species cut or the box pasted into', async () => {
+    const said: string[] = [];
+    const cut = runnable<() => Promise<void>>(mainBody('async function cut('), 'cut', {
+      WHY: {}, flash: (m: string) => said.push(m), doc: {},
+      editor: { hasSelection: () => true, sel: {}, speciesHeld: () => true, onSmartLocked: () => said.push('locked'), cutTargets: () => { throw new Error('copied'); } },
+    });
+    await cut().catch(() => said.push('copied'));
+    expect(said).toEqual(['locked']);
+    const pasteInto = runnable<(id: number, got: unknown) => Promise<string>>(mainBody('async function pasteIntoSpeciesBox('), 'pasteIntoSpeciesBox', {
+      flash: (m: string) => said.push(m), isEmpty: () => true,
+      editor: { boxHeld: () => true, onSmartLocked: () => said.push('locked') },
+    });
+    // ('cancelled', so a picture's caller does not place the picture on the page instead)
+    expect(await pasteInto(3, { kind: 'none' })).toBe('cancelled');
+    expect(said).toEqual(['locked', 'locked']);
   });
   it('cleans up the conditions of an arrow with no structure beside it under the lock, and leaves a step with structures as it is', () => {
     const build = () => {
@@ -472,7 +491,7 @@ describe('Paste Reaction ▸ the pasted-reaction note is said before the page-ed
     const told = mainBody('async function keepPasteInsideTold(');
     expect(told).not.toContain('flash(');
     expect(told).toContain('larger than the room');
-    expect(mainBody('async function keepPasteInside(')).toContain('flash(told, 7000)');
+    expect(mainBody('async function keepPasteInside(')).toContain('note ? `${note} ${told}` : told');
   });
 });
 
@@ -491,8 +510,8 @@ describe('Curved arrows ▸ dragging one end leaves the other, drawn at a gap, a
       doc.addBond(a2, doc.addAtom(100 + 2 * L + 0.87 * L, 100 + 0.5 * L, 6).id, 1);
       // a radical dot of the first carbon, within 0.3 bond lengths of the gap's middle
       doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: 100 + 1.25 * L, y1: 100, x2: 100 + 1.25 * L, y2: 100 });
-      // another atom to drag the tail to
-      target = doc.addAtom(100 + L, 100 - 3 * L, 6).id;
+      // another atom, with lone pairs, to drag the tail to
+      target = doc.addAtom(100 + L, 100 - 3 * L, 8).id;
       doc.addBond(target, doc.addAtom(100 + 1.87 * L, 100 - 3.5 * L, 6).id, 1);
       r = doc.addArrow({ ...ARROW, tail: { x: 100 + L, y: 100 + 3 * L }, head: { x: 100 + L, y: 100 }, sweep: 1 }).id;
     });
@@ -501,9 +520,9 @@ describe('Curved arrows ▸ dragging one end leaves the other, drawn at a gap, a
     expect(pushEndAt(doc, m, { x: 100 + L, y: 100 }, 'head')).toEqual({ kind: 'gap', a1, a2 });
     const ed = editor(doc);
     const t = doc.atoms.get(target)!;
-    const patch = (ed as unknown as { snapPushEnd: (r: unknown, w: string, p: unknown) => { pin?: { head?: { on: string } } } | null }).snapPushEnd(doc.arrows.get(r)!, 'tail', { x: t.x, y: t.y });
+    const patch = (ed as unknown as { snapPushEnd: (r: unknown, w: string, p: unknown) => { patch: { pin?: { head?: { on: string } } } } | null }).snapPushEnd(doc.arrows.get(r)!, 'tail', { x: t.x, y: t.y });
     expect(patch).not.toBeNull();
     // the head stays pinned to the gap (the bond forming there), not to the atom the dot belongs to
-    expect(patch!.pin?.head?.on).toBe('gap');
+    expect(patch!.patch.pin?.head?.on).toBe('gap');
   });
 });

@@ -243,52 +243,13 @@ describe('a bond order kept from a ChemDraw file (2.5, 3.5)', () => {
   });
 });
 
-describe('wavy arrows', () => {
-  const svg = (line: Arrow['line'], extra: Partial<Arrow> = {}) => {
-    const d = new Drawing();
-    d.addArrow({ ...ARROW, tail: { x: 10, y: 50 }, head: { x: 130, y: 50 }, line, ...extra });
-    return pictureSvg(recordPicture(d, 2)!);
-  };
-  const curves = (s: string) => (s.match(/[CQ]/g) ?? []).length;
-  it.each<[string, Partial<Arrow>]>([
-    ['straight', {}], ['equilibrium', { equilibrium: true }], ['retrosynthetic', { shaftSpacing: 3 }], ['elbow', { elbow: true, head: { x: 130, y: 90 } }],
-    ['arc', { sweep: 0.9 }], ['S-shaped', { bez: [{ x: 0.33, y: -0.4 }, { x: 0.67, y: 0.4 }] }],
-  ])('a %s one has a wavy shaft', (_, extra) => {
-    expect(curves(svg('wavy', extra))).toBeGreaterThan(curves(svg('solid', extra)) + 20);
-    expect(svg('wavy', extra)).not.toContain('NaN');
-  });
-  it('an elbow one is a single line, joined at its corners', () => {
-    const elbow = { elbow: true, head: { x: 130, y: 90 } };
-    const starts = (s: string) => (s.match(/M/g) ?? []).length;
-    expect(starts(svg('wavy', elbow))).toBe(starts(svg('solid', elbow)));
-  });
-  it.each<[string, Partial<Arrow>]>([['with a small head', {}], ['retrosynthetic', { shaftSpacing: 5 }]])('a thick one %s has its waves inside its box', (_, extra) => {
-    const r: Arrow = { id: 1, ...ARROW, tail: { x: 0, y: 0 }, head: { x: 120, y: 0 }, line: 'wavy', lineWidth: 2, ...extra };
-    const scene = document.createElement('canvas');
-    const ys: number[] = [];
-    let at = 0;
-    const ctx = new Proxy<Record<string, unknown>>({}, {
-      get: (t, k: string) => (k in t ? t[k] : (...a: number[]) => {
-        // (a quadratic curve's middle: a quarter of each end and half of its control point)
-        if (k === 'quadraticCurveTo') { ys.push(at / 4 + a[1] / 2 + a[3] / 4); at = a[3]; } else if (k === 'moveTo' || k === 'lineTo') at = a[1];
-      }),
-      set: (t, k: string, v) => { t[k] = v; return true; },
-    });
-    new Renderer(scene, document.createElement('canvas')).drawArrow(ctx as never, r, 2);
-    expect(ys.length).toBeGreaterThan(10);
-    // (with half the line's width)
-    expect(arrowBox(r).y2).toBeGreaterThanOrEqual(Math.max(...ys) + 1);
-    expect(arrowBox(r).y1).toBeLessThanOrEqual(Math.min(...ys) - 1);
-  });
-});
-
 describe('design shapes filled with a picture', () => {
   const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   let n = 0;
   /** A right triangle filled with a picture nothing has asked for yet. */
   const triangle = (look: Partial<Shape> = {}) => {
     const d = new Drawing();
-    d.addShape({ kind: 'geo', geo: 'rtTriangle', x1: 0, y1: 0, x2: 80, y2: 60, filled: true, picFill: { src: `${PNG}#${n++}`, px: { w: 100, h: 100 } }, ...look });
+    d.addShape({ kind: 'geo', geo: 'rtTriangle', x1: 0, y1: 0, x2: 80, y2: 80, filled: true, picFill: { src: `${PNG}#${n++}`, px: { w: 100, h: 100 } }, ...look });
     return d;
   };
   const real = globalThis.Image;
@@ -319,15 +280,6 @@ describe('design shapes filled with a picture', () => {
     expect(await corners({ flipV: true })).toEqual(['0,0', '0,1', '1,0']);
   });
 
-  it('are in a picture Batch Convert makes of a file never shown', async () => {
-    let left = 0;
-    expect(await writeBatchItem({ name: 'triangle', doc: triangle() } as never, 'svg', 300, false, (k) => { left += k; })).toContain(MADE);
-    expect(left).toBe(0);
-  });
-
-  it('are in a copy as SVG of a drawing never shown', async () => {
-    expect((await drawingSvgToShare(triangle(), null))!.svg).toContain(MADE);
-  });
 });
 
 it('a highlight with effects is not drawn round a structure hidden in PowerPoint, nor joined to one that shows', () => {

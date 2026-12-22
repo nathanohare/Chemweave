@@ -7,9 +7,9 @@
 // back, until the energy settles). The scan is run both ways round and the lower energy kept at each angle, so a
 // group that flips part way (a methyl's hydrogens) does not leave a step in the curve.
 
-import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
+import { Molecule, ForceFieldMMFF94 } from 'openchemlib';
 import { sideOf, torsion, type NewmanMol } from './newman';
-import { absoluteMolfile, putBackIons, withoutLoneIons } from './model3d-build';
+import { drawnMolecule, putBackIons, shapesOf, withoutLoneIons } from './model3d-build';
 
 export interface ScanPoint {
   /** The torsion a–b–c–d, degrees (0 to 360). */
@@ -56,12 +56,10 @@ function positionsKey(ff: ForceFieldMMFF94, m: Molecule): string | null {
 
 /** The molecule the conformer generator makes (with its hydrogens), at positions `xyz`. */
 export function moleculeAt(molblock: string, xyz: number[]): Molecule | null {
-  const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
+  const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
-  const gen = new ConformerGenerator(1);
-  if (!gen.initializeConformers(core)) return null;
-  const g = gen.getNextConformerAsMolecule();
+  const g = shapesOf(core, 1)?.();
   const c = g && putBackIons(g, mol, ions);
   if (!c || c.getAllAtoms() * 3 !== xyz.length) return null;
   for (let i = 0; i < c.getAllAtoms(); i++) { c.setAtomX(i, xyz[3 * i]); c.setAtomY(i, xyz[3 * i + 1]); c.setAtomZ(i, xyz[3 * i + 2]); }
@@ -135,6 +133,7 @@ function relaxAt(m: Molecule, t: [number, number, number, number], moving: numbe
 export function scanTorsion(molblock: string, xyz: number[], t: [number, number, number, number], opts: ScanOptions): ScanResult | null {
   const start = moleculeAt(molblock, xyz);
   if (!start) return null;
+  noMmffCheck(start);
   const mol = describe(start);
   const moving = sideOf(mol, t[2], t[1]);
   if (!moving) return null;
@@ -157,6 +156,23 @@ export function scanTorsion(molblock: string, xyz: number[], t: [number, number,
   }
   const e0 = Math.min(...best.map((p) => p.raw));
   return { points: best.map((p) => ({ phi: p.phi, energy: p.raw - e0, xyz: p.xyz })), relaxed, method: 'MMFF94s+' };
+}
+
+/**
+ * Throws a readable reason when MMFF94s+ has no parameters for one of the molecule's atoms (boron
+ * and most metals: OpenChemLib then can't assign an atom type), in place of the force field's own
+ * message, so the scan says why it can't be made. Any other failure is thrown on unchanged.
+ */
+export function noMmffCheck(m: Molecule): void {
+  try {
+    new ForceFieldMMFF94(m, ForceFieldMMFF94.MMFF94SPLUS);
+  } catch (e) {
+    // (only that failure, "Couldn't assign an atom type to atom 3 (B)": any other is said as it is)
+    const said = String((e as Error)?.message ?? e);
+    if (!said.includes("Couldn't assign an atom type")) throw e;
+    const atom = /\(([A-Z][a-z]?)\)/.exec(said)?.[1];
+    throw new Error(`MMFF94s+ has no parameters for ${atom ? `its ${atom} atom` : 'one of its atoms'}, so this bond can't be scanned.`);
+  }
 }
 
 /**

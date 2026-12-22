@@ -33,6 +33,8 @@ const inBox = (i: HTMLInputElement, n: number) => Number.isFinite(n) && n >= Num
 export class MasterPanel {
   /** What the panel shows now (its controls are made again only when this changes). */
   private shown = '';
+  /** The presentation its controls were made for (each writes into that one). */
+  private shownFor: Deck | null = null;
   /** Each control's way of showing the current value. */
   private fills: (() => void)[] = [];
 
@@ -43,12 +45,14 @@ export class MasterPanel {
     const deck = this.hooks.deck();
     const on = !!deck?.inMasterView;
     this.el.hidden = !on;
-    if (!deck || !on) { this.shown = ''; return; }
+    if (!deck || !on) { this.shown = ''; this.shownFor = null; return; }
     const caps = this.hooks.picked();
     const page = deck.current?.layout ?? '';
     const key = caps.length ? `ph:${page}:${caps.map((c) => c.id).join(',')}` : page === MASTER_PAGE ? 'master' : `layout:${page}`;
-    if (key !== this.shown) {
+    // (another presentation's Slide Master view, on the same page, needs controls of its own)
+    if (key !== this.shown || deck !== this.shownFor) {
       this.shown = key;
+      this.shownFor = deck;
       this.fills = [];
       this.el.replaceChildren();
       if (caps.length) this.placeholder(deck, caps);
@@ -116,7 +120,9 @@ export class MasterPanel {
       const typed = i.value;
       onChange(typed);
       for (const f of this.fills) f();
-      if (i.value !== typed && typed.trim() && Math.abs(Number(i.value) - Number(typed)) <= 0.05 + 1e-9) i.value = typed;
+      // (one outside the box's limits was refused or brought within them: never kept, however near)
+      const n = Number(typed), taken = !(i.min && n < Number(i.min)) && !(i.max && n > Number(i.max));
+      if (i.value !== typed && typed.trim() && taken && Math.abs(Number(i.value) - n) <= 0.05 + 1e-9) i.value = typed;
     });
     return i;
   }
@@ -161,7 +167,8 @@ export class MasterPanel {
     const kind = picked[0].ph!;
     const base = () => doc.textStyles?.[first()?.ph ?? kind];
     // the master's look for this kind of placeholder (what a layout's own values take the place of)
-    const master = (): PlaceholderFmt => masterFmt(def ? withLayout(deck.master, def) : deck.master, first()?.ph ?? kind, def?.id);
+    const masterOf = (ph: Placeholder): PlaceholderFmt => masterFmt(def ? withLayout(deck.master, def) : deck.master, ph, def?.id);
+    const master = () => masterOf(first()?.ph ?? kind);
     const edit = (label: string, fn: (c: Caption) => Partial<Caption>) => {
       this.hooks.finishTyping();
       doc.edit(label, () => { for (const c of caps()) doc.updateCaption(c.id, fn(c)); });
@@ -169,9 +176,11 @@ export class MasterPanel {
     const setRuns = (label: string, k: 'font' | 'size' | 'color' | 'bold' | 'italic', v: unknown) => edit(label, (c) => ({
       runs: c.runs.map((r) => { const o = { ...r } as Record<string, unknown>; if (v === undefined) delete o[k]; else o[k] = v; return o as unknown as Caption['runs'][number]; }),
     }));
-    const setPara = (label: string, patch: (p: NonNullable<Caption['paras']>[number]) => void) => edit(label, (c) => {
+    // (`m`: the master's look for that placeholder's own kind: a title and a text box picked together have one each)
+    const setPara = (label: string, patch: (p: NonNullable<Caption['paras']>[number], m: PlaceholderFmt) => void) => edit(label, (c) => {
       const n = Math.max(1, ...[c.paras?.length ?? 0], 1 + c.runs.reduce((k, r) => k + (r.text.match(/\n/g)?.length ?? 0), 0));
-      return { paras: Array.from({ length: n }, (_, i) => { const p = { ...(c.paras?.[i] ?? {}) }; patch(p); return p; }) };
+      const m = masterOf(c.ph ?? kind);
+      return { paras: Array.from({ length: n }, (_, i) => { const p = { ...(c.paras?.[i] ?? {}) }; patch(p, m); return p; }) };
     });
     const text = (k: 'font' | 'size' | 'color' | 'bold' | 'italic') => { const c = first(); return c?.runs[0]?.[k] ?? base()?.[k]; };
     const ownText = (k: 'font' | 'size' | 'color' | 'bold' | 'italic') => { const c = first(); return !!c && c.runs.some((r) => r[k] !== undefined); };
@@ -212,17 +221,17 @@ export class MasterPanel {
     bullets.addEventListener('change', () => setPara('Bullets', (p) => { if (bullets.value === 'none') delete p.list; else p.list = bullets.value as 'bullet' | 'number'; }));
     this.fills.push(() => { bullets.value = String(para().bullet ?? 'none'); });
     looks(bullets, () => !ownPara('bullet'));
-    this.row('Bullets', [bullets], isLayout ? { own: () => ownPara('bullet'), run: () => setPara('Bullets', (p) => { const m = master().bullet; if (!m || m === 'none') delete p.list; else p.list = m; }) } : undefined);
+    this.row('Bullets', [bullets], isLayout ? { own: () => ownPara('bullet'), run: () => setPara('Bullets', (p, m) => { if (!m.bullet || m.bullet === 'none') delete p.list; else p.list = m.bullet; }) } : undefined);
     const ls = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (n > 0) edit('Line Spacing', () => ({ lineSpacing: n === 1 ? undefined : n })); }, { min: '0.5', max: '5', step: '0.1', 'aria-label': 'Line spacing' });
     this.fills.push(() => { ls.value = String(para().lineSpacing ?? 1); });
     looks(ls, () => !ownPara('lineSpacing'));
-    this.row('Line spacing', [ls], isLayout ? { own: () => ownPara('lineSpacing'), run: () => edit('Line Spacing', () => ({ lineSpacing: master().lineSpacing === 1 ? undefined : master().lineSpacing })) } : undefined);
+    this.row('Line spacing', [ls], isLayout ? { own: () => ownPara('lineSpacing'), run: () => edit('Line Spacing', (c) => { const m = masterOf(c.ph ?? kind); return { lineSpacing: m.lineSpacing === 1 ? undefined : m.lineSpacing }; }) } : undefined);
     for (const k of ['spaceBefore', 'spaceAfter'] as const) {
       const label = k === 'spaceBefore' ? 'Before' : 'After';
       const i = this.input('number', 'mp-num', (v) => { const n = Math.max(0, parseFloat(v) || 0); setPara(`Space ${label}`, (p) => { if (n) p[k] = n; else delete p[k]; }); }, { min: '0', max: '200', step: '1', 'aria-label': `Space ${label.toLowerCase()}` });
       this.fills.push(() => { i.value = String(para()[k] ?? 0); });
       looks(i, () => !ownPara(k));
-      this.row(label, [i, this.unit('pt')], isLayout ? { own: () => ownPara(k), run: () => setPara(`Space ${label}`, (p) => { const m = master()[k]; if (m) p[k] = m; else delete p[k]; }) } : undefined);
+      this.row(label, [i, this.unit('pt')], isLayout ? { own: () => ownPara(k), run: () => setPara(`Space ${label}`, (p, m) => { const v = m[k]; if (v) p[k] = v; else delete p[k]; }) } : undefined);
     }
 
     if (picked.length === 1) {
@@ -234,8 +243,8 @@ export class MasterPanel {
         if (!c) return;
         const r = rect();
         const f = { x: patch.x ?? r.x1, y: patch.y ?? r.y1, w: patch.w ?? r.x2 - r.x1, h: patch.h ?? r.y2 - r.y1 };
-        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
-        edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH }));
+        const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify, ...(c.inBox ? { text: c.inBox } : {}) }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
+        edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH, ...(c.inBox ? { inBox: fields.inBox } : {}) }));
       };
       // (a width or height must be within its box's limits, 0.5% to 1000% of the slide; a box can start off the slide, so X and Y can be anything)
       const num = (label: string, get: () => number, set: (v: number) => void, size = false) => {
@@ -255,8 +264,7 @@ export class MasterPanel {
       reset.textContent = 'Reset Placeholder to Master';
       reset.title = 'Its font, size, color, bold, italic, bullets and spacing come from the slide master again';
       reset.addEventListener('click', () => {
-        const m = master();
-        edit('Reset Placeholder', (c) => ({
+        edit('Reset Placeholder', (c) => { const m = masterOf(c.ph ?? kind); return {
           runs: c.runs.map((r) => { const { font: _f, size: _s, color: _c, bold: _b, italic: _i, ...rest } = r; void _f; void _s; void _c; void _b; void _i; return rest; }),
           lineSpacing: m.lineSpacing === 1 ? undefined : m.lineSpacing,
           paras: (c.paras ?? [{}]).map((p) => {
@@ -266,7 +274,7 @@ export class MasterPanel {
             if (m.spaceAfter) o.spaceAfter = m.spaceAfter; else delete o.spaceAfter;
             return o;
           }),
-        }));
+        }; });
       });
       this.el.append(reset);
     }
@@ -276,7 +284,13 @@ export class MasterPanel {
 
   private master(deck: Deck): void {
     const m = () => deck.master;
-    const set = (patch: Partial<Master>) => { this.hooks.finishTyping(); deck.setMaster({ ...m(), ...patch }); };
+    const set = (patch: Partial<Master>) => {
+      // (a box can say the same twice, on a key and as it is left: one step to undo)
+      const was = m();
+      if ((Object.keys(patch) as (keyof Master)[]).every((k) => JSON.stringify(patch[k]) === JSON.stringify(was[k]))) return;
+      this.hooks.finishTyping();
+      deck.setMaster({ ...m(), ...patch });
+    };
     this.head('Slide Master', 'Every slide\'s background, shapes, logo, numbers and footer. Select the title or text box on the page to set the text styles every layout starts from.');
 
     this.sub('Text styles');

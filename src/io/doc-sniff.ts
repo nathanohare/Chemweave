@@ -2,6 +2,7 @@
 // loading their readers and writers (which load the first time a document is opened or saved).
 
 import { cfbPeek, isCfb } from './cfb';
+import { odfMimetype } from './odf-mime';
 
 const MIME = 'application/vnd.oasis.opendocument.text';
 const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
@@ -14,9 +15,8 @@ export const isRtf = (b: Uint8Array): boolean => b.length > 5 && String.fromChar
 
 /** Is this an OpenDocument text? (Its first file, `mimetype`, says so, uncompressed.) */
 export function isOdt(bytes: Uint8Array): boolean {
-  if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
-  const head = String.fromCharCode(...bytes.subarray(30, 120));
-  return head.startsWith(`mimetype${MIME}`) && !head.startsWith(`mimetype${MIME}-`);
+  const m = odfMimetype(bytes);
+  return !!m && m.startsWith(MIME) && !m.startsWith(`${MIME}-`);
 }
 
 /** Is this an old Word document (a compound file with a WordDocument stream)? */

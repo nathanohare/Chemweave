@@ -4,6 +4,7 @@ import { usedStereoGroups, type Doc } from '../model';
 import { addMolfile, readMolfile } from './chem-formats';
 import { maxOf, minOf, pushAll } from './min-max';
 import { sdRecords } from './molfile-3d';
+import { moveStructure } from '../chem/move-structure';
 
 /** At most this many structures are pasted from one SD text, side by side (File ▸ Open takes any number). */
 export const MAX_PASTED_RECORDS = 100;
@@ -43,24 +44,30 @@ export function pastedRecordsNote(got: { records: string[]; skipped: number; mor
  * Adds each molfile to the drawing, left to right in a row centred on (cx, cy), two bond lengths
  * apart. The ids of every atom added, in order. Several molfiles always get stereo group numbers
  * of their own (two records' &1 are two groups, not one), so `keepGroups` counts for one only.
+ * The repeat brackets drawn go into `opts.shapes`, each record's moved with its atoms (a repeat group
+ * is the atoms its brackets enclose).
  */
 export function addMolfileRow(doc: Doc, molblocks: string[], cx: number, cy: number, opts: Parameters<typeof addMolfile>[4] = {}): number[] {
   const gap = 2 * doc.style.bondLength;
   const all: number[] = [];
-  const parts: { ids: number[]; x1: number; x2: number }[] = [];
+  const parts: { ids: number[]; brackets: number[]; x1: number; x2: number }[] = [];
   // (the drawing's AND and OR numbers read once, and kept up to date as each record is added, not read again for each)
   const each = molblocks.length > 1 ? { ...opts, keepGroups: false, usedGroups: usedStereoGroups(doc) } : opts;
   for (const mb of molblocks) {
-    const ids = addMolfile(doc, mb, cx, cy, each);
+    const brackets: number[] = [];
+    const ids = addMolfile(doc, mb, cx, cy, { ...each, shapes: brackets });
     const xs = ids.map((id) => doc.atoms.get(id)!.x);
-    parts.push({ ids, x1: xs.length ? minOf(xs) : cx, x2: xs.length ? maxOf(xs) : cx });
+    parts.push({ ids, brackets, x1: xs.length ? minOf(xs) : cx, x2: xs.length ? maxOf(xs) : cx });
   }
   const width = parts.reduce((w, p) => w + (p.x2 - p.x1), 0) + gap * Math.max(0, parts.length - 1);
   let left = cx - width / 2;
   for (const p of parts) {
-    if (parts.length > 1) doc.moveAtoms(p.ids, left - p.x1, 0);
+    // (every record was put down at the same place, one over the other, so which brackets are whose is
+    // known only from the reading)
+    if (parts.length > 1) moveStructure(doc, p.ids, p.brackets, { x: left - p.x1, y: 0 });
     left += p.x2 - p.x1 + gap;
     pushAll(all, p.ids);
+    if (opts.shapes) pushAll(opts.shapes, p.brackets);
   }
   return all;
 }

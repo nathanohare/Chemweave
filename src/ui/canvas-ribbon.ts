@@ -64,9 +64,10 @@ export type RibbonItem = RibbonButton | RibbonFlyout;
 /**
  * A group: its buttons, or one built specially: the Format Favorites gallery, the Clipboard (Paste,
  * Cut, Copy and Format Painter, as the Spreadsheet's Home tab has them), or the Font and Paragraph
- * groups (every button and box of the text formatting bar, which hides while they show).
+ * groups (every button and box of the text formatting bar, which hides while they show), or the
+ * Draw tab's Ink group (draw-tab.ts).
  */
-export interface RibbonGroup { name: string; items: RibbonItem[]; gallery?: 'favorites'; special?: 'clipboard' | 'font' | 'paragraph' }
+export interface RibbonGroup { name: string; items: RibbonItem[]; gallery?: 'favorites'; special?: 'clipboard' | 'font' | 'paragraph' | 'ink' }
 export interface RibbonTab { id: string; title: string; groups: RibbonGroup[] }
 
 const c = (cmd: string, label: string, major = false): RibbonCmd => ({ cmd, label, major });
@@ -77,6 +78,15 @@ export const isFlyout = (it: RibbonItem): it is RibbonFlyout => 'fly' in it;
 const onOff = (cmd: string, label: string): RibbonCmd => ({ cmd, label, check: true });
 /** Every button of a group, those in its flyouts too. */
 export const buttonsOf = (g: RibbonGroup): RibbonButton[] => g.items.flatMap((it) => (isFlyout(it) ? it.items.filter((x): x is RibbonButton => !!x && !('head' in x)) : [it]));
+
+/** The Draw tab's tooltips, as every mode's ribbon has them. */
+export const INK_TIPS = {
+  pen: 'Pen: write or draw freehand with a stylus, a mouse, or a finger until a stylus is used',
+  highlighter: 'Highlighter: mark over anything with see-through ink',
+  eraser: 'Ink Eraser: click or drag over ink to remove it, a stroke at a time',
+  toolbox: 'Ink Toolbox: these pens and options in a bar that floats over the page, in every mode',
+  always: 'Pen Always Draws Ink: a stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool',
+};
 
 /** What the Canvas ribbon holds. Home is the essentials; the other tabs take the rest. */
 export const CANVAS_TABS: RibbonTab[] = [
@@ -136,8 +146,22 @@ export const CANVAS_TABS: RibbonTab[] = [
           t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond', 'Dihedral rotation scan'),
         ] },
       ] },
-      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('model-3d', '3-D Model…')] },
+      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('resonance-structures', 'Resonance Structures…'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('model-3d', '3-D Model…')] },
       { name: 'Lab', items: [c('tlc-plate', 'TLC Plate', true), c('insert-table', 'Table'), c('rgroup-table', 'R-Group Table…'), c('expand-generic', 'Expand Generic Structure')] },
+    ],
+  },
+  {
+    // (Office's Draw tab, the same in every mode)
+    id: 'draw', title: 'Draw', groups: [
+      { name: 'Drawing Tools', items: [
+        { ...c('draw-select', 'Select', true), tip: 'Select: put the pen down, and click or drag a box around what to select' },
+        { ...c('draw-lasso', 'Lasso Select', true), tip: 'Lasso Select: drag a loop around ink or anything else to select it' },
+        { ...c('ink-eraser', 'Ink Eraser', true), tip: INK_TIPS.eraser },
+        { ...c('ink-pen', 'Pen', true), tip: INK_TIPS.pen },
+        { ...c('ink-highlighter', 'Highlighter', true), tip: INK_TIPS.highlighter },
+      ] },
+      { name: 'Ink', items: [], special: 'ink' },
+      { name: 'Stylus', items: [{ ...c('pen-draws-ink', 'Pen Always Draws Ink', true), tip: INK_TIPS.always }, { ...c('toolbox-ink', 'Ink Toolbox', true), tip: INK_TIPS.toolbox }] },
     ],
   },
   {
@@ -190,6 +214,8 @@ export interface CanvasRibbonHost {
   thumb?(item: RibbonCmd): string | undefined;
   /** Fill the Font and Paragraph groups' rows with the text formatting bar's buttons and boxes. */
   textGroups(font: HTMLElement, paragraph: HTMLElement): void;
+  /** Fill the Draw tab's Ink group with the pen's color, thickness and transparency. */
+  inkGroup?(row: HTMLElement): void;
   /** Paste's ▾: its menu, under the button. */
   pasteMenu(at: DOMRect): void;
   /** A button's ▾ (RibbonItem.menu): its options, under the button. */
@@ -300,6 +326,7 @@ export class CanvasRibbon {
         if (g.special === 'paragraph') group.classList.add('rb-fold-always');
         text[g.special] = row;
       }
+      if (g.special === 'ink') this.host.inkGroup?.(row);
       if (g.gallery) {
         // the gallery fills its host itself (main.ts mounts every [data-favorites-gallery])
         row.className = 'rb-row cr-gallery';

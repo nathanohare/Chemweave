@@ -223,7 +223,7 @@ pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: St
 
 /// Whether a key is saved that would be sent: `base` is the address now chosen (for "Other", a key
 /// saved for another address is not sent, so it isn't reported as saved).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ai_key_has(app: tauri::AppHandle, provider: String, base: Option<String>) -> bool {
     read_keys(&app).get(&provider).is_some_and(|s| key_usable(&provider, s, base.as_deref()))
 }
@@ -285,11 +285,12 @@ pub async fn ai_request(
     if let Some(b) = body {
         req = req.header("content-type", "application/json").body(b);
     }
-    let res = req.send().await.map_err(|e| format!("Could not reach the AI service: {e}"))?;
+    // (reqwest's own message names the whole address, which can hold a password: it is left out)
+    let res = req.send().await.map_err(|e| format!("Could not reach the AI service at {}: {}", crate::address::shown_url(&base), e.without_url()))?;
     let status = res.status().as_u16();
     let bytes = crate::web::read_capped(res, MAX_BYTES)
         .await
-        .map_err(|e| format!("Could not read the AI service's answer: {e}"))?
+        .map_err(|e| format!("Could not read the AI service's answer: {}", e.without_url()))?
         .ok_or("The AI service's answer is too large.")?;
     Ok(AiReply { status, body: String::from_utf8_lossy(&bytes).into_owned() })
 }

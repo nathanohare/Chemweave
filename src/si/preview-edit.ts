@@ -8,7 +8,7 @@
 // to the printed text is made at the same place in the stored value; a change that touches only
 // what the program added is refused.
 
-import { escapeMarkupLines, markerLength, plainWithPlaces, startsMarker } from './markup';
+import { escapeMarkupLines, isObjectLine, markerLength, parseMarkup, plainWithPlaces, startsMarker } from './markup';
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
 // (a name's printed characters and its italic asterisks, as nameRuns reads them: the stereo asterisk of
 // (1R*) prints, also beside typed italics; coordinators #1162, from #1125)
@@ -22,11 +22,11 @@ export type EditKind =
   /** It runs over more than one source (a field and the text after it): refused. */
   | { kind: 'across' };
 
-/** Sources whose stored value is the markup text format (escaped when typed into). */
+/** Sources whose stored value is the markup text format (escaped when typed into). Not a compound's name, whose only markup is its italics (markupOf). */
 export function markupSrc(src: string): boolean {
   const s = parseSrc(src);
   if (!s) return false;
-  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references' || s.field === 'name'));
+  return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references'));
 }
 
 /**
@@ -96,11 +96,15 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
   }
   // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl", and with ")-*tert*" of
   // "(1R*)-*tert*-butyl" replaced by a backslash, "(1R\*\-butyl". Only two italic asterisks of the name side by side,
-  // near the edit: not an escaped one or a stereo asterisk, and not an empty ** further off, which turns automatic italics off)
+  // near the edit, that the edit brought together: not an escaped one or a stereo asterisk, and not an empty ** typed to
+  // turn automatic italics off, which was side by side already, before the edit or after it)
   if (toggles) {
+    const own = [...stars], gone = dropped ? 1 : 0;
+    const before = own.filter((i) => i < ra).length - gone, after = own.filter((i) => i >= rb).length - (kept ? 0 : gone);
     for (let i = Math.max(0, ra - 2); i <= ra + put.length + kept.length + 2 && i < out.length - 1;) {
-      const st = out[i] === '*' && out[i + 1] === '*' ? nameItalicStars(out) : undefined;
-      if (st?.has(i) && st.has(i + 1)) { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
+      const st = out[i] === '*' && out[i + 1] === '*' ? [...nameItalicStars(out)] : [];
+      const k = st.indexOf(i);
+      if (k >= 0 && st[k + 1] === i + 1 && k + 1 >= before && k < st.length - after) { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
     }
   }
   // (a name with no italics typed: taking out the ")" or "," after the stereo asterisk of (1R*) would make
@@ -112,7 +116,8 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
     }
     out = esc;
   }
-  return out;
+  // (a name with nothing left to print is empty: no lone ** stays behind)
+  return namePlainWithPlaces(out).plain ? out : '';
 }
 
 /** Whether a source's value can hold more than one paragraph (a text kept in its own file). */
@@ -252,39 +257,148 @@ function lineUpMiddle(a: string, b: string): { map: number[]; gaveUp: [number, n
  * For each character of a field's `printed` text, the character of the stored value `raw` it is
  * (-1: one the program added). A markup value is lined up without its markers (found in one
  * pass), so a long field with a great deal of formatting is lined up as one without; `gaveUp`
- * is the stretch of `printed` that was too different from the stored text to be lined up.
+ * is the stretch of `printed` that was too different from the stored text to be lined up, and
+ * `hidden` the figures' and tables' lines that print nothing of the field.
  */
-function lineUpStored(raw: string, printed: string, markup: Markup): { map: number[]; gaveUp: [number, number] | null } {
-  if (!markup) return lineUpMiddle(raw, printed);
-  const { plain, at } = markup === 'name' ? namePlainWithPlaces(raw) : plainWithPlaces(raw);
+function lineUpStored(raw: string, printed: string, markup: Markup): { map: number[]; gaveUp: [number, number] | null; hidden: StoredLine[] } {
+  if (!markup) return { ...lineUpMiddle(raw, printed), hidden: [] };
+  const all = markup === 'name' ? namePlainWithPlaces(raw) : withoutLinks(raw, plainWithPlaces(raw));
+  const hidden = markup === 'name' ? [] : hiddenObjects(raw, printed);
+  const { plain, at } = hidden.length ? withoutLines(all, hidden, raw.length) : all;
   const { map, gaveUp } = lineUpMiddle(plain, printed);
-  return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp };
+  return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp, hidden };
 }
 
-/** The printed text of a source: its spans' text in order, a paragraph's end between spans of different paragraphs. */
-export function printedOf(text: string, spans: readonly SourceSpan[], src: string): { printed: string; at: (docPos: number) => number } {
+/** `plainWithPlaces` without the mentions' and citations' links: the program prints their labels, so no printed letter is one of an id's. */
+function withoutLinks(raw: string, all: { plain: string; at: number[] }): { plain: string; at: number[] } {
+  const links = linksIn(raw);
+  if (!links.length) return all;
+  const at: number[] = [];
+  let plain = '', k = 0;
+  for (let i = 0; i < all.at.length; i++) {
+    const p = all.at[i];
+    while (k < links.length && links[k][1] <= p) k++;
+    if (k < links.length && p >= links[k][0]) continue;
+    plain += all.plain[i];
+    at.push(p);
+  }
+  return { plain, at };
+}
+
+/** A line of a stored text: its place, up to its line break. */
+interface StoredLine { start: number; end: number; /** which line of the text it is */ line: number }
+
+/** What a stored line prints as text of its own: its markers taken out, and a mention or citation, whose label the program writes. */
+const ownText = (line: string): string => parseMarkup(line)[0].runs.map((r) => (r.ref ? '' : r.text)).join('');
+
+/** A text's letters and digits, for telling whether a stored line is a printed paragraph. */
+const lettersOf = (s: string): string => s.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+
+/**
+ * The figure, table and picture lines of a section's text that print none of its text: one with no
+ * caption on its line, or whose caption is kept with the figure itself (object-captions.ts), so the
+ * words left on the line print nowhere. What is typed beside one must not be lined up with it.
+ */
+export function hiddenObjects(raw: string, printed: string): StoredLine[] {
+  if (!raw.includes('!')) return [];
+  const objects: (StoredLine & { text: string })[] = [], order: { text: string; object: boolean }[] = [];
+  let start = 0, others = 0;
+  for (const [i, line] of raw.split('\n').entries()) {
+    const object = isObjectLine(line), text = ownText(line).trim();
+    if (object) objects.push({ start, end: start + line.length, line: i, text });
+    else if (text) others++;
+    if (text) order.push({ text, object });
+    start += line.length + 1;
+  }
+  const captioned = objects.filter((o) => o.text).length;
+  if (!objects.length) return [];
+  const paras = printed.split('\n').filter((p) => p.trim());
+  // (as many printed paragraphs as lines with text of their own tell it without reading them)
+  if (!captioned || paras.length === others) return objects;
+  if (paras.length === others + captioned) return objects.filter((o) => !o.text);
+  // (each text's printed paragraphs, in order: the next one after the last found, without reading them all for each line)
+  const shown = new Map<string, number[]>();
+  paras.forEach((p, i) => { const l = lettersOf(p), at = shown.get(l); if (at) at.push(i); else shown.set(l, [i]); });
+  const looked = new Map<string, number>();
+  const found: boolean[] = [];
+  let from = 0;
+  for (const line of order) {
+    const l = lettersOf(line.text), at = shown.get(l) ?? [];
+    let k = looked.get(l) ?? 0;
+    while (k < at.length && at[k] < from) k++;
+    looked.set(l, k);
+    if (k < at.length) from = at[k] + 1;
+    if (line.object) found.push(k < at.length);
+  }
+  let k = 0;
+  return objects.filter((o) => !(o.text && found[k++]));
+}
+
+/** `plainWithPlaces` without the given lines, each with the line break after it (the last of the text: the one before it). */
+function withoutLines(all: { plain: string; at: number[] }, lines: readonly StoredLine[], length: number): { plain: string; at: number[] } {
+  const at: number[] = [];
+  let plain = '', k = 0;
+  for (let i = 0; i < all.at.length; i++) {
+    const p = all.at[i];
+    while (k < lines.length && lines[k].end < p) k++;
+    if (k < lines.length && p >= lines[k].start) continue;
+    plain += all.plain[i];
+    at.push(p);
+  }
+  const last = lines[lines.length - 1], end = at.length - 1;
+  if (last.end >= length && plain[end] === '\n' && lines.some((l) => l.start === at[end] + 1)) return { plain: plain.slice(0, -1), at: at.slice(0, -1) };
+  return { plain, at };
+}
+
+/**
+ * A paragraph's end between two of a source's spans, in printedOf's `marked`. A line break typed since
+ * the document was compiled is in a span, so the two are told apart: Enter at the end of the paragraph
+ * before a figure and typing at the start of the one after it come out as the same text otherwise.
+ */
+const PARA_END = '\uffff';
+/**
+ * Words the program writes between two of a source's spans in one paragraph (a mention's or citation's
+ * label), in printedOf's `marked`. The words themselves aren't in the printed text, so what is typed just
+ * before a label and what is typed just after it come out as the same text otherwise.
+ */
+const LABEL = '\ufffe';
+const unlabelled = (s: string): string => s.split(LABEL).join('');
+const unmarked = (s: string): string => unlabelled(s).split(PARA_END).join('\n');
+/** Printed text with the marks' own characters, which a paste can hold, read as the replacement character (as long, so places stay). */
+const noMarks = (s: string): string => s.replace(/[\ufffe\uffff]/g, '\ufffd');
+
+/**
+ * The printed text of a source: its spans' text in order, a paragraph's end between spans of different
+ * paragraphs. `marked`: the same with those ends, and the labels between spans, marked, for applyPrintedChange.
+ */
+export function printedOf(text: string, spans: readonly SourceSpan[], src: string): { printed: string; marked: string; at: (docPos: number) => number } {
   const mine = spans.filter((s) => s.src === src).sort((a, b) => a.start - b.start);
-  let printed = '';
+  let marked = '', length = 0;
   const starts: { doc: number; at: number; end: number }[] = [];
   mine.forEach((s, i) => {
-    if (i) printed += text.slice(mine[i - 1].end, s.start).includes('\n') ? '\n' : '';
-    starts.push({ doc: s.start, at: printed.length, end: s.end });
-    printed += text.slice(s.start, s.end);
+    const between = i ? text.slice(mine[i - 1].end, s.start) : '';
+    // (a label that ends its paragraph is there too, so what is typed on its two sides is told apart)
+    if (between.includes('\n')) { marked += between.startsWith('\n') ? PARA_END : LABEL + PARA_END; length++; }
+    if (between && !between.endsWith('\n')) marked += LABEL;
+    starts.push({ doc: s.start, at: length, end: s.end });
+    marked += noMarks(text.slice(s.start, s.end));
+    length += s.end - s.start;
   });
   const at = (docPos: number): number => {
     let best = starts[0];
     for (const x of starts) if (x.doc <= docPos) best = x;
     return best ? best.at + Math.min(docPos, best.end) - best.doc : 0;
   };
-  return { printed, at };
+  return { printed: unmarked(marked), marked, at };
 }
 
 /**
  * The stored value after the printed text [pa, pb) of a field (whose stored value is `raw` and
  * printed text is `printed`) is replaced with `typed`; null when the change is to characters the
- * program added (they aren't in the stored value).
+ * program added (they aren't in the stored value). `afterLabel`: typing at a place just after a mention's
+ * or citation's label, whose link in the stored text it goes after.
  */
-export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup): string | null {
+export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup, afterLabel = false): string | null {
   const { map, gaveUp } = lineUpStored(raw, printed, markup);
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
@@ -302,18 +416,59 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
     // typing at a place: after the stored character before it, or before the one after it
     let i = pa - 1;
     while (i >= 0 && map[i] < 0) i--;
-    if (i >= 0) {
+    let k = pa;
+    while (k < printed.length && map[k] < 0) k++;
+    // (at a printed paragraph's start, the start of the stored line that holds the next printed character: between
+    // it and the paragraph printed before there can be stored lines of which nothing is printed here, an empty one,
+    // or a figure's or table's whose caption is its own, and text put in one of those is lost or a paragraph apart)
+    const next = k < printed.length ? map[k] : -1;
+    const lineStart = next > 0 ? raw.lastIndexOf('\n', next - 1) + 1 : 0;
+    if (next >= 0 && lineStart > (i >= 0 ? map[i] : -1) && (i < 0 || printed[pa - 1] === '\n' || raw[map[i]] === '\n')) {
+      paraStart = lineStart;
+      ra = i >= 0 ? lineStart : next;
+    } else if (i >= 0) {
       ra = map[i] + 1;
       if (raw[map[i]] === '\n') paraStart = ra;
     } else {
       paraStart = 0;
-      let k = pa;
-      while (k < printed.length && map[k] < 0) k++;
-      ra = k < printed.length ? map[k] : raw.length;
+      ra = next >= 0 ? next : raw.length;
     }
+    const linkEnd = afterLabel && markup && markup !== 'name' ? afterLinks(raw, i >= 0 ? map[i] + 1 : 0, next) : -1;
+    if (linkEnd >= 0) { ra = linkEnd; paraStart = -1; }
   }
   let rb = pb > pa ? map[pb - 1] + 1 : ra;
   if (markup === 'name') return nameEdit(raw, ra, rb, typed);
+  if (markup && pb > pa) {
+    const lineOf = (i: number): number => (i > 0 ? raw.lastIndexOf('\n', i - 1) + 1 : 0);
+    // the last paragraph taken out with the paragraph's end before it, over a figure's or table's line (or it is
+    // that line's caption): only its own words go, as the line stays
+    if (!typed && pb - pa > 1 && printed[pa] === '\n' && (pb === printed.length || printed[pb] === '\n') && objectStartsIn(raw, ra, rb)) {
+      const line = lineOf(map[pa + 1]);
+      ra = map[pa + 1];
+      const text = line + markerLength(raw.slice(line, rb));
+      // (a heading's or alignment's marker goes with its words)
+      if (!isObjectLine(raw.slice(line, rb)) && /^[*_^{]*$/.test(raw.slice(text, ra))) ra = line;
+    }
+    // (a figure or table between two paragraphs isn't deleted with them)
+    if (objectStartsIn(raw, ra, rb)) return null;
+    // a paragraph's end taken out: with it the empty lines after it, which print nothing, and a heading's marker
+    if (printed[pb - 1] === '\n' && !typed.endsWith('\n')) {
+      const from = lineOf(ra);
+      const alone = ra === 0 || from + markerLength(raw.slice(from, ra)) >= ra;
+      // (a figure's or table's caption printed from its line: the line stays, with its own line break, without the caption)
+      if (!typed && (pa === 0 || printed[pa - 1] === '\n') && isObjectLine(raw.slice(from, ra))) rb = map[pb - 1];
+      else if (alone && !typed) ra = from; // (a whole paragraph: the one after it stays as it is)
+      else {
+        // (the paragraph after it has no text yet: its own line break stays)
+        const joins = pb < printed.length && printed[pb] !== '\n';
+        let end = raw.indexOf('\n', rb);
+        while (joins && end >= 0 && !raw.slice(rb, end).trim()) { rb = end + 1; end = raw.indexOf('\n', rb); }
+        const line = raw.slice(rb, end < 0 ? raw.length : end);
+        if (isObjectLine(line)) return null;
+        if (joins) rb += markerLength(line);
+      }
+    }
+  }
   // (a change that would land inside a mention or citation: its printed label was matched to letters of its id)
   if (markup && insideLink(raw, ra, rb)) return null;
   // (an escaped character starts with its backslash: what is typed before it goes before that)
@@ -353,7 +508,7 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
   // the markers in what is taken out stay (a selection from inside a subscript to after it
   // leaves the subscript closed); the typed text goes before them, in the look of the first
   // character taken out; formatting left empty goes
-  let kept = markersIn(raw.slice(ra, rb));
+  let kept = markersIn(raw, ra, rb);
   let [a, b] = [ra, rb];
   const joined = joinToggles(raw, ra, rb, put === '');
   if (joined) [a, b, kept] = joined;
@@ -368,6 +523,18 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
     }
   }
   return keepParagraphText(raw, out, ra, rb);
+}
+
+/** Whether a figure's, table's or picture's line of the stored text starts in [ra, rb). */
+function objectStartsIn(raw: string, ra: number, rb: number): boolean {
+  let at = ra === 0 || raw[ra - 1] === '\n' ? ra : raw.indexOf('\n', ra) + 1;
+  while (at < rb && (at > 0 || ra === 0)) {
+    const end = raw.indexOf('\n', at);
+    if (isObjectLine(raw.slice(at, end < 0 ? raw.length : end))) return true;
+    if (end < 0) return false;
+    at = end + 1;
+  }
+  return false;
 }
 
 /**
@@ -385,14 +552,39 @@ function keepParagraphText(raw: string, out: string, ra: number, rb: number): st
 }
 
 const LINKS = /@(?:cite|struct)?\{[^{}]*\}/g;
+/** Where the mentions, citations and structure links of a stored text are, in order. */
+const linksIn = (raw: string): [number, number][] => [...raw.matchAll(LINKS)].filter((m) => !escapedAt(raw, m.index)).map((m) => [m.index, m.index + m[0].length]);
 /** Whether ra or rb falls strictly inside a mention, citation or structure link of the stored text. */
 function insideLink(raw: string, ra: number, rb: number): boolean {
-  for (const m of raw.matchAll(LINKS)) {
-    if (escapedAt(raw, m.index)) continue;
-    const a = m.index, b = a + m[0].length;
-    if ((a < ra && ra < b) || (a < rb && rb < b)) return true;
+  return linksIn(raw).some(([a, b]) => (a < ra && ra < b) || (a < rb && rb < b));
+}
+
+/**
+ * Where text typed after the last mention or citation of the stored text [from, to) goes (`to` -1: up to the
+ * end of its line; only a link of the line `to` is on counts): after the link, and after the superscript or
+ * subscript that ends with it, or the bold, italics or underline of the link alone; -1 with no link there.
+ */
+function afterLinks(raw: string, from: number, to: number): number {
+  const lineEnd = raw.indexOf('\n', from);
+  const most = to >= 0 ? to : lineEnd < 0 ? raw.length : lineEnd;
+  const least = Math.max(from, most > 0 ? raw.lastIndexOf('\n', most - 1) + 1 : 0);
+  const last = linksIn(raw).filter(([a, b]) => a >= least && b <= most).pop();
+  if (!last) return -1;
+  const toks = markerTokens(raw);
+  // the looks turned on just before the link (an odd one of its kind on the line), with nothing between
+  const line = toks.filter((t) => t.end <= last[0] && t.start >= raw.lastIndexOf('\n', last[0]) + 1);
+  const own = new Set<Marker['kind']>();
+  for (let i = line.length - 1, at = last[0]; i >= 0 && line[i].end === at && line[i].kind !== 'other'; at = line[i--].start) {
+    const { kind } = line[i];
+    if (line.filter((t) => t.kind === kind).length % 2) own.add(kind);
   }
-  return false;
+  let end = last[1];
+  for (const t of toks) {
+    if (t.start < end) continue;
+    if (t.start > end || t.end > most || !(raw[end] === '}' || own.delete(t.kind))) break;
+    end = t.end;
+  }
+  return end;
 }
 
 /** A bold, italic or underline marker (each turns its look on or off), or another (a superscript's, a link), of stored markup: where it is. */
@@ -472,19 +664,10 @@ function escapedAt(s: string, i: number): boolean {
   return n % 2 === 1;
 }
 
-/** The formatting markers of a stretch of markup text, in order (its characters left out). */
 const LINK_AT = /@(?:cite|struct)?\{[^{}]*\}/y;
-export function markersIn(s: string): string {
-  let out = '';
-  for (let i = 0; i < s.length;) {
-    if (s[i] === '\\') { i += 2; continue; }
-    if (s[i] === '@') { LINK_AT.lastIndex = i; const m = LINK_AT.exec(s); if (m) { i += m[0].length; continue; } }
-    const two = s.slice(i, i + 2);
-    if (two === '**' || two === '__' || two === '^{' || two === '_{') { out += two; i += 2; continue; }
-    if (s[i] === '*' || s[i] === '}') { out += s[i]; i++; continue; }
-    i++;
-  }
-  return out;
+/** The formatting markers of [ra, rb) of stored markup, in order (its characters left out, and a paragraph's own marker: the "}" of an "!align{right} " is no formatting). */
+export function markersIn(raw: string, ra = 0, rb = raw.length): string {
+  return markerTokens(raw).filter((t) => t.start >= ra && t.end <= rb && raw[t.start] !== '@').map((t) => raw.slice(t.start, t.end)).join('');
 }
 
 /**
@@ -586,13 +769,128 @@ export function printedHunks(before: string, now: string): { pa: number; pb: num
   return out;
 }
 
+/** How many characters of one text or the other differ between their same start and their same end. */
+function differing(a: string, b: string): number {
+  let pre = 0, suf = 0;
+  const most = Math.min(a.length, b.length);
+  while (pre < most && a[pre] === b[pre]) pre++;
+  while (suf < most - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  return Math.max(a.length, b.length) - pre - suf;
+}
+
+/** The most texts between labels, times those taken out, that are told apart when some are taken out whole. */
+const MAX_EMPTIED = 20000;
+
+/**
+ * The texts `now` of a field between its labels, with '' put in for each of `was` taken out whole (the labels
+ * on its two sides are then one stretch): those that leave the least changed. Null when there are more than before.
+ */
+function withEmptied(was: readonly string[], now: readonly string[]): string[] | null {
+  const gone = was.length - now.length;
+  if (gone <= 0) return gone ? null : [...now];
+  if (gone * was.length > MAX_EMPTIED) return null;
+  // least[i][g]: the least changed in was[i..] when g of them are taken out
+  const least = Array.from({ length: was.length + 1 }, () => new Array<number>(gone + 1).fill(Infinity));
+  least[was.length][0] = 0;
+  const keep = (i: number, g: number): number => { const j = i - (gone - g); return j >= 0 && j < now.length && least[i + 1][g] < Infinity ? differing(was[i], now[j]) + least[i + 1][g] : Infinity; };
+  const drop = (i: number, g: number): number => (g > 0 ? was[i].length + least[i + 1][g - 1] : Infinity);
+  for (let i = was.length - 1; i >= 0; i--) for (let g = 0; g <= gone; g++) least[i][g] = Math.min(keep(i, g), drop(i, g));
+  const out: string[] = [];
+  for (let i = 0, g = gone; i < was.length; i++) {
+    if (keep(i, g) <= drop(i, g)) out.push(now[i - (gone - g)]);
+    else { out.push(''); g--; }
+  }
+  return out;
+}
+
+/**
+ * printedHunks of two of printedOf's `marked` texts, with their places in the text without the labels. The
+ * text on each side of a label is compared on its own, so a change beside a label is on the side it was made.
+ */
+function markedHunks(before: string, now: string): { pa: number; pb: number; typed: string; afterLabel?: boolean }[] {
+  const was = before.split(LABEL), parts = now.split(LABEL);
+  // (a paragraph between two others whose words are all gone, its label alone left: nothing marks it, and the texts on
+  // its two sides are one with one paragraph's end. They are told apart again)
+  for (let k = 0; k + 1 < was.length && parts.length < was.length; k++) {
+    const head = was[k].slice(0, was[k].lastIndexOf(PARA_END) + 1);
+    if (!head || head === was[k] || !was[k + 1].startsWith(PARA_END)) continue;
+    const one = parts.indexOf(head + was[k + 1].slice(1));
+    if (one >= 0) parts.splice(one, 1, head, was[k + 1]);
+  }
+  const is = withEmptied(was, parts);
+  if (!is) return printedHunks(unlabelled(before), unlabelled(now));
+  // (a paragraph whose typed text is all gone but that holds a label is still there: only its text was deleted, not the
+  // paragraph's end, which nothing marks once there is no text on its one side)
+  const texts = is.map((x, k) => {
+    const w = was[k];
+    if (w.startsWith(PARA_END) && k > 0 && was[k - 1] && !is[k - 1] && !x.startsWith(PARA_END)) return PARA_END + x;
+    if (w.endsWith(PARA_END) && k + 1 < was.length && was[k + 1] && !is[k + 1] && !x.endsWith(PARA_END)) return x + PARA_END;
+    return x;
+  });
+  let at = 0;
+  return was.flatMap((w, k) => {
+    const from = at, x = texts[k];
+    at += w.length;
+    if (w === x) return [];
+    // (typing just after the label, also when the letter typed is the one that was there)
+    if (k > 0 && x.length > w.length && x.endsWith(w)) return [{ pa: from, pb: from, typed: x.slice(0, x.length - w.length), afterLabel: true }];
+    return printedHunks(w, x).map((h) => ({ pa: from + h.pa, pb: from + h.pb, typed: h.typed, afterLabel: k > 0 && h.pa === 0 }));
+  });
+}
+
+/** Whether a label is inside a stretch of a `marked` text (its places are those without the labels). */
+function labelInside(marked: string, { start, end }: TakenOut): boolean {
+  let at = 0;
+  return marked.split(LABEL).slice(0, -1).some((part) => { at += part.length; return at > start && at < end; });
+}
+
 /** More changes than this in one write are taken as one rewrite of the field. */
 const MAX_HUNKS = 40;
 
-/** The stored value after its printed text went from `before` to `now`: each change put in on its own (null: one touches words the program writes). */
-export function applyPrintedChange(raw: string, before: string, now: string, markup: Markup): string | null {
-  let out = raw, printed = before;
-  let hunks = printedHunks(before, now);
+/** What deleting alone has taken out of a field's printed text: [start, end) of the text it began from. */
+export interface TakenOut { start: number; end: number }
+
+/**
+ * What was taken out of a printed text once [start, end) of it as it is now is deleted too (`had`: what
+ * was before, undefined for nothing yet): one stretch while each deletion touches the last, else null.
+ */
+export function takeOut(had: TakenOut | undefined, start: number, end: number): TakenOut | null {
+  if (!had) return { start, end };
+  return start <= had.start && had.start <= end ? { start, end: had.end + (end - had.start) } : null;
+}
+
+/** The one change that is the deletion of `took` (with the paragraph's end beside it, gone with a paragraph's last letter), or null when `now` isn't that. */
+function deletionOf(marked: string, now: string, took: TakenOut): { pa: number; pb: number; typed: string } | null {
+  const { start: a, end: b } = took, before = unlabelled(marked);
+  for (const [pa, pb] of [[a, b], [a, b + 1], [a - 1, b]]) {
+    if (pa < 0 || pb > before.length || pb <= pa || before.length - (pb - pa) !== now.length) continue;
+    if ((pb > b && before[b] !== PARA_END) || (pa < a && before[pa] !== PARA_END)) continue;
+    if (before.slice(0, pa) + before.slice(pb) !== now) continue;
+    // (a paragraph that holds a label too is still there: only its words go)
+    return pb - pa > b - a && labelInside(marked, { start: a - 1, end: b + 1 }) ? { pa: a, pb: b, typed: '' } : { pa, pb, typed: '' };
+  }
+  return null;
+}
+
+/**
+ * The stored value after its printed text went from `before` to `now` (printedOf's `marked`, or its
+ * `printed` where there is only that): each change put in on its own (null: one touches words the
+ * program writes). `took`: what was deleted, when the change is that alone; of two paragraphs that read
+ * the same, the texts don't say which.
+ */
+export function applyPrintedChange(raw: string, markedBefore: string, markedNow: string, markup: Markup, took?: TakenOut | null): string | null {
+  const before = unlabelled(markedBefore), now = unlabelled(markedNow);
+  // (a label that starts or ends the field has nothing of the field's on its other side: only the stored text says it is there)
+  if (markup && markup !== 'name') {
+    const links = linksIn(raw), first = links[0], last = links[links.length - 1];
+    const lead = first && /^[*_^{]*$/.test(raw.slice(Math.min(first[0], markerLength(raw.split('\n', 1)[0])), first[0])) ? LABEL : '';
+    const tail = last && /^[*_}]*$/.test(raw.slice(last[1])) ? LABEL : '';
+    markedBefore = lead + markedBefore + tail;
+    markedNow = lead + markedNow + tail;
+  }
+  // (text taken out on both sides of a label is two deletions: the label is still there)
+  const known = took && !labelInside(markedBefore, took) ? deletionOf(markedBefore, now, took) : null;
+  let hunks: ReturnType<typeof markedHunks> = known ? [known] : markedHunks(markedBefore, markedNow);
   // (many changes, as a field retyped, aren't separate edits but one rewrite: one change, as before)
   if (hunks.length > MAX_HUNKS) {
     let pre = 0;
@@ -601,12 +899,29 @@ export function applyPrintedChange(raw: string, before: string, now: string, mar
     while (suf < before.length - pre && suf < now.length - pre && before[before.length - 1 - suf] === now[now.length - 1 - suf]) suf++;
     hunks = [{ pa: pre, pb: before.length - suf, typed: now.slice(pre, now.length - suf) }];
   }
+  const wasEnd = (i: number): boolean => i < 0 || before[i] === '\n' || before[i] === PARA_END;
+  let out = raw, printed = unmarked(before);
   // (from the last change back: the places of the ones before it don't move)
-  for (const h of hunks.reverse()) {
-    const next = applyToRaw(out, printed, h.pa, h.pb, h.typed, markup);
+  hunks.reverse();
+  for (const [i, h] of hunks.entries()) {
+    let { pa, pb } = h;
+    // (a change isn't moved back over the one before it)
+    const least = hunks[i + 1]?.pb ?? 0;
+    // (what was deleted is known, and is a paragraph with the end before it: that paragraph, not the one it would be read as)
+    const whole = !!known && wasEnd(pa) && (pb === before.length || wasEnd(pb));
+    const typed = unmarked(h.typed);
+    if (printed.slice(pa, pb) === typed) continue;
+    // (a whole paragraph deleted whose first letters are the next one's too: read as that paragraph and its
+    // end, not as from its middle to the middle of the next, which takes in what is between the two)
+    if (!typed && !whole && before.slice(pa, pb).match(/[\n\uffff]/)) {
+      let k = 0;
+      while (pa - k > least && before[pa - k - 1] === before[pb - k - 1] && !wasEnd(pa - k - 1)) k++;
+      if (wasEnd(pa - k - 1) && wasEnd(pb - k - 1)) { pa -= k; pb -= k; }
+    }
+    const next = applyToRaw(out, printed, pa, pb, typed, markup, h.afterLabel);
     if (next === null) return null;
     out = next;
-    printed = printed.slice(0, h.pa) + h.typed + printed.slice(h.pb);
+    printed = printed.slice(0, pa) + typed + printed.slice(pb);
   }
   return out;
 }

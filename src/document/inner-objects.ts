@@ -26,13 +26,16 @@ export function shownInText(o: DocObject | undefined, shown: string | undefined)
 }
 
 /** A bookmark on a paragraph inside an object, with the paragraph it is shown at (the one holding the outermost object) and that paragraph's words. */
-export interface InnerMark { name: string; para: number; text: string }
+export interface InnerMark { name: string; para: number; text: string; at: InnerPlace }
+
+/** Where inside an object a paragraph is: the object holding it (a table inside a cell is the inner table), its cell in a table, and which of the paragraphs there it is. */
+export interface InnerPlace { id: number; cell?: { r: number; c: number }; para: number }
 
 /** The bookmarks on paragraphs in table cells, text boxes and notes (also inside each other), in the order of the text. `gone` leaves out of their words the text a view doesn't show, and `shown` is what the objects in them show (a caption number's, a reference's). */
 export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObject> }, gone?: (r: TextRun) => boolean, shown?: Map<number, string>): InnerMark[] {
   const out: InnerMark[] = [];
   const seen = new Set<number>();
-  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number) => {
+  const body = (runs: TextRun[], paras: (ParaStyle | undefined)[] | undefined, at: number, id: number, cell?: { r: number; c: number }) => {
     // (each paragraph's words, worked out only for a cell with marks; its marks as the walk reaches each paragraph, with any object in it after them)
     let texts: string[] | undefined;
     const words = (): string[] => {
@@ -47,7 +50,7 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
       }
       return texts;
     };
-    const marks = (k: number) => { for (const name of paras?.[k]?.marks ?? []) out.push({ name, para: at, text: words()[k] ?? '' }); };
+    const marks = (k: number) => { for (const name of paras?.[k]?.marks ?? []) out.push({ name, para: at, text: words()[k] ?? '', at: { id, ...(cell ? { cell } : {}), para: k } }); };
     let k = 0;
     marks(0);
     for (const r of runs) {
@@ -60,8 +63,8 @@ export function innerMarks(t: { runs: TextRun[]; objects: Record<number, DocObje
     const o = t.objects[id];
     if (seen.has(id) || (o?.kind !== 'table' && o?.kind !== 'textbox' && o?.kind !== 'note')) return;
     seen.add(id);
-    if (o.kind === 'table') { for (const row of o.table.rows) for (const cell of row) body(cell.runs, cell.paras, at); }
-    else body(o.runs, o.paras, at);
+    if (o.kind === 'table') o.table.rows.forEach((row, r) => row.forEach((cell, c) => body(cell.runs, cell.paras, at, id, { r, c })));
+    else body(o.runs, o.paras, at, id);
   };
   let para = 0;
   for (const r of t.runs) {

@@ -12,13 +12,15 @@
 
 import { bookmarksOf } from '../document/bookmarks';
 import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, usedObjects, type DocObject, type DocText, type SiFieldWhat } from '../document/document';
+import { withoutGone } from '../document/revisions';
 import type { TableCell, TextRun } from '../model';
 import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
-import { isQuant, isRacemic } from './ms-parse';
+import { headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
 import { notAfter } from '../regex-behind';
+import { letterId } from '../chem/compound-numbers';
 
 /** What the manuscript needs from the SI: its targets (compounds and labels) and the page each is on. */
 export interface SiView {
@@ -93,7 +95,12 @@ const ID_TOKEN = notAfter(/(\d{1,3})([a-z]{0,2}[′'″]{0,2})(?![\p{L}\p{N}′'
 /** The letters typed after a compound number field (2 + "a"). */
 const LETTERS = /^[a-z]{1,2}[′'″]{0,2}(?![\p{L}\p{N}])/u;
 /** Words a bold number after them is a label or an entry, not a compound. */
-const NOT_COMPOUND = /\b(?:table|figure|fig\.|scheme|chart|equation|eq\.|entry|entries|step|ref\.?|page|section)\s*$/i;
+const NOT_COMPOUND = /\b(?:tables?|figures?|figs?\.|figs|schemes?|charts?|equations?|eqs?\.|eqs|entry|entries|step|refs?\.?|pages?|sections?)\s*$/i;
+/**
+ * The same for a plain number joined to the first by "and", "or", "to", "&" or a dash: "Figures 1 and 2",
+ * "Tables 1–3". After a comma or with a letter it can be a compound: "Table 2, entries 1–3, 3a", "In Schemes 1, 2, 3a".
+ */
+const NOT_COMPOUND_NEXT = /\b(?:tables|figures|figs\.?|schemes|charts|equations|eqs\.?|entries|refs\.?|pages|sections)\s?\d{1,3}(?:\s?[–—-]\s?\d{1,3})?\s?(?:[–—-]|(?:and|or|to|&)\s)\s?$/i;
 
 const normId = (s: string): string => s.replace(/\s+/g, '').replace(/['″]/g, (m) => (m === '″' ? '′′' : '′')).toLowerCase();
 
@@ -105,16 +112,20 @@ function idIndex(view: SiView): Map<string, SiTarget> {
 }
 
 /** What reading mentions needs: the objects, what the numbers show, and the SI's compounds. */
-interface Ctx { objects: Record<number, DocObject>; shown: Map<number, string>; ids: Map<string, SiTarget>; keys: Set<string> }
+interface Ctx { objects: Record<number, DocObject>; shown: Map<number, string>; ids: Map<string, SiTarget>; keys: Set<string>; /** The document as the markup view shows it. */ t: DocText }
+
+/** What the markup view shown leaves out (deleted text in No Markup): not read here, so the numbers and compounds are the page's. */
+type Gone = ((r: TextRun) => boolean) | undefined;
 
 /** (kept per document and SI as they are now: the panel asks several things of the same pair after each change) */
-const ctxCache = new WeakMap<DocText, { view: SiView; ctx: Ctx }>();
+const ctxCache = new WeakMap<DocText, { view: SiView; gone: Gone; ctx: Ctx }>();
 
-function ctxOf(t: DocText, view: SiView): Ctx {
-  const had = ctxCache.get(t);
-  if (had && had.view === view) return had.ctx;
-  const ctx: Ctx = { objects: t.objects, shown: fieldTexts(t), ids: idIndex(view), keys: new Set(view.targets.filter((x) => x.kind === 'compound').map((x) => x.key)) };
-  ctxCache.set(t, { view, ctx });
+function ctxOf(whole: DocText, view: SiView, gone?: Gone): Ctx {
+  const had = ctxCache.get(whole);
+  if (had && had.view === view && had.gone === gone) return had.ctx;
+  const t = gone ? withoutGone(whole, gone) : whole;
+  const ctx: Ctx = { t, objects: t.objects, shown: fieldTexts(whole, undefined, undefined, gone), ids: idIndex(view), keys: new Set(view.targets.filter((x) => x.kind === 'compound').map((x) => x.key)) };
+  ctxCache.set(whole, { view, gone, ctx });
   return ctx;
 }
 
@@ -135,7 +146,7 @@ const REFERENCES_HEAD = /^\s*(?:\d+\.?\s*)?(?:references(?:\s+and\s+notes)?|note
 const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|caption)/i;
 
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
-export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean }
+export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone }
 
 /**
  * Bold runs' compound numbers: each match with where it is in its run list. Left alone, since
@@ -148,7 +159,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
   // the whole text (a field is one character), to look round each number and to know its paragraph
   const starts: number[] = [];
   let full = '';
-  for (const r of runs) { starts.push(full.length); full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
+  for (const r of runs) { starts.push(full.length); if (!scope.gone?.(r)) full += r.obj !== undefined ? OBJECT_CHAR : r.text; }
   // where the references start: their heading, or the bibliography itself
   let stop = full.length;
   let at = 0;
@@ -156,17 +167,17 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): { run: numb
     if (REFERENCES_HEAD.test(line) && at > 0) { stop = at; break; }
     at += line.length + 1;
   }
-  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
+  if (scope.stopAt) runs.forEach((r, i) => { if (r.obj !== undefined && !scope.gone?.(r) && scope.stopAt!(r.obj) && starts[i] < stop) stop = starts[i]; });
   const paraAt = (k: number): number => { let n = 0; for (let j = full.indexOf('\n'); j >= 0 && j < k; j = full.indexOf('\n', j + 1)) n++; return n; };
   runs.forEach((r, i) => {
-    if (!r.bold || r.obj !== undefined || r.sup || r.sub) return;
+    if (!r.bold || r.obj !== undefined || r.sup || r.sub || scope.gone?.(r)) return;
     if (starts[i] >= stop) return;
     for (const m of r.text.matchAll(ID_TOKEN)) {
       const a = starts[i] + m.index!, b = a + m[0].length;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
       if (a >= stop) break;
-      const before = full.slice(Math.max(0, a - 24), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
-      if (NOT_COMPOUND.test(before)) continue;
+      const before = full.slice(Math.max(0, a - 48), a).replace(new RegExp(OBJECT_CHAR, 'g'), ' ');
+      if (NOT_COMPOUND.test(before) || (!m[2] && NOT_COMPOUND_NEXT.test(before))) continue;
       const after = full.slice(b, b + 12);
       // a decimal, or part of one: 2.1, 1,5, 0.25
       if (/\d[.,]$/.test(before) || /^[.,]\d/.test(after)) continue;
@@ -231,15 +242,16 @@ function allRuns(t: DocText): TextRun[][] {
 const textScope = (t: DocText): TypedScope => ({ paras: t.paras, stopAt: (obj) => t.objects[obj]?.kind === 'bib' });
 
 /** The compound mentions of every run list of the document (allRuns), the text's read in its scope. */
-function allMentions(t: DocText, c: Ctx): Mention[] {
+function allMentions(c: Ctx): Mention[] {
+  const t = c.t;
   return allRuns(t).flatMap((runs, i) => mentionsIn(runs, c, i === 0 ? textScope(t) : {}));
 }
 
 /** Each SI compound's IDs in the manuscript (more than one is a problem). */
-export function manuscriptIds(t: DocText, view: SiView): Map<string, Set<string>> {
-  const c = ctxOf(t, view);
+export function manuscriptIds(t: DocText, view: SiView, gone?: Gone): Map<string, Set<string>> {
+  const c = ctxOf(t, view, gone);
   const out = new Map<string, Set<string>>();
-  for (const m of allMentions(t, c)) if (m.inSi) { const s = out.get(m.key) ?? new Set(); s.add(m.id); out.set(m.key, s); }
+  for (const m of allMentions(c)) if (m.inSi) { const s = out.get(m.key) ?? new Set(); s.add(m.id); out.set(m.key, s); }
   return out;
 }
 
@@ -247,9 +259,9 @@ export function manuscriptIds(t: DocText, view: SiView): Map<string, Set<string>
 export const validId = (id: string): boolean => /^[\p{L}\p{N}′'″().,+±-]{1,16}$/u.test(id) && /\d/.test(id);
 
 /** The SI IDs to change so the SI matches the manuscript: each SI compound the manuscript gives one ID to, where the SI's differs. */
-export function renumberPlan(t: DocText, view: SiView): { key: string; from: string; to: string }[] {
+export function renumberPlan(t: DocText, view: SiView, gone?: Gone): { key: string; from: string; to: string }[] {
   const out: { key: string; from: string; to: string }[] = [];
-  for (const [key, ids] of manuscriptIds(t, view)) {
+  for (const [key, ids] of manuscriptIds(t, view, gone)) {
     if (ids.size !== 1) continue;
     const to = [...ids][0];
     const from = view.targets.find((x) => x.key === key)?.label ?? '';
@@ -285,13 +297,13 @@ export function renumberClashes(plan: readonly { key: string; to: string }[], vi
  * numbers follow first mention, so a number typed out of order changes: `changed` lists those.
  * Numbers after "Table", "Figure", "entry"… are left alone.
  */
-export function linkTypedIds(t: DocText, view: SiView): { t: DocText; made: number; changed: { from: string; to: string }[]; /** The numbers made fields, as they were typed, in the order of the text. */ typed: string[] } {
+export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocText; made: number; changed: { from: string; to: string }[]; /** The numbers made fields, as they were typed, in the order of the text. */ typed: string[] } {
   const ids = idIndex(view);
   const objects: Record<number, DocObject> = { ...t.objects };
   let nextId = nextObjectId(t) - 1;
   const seqOf = new Map<string, number>();
   // compound numbers already in the document keep theirs (by what they show)
-  const shown = fieldTexts(t);
+  const shown = fieldTexts(t, undefined, undefined, gone);
   for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'seq' && o.name === COMPOUND && shown.has(Number(k))) seqOf.set(shown.get(Number(k))!, Number(k));
   let made = 0;
   const typed: string[] = [];
@@ -303,12 +315,12 @@ export function linkTypedIds(t: DocText, view: SiView): { t: DocText; made: numb
     const target = ids.get(normId((typedAs.get(seq) ?? shown.get(seq) ?? '') + letters));
     if (target) objects[seq] = { ...o, si: { ...(o.si ?? {}), [letters]: target.key } };
   };
-  const scope: TypedScope = { paras: t.paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
+  const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
   const convert = (runs: TextRun[], top = false): TextRun[] => {
-    const found = typedIds(runs, top ? scope : {});
+    const found = typedIds(runs, top ? scope : { gone });
     const out: TextRun[] = [];
     runs.forEach((r, i) => {
-      if (r.obj !== undefined && objects[r.obj]?.kind === 'table') {
+      if (r.obj !== undefined && !gone?.(r) && objects[r.obj]?.kind === 'table') {
         // a table's cells, in their place in the order of mentions
         const o = objects[r.obj] as Extract<DocObject, { kind: 'table' }>;
         let any = false;
@@ -348,7 +360,7 @@ export function linkTypedIds(t: DocText, view: SiView): { t: DocText; made: numb
   const runs = convert(t.runs, true);
   if (!made) return { t, made: 0, changed: [], typed };
   const next: DocText = { ...t, runs, objects };
-  const now = fieldTexts(next);
+  const now = fieldTexts(next, undefined, undefined, gone);
   const changed = [...typedAs].filter(([seq, was]) => now.get(seq) !== was).map(([seq, was]) => ({ from: was, to: now.get(seq) ?? '' }));
   return { t: next, made, changed, typed };
 }
@@ -364,23 +376,27 @@ export function linkNumber(t: DocText, seq: number, letters: string, key: string
 }
 
 /** The manuscript's compound numbers: each number's seq, what it shows, and its letters linked to SI compounds. */
-export function compoundNumbers(t: DocText): { seq: number; number: string; si: Record<string, string> }[] {
-  const shown = fieldTexts(t);
+export function compoundNumbers(t: DocText, gone?: Gone): { seq: number; number: string; si: Record<string, string> }[] {
+  const shown = fieldTexts(t, undefined, undefined, gone);
   const out: { seq: number; number: string; si: Record<string, string> }[] = [];
   // (a number deleted from the text is still among the objects until the document is saved: not one of these)
   for (const [k, o] of Object.entries(t.objects)) if (o.kind === 'seq' && o.name === COMPOUND && shown.has(Number(k))) out.push({ seq: Number(k), number: shown.get(Number(k))!, si: o.si ?? {} });
   return out.sort((a, b) => Number(a.number) - Number(b.number));
 }
 
-/** The next free letter of a compound number (a, b, … after those linked or mentioned). */
+/** The next free letter of a compound number (a, b, … z, aa, ab … after those linked or mentioned). */
 export function nextLetter(t: DocText, seq: number, view: SiView): string {
   const used = new Set<string>();
   const o = t.objects[seq];
   if (o?.kind === 'seq') for (const l of Object.keys(o.si ?? {})) used.add(l);
+  // (letters in deleted text too: rejecting the deletion brings them back)
   const c = ctxOf(t, view);
-  for (const m of allMentions(t, c)) if (m.seq === seq && m.letters) used.add(m.letters);
-  for (let i = 0; i < 26; i++) { const l = String.fromCharCode(97 + i); if (!used.has(l)) return l; }
-  return 'aa';
+  for (const m of allMentions(c)) if (m.seq === seq && m.letters) used.add(m.letters);
+  // (past z, aa, ab … as Number Compounds counts letters: never one already used)
+  // (one more letter than there are used always has a free one among them)
+  let l = letterId(1);
+  for (let i = 2; i <= used.size + 1 && used.has(l); i++) l = letterId(i);
+  return l;
 }
 
 // ---------------------------------------------------------------- the check
@@ -398,8 +414,11 @@ export interface SiFinding {
   where: string;
   message: string;
   /** Where the manuscript's value is, to put the SI's in its place: a table cell's text, or the main text's. */
-  at?: { table?: number; row?: number; col?: number; start: number; end: number };
+  at?: { table?: number; row?: number; col?: number; start: number; end: number; /** The row's cells that name the compound, as they were (cellMark): the row is still that compound's while they are the same. */ named?: { col: number; text: string }[] };
 }
+
+/** A cell's text and fields, to tell later whether it is still the same. */
+const cellMark = (cell: TableCell | undefined): string => (cell?.runs ?? []).map((r) => (r.obj !== undefined ? `${OBJECT_CHAR}${r.obj};` : r.text)).join('');
 
 /** Runs' text as printed (fields as they show). */
 const textOf = (runs: readonly TextRun[], c: Pick<Ctx, 'objects' | 'shown'>): string =>
@@ -444,6 +463,13 @@ export function sameDr(a: string, b: string): boolean {
 type Col = 'yield' | 'ee' | 'dr';
 const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.|e\.r\./i], ['dr', /\bdr\b|d\.r\./i]];
 
+/**
+ * A column of NMR, GC or HPLC yields, not of the isolated yield the SI gives: read as Manuscript
+ * Check reads a header (ms-parse.ts). One that names two, "Isolated yield (NMR yield)" or
+ * "Yield (%) (NMR yield)", isn't.
+ */
+const notIsolated = (header: string): boolean => headerField(header) === 'yield_nmr' && yieldKinds(header)[1] !== 'yield';
+
 /** A table's label ("Table 1"), from the caption paragraph just before or after it. */
 function tableName(lines: readonly string[], para: number, n: number): string {
   for (const p of [para - 1, para - 2, para + 1]) {
@@ -469,24 +495,25 @@ function objectParas(runs: readonly TextRun[]): Map<number, number> {
  * doesn't have (problems) or only mentions (notes), SI fields whose compound is gone, and yields,
  * ee and dr in tables that differ from the SI's (problems) or in sentences (notes).
  */
-export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
-  const c = ctxOf(t, view);
+export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFinding[] {
+  const c = ctxOf(whole, view, gone);
+  const t = c.t;
   const keys = c.keys;
   const out: SiFinding[] = [];
   // IDs: the manuscript's must be the SI's (Renumber SI makes them so)
-  for (const [key, ids] of manuscriptIds(t, view)) {
+  for (const [key, ids] of manuscriptIds(whole, view, gone)) {
     const si = view.targets.find((x) => x.key === key)?.label ?? '';
     const list = [...ids];
     if (list.length > 1) out.push({ level: 'problem', key, id: list.join(', '), what: 'id', manuscript: list.join(', '), si, where: '', message: `One SI compound (${si}) is ${list.join(' and ')} in the manuscript.` });
     else if (normId(list[0]) !== normId(si)) out.push({ level: 'problem', key, id: list[0], what: 'id', manuscript: list[0], si, where: '', message: `${list[0]} here is ${si} in the SI.` });
   }
   const seenMissing = new Set<string>();
-  const gone = (o: SiObj): void => {
+  const lost = (o: SiObj): void => {
     if (keys.has(o.key) || o.what !== 'id' || seenMissing.has('gone:' + o.key)) return;
     seenMissing.add('gone:' + o.key);
     out.push({ level: 'problem', key: o.key, id: o.text, what: 'field', manuscript: o.text, si: 'no longer in the SI', where: '', message: `${o.text} points at a compound that is no longer in the SI.` });
   };
-  for (const [, o] of liveObjects(t)) if (o.kind === 'si') gone(o);
+  for (const [, o] of liveObjects(t)) if (o.kind === 'si') lost(o);
 
   // tables: a row with one SI compound and a yield, ee or dr column
   const paraOf = objectParas(t.runs);
@@ -497,6 +524,9 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
   for (const tid of tableIds) {
     const o = t.objects[tid];
     if (o.kind !== 'table') continue;
+    // (the table with what the view leaves out: where a value is, for Use SI Value, is its place there)
+    const kept = whole.objects[tid];
+    const cellAt = (r: number, k: number): TableCell => (kept?.kind === 'table' ? kept.table.rows[r]?.[k] : undefined) ?? o.table.rows[r][k];
     tableNo++;
     const rows = o.table.rows;
     const headRows = Math.max(1, o.table.head ?? 1);
@@ -504,7 +534,9 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
     for (let r = 0; r < Math.min(headRows, rows.length); r++) {
       rows[r].forEach((cell, k) => {
         const s = textOf(cell.runs, c);
-        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k)) cols.set(k, col);
+        for (const [col, re] of COLS) if (re.test(s) && !cols.has(k) && !(col === 'yield' && notIsolated(s))) cols.set(k, col);
+        // (the method in a row of its own, under a "Yield (%)" over several columns)
+        if (cols.get(k) === 'yield' && s.trim() && !/yield/i.test(s) && notIsolated(`Yield ${s}`)) cols.delete(k);
       });
     }
     const name = tableName(paraLines ??= textOf(t.runs, c).split('\n'), paraOf.get(tid) ?? 0, tableNo);
@@ -528,6 +560,7 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
       const key = withData[0];
       const si = view.data.get(key)!;
       const id = ms.find((m) => m.key === key)?.id ?? '';
+      const named = row.flatMap((cell, k) => (mentionsIn(cell.runs, c).some((m) => m.key === key) ? [{ col: k, text: cellMark(cellAt(r, k)) }] : []));
       for (const [k, col] of cols) {
         const cell = row[k];
         if (!cell) continue;
@@ -536,10 +569,12 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         // (a cell with no value, such as "–", "n.d." or "trace", says nothing: as agreeYield, sameEe and sameDr read it)
         if (!/\d/.test(text) && !(col === 'yield' && isQuant(text)) && !(col === 'ee' && isRacemic(text))) continue;
         const mine = si[col]?.trim() ?? '';
-        const at = valueAt(cell, c, col, tid, r, k);
+        const at = inWhole(valueAt(cell, c, col, tid, r, k), cellAt(r, k), gone);
+        // (a racemic compound's ee box is left empty: nothing to compare, as the Manuscript Check has it)
+        if (!mine && col === 'ee' && isRacemic(text)) continue;
         if (!mine) { out.push({ level: 'problem', key, id, what: col, manuscript: text, si: 'empty', where, message: `${id}: ${where} gives ${label(col)} ${text}, but the SI's ${label(col)} is empty.` }); continue; }
         const agree = col === 'yield' ? agreeYield(text, mine) : col === 'ee' ? sameEe(text, mine) : sameDr(text, mine);
-        if (!agree) out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at } : {}) });
+        if (!agree) out.push({ level: 'problem', key, id, what: col, manuscript: text, si: mine, where, message: `${id}: ${label(col)} ${withPct(text, col)} here, ${withPct(mine, col)} in the SI.`, ...(at ? { at: { ...at, named } } : {}) });
       }
     }
   }
@@ -563,7 +598,7 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
         const si = view.data.get(m.key)!;
         if (said.has(m.key) || !si.yield || agreeYield(value, si.yield)) continue;
         said.add(m.key);
-        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: `${value}%`, si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${value}% in the text, ${withPct(si.yield, 'yield')} in the SI.` });
+        out.push({ level: 'note', key: m.key, id: m.id, what: 'yield', manuscript: withPct(value, 'yield'), si: si.yield, where: `paragraph ${p + 1}`, message: `${m.id}: yield ${withPct(value, 'yield')} in the text, ${withPct(si.yield, 'yield')} in the SI.` });
       }
     }
   });
@@ -588,15 +623,23 @@ function sentenceYields(text: string, ms: Mention[]): { m: Mention; value: strin
     if (!m) return;
     const after = text.slice(a.end, Math.min(i + 1 < at.length ? at[i + 1].start : text.length, a.end + 40));
     // "2a in 94% yield", "2c, 92%", "2b (91%)"
+    // redos-ok: 40 characters at most (cut above)
     const near = /^\s*(?:\)?\s*(?:,|\(|in|was\s+obtained\s+in|was\s+isolated\s+in))\s*(?:(\d+(?:\.\d+)?)\s*%(?!\s*(?:ee|de|er|dr|conv))|(quant\.?))/i.exec(after);
-    if (near) out.push({ m, value: near[1] ?? near[2] });
+    // ("2a in 95% NMR yield": the yield of the reaction mixture, which the SI's isolated one needn't agree with)
+    // (of "in 95% NMR yield (85% isolated)" the second is)
+    if (!near) return;
+    if (!nmrYield(text.slice(a.start, a.end) + after)) out.push({ m, value: near[1] ?? near[2] });
+    else { const own = /(\d+(?:\.\d+)?)\s?%\s?isolated/i.exec(after); if (own) out.push({ m, value: own[1] }); }
   });
   if (!out.length && new Set(ms.map((m) => m.key)).size === 1) {
     const y = /(\d+(?:\.\d+)?|quant\.?)\s*%?\s*yield/i.exec(text) ?? /yield\s+of\s+(\d+(?:\.\d+)?)\s*%/i.exec(text);
-    if (y) out.push({ m: ms[0], value: y[1] });
+    if (y && !nmrYield(text)) out.push({ m: ms[0], value: y[1] });
   }
   return out;
 }
+
+/** Whether words give an NMR, GC or HPLC yield and no other (read as Manuscript Check reads them). */
+const nmrYield = (words: string): boolean => { const v = parseValues(words); return v.yield_nmr !== undefined && v.yield === undefined; };
 
 /** A yield as printed, with a % sign when it is a bare number. */
 const withPct = (v: string, col: string): string => (col === 'yield' && /^\s*[<>≥≤]?\s*\d+(\.\d+)?\s*$/.test(v) ? `${v.trim()}%` : v);
@@ -628,6 +671,16 @@ function valueAt(cell: TableCell, c: Ctx, col: Col, table: number, row: number, 
   const m = /(?:[<>≥≤]\s*)?\d+(?:\.\d+)?(?:\s*%)?/.exec(text);
   if (!m || /\d/.test(text.slice(m.index + m[0].length)) || (!m[0].endsWith('%') && AMOUNT_UNIT.test(text.slice(m.index + m[0].length)))) return undefined;
   return { table, row, col: column, start: m.index, end: m.index + m[0].length };
+}
+
+/** A place in a cell as the view shows it, as its place in the whole cell; none when text the view leaves out is inside it. */
+function inWhole(at: SiFinding['at'] | undefined, cell: TableCell, gone: Gone): SiFinding['at'] | undefined {
+  if (!at || !gone) return at;
+  const places: number[] = [];
+  let pos = 0;
+  for (const r of cell.runs) { if (!gone(r)) for (let i = 0; i < r.text.length; i++) places.push(pos + i); pos += r.text.length; }
+  const start = places[at.start], end = places[at.end - 1] + 1;
+  return end - start === at.end - at.start ? { ...at, start, end } : undefined;
 }
 
 /** The paragraph the references start at (their heading after the first paragraph, or the bibliography), or Infinity. */
@@ -679,6 +732,8 @@ export function useSiValue(t: DocText, f: SiFinding): DocText | null {
   if (o?.kind !== 'table') return null;
   const cell = o.table.rows[at.row]?.[at.col];
   if (!cell) return null;
+  // (rows added, deleted or sorted since the check: the row there now may be another compound's, with the same yield)
+  if (at.named?.some((x) => cellMark(o.table.rows[at.row!][x.col]) !== x.text)) return null;
   const found = yieldValues(f.si)[0];
   if (!found) return null;
   // the cell as it is now still has the number the check found where it found it (typed in since, or an earlier value of another length put in: the place is no longer right)
@@ -709,10 +764,10 @@ export function siField(what: SiFieldWhat, target: SiTarget, view: SiView): SiOb
 }
 
 /** How often each SI compound is mentioned in the manuscript (SI fields and typed bold numbers). */
-export function mentionCounts(t: DocText, view: SiView): Map<string, number> {
-  const c = ctxOf(t, view);
+export function mentionCounts(t: DocText, view: SiView, gone?: Gone): Map<string, number> {
+  const c = ctxOf(t, view, gone);
   const counts = new Map<string, number>();
-  for (const m of allMentions(t, c)) if (m.inSi) counts.set(m.key, (counts.get(m.key) ?? 0) + 1);
+  for (const m of allMentions(c)) if (m.inSi) counts.set(m.key, (counts.get(m.key) ?? 0) + 1);
   return counts;
 }
 
@@ -739,16 +794,17 @@ export function siDataOf(p: SiProject): Map<string, SiData> {
 }
 
 /** The SI compound a compound number in the text is (by the letters typed after it), with the ID it shows; null when it isn't linked. */
-export function numberKey(t: DocText, obj: number): { key: string; id: string } | null {
-  const i = t.runs.findIndex((r) => r.obj === obj);
+export function numberKey(t: DocText, obj: number, gone?: Gone): { key: string; id: string } | null {
+  const runs = gone ? t.runs.filter((r) => !gone(r)) : t.runs;
+  const i = runs.findIndex((r) => r.obj === obj);
   if (i < 0) return null;
-  const seq = numberSeq(t.runs[i], t.objects);
+  const seq = numberSeq(runs[i], t.objects);
   if (seq === null) return null;
-  const next = t.runs[i + 1];
+  const next = runs[i + 1];
   const letters = next && next.obj === undefined ? LETTERS.exec(next.text)?.[0] ?? '' : '';
   const o = t.objects[seq];
   const key = o?.kind === 'seq' ? o.si?.[letters] : undefined;
-  return key ? { key, id: (fieldTexts(t).get(obj) ?? '') + letters } : null;
+  return key ? { key, id: (fieldTexts(t, undefined, undefined, gone).get(obj) ?? '') + letters } : null;
 }
 
 /** A compound number field (a Compound seq, or a reference to one). */

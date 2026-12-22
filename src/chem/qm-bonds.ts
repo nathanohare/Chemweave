@@ -5,6 +5,7 @@
 // with their lengths in Å.
 
 import { COVALENT } from './crystal';
+import { elementNumber, isMetal } from './elements';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import type { QmAtom } from './qm-output';
 
@@ -75,10 +76,26 @@ export function qmBonds(atoms: QmAtom[], ts = false): QmBond[] {
 /**
  * Double and triple bonds from their lengths: the shortest first, each where both atoms have a
  * bond to spare, then alternating paths so a ring of equal bonds (benzene) gets all three.
+ *
+ * A nitrogen makes a fourth bond, as N⁺ (qmCharges), where it is one of the textbook groups written
+ * that way (IUPAC Recommendations 2008, Graphical representation standards, GR-7.2: nitro as
+ * [N+](=O)[O-], azide as N=[N+]=[N-]): with three atoms on it, one of them an O with nothing else on
+ * it (a nitro group, nitrate, nitrone, pyridine N-oxide), or in the middle of a chain that ends in a
+ * bare N (an azide, a diazo compound, a diazonium ion) or, by a triple bond, of a nitrile oxide.
  */
 function guessOrders(atoms: QmAtom[], bonds: QmBond[], nb: number[][]): void {
   const spare = atoms.map((a, i) => (VALENCE[a.el] ?? 0) - nb[i].length);
-  const cands = bonds.filter((b) => !b.partial && MULTIPLE[pairKey(atoms[b.i].el, atoms[b.j].el)] && b.d < MULTIPLE[pairKey(atoms[b.i].el, atoms[b.j].el)][0])
+  const bare = (k: number, el: string) => atoms[k].el === el && nb[k].length === 1;
+  // (an O that is the only one on such an N keeps its single bond: the N's fourth bond is to
+  // another atom, a nitrone's C, and a nitroxide radical has none)
+  const loneO = new Set<number>();
+  atoms.forEach((a, k) => {
+    if (a.el !== 'N' || nb[k].length !== 3) return;
+    const os = nb[k].filter((x) => bare(x, 'O'));
+    if (os.length) spare[k] = 1;
+    if (os.length === 1) loneO.add(os[0]);
+  });
+  const cands = bonds.filter((b) => !b.partial && !loneO.has(b.i) && !loneO.has(b.j) && MULTIPLE[pairKey(atoms[b.i].el, atoms[b.j].el)] && b.d < MULTIPLE[pairKey(atoms[b.i].el, atoms[b.j].el)][0])
     .sort((a, b) => a.d / (rad(atoms[a.i].el) + rad(atoms[a.j].el)) - b.d / (rad(atoms[b.i].el) + rad(atoms[b.j].el)));
   for (const b of cands) {
     const [, triple] = MULTIPLE[pairKey(atoms[b.i].el, atoms[b.j].el)];
@@ -123,6 +140,39 @@ function guessOrders(atoms: QmAtom[], bonds: QmBond[], nb: number[][]): void {
     spare[start] -= 1;
     spare[end] -= 1;
   }
+  // the middle N of an azide, a diazo compound or a diazonium ion, or of a nitrile oxide
+  atoms.forEach((a, k) => {
+    if (a.el !== 'N' || nb[k].length !== 2 || spare[k] !== 0) return;
+    const on = cands.filter((b) => b.i === k || b.j === k);
+    const oxide = nb[k].some((x) => bare(x, 'O') && !on.some((b) => other(b, k) === x && b.order > 1));
+    if (!oxide && !nb[k].some((x) => bare(x, 'N'))) return;
+    // (two double bonds, HN=N=N, before a single and a triple one, a diazonium ion's)
+    const room = on.filter((b) => spare[other(b, k)] >= 1);
+    const up = (oxide ? undefined : room.find((b) => b.order === 1))
+      ?? room.find((b) => b.order === 2 && b.d < MULTIPLE[pairKey(a.el, atoms[other(b, k)].el)][1]);
+    if (up) { up.order += 1; spare[other(up, k)] -= 1; }
+  });
+}
+
+/**
+ * The charges a geometry's bonds give its atoms, by index: + on a nitrogen with four bonds in one of
+ * the groups guessOrders writes so (or an amine oxide), − on the bare O or N it is written with. An N2
+ * bound to a metal by one end is N≡N with no charge, as CO and NH3 on a metal are written.
+ */
+export function qmCharges(atoms: QmAtom[], bonds: QmBond[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const on = atoms.map((): QmBond[] => []);
+  for (const b of bonds) if (!b.partial) { on[b.i].push(b); on[b.j].push(b); }
+  atoms.forEach((a, k) => {
+    if (a.el !== 'N' || on[k].reduce((t, b) => t + b.order, 0) !== 4) return;
+    for (const b of on[k]) {
+      const t = b.i === k ? b.j : b.i;
+      if (on[t].length !== 1) continue;
+      if ((atoms[t].el === 'O' && b.order === 1) || (atoms[t].el === 'N' && b.order === 2)) { out.set(t, -1); out.set(k, 1); }
+      else if (atoms[t].el === 'N' && b.order === 3 && !on[k].some((x) => isMetal(elementNumber(atoms[x.i === k ? x.j : x.i].el) ?? 0))) out.set(k, 1);
+    }
+  });
+  return out;
 }
 
 /**
@@ -168,6 +218,7 @@ export function skeletonMolfile(atoms: QmAtom[], bonds: QmBond[]): { molblock: s
   const index = atoms.map((_, i) => i).filter((i) => atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   const at = new Map(index.map((k, n) => [k, n + 1]));
   const kept = bonds.filter((b) => at.has(b.i) && at.has(b.j));
+  const charges = qmCharges(atoms, bonds);
   const f = (v: number, w: number) => molCoord(v).padStart(w);
   // a V2000 counts line has three columns for each count (999 at most), and each coordinate ten (fitsV2000): past
   // that, V3000 (BIOVIA CTfile Formats, 2020: the V3000 connection table)
@@ -175,16 +226,21 @@ export function skeletonMolfile(atoms: QmAtom[], bonds: QmBond[]): { molblock: s
     const v = (s: string) => `M  V30 ${s}`;
     const lines = ['', molProgramLine('3D'), '', '  0  0  0     0  0            999 V3000',
       v('BEGIN CTAB'), v(`COUNTS ${index.length} ${kept.length} 0 0 0`), v('BEGIN ATOM'),
-      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${molCoord(atoms[k].x)} ${molCoord(atoms[k].y)} ${molCoord(atoms[k].z)} 0`)),
+      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${molCoord(atoms[k].x)} ${molCoord(atoms[k].y)} ${molCoord(atoms[k].z)} 0${charges.has(k) ? ` CHG=${charges.get(k)}` : ''}`)),
       v('END ATOM'), v('BEGIN BOND'),
       ...kept.map((b, n) => v(`${n + 1} ${b.order} ${at.get(b.i)} ${at.get(b.j)}`)),
       v('END BOND'), v('END CTAB'), 'M  END'];
     return { molblock: lines.join('\n'), index };
   }
+  // (eight charges to a line at most: BIOVIA CTfile Formats, M  CHG)
+  const charged = index.flatMap((k, n) => (charges.has(k) ? [`${String(n + 1).padStart(4)}${String(charges.get(k)).padStart(4)}`] : []));
+  const chg: string[] = [];
+  for (let i = 0; i < charged.length; i += 8) chg.push(`M  CHG${String(Math.min(8, charged.length - i)).padStart(3)}${charged.slice(i, i + 8).join('')}`);
   const lines = ['', molProgramLine('3D'), '',
     `${String(index.length).padStart(3)}${String(kept.length).padStart(3)}  0  0  0  0  0  0  0  0999 V2000`,
     ...index.map((k) => `${f(atoms[k].x, 10)}${f(atoms[k].y, 10)}${f(atoms[k].z, 10)} ${atoms[k].el.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
     ...kept.map((b) => `${String(at.get(b.i)).padStart(3)}${String(at.get(b.j)).padStart(3)}${String(b.order).padStart(3)}  0`),
+    ...chg,
     'M  END'];
   return { molblock: lines.join('\n'), index };
 }

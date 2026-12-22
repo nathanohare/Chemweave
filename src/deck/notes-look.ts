@@ -3,6 +3,7 @@
 // bulleted line starting "• "; the looks are kept beside the text, for the Notes pane and for
 // PowerPoint, and count only while the text is still theirs.
 
+import { lineStart } from '../text/line-start';
 import { cleanLook, runsFrom, type RunLook, type TextRun } from '../sheet/rich-text';
 
 /** What starts a bulleted line of the notes. */
@@ -56,6 +57,21 @@ export function bulletEdits(text: string, start: number, end: number): { at: num
     if (all) return [{ at: p, remove: NOTE_BULLET.length, insert: '' }];
     return text.startsWith(NOTE_BULLET, p) ? [] : [{ at: p, remove: 0, insert: NOTE_BULLET }];
   });
+}
+
+/**
+ * Enter with the caret at `at` on a bulleted line of the notes: the text to put in and where it goes
+ * (from `at` to `end`), and where the caret is after. On a line with only its bullet, the bullet goes.
+ * Null when the line has no bullet.
+ */
+export function enterOnBullet(text: string, at: number): { at: number; end: number; insert: string; caret: number } | null {
+  const from = lineStart(text, at);
+  if (!text.startsWith(NOTE_BULLET, from)) return null;
+  const nl = text.indexOf('\n', at), end = nl < 0 ? text.length : nl;
+  if (end - from === NOTE_BULLET.length) return { at: from, end, insert: '', caret: from };
+  // in front of the line's own bullet (or in it): an empty bulleted line goes in above, and the caret stays with the line
+  if (at < from + NOTE_BULLET.length) return { at: from, end: from, insert: `${NOTE_BULLET}\n`, caret: at + NOTE_BULLET.length + 1 };
+  return { at, end: at, insert: `\n${NOTE_BULLET}`, caret: at + 1 + NOTE_BULLET.length };
 }
 
 /** The notes as paragraphs: each line's text (without its bullet), whether it has one, and its runs. */

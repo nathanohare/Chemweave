@@ -55,7 +55,13 @@ export function previewText(v: Arg): string {
 type FnArg = FnHelp['args'][number];
 
 /** One box of the Function Arguments window: an argument (the nth of a repeating one) and its text. */
-export interface ArgSlot { arg: FnArg; n: number; value: string }
+export interface ArgSlot {
+  arg: FnArg;
+  n: number;
+  value: string;
+  /** The formula gave this argument empty, which isn't the same as leaving it out: =IF(A1,1,) gives 0, =IF(A1,1) FALSE. */
+  blank?: true;
+}
 
 /**
  * A function's arguments as given, in the boxes the window shows. The repeating arguments are a
@@ -65,7 +71,8 @@ export interface ArgSlot { arg: FnArg; n: number; value: string }
  */
 export function argSlots(args: readonly FnArg[], given: readonly string[]): ArgSlot[] {
   const first = args.findIndex((a) => a.repeats);
-  if (first < 0) return args.map((arg, i) => ({ arg, n: 1, value: given[i] ?? '' }));
+  const slot = (arg: FnArg, n: number, i: number): ArgSlot => ({ arg, n, value: given[i] ?? '', ...(given[i] !== undefined && !given[i].trim() ? { blank: true } : {}) });
+  if (first < 0) return args.map((arg, i) => slot(arg, 1, i));
   let end = first;
   while (end < args.length && args[end].repeats) end++;
   const pre = args.slice(0, first), group = args.slice(first, end), post = args.slice(end);
@@ -74,14 +81,16 @@ export function argSlots(args: readonly FnArg[], given: readonly string[]): ArgS
   // before those (LET(x) is a name still being typed, not the calculation)
   const rest = given.length - pre.length;
   let mid = Math.max(Math.min(k, rest), rest - post.length, 0);
+  // (a LAMBDA given one argument has no parameters: it is the calculation)
+  if (k === 1 && post.length && rest === post.length) mid = 0;
   // the arguments after the group take the last ones only when the rest make whole turns (LET(x, 1,
   // y, 2) is two names and values still waiting for the calculation, not a calculation of 2)
   if (post.length && k > 1 && mid % k !== 0 && rest % k === 0) mid = rest;
-  const out: ArgSlot[] = pre.map((arg, i) => ({ arg, n: 1, value: given[i] ?? '' }));
+  const out: ArgSlot[] = pre.map((arg, i) => slot(arg, 1, i));
   const turns = Math.max(1, Math.ceil(mid / k));
-  for (let t = 0; t < turns; t++) group.forEach((arg, j) => { const g = t * k + j; out.push({ arg, n: t + 1, value: g < mid ? given[pre.length + g] ?? '' : '' }); });
+  for (let t = 0; t < turns; t++) group.forEach((arg, j) => { const g = t * k + j; out.push(g < mid ? slot(arg, t + 1, pre.length + g) : { arg, n: t + 1, value: '' }); });
   if (out.slice(-k).some((s) => s.value.trim())) group.forEach((arg) => out.push({ arg, n: turns + 1, value: '' }));
-  post.forEach((arg, i) => out.push({ arg, n: 1, value: given[pre.length + mid + i] ?? '' }));
+  post.forEach((arg, i) => out.push(slot(arg, 1, pre.length + mid + i)));
   return out;
 }
 
@@ -93,18 +102,22 @@ export function slotLabel(s: Pick<ArgSlot, 'arg' | 'n'>): string {
 /**
  * The call the boxes make. The repeating arguments' last turns, left wholly empty, are left out
  * (the box added for one more); an empty turn before a filled one stays, as an empty argument
- * (CHOOSE(3, "a", , "c")).
+ * (CHOOSE(3, "a", , "c")), and so does an argument the formula already gave empty at its end.
  */
 export function slotsText(name: string, slots: readonly ArgSlot[]): string {
-  const filled = (n: number) => slots.some((o) => o.arg.repeats && o.n === n && o.value.trim());
-  const lastFilled = Math.max(1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
-  return callText(name, slots.filter((s) => !(s.arg.repeats && s.n > lastFilled)).map((s) => s.value));
+  const filled = (n: number) => slots.some((o) => o.arg.repeats && o.n === n && (o.value.trim() || o.blank));
+  // (a LAMBDA may have no parameters at all; an empty first argument would be read as one with no name)
+  const lastFilled = Math.max(name.toUpperCase() === 'LAMBDA' ? 0 : 1, ...slots.filter((o) => o.arg.repeats && filled(o.n)).map((o) => o.n));
+  const given = slots.filter((s) => !(s.arg.repeats && s.n > lastFilled));
+  let keep = given.length;
+  while (keep && !given[keep - 1].blank) keep--;
+  return callText(name, given.map((s) => s.value), keep);
 }
 
-/** A function and its arguments as the formula is written (empty arguments at the end left out). */
-export function callText(name: string, args: string[]): string {
+/** A function and its arguments as the formula is written (empty arguments at the end left out, past the first `keep`). */
+export function callText(name: string, args: string[], keep = 0): string {
   const a = args.map((x) => x.trim());
-  while (a.length && !a[a.length - 1]) a.pop();
+  while (a.length > keep && !a[a.length - 1]) a.pop();
   return `${name}(${a.join(', ')})`;
 }
 
@@ -300,7 +313,7 @@ export class SheetFormulas {
       });
       return f;
     };
-    for (const sl of argSlots(h.args, given)) addField(sl.arg, sl.n, sl.value);
+    for (const sl of argSlots(h.args, given)) addField(sl.arg, sl.n, sl.value).blank = sl.blank;
     if (!h.args.length) box.append(el('p', 'muted small', `${h.name} takes no arguments.`));
 
     const text = () => slotsText(h.name, fields);
@@ -390,6 +403,8 @@ export class SheetFormulas {
     const i = t.sheet ? wb.sheets.findIndex((sh) => sh.name.toLowerCase() === t.sheet!.toLowerCase()) : wb.sheets.indexOf(v.sheet);
     if (i < 0) { this.host.flash(`${n.name} refers to a sheet that isn't there (${n.formula}).`); return true; }
     v.goSheet(i);
+    // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
+    if (v.sheet !== wb.sheets[i]) return true;
     v.select(t.range, { r: t.range.r1, c: t.range.c1 });
     v.focus();
     return true;
@@ -555,6 +570,14 @@ export class SheetFormulas {
         tr.setAttribute('aria-selected', String(n === picked));
         tr.addEventListener('click', () => { picked = n; render(); });
         tr.addEventListener('dblclick', () => { picked = n; void edit(); });
+        tr.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          picked = n;
+          render();
+          // (the rows are made again: the keys stay on the one picked)
+          body.querySelector<HTMLElement>('tr[aria-selected="true"]')?.focus();
+        });
         body.append(tr);
       }
       if (!list.length) {

@@ -1,6 +1,10 @@
 // Files dropped and clipboards pasted on the window: what the window's own listeners do with them,
 // once the parts of the page that take drops and pastes themselves have had theirs.
 
+import { chordOf } from '../editor/keymap';
+import { isTypingField } from '../editor/field-keys';
+import { isModal } from './popup-host';
+
 /** Drops whose files a part of the page took (the SI Project's report boxes, manuscript and attachments). */
 const taken = new WeakSet<Event>();
 
@@ -113,6 +117,8 @@ export function modalWindowOpen(root: ParentNode = document): boolean {
 }
 /** What the window says to files dropped (or dragged) over the page while a modal window is open. */
 export const DROP_BEHIND_WINDOW = 'Files aren’t opened while a dialog box is open: close it first, then drop the file again.';
+/** Why a dropped picture wasn't placed when another tab was brought forward while it was read (said after the file's name). */
+export const DROP_TAB_LEFT = 'another tab came to the front while it was being read, so it wasn’t placed; drop it again';
 
 /**
  * A file dragged over the page while a modal window is open, where no drop box in it took the
@@ -138,6 +144,53 @@ export function dragBehindWindow(e: Event, root: ParentNode = document): boolean
   const t = e.target;
   if (!(t instanceof Node)) return true;
   return !modalWindows(root).some((d) => d !== t && d.contains(t));
+}
+
+/**
+ * A key pressed (or a paste made) while a modal window is open that went to nothing in it: the
+ * button that had the focus was removed or disabled, or a blank part of the window was clicked, so
+ * the key goes to the page's body. It must do nothing to the page behind, which takes no clicks
+ * then either. A window that doesn't block the page (a floating box, a panel) changes nothing here.
+ */
+export function keyBehindWindow(e: Event, root: ParentNode = document): boolean {
+  const open = modalWindows(root);
+  const t = e.target;
+  return open.length > 0 && !(t instanceof Node && open.some((d) => d.contains(t)));
+}
+
+/**
+ * Whether a key is not for the page: it was pressed in a window, in one of `parts` (a selector: a
+ * menu, the File page), or behind a modal window.
+ */
+export function keyNotForPage(e: Event, parts = ''): boolean {
+  const t = e.target;
+  return (t instanceof Element && !!t.closest(parts ? `dialog, ${parts}` : 'dialog')) || keyBehindWindow(e);
+}
+
+/**
+ * Whether a key belongs to a modal window over `part` (a menu, a pane's list), not to
+ * `part`: one is open that doesn't hold it, or the key was pressed in another one than holds it, or in
+ * none (the focus has fallen to the page) while the one on top is another.
+ * A menu or pane that listens on the whole page asks this first, so Esc in a window closes that
+ * window and not what is under it.
+ */
+export function keyForWindowOver(e: Event, part: Element, root: ParentNode = document): boolean {
+  const open = modalWindows(root);
+  if (!open.length) return false;
+  // (the innermost, for a window inside another)
+  const holding = (n: EventTarget | null) => (n instanceof Node ? open.filter((d) => d.contains(n)).pop() : undefined);
+  const own = holding(part), at = holding(e.target) ?? open[open.length - 1];
+  return at !== own;
+}
+
+/** The keys a browser reloads, prints or saves the page with. */
+const PAGE_KEYS = /^(?:(?:Ctrl\+)?(?:Shift\+)?F5|Ctrl\+(?:Shift\+)?[RPS])$/;
+/**
+ * Reload, Print and Save pressed behind a modal window: the app leaves them alone there, and so must
+ * the browser (or the desktop app's web view), which would reload, print or save the page itself.
+ */
+export function holdPageKeys(e: KeyboardEvent, root: ParentNode = document): void {
+  if (PAGE_KEYS.test(chordOf(e) ?? '') && keyBehindWindow(e, root)) e.preventDefault();
 }
 
 const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
@@ -168,14 +221,23 @@ export function sayInWindow(d: Element, text: string, ms = 5000): void {
   noteTimers.set(n, setTimeout(() => n.remove(), ms));
 }
 /**
- * A window opened with showModal(): modal-guard marks every one (is-modal), and :modal says so where
- * the browser knows it. A tool window opened with show() is not one, even in a browser that doesn't
- * know :modal (as the keeper's modalOpen reads it).
+ * A text box in a window of settings, or one that takes only text (data-paste-text-only), while the
+ * drawing copied last here could not be put on the browser's clipboard (`refused`, copyWasRefused):
+ * what the clipboard holds is older than that copy, so Ctrl+V leaves the box as it is and `say`
+ * says why, as Paste does in the other text boxes. Before the box's own listeners (a grid's or a
+ * list's paste of several lines).
  */
-const isModal = (d: Element): boolean => {
-  if (d.classList.contains('is-modal')) return true;
-  try { return d.matches(':modal'); } catch { return false; }
-};
+export function stopRefusedPaste(refused: () => boolean, say: (text: string) => void, win: Window = window): () => void {
+  const stop = (e: Event): void => {
+    const field = e.target as HTMLElement | null;
+    if (!isTypingField(field) || !field.closest('dialog, [data-paste-text-only]') || !refused()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    say('There is no text to paste: the drawing copied last has none.');
+  };
+  win.addEventListener('paste', stop, true);
+  return () => win.removeEventListener('paste', stop, true);
+}
 
 /**
  * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab

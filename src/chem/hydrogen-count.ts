@@ -7,6 +7,7 @@
 // hydrogens (OH for a hydroxyl radical, CH for a methine), the way ChemDraw does, and writes the
 // count back out from that label. A label can always be typed over by hand.
 
+import { chargeDigitAt } from './typed-charge';
 import { hasImplicitH, implicitHydrogens, maxValence, statedH, SYMBOLS } from './elements';
 
 /** Electrons a radical keeps from bonding: 1 for a doublet, 2 for a singlet or a triplet. */
@@ -26,12 +27,15 @@ export function labelHydrogens(label: string, z: number): number | null {
 
 /**
  * A label without a charge written at its end (NH3+, O−, Fe3+). A digit before the sign is the
- * element's hydrogens where the label is the element with them (NH3+ is N with three), else the
- * charge number (Fe3+).
+ * charge number after an element on its own (Fe3+), else it counts atoms (NH3+ has three hydrogens,
+ * NHMe2+ two methyls); of two digits the last can be the charge (SO42−, Hg22+: chargeDigitAt).
  */
 export function labelWithoutCharge(label: string, z: number): string {
   const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
-  return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
+  if (labelHydrogens(sign, z) !== null || sign === t) return sign;
+  const at = chargeDigitAt(t);
+  if (at !== undefined) return t.slice(0, at);
+  return sign.replace(/^([A-Z][a-z]?)\d$/, '$1');
 }
 
 /** The p-block elements of groups 13 to 16 from boron to polonium (IUPAC periodic table). */
@@ -57,7 +61,12 @@ export function statedHLabel(z: number, stated: number, bondOrderSum: number, ch
   // keep them written, SnH4, PbH4, AlH3, even when the rule would give as many: a bare Sn or Pb is
   // read without them; outside review of PR #1203. A metal of the s, d or f block, where a file's
   // count is more often a guess than a hydride, is left as it was)
-  if (P_BLOCK.has(z) && statedH(z) && stated > 0) return hLabel(z, stated);
+  // (but a tin with the count the app's rule gives an unlabelled one, SnH4 alone or the SnH3 of
+  // CH3SnH3, is that plain Sn: the molfile writer writes a bare tin's valence for the engine, and
+  // reading it back as a typed label changed the drawing; coordinators #1346)
+  // (a tin radical too, the SnH3• of a stannyl radical: the rule's count with its unpaired electron)
+  const plainTin = z === 50 && stated === ruleHydrogens(z, bondOrderSum, charge, radical);
+  if (P_BLOCK.has(z) && statedH(z) && stated > 0 && !plainTin) return hLabel(z, stated);
   // (a bonded lead, aluminum, magnesium, gallium or indium the file says has no hydrogen, Me3Pb•,
   // keeps its bare label, as the molfile writer's shownValence writes one, and as tin already did:
   // left unlabelled, it would gain the hydrogen the engine gives it; review of the #1300 fix)

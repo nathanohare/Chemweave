@@ -7,7 +7,7 @@
 
 import * as rt from '../richtext';
 import type { Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
-import type { DocObject, DocText } from '../document/document';
+import { COL_GAP, type DocObject, type DocText, type SectionBreak } from '../document/document';
 import { cfbStreams, isCfb } from './cfb';
 import { DocBuilder, fromCp1252, headingId } from './doc-build';
 import { maxOf, pushAll } from './min-max';
@@ -24,8 +24,10 @@ const ICO = [undefined, '#000000', '#0000ff', '#00ffff', '#00ff00', '#ff00ff', '
 
 /** The toggles a run or style can set to the opposite of its style's ([MS-DOC] ToggleOperand 0x81). */
 type Toggle = 'bold' | 'italic' | 'strike' | 'smallCaps' | 'allCaps' | 'hidden';
-interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number }
-interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; cols?: number[] }
+interface Chp { flip?: Toggle[]; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; smallCaps?: boolean; allCaps?: boolean; hidden?: boolean; size?: number; sub?: boolean; sup?: boolean; color?: string; font?: number; highlight?: string; deleted?: boolean; special?: boolean; istd?: number; /** A symbol put in with Insert > Symbol: its font and its character there. */ symbol?: { font: number; ch: number }; /** The paragraph style's font (chpAt sets it): what a Symbol character is shown in. */ plain?: number }
+interface Pap { istd?: number; align?: Justify; spaceBefore?: number; spaceAfter?: number; indent?: number; firstLine?: number; indentRight?: number; line?: number; linePt?: number; lineRule?: 'exact' | 'atLeast'; inTable?: boolean; rowEnd?: boolean; pageBreak?: boolean; outline?: number; list?: boolean; ilfo?: number; level?: number; row?: RowDef }
+/** A table row's cells ([MS-DOC] 2.9.321 TDefTableOperand): their edges in twips (one more than there are cells) and how each is merged across and down (2.9.317 TCGRF). */
+interface RowDef { edges: number[]; across: number[]; down: number[] }
 
 /** A sprm's operand size (its spra, the top 3 bits, says; a variable one gives its own). */
 function sprmSize(sprm: number, b: Uint8Array, at: number): number {
@@ -100,6 +102,8 @@ function readChp(b: Uint8Array, from: number, to: number): Chp {
       case 0x6870: c.color = b[at + 3] === 0xff ? undefined : `#${[b[at], b[at + 1], b[at + 2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`; break;
       case 0x4a4f: c.font = i16(at); break;
       case 0x2a0c: c.highlight = ICO[b[at]]; break;
+      // (sprmCSymbol, [MS-DOC] 2.9.47 CSymbolOperand: the font's index, then the character)
+      case 0x6a09: c.symbol = { font: b[at] | (b[at + 1] << 8), ch: b[at + 2] | (b[at + 3] << 8) }; break;
       case 0x4a30: c.istd = b[at] | (b[at + 1] << 8); break;
     }
   }
@@ -114,7 +118,7 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
   if (to - from >= 2) p.istd = u16(from);
   for (const [s, at] of sprms(b, from + 2, to)) {
     switch (s) {
-      case 0x2403: case 0x2461: p.align = ([undefined, 'center', 'right', 'justify'] as (Justify | undefined)[])[b[at]] ?? undefined; break;
+      case 0x2403: case 0x2461: p.align = (['left', 'center', 'right', 'justify'] as (Justify | undefined)[])[b[at]] ?? undefined; break;
       case 0xa413: p.spaceBefore = tw(u16(at)); break;
       case 0xa414: p.spaceAfter = tw(u16(at)); break;
       case 0x840f: case 0x845e: p.indent = tw(i16(at)); break;
@@ -122,8 +126,9 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
       case 0x840e: case 0x845d: p.indentRight = tw(i16(at)); break;
       case 0x6412: {
         const dya = i16(at), mult = i16(at + 2);
-        if (mult) p.line = Math.round((dya / 240) * 100) / 100;
-        else { p.linePt = Math.abs(dya) / 20; p.lineRule = dya < 0 ? 'exact' : 'atLeast'; }
+        // (one kind of spacing in place of the other, so either set over a style's takes its place)
+        if (mult) { p.line = Math.round((dya / 240) * 100) / 100; p.linePt = undefined; p.lineRule = undefined; }
+        else { p.line = undefined; p.linePt = Math.abs(dya) / 20; p.lineRule = dya < 0 ? 'exact' : 'atLeast'; }
         break;
       }
       case 0x2416: p.inTable = !!b[at]; break;
@@ -144,9 +149,21 @@ function readPap(b: Uint8Array, from: number, to: number): Pap {
         const n = Math.max(0, Math.min(b[at + 2] ?? 0, Math.floor((end - (at + 3)) / 2) - 1));
         const xs: number[] = [];
         for (let k = 0; k <= n; k++) xs.push(i16(at + 3 + 2 * k));
-        p.cols = xs.slice(1).map((x, k) => Math.max(12, tw(x - xs[k])));
+        // (then each cell's TC80, 20 bytes, its first two the merge flags: 2.9.313, 2.9.317; there may be fewer than there are cells)
+        const across: number[] = [], down: number[] = [];
+        for (let k = 0, tc = at + 3 + 2 * (n + 1); k < n; k++, tc += 20) {
+          const f = tc + 2 <= end ? u16(tc) : 0;
+          across.push(f & 3);
+          down.push((f >> 5) & 3);
+        }
+        p.row = { edges: xs, across, down };
         break;
       }
+      // cells of the row merged (or no longer), across: sprmTMerge and sprmTSplit (2.9.123 ItcFirstLim); down: sprmTVertMerge (2.9.343)
+      case 0x5624: case 0x5625:
+        for (let k = b[at]; p.row && k < Math.min(b[at + 1], p.row.across.length); k++) p.row.across[k] = s === 0x5625 ? 0 : k === b[at] ? 2 : 1;
+        break;
+      case 0xd62b: if (p.row && b[at] >= 2 && b[at + 1] < p.row.down.length) p.row.down[b[at + 1]] = b[at + 2] & 3; break;
     }
   }
   return p;
@@ -169,6 +186,11 @@ function lookup<T>(runs: FcRun<T>[], fc: number): T | undefined {
 
 /** No formatting of its own (one object, so what is worked out from it is kept once). */
 const NO_CHP: Chp = {};
+
+/** The formatting a paragraph takes from its style, of what a style's sprms set (not its list, read apart, nor a table's). */
+const STYLED = ['align', 'spaceBefore', 'spaceAfter', 'indent', 'firstLine', 'indentRight', 'line', 'linePt', 'lineRule', 'pageBreak', 'outline'] as const;
+/** What of it these properties set (line spacing of one kind also takes the other kind away). */
+const styledPap = (p: Pap): Pap => Object.fromEntries(STYLED.filter((k) => k in p).map((k) => [k, p[k]])) as Pap;
 
 /** One level of a list ([MS-DOC] 2.9.150 LVL): the number it starts at, and its number format (nfc). */
 interface ListLevel { start: number; nfc: number; /** The number text with its level placeholders as %1 to %9 (from the level's xst). */ text: string }
@@ -201,7 +223,7 @@ function schemeOfLevels(levels: ListLevel[], at: number): { scheme?: string } {
   return id ? { scheme: id } : {};
 }
 
-/** The most fields kept open at once; a field begun deeper is read flat (its text is its enclosing field's), as the ODT reader caps its nesting. */
+/** The most fields kept open at once; when one more begins, the outermost is let go (what it shows is kept, not its link). */
 const MAX_FIELD_DEPTH = 64;
 
 /**
@@ -215,31 +237,38 @@ class FieldStack {
   /** The fields still in their instruction, and those that are links, in the order of the nesting. */
   private codes: { inCode: boolean; code: string; link?: string }[] = [];
   private links: { inCode: boolean; code: string; link?: string }[] = [];
-  /** Fields begun past the cap, not kept: their ends and separators are matched to them first; each is true while still in its instruction. */
-  private flatCode: boolean[] = [];
-  /** How many of those are still in their instruction (what is read then is that instruction, not text). */
-  private flatInCode = 0;
-  /** Where the instruction of a field past the cap is read to and dropped. */
+  /**
+   * The outermost fields let go past the cap, in the order they began: each is true while still in its instruction. It is the outermost
+   * and not the newest that go, so fields that never end (a damaged file) don't cost the links after them.
+   */
+  private goneCode: boolean[] = [];
+  /** How many of those are still in their instruction (what is read in one then is that instruction, not text). */
+  private goneInCode = 0;
+  /** Where the instruction of a field let go is read to and dropped. */
   private sink = { inCode: true, code: '' };
 
-  private get flat(): number { return this.flatCode.length; }
-
-  get length(): number { return this.all.length + this.flat; }
+  get length(): number { return this.all.length + this.goneCode.length; }
 
   begin(): void {
-    if (this.all.length >= MAX_FIELD_DEPTH) { this.flatCode.push(true); this.flatInCode++; return; }
+    if (this.all.length >= MAX_FIELD_DEPTH) {
+      const old = this.all.shift()!;
+      this.goneCode.push(old.inCode);
+      if (old.inCode) { this.goneInCode++; this.codes.shift(); }
+      if (this.links[0] === old) this.links.shift();
+    }
     const f = { inCode: true, code: '' };
     this.all.push(f);
     this.codes.push(f);
   }
 
   separate(): void {
-    if (this.flat) {
-      if (this.flatCode[this.flat - 1]) { this.flatCode[this.flat - 1] = false; this.flatInCode--; }
+    const f = this.all[this.all.length - 1];
+    if (!f) {
+      const last = this.goneCode.length - 1;
+      if (this.goneCode[last]) { this.goneCode[last] = false; this.goneInCode--; }
       return;
     }
-    const f = this.all[this.all.length - 1];
-    if (!f || !f.inCode) return;
+    if (!f.inCode) return;
     f.inCode = false;
     this.codes.pop();
     f.link = hyperlinkOf(f.code);
@@ -247,17 +276,18 @@ class FieldStack {
   }
 
   end(): void {
-    if (this.flat) { if (this.flatCode.pop()) this.flatInCode--; return; }
     const f = this.all.pop();
-    if (!f) return;
+    if (!f) { if (this.goneCode.pop()) this.goneInCode--; return; }
     if (f.inCode) this.codes.pop();
     if (this.links[this.links.length - 1] === f) this.links.pop();
   }
 
   /** Text read now is part of this field's instruction (the innermost field still in its code), or none. */
   code(): { code: string } | undefined {
-    if (this.flatInCode) { this.sink.code = ''; return this.sink; }
-    return this.codes[this.codes.length - 1];
+    const f = this.codes[this.codes.length - 1];
+    if (f || !this.goneInCode) return f;
+    this.sink.code = '';
+    return this.sink;
   }
 
   /** The link the text read now is in, if any. */
@@ -284,8 +314,131 @@ function keepUsedMarks(t: DocText): void {
   };
   t.paras = t.paras.map(keep);
   for (const o of Object.values(t.objects)) {
+    if (o.kind === 'note' && o.paras) o.paras = o.paras.map(keep);
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) if (c.paras) c.paras = c.paras.map(keep);
   }
+}
+
+/** Cell edges this near (twips) are the same column line, unless a row has a cell that narrow: rows of a Word table differ by a few points where someone dragged a line. */
+const EDGE_NEAR = 60;
+/** The same where the table would have too many columns: taken further apart, up to this. */
+const EDGE_FAR = 960;
+/** How far apart a row's own edges are kept at least (twips). */
+const EDGE_STEP = 20;
+
+/** Said when text in cells merged into others is left out, as Word doesn't show it. */
+const HIDDEN_CELLS_NOTE = 'Text hidden under merged table cells was left out.';
+/** Said when a table's rows have too many different cell edges for one set of columns. */
+const UNALIGNED_NOTE = 'Some table columns could not be lined up as they were: check the tables.';
+
+/**
+ * The column lines that rows' cell edges make, those up to `near` apart taken as one, but never two of the same row's
+ * (that row has a cell between them); and which line each edge of each row is on.
+ */
+function columnLines(rows: { edges: number[] }[], near: number): { lines: number[]; at: number[][] } {
+  const all = rows.flatMap((r, row) => r.edges.map((x, k) => ({ x, row, k }))).sort((a, b) => a.x - b.x);
+  const lines: number[] = [];
+  const at = rows.map((r) => new Array<number>(r.edges.length));
+  // (the edges at one place go together, unless one of their rows is on the line already)
+  for (let i = 0; i < all.length;) {
+    let to = i + 1;
+    while (to < all.length && all[to].x === all[i].x) to++;
+    let line = lines.length - 1;
+    let joins = line >= 0 && all[i].x - lines[line] <= near;
+    for (let j = i; joins && j < to; j++) { const { row, k } = all[j]; if (k > 0 && at[row][k - 1] === line) joins = false; }
+    if (!joins) { lines.push(all[i].x); line++; }
+    for (let j = i; j < to; j++) at[all[j].row][all[j].k] = line;
+    i = to;
+  }
+  return { lines, at };
+}
+
+/** Whether a cell has anything in it. */
+const hasContent = (c: TableCell): boolean => c.runs.some((r) => r.obj !== undefined || r.text.trim());
+
+/** A section: how it starts (sprmSBkc) and its columns. */
+interface Section { kind: number; page: { cols?: number; colGap?: number } }
+
+/** Fonts whose characters are signs of their own, at their codes there (U+F020 to U+F0FF). */
+const SIGN_FONTS = /^(symbol|wingdings( [23])?|webdings|marlett|mt extra|(itc )?zapf ?dingbats|monotype sorts|ms (outlook|reference (specialty|1|2))|bookshelf symbol.*)$/i;
+
+/** An empty cell. */
+const emptyCell = (): TableCell => ({ runs: [{ text: '' }] });
+
+/** Which cells of a row go on in the cell before them, by its merge flags (TCGRF.horzMerge). */
+function mergedAcross(flags: number[]): boolean[] {
+  // ([MS-DOC] 2.9.317: 2 or 3 the first of a set and 1 the rest; older files, as Word 97's own description had these
+  // two bits, the other way round: 1 the first and 2 the rest. A set is told by what it starts with.)
+  let rest = 0;
+  return flags.map((f) => {
+    if (rest && f === rest) return true;
+    rest = f === 1 ? 2 : f ? 1 : 0;
+    return false;
+  });
+}
+
+/**
+ * A table's rows on one set of columns. Each row of a Word table has cell edges of its own ([MS-DOC] 2.9.321): the
+ * columns are between all the edges of all the rows, and a cell over several of them is merged across them. A row that
+ * starts further in, or ends sooner, than the others has an empty cell there. Rows with more edges between them than a
+ * table here may have columns have edges further apart taken as one; where that isn't enough, cells go by their places
+ * in the row instead, so no text is lost, and `warn` is told. It is told too of text under merged cells, left out.
+ */
+function rowsOnGrid(rows: { cells: TableCell[]; def?: RowDef }[], most: number, warn: (note: string) => void): { cols: number[]; rows: TableCell[][] } {
+  // (a row that doesn't say, in a damaged file, has the edges of the row with the most, and an inch for each cell past them)
+  const widest = rows.reduce<number[]>((a, r) => (r.def && r.def.edges.length > a.length ? r.def.edges : a), [0]);
+  const placed = rows.map((r) => {
+    const given = (r.def?.edges.length ?? 0) > 1 ? r.def!.edges : widest;
+    // (each past the one before, in a damaged file too)
+    const edges = [given[0]];
+    for (let k = 1; k <= r.cells.length; k++) edges.push(Math.max(edges[k - 1] + EDGE_STEP, given[k] ?? edges[k - 1] + 1440));
+    return { ...r, edges };
+  });
+  let near = EDGE_NEAR;
+  let { lines, at: lineAt } = columnLines(placed, near);
+  while (lines.length - 1 > most && near < EDGE_FAR) ({ lines, at: lineAt } = columnLines(placed, near *= 2));
+  const fits = lines.length - 1 <= most;
+  if (!fits) warn(UNALIGNED_NOTE);
+  const n = fits ? Math.max(1, lines.length - 1) : maxOf(placed.map((r) => r.cells.length));
+  const cols = fits ? Array.from({ length: n }, (_, k) => ((lines[k + 1] ?? lines[k] + 1440) - lines[k]) / 20)
+    : Array.from({ length: n }, (_, k) => (widest[k + 1] === undefined ? 72 : Math.max(12, (widest[k + 1] - widest[k]) / 20)));
+  const out: TableCell[][] = [];
+  // the cells the row above has that reach down (merged down, or a merge's start), by their first column
+  let above = new Map<number, { cell: TableCell; span: number }>();
+  placed.forEach((r, row) => {
+    const line = Array.from({ length: n }, emptyCell);
+    const across = mergedAcross(r.def?.across ?? []);
+    const reach = new Map<number, { cell: TableCell; span: number }>();
+    const at = (k: number) => (fits ? lineAt[row][k] : k);
+    for (let k = 0; k < r.cells.length;) {
+      let to = k + 1;
+      while (to < r.cells.length && across[to]) to++;
+      const from = at(k), span = at(to) - from;
+      const down = r.def?.down[k] ?? 0;
+      const up = down === 1 ? above.get(from) : undefined;
+      // (a merged cell's own contents are not shown in Word: 2.9.342 VerticalMergeFlag)
+      const joined = !!up && up.span === span;
+      if (r.cells.slice(joined ? k : k + 1, to).some(hasContent)) warn(HIDDEN_CELLS_NOTE);
+      if (joined) { up.cell.rowSpan = (up.cell.rowSpan ?? 1) + 1; reach.set(from, up); }
+      else {
+        const cell = span > 1 ? { ...r.cells[k], span } : r.cells[k];
+        line[from] = cell;
+        // (a column a cell has to itself is wide enough for some text)
+        if (span === 1) cols[from] = Math.max(12, cols[from]);
+        if (down) reach.set(from, { cell, span });
+      }
+      k = to;
+    }
+    // (no cells before the first or after the last: one empty cell there)
+    if (fits && r.cells.length) {
+      const first = at(0), last = at(r.cells.length);
+      if (first > 1) line[0].span = first;
+      if (n - last > 1) line[last].span = n - last;
+    }
+    above = reach;
+    out.push(line);
+  });
+  return { cols, rows: out };
 }
 
 class DocReader {
@@ -294,10 +447,14 @@ class DocReader {
   private warnings = new Set<string>();
   private b = new DocBuilder();
   private fonts: string[] = [];
+  /** The fonts (by index) the file says are symbol fonts. */
+  private signFonts = new Set<number>();
   /** Each style's built-in identifier (sti: 1 to 9 the headings), by its index. */
   private sti: number[] = [];
   /** Each style's own character formatting and the style it is based on, by its index. */
-  private styleChp: { base: number; chp: Chp; list?: { ilfo?: number; level?: number; off?: boolean } }[] = [];
+  private styleChp: { base: number; chp: Chp; pap?: Pap; list?: { ilfo?: number; level?: number; off?: boolean } }[] = [];
+  /** Paragraph formatting each style gives, worked out through the styles it is based on. */
+  private resolvedPap = new Map<number, Pap>();
   /** Character formatting each style gives its text, worked out through the styles it is based on. */
   private resolved = new Map<number, Chp>();
   /** The font text has when nothing says otherwise (the stylesheet's default). */
@@ -352,22 +509,58 @@ class DocReader {
     if (this.hasHeaders(fcLcb(11), chars, ccpText + ccpFtn, ccpHdd)) this.warnings.add('Headers and footers were left out: open the file in Word and save it as .docx to keep them.');
     const chp = this.bins(fcLcb(12), (b, from, to) => readChp(b, from, to), 'chp');
     const pap = this.bins(fcLcb(13), (b, from, to) => readPap(b, from, to), 'pap');
-    const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap);
     // (SttbfBkmk, PlcfBkf: FibRgFcLcb97 entries 21 and 22, [MS-DOC] 2.5.6, as the example of a bookmark there shows them at 0x142 and 0x14A)
-    this.text(chars.slice(0, ccpText), chp, pap, notes, this.bookmarks(fcLcb(21), fcLcb(22), ccpText));
-    const doc = this.b.finish();
+    // (the footnotes' characters follow the text's, 2.4.1: a bookmark in a footnote starts there)
+    const marks = this.bookmarks(fcLcb(21), fcLcb(22), ccpText + ccpFtn);
+    const notes = this.footnotes(fcLcb(2), fcLcb(3), ccpText, ccpFtn, chars, chp, pap, marks);
+    this.text(chars.slice(0, ccpText), chp, pap, notes, marks, this.sections(fcLcb(6)));
+    const first = this.firstPage;
+    const doc = this.b.finish(first ? { page: { ...this.b.doc.page, ...first } } : {});
     keepUsedMarks(doc);
     return { doc, warnings: [...this.warnings] };
   }
 
   /**
-   * The bookmarks of the text, by the character each starts at: the names of SttbfBkmk ([MS-DOC] SttbfBkmk: an STTB of
+   * How each section starts (sprmSBkc, 0x3009: 0 on the same page, 1 a new column, 2 a new page, as one
+   * that doesn't say, 3 and 4 an even or odd page), by the character it starts at: PlcfSed ([MS-DOC] 2.8.26, FibRgFcLcb97
+   * entry 6: the places, one more than there are sections, then a Sed of 12 bytes for each, its fcSepx at 2) and the Sepx
+   * (2.9.245: its size in two bytes, then its sprms) each Sed gives the place of in the WordDocument stream, or -1 for none.
+   * With its columns: how many (sprmSCcolumns, 0x500B: one less than there are) and the space between them (sprmSDxaColumns,
+   * 0x900C, half an inch when not given), as docx-read's w:cols.
+   */
+  private sections({ fc, lcb }: { fc: number; lcb: number }): Map<number, Section> {
+    const out = new Map<number, Section>();
+    const n = Math.floor((Math.min(lcb, Math.max(0, this.tbl.length - fc)) - 4) / 16);
+    // (a damaged file can put every section's properties over the same bytes: no more read in all than the stream holds)
+    let budget = this.wd.length;
+    for (let i = 0; i < n; i++) {
+      let kind = 2, count = 1, gap = COL_GAP;
+      const at = this.u32(this.tbl, fc + 4 * (n + 1) + 12 * i + 2);
+      const cb = at !== 0xffffffff && at + 2 <= this.wd.length ? Math.min(this.u16(this.wd, at), this.wd.length - at - 2) : 0;
+      if (cb <= budget) {
+        budget -= cb;
+        for (const [s, op] of sprms(this.wd, at + 2, at + 2 + cb)) {
+          if (s === 0x3009) kind = this.wd[op];
+          else if (s === 0x500b) count = this.u16(this.wd, op) + 1;
+          else if (s === 0x900c) gap = this.u16(this.wd, op) / 20;
+        }
+      }
+      // (Word has at most 44: more is a damaged count, and is one column)
+      const cols = count > 44 ? 1 : count;
+      if (cols > 4) this.warnings.add('Sections with more than four columns are shown as one column.');
+      out.set(this.u32(this.tbl, fc + 4 * i), { kind, page: cols > 1 && cols <= 4 ? { cols, ...(Math.abs(gap - COL_GAP) > 0.5 ? { colGap: gap } : {}) } : {} });
+    }
+    return out;
+  }
+
+  /**
+   * The bookmarks of the text and its footnotes, by the character each starts at: the names of SttbfBkmk ([MS-DOC] SttbfBkmk: an STTB of
    * extended characters, fExtend 0xFFFF, cData, cbExtra 0, then each name as its length and UTF-16 characters, 1 to 40 of them)
    * and the starts of PlcfBkf (2.8.10: the character positions of the starts, one more than there are bookmarks, then an FBKF of
    * 4 bytes for each). The nth name belongs to the nth start (the example of a bookmark in [MS-DOC], "parallel to the SttbfBkmk").
-   * Only a start inside the text itself counts; a name met again is the first one's.
+   * Only a start inside those (before `endCp`) counts; a name met again is the first one's.
    */
-  private bookmarks(names: { fc: number; lcb: number }, starts: { fc: number; lcb: number }, ccpText: number): Map<number, string[]> {
+  private bookmarks(names: { fc: number; lcb: number }, starts: { fc: number; lcb: number }, endCp: number): Map<number, string[]> {
     const out = new Map<number, string[]>();
     const t = this.tbl;
     if (names.lcb < 6 || names.fc + 6 > t.length || starts.lcb < 12 || starts.fc + 12 > t.length) return out;
@@ -388,7 +581,7 @@ class DocReader {
       for (let k = 0; k < Math.min(cch, 40); k++) name += String.fromCharCode(this.u16(t, at + 2 * k));
       at += 2 * cch;
       const cp = this.u32(t, starts.fc + 4 * i);
-      if (!name || seen.has(name) || cp >= ccpText) continue;
+      if (!name || seen.has(name) || cp >= endCp) continue;
       seen.add(name);
       const list = out.get(cp);
       if (list) list.push(name); else out.set(cp, [name]);
@@ -529,6 +722,7 @@ class DocReader {
     at += 2;
     if (count === 0xffff) { count = this.u16(t, at); at += 2; }
     at += 2; // cbExtra
+    // budget: a 16-bit number, and each name takes a byte or more of the font table
     for (let i = 0; i < count && at < fc + lcb; i++) {
       const cb = t[at];
       const start = at + 1 + 39;
@@ -538,6 +732,8 @@ class DocReader {
         if (!c) break;
         name += String.fromCharCode(c);
       }
+      // ([MS-DOC] FFN: its chs, the character set, after the ffid and the weight; 2 is SYMBOL_CHARSET)
+      if (t[at + 4] === 2) this.signFonts.add(this.fonts.length);
       this.fonts.push(name);
       at += 1 + cb;
     }
@@ -553,6 +749,7 @@ class DocReader {
     // the default fonts (rgftcStandardChpStsh): the first, for Latin text
     if (cbStshi >= 14) this.defaultFont = this.u16(t, fc + 2 + 12);
     let at = fc + 2 + cbStshi;
+    // budget: a 16-bit number, and each style takes 2 bytes or more of the style sheet
     for (let i = 0; i < cstd && at < fc + lcb; i++) {
       const cb = this.u16(t, at);
       at += 2;
@@ -562,8 +759,8 @@ class DocReader {
     }
   }
 
-  /** A style's own character formatting (its UpxChpx), and the style it is based on. */
-  private styleFormatting(at: number, cb: number, cbBase: number): { base: number; chp: Chp; list?: { ilfo?: number; level?: number; off?: boolean } } {
+  /** A style's own character formatting (its UpxChpx) and paragraph formatting (its UpxPapx), and the style it is based on. */
+  private styleFormatting(at: number, cb: number, cbBase: number): { base: number; chp: Chp; pap?: Pap; list?: { ilfo?: number; level?: number; off?: boolean } } {
     const t = this.tbl, end = at + cb;
     const stk = this.u16(t, at + 2) & 0x000f;
     const base = this.u16(t, at + 2) >> 4;
@@ -575,18 +772,21 @@ class DocReader {
     // paragraph styles: the paragraph's then the characters' formatting; character styles: the characters'
     const chpx = stk === 1 ? 1 : stk === 2 ? 0 : -1;
     let list: { ilfo?: number; level?: number; off?: boolean } | undefined;
+    let own: Pap | undefined;
+    // budget: four bits, 15 at most
     for (let k = 0; k < cupx && p + 2 <= end; k++) {
       const n = this.u16(t, p);
       // a paragraph style's list ([MS-DOC] 2.9.325 UpxPapx: its istd, then its sprms; sprmPIlfo and sprmPIlvl):
       // a List Number or numbered heading style numbers the paragraphs in it that name no list of their own
       if (stk === 1 && k === 0 && n >= 2) {
         const pap = readPap(t, p + 2, Math.min(end, p + 2 + n));
+        own = styledPap(pap);
         if (pap.ilfo !== undefined || pap.level !== undefined || pap.list === false) list = { ...(pap.ilfo !== undefined ? { ilfo: pap.ilfo } : {}), ...(pap.level !== undefined ? { level: pap.level } : {}), ...(pap.list === false ? { off: true } : {}) };
       }
-      if (k === chpx) return { base, chp: readChp(t, p + 2, Math.min(end, p + 2 + n)), ...(list ? { list } : {}) };
+      if (k === chpx) return { base, chp: readChp(t, p + 2, Math.min(end, p + 2 + n)), ...(own ? { pap: own } : {}), ...(list ? { list } : {}) };
       p += 2 + n + (n % 2);
     }
-    return { base, chp: {}, ...(list ? { list } : {}) };
+    return { base, chp: {}, ...(own ? { pap: own } : {}), ...(list ? { list } : {}) };
   }
 
   /** The list a paragraph style (and the styles it is based on) puts its paragraphs in, if any: its list override (ilfo) and level. */
@@ -605,6 +805,17 @@ class DocReader {
     const l = this.styleList(p.istd);
     if (!l?.ilfo) return p;
     return { ...p, list: true, ilfo: l.ilfo, ...(p.level === undefined && l.level !== undefined ? { level: l.level } : {}) };
+  }
+
+  /** The paragraph formatting a style gives (with what the styles it is based on give). */
+  private styleParaLook(istd: number | undefined, depth = 0): Pap {
+    if (istd === undefined || istd >= this.styleChp.length || depth > 10) return {};
+    const got = this.resolvedPap.get(istd);
+    if (got) return got;
+    const s = this.styleChp[istd];
+    const out: Pap = { ...(s.base !== 0x0fff && s.base !== istd ? this.styleParaLook(s.base, depth + 1) : {}), ...s.pap };
+    this.resolvedPap.set(istd, out);
+    return out;
   }
 
   /** The character formatting a style gives (with what the styles it is based on give). */
@@ -631,6 +842,7 @@ class DocReader {
     let got = byStyle.get(istd);
     if (!got) {
       got = plain ? overlay({}, c) : overlay({ ...this.styleLook(istd), ...defined(this.styleLook(c.istd)) }, c);
+      if (!plain) got.plain = this.styleLook(istd).font;
       byStyle.set(istd, got);
     }
     return got;
@@ -654,6 +866,7 @@ class DocReader {
       const raw = this.u32(t, at + 4 * (count + 1) + 8 * i + 2);
       const packed = (raw & 0x40000000) !== 0;
       const start = packed ? (raw & ~0x40000000) / 2 : raw;
+      // budget: each pass adds a character, up to n (no more than the stream's bytes)
       for (let k = 0; k < cp1 - cp0 && out.length < n; k++) {
         const f = packed ? start + k : start + 2 * k;
         // a piece that runs past the end of the stream stops there
@@ -700,7 +913,7 @@ class DocReader {
   }
 
   /** The footnotes' text (each a note object), by the place of its mark in the text. */
-  private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[]): Map<number, DocObject> {
+  private footnotes(ref: { fc: number; lcb: number }, txt: { fc: number; lcb: number }, ccpText: number, ccpFtn: number, chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], bookmarks: Map<number, string[]>): Map<number, DocObject> {
     const out = new Map<number, DocObject>();
     if (!ref.lcb || !txt.lcb || !ccpFtn) return out;
     const storyEnd = Math.min(chars.length, ccpText + ccpFtn);
@@ -713,10 +926,14 @@ class DocReader {
       const runs: TextRun[] = [];
       /** Each paragraph's end and line break in the note, in order: whether it is a line break. */
       const breaks: boolean[] = [];
+      /** The bookmarks that start in the note, each with its paragraph's first line (how many breaks are before it). */
+      const marks: { name: string; line: number }[] = [];
+      let line = 0;
       // fields as in the text: their codes left out, what they show kept (a link's text links)
       const fields = new FieldStack();
       // (no further than the footnote story: the header story follows it in the characters, and a damaged end is not read into it)
       for (let cp = a; cp < b && cp < storyEnd; cp++) {
+        for (const name of bookmarks.get(cp) ?? []) marks.push({ name, line });
         const { ch, fc } = chars[cp];
         const code = ch.charCodeAt(0);
         if (code === 0x13) { fields.begin(); continue; }
@@ -731,9 +948,12 @@ class DocReader {
         // (a line break, 0x0B, ends a line of the paragraph: the next is a soft line of it, as in the text)
         const text = code === 0x0d || code === 0x0b ? '\n' : code === 0x07 || code === 0x09 ? '\t' : code === 0x1e ? '‑' : code < 0x20 ? '' : ch;
         if (!text) continue;
+        const shown = text === ch && code !== 0x09 ? this.shownChar(c, ch) : { text, look: this.look(c) };
+        if (!shown.text) continue;
         if (text === '\n') breaks.push(code === 0x0b);
+        if (code === 0x0d) line = breaks.length;
         const link = fields.link();
-        runs.push({ ...this.look(c), ...(link ? { link } : {}), text });
+        runs.push({ ...shown.look, ...(link ? { link } : {}), text: shown.text });
       }
       let r = rt.normalizeRuns(runs);
       const text = rt.plainText(r);
@@ -743,10 +963,16 @@ class DocReader {
       // (each paragraph after the first follows a break: those cut from its start are passed over)
       const skipped = text.slice(0, lead).split('\n').length - 1;
       const after = breaks.slice(skipped, skipped + paraCount(trimmed) - 1);
-      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(after.some(Boolean) ? { paras: [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))] } : {}) });
+      const paras: ParaStyle[] = [{}, ...after.map((soft): ParaStyle => (soft ? { soft: true } : {}))];
+      // (one on a line cut from the note's start or end is on the first or last line kept)
+      for (const m of marks) (paras[Math.max(0, Math.min(paras.length - 1, m.line - skipped))].marks ??= []).push(m.name);
+      out.set(at, { kind: 'note', runs: r.length ? r : [{ text: '' }], ...(marks.length || after.some(Boolean) ? { paras } : {}) });
     }
     return out;
   }
+
+  /** The first section's columns, when it has more than one. */
+  private firstPage: Section['page'] | null = null;
 
   /** Pictures and drawn shapes left out (in the text and the notes). */
   private pictures = 0;
@@ -758,6 +984,39 @@ class DocReader {
     return got;
   }
 
+  /** Each run's look when its characters are the Symbol font's: in its paragraph's own font. */
+  private symbolLooks = new WeakMap<Chp, rt.RunStyle>();
+
+  /**
+   * A character as it shows, with its look. One put in with Insert > Symbol is kept as a ( whose sprmCSymbol gives
+   * the real one ([MS-DOC] 2.6.1, sprmCSymbol); one of the Symbol font, however put in, is the Greek letter or sign it
+   * shows; one of another symbol font (Wingdings) stays in that font at its code there, U+F020 to U+F0FF (as docx-read's w:sym).
+   */
+  private shownChar(c: Chp, ch: string): { text: string; look: rt.RunStyle } {
+    const sym = c.special && ch === '(' ? c.symbol : undefined;
+    if (!sym && c.font === undefined) return { text: ch, look: this.look(c) };
+    const font = this.fonts[sym ? sym.font : c.font!];
+    const code = sym ? sym.ch : ch.charCodeAt(0);
+    if (!rt.isSymbolFont(font)) {
+      if (!sym) return { text: ch, look: this.look(c) };
+      // (no character at all, or a control one, is none)
+      if (code < 0x20) return { text: '', look: this.look(c) };
+      // (a character of an ordinary font is itself)
+      const own = !!font && (SIGN_FONTS.test(font.trim()) || this.signFonts.has(sym.font));
+      return { text: String.fromCharCode(own && code <= 0xff ? code + 0xf000 : code), look: font ? { ...this.look(c), font } : this.look(c) };
+    }
+    let look = this.symbolLooks.get(c);
+    if (!look) {
+      const plain = c.plain !== undefined && !rt.isSymbolFont(this.fonts[c.plain]) ? c.plain : undefined;
+      // (the font its paragraph has, or where that is the Symbol font too, the document's)
+      look = this.lookOf({ ...c, font: plain });
+      if (rt.isSymbolFont(look.font)) look = { ...look, font: this.fonts.find((f) => f && !rt.isSymbolFont(f)) ?? 'Times New Roman' };
+      this.symbolLooks.set(c, look);
+    }
+    const plain = String.fromCharCode(code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code);
+    return { text: plain < ' ' ? '' : rt.fromSymbolFont(plain), look };
+  }
+
   private lookOf(c: Chp): rt.RunStyle {
     return rt.cleanStyle({
       bold: c.bold || undefined, italic: c.italic || undefined, underline: c.underline || undefined, strike: c.strike || undefined, smallCaps: c.smallCaps || undefined, allCaps: c.allCaps || undefined,
@@ -766,11 +1025,11 @@ class DocReader {
   }
 
   private paraStyle(p: Pap): ParaStyle {
-    p = this.withStyleList(p);
+    p = this.withStyleList({ ...this.styleParaLook(p.istd ?? 0), ...p });
     const sti = p.istd !== undefined ? this.sti[p.istd] : undefined;
     const style = sti !== undefined && sti >= 1 && sti <= 9 ? headingId(sti) : sti === 62 ? 'Title' : sti === 34 ? 'Caption' : p.outline !== undefined && p.outline < 9 ? headingId(p.outline + 1) : undefined;
     const ps: ParaStyle = {
-      ...(style ? { style } : {}), align: p.align, spaceBefore: p.spaceBefore, spaceAfter: p.spaceAfter,
+      ...(style ? { style } : {}), align: p.align === 'left' ? undefined : p.align, spaceBefore: p.spaceBefore, spaceAfter: p.spaceAfter,
       indent: p.list ? undefined : p.indent || undefined, firstLine: p.list ? undefined : p.firstLine || undefined, indentRight: p.indentRight || undefined,
       line: p.line, linePt: p.linePt, lineRule: p.lineRule, pageBreak: p.pageBreak,
     };
@@ -791,12 +1050,23 @@ class DocReader {
     return out;
   }
 
-  private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>, bookmarks: Map<number, string[]>): void {
+  private text(chars: { ch: string; fc: number }[], chp: FcRun<Chp>[], pap: FcRun<Pap>[], notes: Map<number, DocObject>, bookmarks: Map<number, string[]>, sections: Map<number, Section>): void {
+    // the columns of the section being read (the first one's are the document's)
+    let columns = sections.get(0)?.page ?? {};
+    if (columns.cols) this.firstPage = columns;
+    /** The next paragraph starts a section: a new page, a new column or neither, or, where the columns change, a section here too. */
+    const startSection = (s: Section) => {
+      const same = s.page.cols === columns.cols && s.page.colGap === columns.colGap;
+      columns = s.page;
+      if (same) { if (s.kind === 1) this.b.pendingColumn = true; else if (s.kind !== 0) this.b.pendingBreak = true; return; }
+      // (one that starts a new column, where the columns change, starts a page, as docx-read has it)
+      const kind: SectionBreak['kind'] = s.kind === 0 ? 'continuous' : s.kind === 3 ? 'evenPage' : s.kind === 4 ? 'oddPage' : 'nextPage';
+      this.b.pendingSection = { kind, page: { ...this.b.doc.page, ...s.page } };
+    };
     // fields: their codes are left out, what they show kept (a link's text links)
     const fields = new FieldStack();
     let row: TableCell[] = [];
-    let rows: TableCell[][] = [];
-    let cols: number[] = [];
+    let rows: { cells: TableCell[]; def?: RowDef }[] = [];
     let cell: TextRun[] = [];
     // characters of one look, put in together (not one run each)
     let pend: { text: string; look: rt.RunStyle; link?: string } | null = null;
@@ -809,17 +1079,13 @@ class DocReader {
       if (!rows.length) return;
       // (no wider than Word's 63 columns, as the other readers: every row is filled out to the
       // widest, so one damaged row can't make every row huge)
-      const widest = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
       const most = tableColumnLimit(false, 0);
-      if (widest > most) this.warnings.add(wideTableNote(most));
-      const n = Math.min(widest, most);
-      const widths = Array.from({ length: n }, (_, i) => cols[i] ?? 72);
-      const table: TableData = { cols: widths, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head: 0, lines: 'grid' };
+      if (rows.some((r) => r.cells.length > most)) this.warnings.add(wideTableNote(most));
+      const table: TableData = { ...rowsOnGrid(rows.map((r) => ({ ...r, cells: r.cells.slice(0, most) })), most, (note) => this.warnings.add(note)), head: 0, lines: 'grid' };
       this.b.table({ kind: 'table', table });
       // (a table ends a numbered list: what follows it counts again)
       this.counter.step({});
       rows = [];
-      cols = [];
     };
     /** The paragraph whose lines are being read, after a line break (0x0B): the lines after it are soft lines of it. */
     let lineOf: ParaStyle | null = null;
@@ -885,14 +1151,13 @@ class DocReader {
       if (c.deleted) { this.warnings.add('Tracked deletions were left out (the text is as it will read).'); continue; }
       if (c.hidden && code !== 0x0d && code !== 0x07) continue;
       const link = fields.link();
-      const base = this.look(c);
+      let base = this.look(c);
       const look = link ? { ...base, link } : base;
       const p = code === 0x0d || code === 0x07 ? lookup(pap, fc) ?? {} : null;
       if (code === 0x07 && p) {
         // a cell's end, or (in a row's own paragraph) the row's
         if (p.rowEnd) {
           if (cell.length) endCell();
-          if (p.cols && p.cols.length > cols.length) cols = p.cols;
           // (a bookmark that starts at the row's end mark is on the last paragraph of the row's last cell, not on the paragraph after the table)
           const lastCell = row[row.length - 1];
           if (pendingMarks.length && lastCell) {
@@ -902,7 +1167,7 @@ class DocReader {
             lastCell.paras = paras;
             pendingMarks = [];
           }
-          rows.push(row);
+          rows.push({ cells: row, def: p.row });
           row = [];
         } else endCell(cellEnding(p));
         continue;
@@ -936,14 +1201,17 @@ class DocReader {
           lineOf ??= ps;
           continue;
         }
-        else if (code === 0x0c) { if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = this.withStyleList(at).list && done.list ? done : null; } lineOf = null; this.b.pendingBreak = true; continue; }
+        // (a page break, or a section's end, [MS-DOC] 2.8.26 PlcfSed: where the next section goes on without a new page,
+        // continuous, only the paragraph ends; and a section's end is its last paragraph's, never the middle of one)
+        else if (code === 0x0c) { const ends = sections.get(cp + 1); if (cell.length || row.length || lookup(pap, fc)?.inTable) flushText(); else flushTable(); if (this.b.hasText) { const at = lookup(pap, fc) ?? {}; const done = ending(at); this.b.endPara(done); this.cutList = ends === undefined && this.withStyleList(at).list && done.list ? done : null; } lineOf = null; if (ends) startSection(ends); else this.b.pendingBreak = true; continue; }
         else if (code === 0x1e) text = '‑';
         else if (code === 0x1f) continue;
         else if (code < 0x20) continue;
       }
+      if (text === ch && code >= 0x20) { const shown = this.shownChar(c, ch); if (!shown.text) continue; text = shown.text; base = shown.look; }
       if (lookup(pap, fc)?.inTable || cell.length) {
         // (the paragraph a character is in says whether it is in a table, from its paragraph mark)
-        cell.push({ ...look, text });
+        cell.push({ ...base, ...(link ? { link } : {}), text });
         continue;
       }
       if (rows.length) flushTable();
@@ -951,7 +1219,7 @@ class DocReader {
       else { flushText(); pend = { text, look: base, link }; }
     }
     if (cell.length) endCell();
-    if (row.length) rows.push(row);
+    if (row.length) rows.push({ cells: row });
     flushTable();
     // (bookmarks that started after the last paragraph mark: on the last paragraph, as the text there is its own, not dropped)
     if (pendingMarks.length) {
@@ -973,8 +1241,7 @@ class DocReader {
 export function hyperlinkOf(code: string): string | undefined {
   const got = hyperlinkParts(code);
   if (!got) return undefined;
-  const url = got.file.trim() ? linkFromTarget(got.file) : '';
-  return got.mark ? `${url}#${got.mark}` : url;
+  return got.file.trim() ? linkFromTarget(got.file, got.mark) : got.mark ? `#${got.mark}` : '';
 }
 
 /** Open an old Word document (.doc) as a document. */

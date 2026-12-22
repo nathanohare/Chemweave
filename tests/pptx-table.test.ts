@@ -114,7 +114,7 @@ describe('tables in PowerPoint files', () => {
     expect(tableOf(bytes).table.style).toBe('pp-medium2-2');
     let xml = slideXml(bytes);
     expect(xml).toContain('<a:srgbClr val="00B050"/>');
-    xml = xml.replace(/\{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8\}/, '{69C7853C-536D-4A76-A0AE-DD22124D55A5}')
+    xml = xml.replace(/\{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0\}/, '{69C7853C-536D-4A76-A0AE-DD22124D55A5}')
       .replace(/<a:solidFill><a:srgbClr val="00B050"\/><\/a:solidFill><\/a:tcPr>/, '<a:noFill/></a:tcPr>');
     const { table } = tableOf(withSlide(bytes, xml));
     expect(table.rows[2][2].fill).not.toBe('#00b050');
@@ -199,7 +199,7 @@ describe('tables in PowerPoint files', () => {
     const rows = [...dom.getElementsByTagName('a:tr')].map((tr) => [...tr.children].filter((e) => e.localName === 'tc'));
     expect(rows[1][0].getAttribute('rowSpan')).toBe('2');
     expect(rows[2][0].getAttribute('vMerge')).toBe('1');
-    expect(xml).toContain('{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}');
+    expect(xml).toContain('{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}');
     expect(dom.getElementsByTagName('a:tblPr')[0].getAttribute('firstCol')).toBe('1');
     // the style's colours are written on the cells, so PowerPoint shows them whatever it knows
     expect(rows[0][0].getElementsByTagName('a:tcPr')[0].innerHTML).toContain('ED7D31');
@@ -372,5 +372,34 @@ describe('a table\'s line width in ChemDraw\'s table tag', () => {
     const t = sample();
     expect(applyTableTag(t, { v: 1, head: 2, lines: 'acs', lineW: 2 }, { lines: 'acs', head: 2 }).lineW).toBe(2);
     expect(applyTableTag(t, { v: 1, head: 2, lines: 'acs', lineW: -1 }, { lines: 'acs', head: 2 }).lineW).toBeUndefined();
+  });
+});
+
+describe('a table whose rows lack most of their cells (batch 1546)', () => {
+  /** A slide with these tables on it, each given as its number of columns and its rows' XML. */
+  async function read(tables: { cols: number; rows: string }[]) {
+    const bytes = await save(sample());
+    const frames = tables.map((t, i) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${50 + i}" name="Table ${50 + i}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3657600" cy="741680"/></p:xfrm>`
+      + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>${'<a:gridCol w="12700"/>'.repeat(t.cols)}</a:tblGrid>${t.rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`).join('');
+    const back = readPptx(withSlide(bytes, slideXml(bytes).replace(/<p:graphicFrame>.*<\/p:graphicFrame>/s, frames).replace(/<p:sp>.*?<\/p:sp>/gs, '')));
+    return { tables: back.slides[0].contents.shapes.flatMap((s) => (s.table ? [s.table] : [])), warnings: back.warnings };
+  }
+  const cell = '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>x</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>';
+
+  it('is cut to its first rows, and says so; a whole table after it is kept', async () => {
+    const got = await read([{ cols: 1100, rows: '<a:tr h="1"/>'.repeat(400) }, { cols: 2, rows: `<a:tr h="1">${cell}${cell}</a:tr>`.repeat(3) }]);
+    expect(got.tables[0].cols).toHaveLength(1024);
+    // (100,000 empty cells at most)
+    expect(got.tables[0].rows).toHaveLength(97);
+    expect(got.tables[1].rows).toHaveLength(3);
+    expect(got.warnings).toContain('Some tables have rows with most of their cells missing. They were cut to their first rows.');
+    expect(got.warnings).toContain('Tables wider than 1024 columns were cut to their first 1024 columns.');
+  });
+
+  it('is filled out as before at the largest size PowerPoint makes (75 x 75)', async () => {
+    const got = await read([{ cols: 75, rows: `<a:tr h="1">${cell}</a:tr>`.repeat(75) }]);
+    expect(got.tables[0].rows).toHaveLength(75);
+    expect(got.tables[0].rows[74]).toHaveLength(75);
+    expect(got.warnings).toEqual([]);
   });
 });

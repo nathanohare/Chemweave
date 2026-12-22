@@ -5,7 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
-import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
+import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
@@ -13,6 +13,8 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
+import type { Ink } from '../chem/label-ink';
+import { joinedByBrackets, repeatBracketsOf } from '../chem/move-structure';
 
 export interface Selection {
   atoms: Set<number>;
@@ -25,6 +27,8 @@ export interface Selection {
 /** How big things are on the page: label boxes round atoms, and caption boxes. */
 export interface Measure {
   atomBoxes(a: Atom): Rect[];
+  /** The outlines of an atom's label's letters as drawn, in the order of its boxes (without them, they are taken to fill the boxes). */
+  atomInk?(a: Atom): Ink[];
   /** Which side a double bond's second line is drawn on (+1 right of a1→a2 on screen, −1 left, 0 centred), as drawn. */
   bondSide?(b: Bond): number;
   captionBox(c: Caption): Rect;
@@ -46,6 +50,7 @@ export function rememberingMeasure(m: Measure): Measure {
       if (!got) atoms.set(a, (got = m.atomBoxes(a)));
       return got;
     },
+    ...(m.atomInk ? { atomInk: (a: Atom) => m.atomInk!(a) } : {}),
     ...(m.bondSide ? { bondSide: (b: Bond) => m.bondSide!(b) } : {}),
     captionBox(c) {
       let got = caps.get(c);
@@ -114,7 +119,7 @@ function ownFocus(a: Pick<Unit, 'focus' | 'own'>, b: Pick<Unit, 'focus' | 'own'>
 export type Align = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
 
 /** The selection as separate objects: one per structure, caption, arrow and shape. */
-export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
+export function pieces(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const out: Unit[] = [];
   const seen = new Set<number>();
   // a frame that follows its contents is one object with them (as when dragged)
@@ -180,6 +185,41 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
 }
 
 /**
+ * The things to line up, space out, wrap or keep clear of each other: as pieces, with each structure's
+ * repeat brackets one object with it, picked or not. Moved on their own, or left where they were, they
+ * would enclose other atoms, and the structure would be another compound (chem/move-structure.ts). Structures
+ * in one pair of brackets (a salt's two ions) are one thing with it.
+ */
+export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
+  let us = pieces(doc, sel, m);
+  const to = joinedByBrackets(doc, us.map((u) => u.atoms));
+  if (to.some((k, i) => k !== i)) {
+    us.forEach((u, i) => { if (to[i] !== i) joinUnit(us[to[i]], u); });
+    us = us.filter((_, i) => to[i] === i);
+  }
+  const bracketsOf = repeatBracketsOf(doc);
+  const own = new Set<number>();
+  for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
+    // (empty brackets that were there before a structure just pasted inside them stay where they are)
+    if (u.shapes.includes(id) || own.has(id) || (!doc.addedNow('s', id) && u.atoms.every((a) => doc.addedNow('a', a)))) continue;
+    own.add(id);
+    u.shapes.push(id);
+    // (a frame round its contents keeps its own box)
+    if (!doc.shapes.get(u.shapes[0])?.frame) u.box = unionRect(u.box, shapeBox(doc.shapes.get(id)!));
+  }
+  return own.size ? us.filter((u) => u.atoms.length || u.captions.length || u.arrows.length || u.shapes.length !== 1 || !own.has(u.shapes[0])) : us;
+}
+
+/** Join unit `other` to `into`. */
+function joinUnit(into: Unit, other: Unit): void {
+  into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
+  into.box = unionRect(into.box, other.box)!;
+  const f = ownFocus(into, other);
+  if (f.focus) into.focus = f.focus; else delete into.focus;
+  if (f.own) into.own = true;
+}
+
+/**
  * The units with grouped things (Format > Group) joined into one, so a group lines up and spaces
  * out as a single object, as in PowerPoint (issue #405).
  */
@@ -206,16 +246,40 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
     }
     const into = hits[0];
     for (const other of [u, ...hits.slice(1)]) {
-      into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
-      into.box = unionRect(into.box, other.box)!;
-      const f = ownFocus(into, other);
-      if (f.focus) into.focus = f.focus; else delete into.focus;
-      if (f.own) into.own = true;
+      joinUnit(into, other);
       if (other !== u) { out.splice(out.indexOf(other), 1); for (const [g, v] of byGrp) if (v === other) byGrp.set(g, into); }
     }
     for (const g of gs) byGrp.set(g, into);
   }
   return out;
+}
+
+/**
+ * The units with each piece of text tied to a structure (its ID label, caption or descriptors) joined
+ * to that structure's unit when both are there: they line up, space out and are counted as one object, as
+ * the text follows its structure anyway. Text tied to a structure that isn't there stays an object.
+ */
+export function joinTied(doc: Doc, us: Unit[]): Unit[] {
+  const tied = us.filter((u) => !u.atoms.length && !u.arrows.length && !u.shapes.length && u.captions.length === 1 && doc.captions.get(u.captions[0])?.attach);
+  if (!tied.length) return us;
+  const unitOf = new Map<number, Unit>();
+  for (const u of us) for (const a of u.atoms) unitOf.set(a, u);
+  const into = new Map<Unit, Unit[]>(), folded = new Set<Unit>();
+  for (const t of tied) {
+    // (its structure cut in two: the piece holding most of its atoms)
+    const has = new Map<Unit, number>();
+    for (const a of doc.captions.get(t.captions[0])!.attach!.atoms) { const u = unitOf.get(a); if (u) has.set(u, (has.get(u) ?? 0) + 1); }
+    let to: Unit | undefined;
+    for (const [u, n] of has) if (!to || n > has.get(to)!) to = u;
+    if (!to) continue;
+    folded.add(t);
+    const l = into.get(to);
+    if (l) l.push(t); else into.set(to, [t]);
+  }
+  return us.filter((u) => !folded.has(u)).map((u) => {
+    const more = into.get(u);
+    return more ? { ...u, captions: [...u.captions, ...more.flatMap((t) => t.captions)], box: more.reduce((r, t) => unionRect(r, t.box), u.box) } : u;
+  });
 }
 
 export function atomsBox(doc: Doc, atoms: Iterable<number>, m: Measure): Rect {
@@ -232,7 +296,7 @@ export function atomsBox(doc: Doc, atoms: Iterable<number>, m: Measure): Rect {
 /** Box round everything selected. */
 export function selectionBox(doc: Doc, sel: Selection, m: Measure): Rect | null {
   let r: Rect | null = null;
-  for (const u of units(doc, sel, m)) r = unionRect(r, u.box);
+  for (const u of pieces(doc, sel, m)) r = unionRect(r, u.box);
   return r;
 }
 
@@ -416,8 +480,12 @@ export function withFrameContents(doc: Doc, sel: Selection, stay?: ReadonlySet<n
   return all;
 }
 
-export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
+/** What a selection moves, as it is now. `bracketsOf`: the drawing's repeat brackets as already read (repeatBracketsOf), for a command that takes many snapshots of it. */
+export function snapshot(doc: Doc, sel: Selection, m: Measure, bracketsOf = repeatBracketsOf(doc)): Snapshot {
   sel = withFrameContents(doc, sel);
+  // (a structure turned, turned over or resized takes its repeat brackets with it, picked or not)
+  const brackets = bracketsOf(sel.atoms);
+  if (brackets.length) sel = { ...sel, shapes: new Set([...sel.shapes, ...brackets]) };
   const pick = <T>(ids: Set<number>, map: Map<number, T>) => [...ids].map((id) => map.get(id)).filter((x): x is T => !!x);
   // bonds turned over with a flip: those inside the selection
   const bonds = [...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2));
@@ -451,7 +519,8 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
   }
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
-    for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] });
+    // (the dashed line of a triple bond is on the left unless it says otherwise)
+    for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] }); else if (b.order === 3 && b.line2) doc.updateBond(b.id, { dpos: 'right' });
   }
   for (const { c, box, mirroredBox } of snap.captions) {
     // text that turns with the selection turns about its own start, which goes where it is taken
@@ -480,7 +549,7 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     const patch: Partial<Arrow> = { tail: f(r.tail), head: f(r.head) };
     if (mirror) {
       patch.sweep = -r.sweep || 0;
-      if (r.bez) patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
+      Object.assign(patch, mapCurve(r, (q) => ({ x: q.x, y: -q.y })));
       if (!r.equilibrium) { patch.headStyle = half(r.headStyle); patch.tailStyle = half(r.tailStyle); }
     }
     // an end stuck to atoms turned, turned over or resized with it goes with them where it was put
@@ -556,16 +625,23 @@ export const rotation = (c: Vec, ang: number) => (p: Vec): Vec => {
 export const mirrorX = (cx: number) => (p: Vec): Vec => ({ x: 2 * cx - p.x, y: p.y });
 export const mirrorY = (cy: number) => (p: Vec): Vec => ({ x: p.x, y: 2 * cy - p.y });
 
+/** Where things put down have to stay: a slide of this size, or a box (open sides at infinity). */
+export type Room = { w: number; h: number } | Rect;
+/** A room as a box. */
+export const roomBox = (r: Room): Rect => ('w' in r ? { x1: 0, y1: 0, x2: r.w, y2: r.h } : r);
+const insideRoom = (r: Rect, x1: number, y1: number, x2: number, y2: number) => x1 >= r.x1 && y1 >= r.y1 && x2 <= r.x2 && y2 <= r.y2;
+
 /**
  * How far to move a box `b` (something just pasted) so that it overlaps none of `others`,
  * moving it as little as possible: the shifts tried line it up a `gap` beside one of the boxes
- * near it. Inside `page` when one is given. (0, 0) when it is clear already, or when nothing
+ * near it (or, when it is past an edge of `page`, just inside that edge). Inside `page` when one is given. (0, 0) when it is clear already, or when nothing
  * near enough is clear.
  */
-export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?: { w: number; h: number }): Vec {
+export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?: Room): Vec {
   const w = b.x2 - b.x1, h = b.y2 - b.y1;
   const hits = (t: Vec, o: Rect) => b.x1 + t.x < o.x2 + gap / 2 && o.x1 < b.x2 + t.x + gap / 2 && b.y1 + t.y < o.y2 + gap / 2 && o.y1 < b.y2 + t.y + gap / 2;
-  const onPage = (t: Vec) => !page || (b.x1 + t.x >= 0 && b.y1 + t.y >= 0 && b.x2 + t.x <= page.w && b.y2 + t.y <= page.h);
+  const room = page && roomBox(page);
+  const onPage = (t: Vec) => !room || insideRoom(room, b.x1 + t.x, b.y1 + t.y, b.x2 + t.x, b.y2 + t.y);
   const zero = { x: 0, y: 0 };
   if (!others.some((o) => hits(zero, o))) return zero;
   // only the boxes it could land among (nearest first), so huge drawings stay quick
@@ -574,6 +650,10 @@ export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?
   const dist = (o: Rect) => Math.hypot(Math.max(o.x1 - cx, 0, cx - o.x2), Math.max(o.y1 - cy, 0, cy - o.y2));
   const near = others.filter((o) => dist(o) < reach).sort((p, q) => dist(p) - dist(q)).slice(0, 80);
   const xs = [0], ys = [0];
+  if (room) {
+    if (b.x1 < room.x1) xs.push(room.x1 - b.x1); else if (b.x2 > room.x2) xs.push(room.x2 - b.x2);
+    if (b.y1 < room.y1) ys.push(room.y1 - b.y1); else if (b.y2 > room.y2) ys.push(room.y2 - b.y2);
+  }
   for (const o of near) {
     xs.push(o.x2 + gap - b.x1, o.x1 - gap - b.x2);
     ys.push(o.y2 + gap - b.y1, o.y1 - gap - b.y2);
@@ -587,17 +667,36 @@ export function clearOffset(b: Rect, others: readonly Rect[], gap: number, page?
 }
 
 /**
+ * How far to move a box so that it doesn't lie exactly over another of its size (a copy of the same
+ * thing pasted before, with no clear spot left): `step` down and to the right for each copy in the
+ * way, turning back up and to the left where the page ends. (0, 0) when none is under it.
+ */
+export function clearOfCopies(b: Rect, others: readonly Rect[], step: number, page?: Room): Vec {
+  const w = b.x2 - b.x1, h = b.y2 - b.y1, room = page && roomBox(page), near = step / 2;
+  const over = (d: number) => others.some((o) => Math.abs(o.x1 - b.x1 - d) < near && Math.abs(o.y1 - b.y1 - d) < near && Math.abs(o.x2 - o.x1 - w) < 1 && Math.abs(o.y2 - o.y1 - h) < 1);
+  const onPage = (d: number) => !room || insideRoom(room, b.x1 + d, b.y1 + d, b.x2 + d, b.y2 + d);
+  if (!over(0)) return { x: 0, y: 0 };
+  for (const way of [1, -1]) for (let k = 1; k <= 200; k++) {
+    const d = way * k * step;
+    if (!onPage(d)) break;
+    if (!over(d)) return { x: d, y: d };
+  }
+  return { x: step, y: step };
+}
+
+/**
  * Where something w × h goes beside box `b` (a structure's drawn box, labels and all): its
  * top-left corner. To the right of the box, else below it, where it is clear of `others` (by half
  * a gap, as clearOffset) and on the page; failing both, the nearest clear spot to either
  * (clearOffset, with `b` among what to keep clear of); failing that too, to the right, kept on the
  * page as far as the page allows.
  */
-export function spotBeside(b: Rect, w: number, h: number, others: readonly Rect[], gap: number, page?: { w: number; h: number }): Vec {
+export function spotBeside(b: Rect, w: number, h: number, others: readonly Rect[], gap: number, page?: Room): Vec {
   const box = (p: Vec): Rect => ({ x1: p.x, y1: p.y, x2: p.x + w, y2: p.y + h });
   const all = [b, ...others];
   const clear = (p: Vec) => !all.some((o) => p.x < o.x2 + gap / 2 && o.x1 < p.x + w + gap / 2 && p.y < o.y2 + gap / 2 && o.y1 < p.y + h + gap / 2);
-  const onPage = (p: Vec) => !page || (p.x >= 0 && p.y >= 0 && p.x + w <= page.w && p.y + h <= page.h);
+  const room = page && roomBox(page);
+  const onPage = (p: Vec) => !room || insideRoom(room, p.x, p.y, p.x + w, p.y + h);
   const tries: Vec[] = [{ x: b.x2 + gap, y: b.y1 }, { x: b.x1, y: b.y2 + gap }];
   for (const p of tries) if (onPage(p) && clear(p)) return p;
   for (const p of tries) {
@@ -606,9 +705,9 @@ export function spotBeside(b: Rect, w: number, h: number, others: readonly Rect[
     if (onPage(q) && clear(q)) return q;
   }
   const p = { ...tries[0] };
-  if (page) {
-    p.x = Math.max(0, Math.min(p.x, page.w - w));
-    p.y = Math.max(0, Math.min(p.y, page.h - h));
+  if (room) {
+    p.x = Math.max(room.x1, Math.min(p.x, room.x2 - w));
+    p.y = Math.max(room.y1, Math.min(p.y, room.y2 - h));
   }
   return p;
 }

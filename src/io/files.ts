@@ -76,6 +76,13 @@ export interface FileHandle {
   name: string;
   getFile(): Promise<File>;
   createWritable(): Promise<{ write(data: string | Uint8Array): Promise<void>; close(): Promise<void> }>;
+  isSameEntry?(other: FileHandle): Promise<boolean>;
+}
+
+/** Whether two of the browser's file handles are for one file (false where it can't tell). */
+export async function sameFile(a: FileHandle, b: FileHandle): Promise<boolean> {
+  if (a === b) return true;
+  try { return (await a.isSameEntry?.(b)) === true; } catch { return false; }
 }
 interface PickerOptions {
   multiple?: boolean;
@@ -269,6 +276,11 @@ export function savedPath(path: string, types: { extension: string }[]): string 
   return types.some((t) => name.endsWith('.' + t.extension.toLowerCase())) ? path : path + '.' + types[0].extension;
 }
 
+/** Whether saveFileDialog asks nothing and the file is downloaded under the name suggested (Firefox and Safari). */
+export function savesAsDownload(): boolean {
+  return !desktop && !pw.showSaveFilePicker;
+}
+
 /**
  * Ask where to save, offering one or more file types (the first is the default). The type
  * chosen is the extension of the name returned. Null when the user cancels. In browsers
@@ -305,13 +317,17 @@ export async function saveFileDialog(suggestedName: string, type: FileType | Fil
   return { name: suggestedName, ref: { kind: 'none' } };
 }
 
-/** Write text or bytes to a file chosen earlier (or download it when the browser cannot write files). */
-export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType): Promise<void> {
+/**
+ * Write text or bytes to a file chosen earlier (or download it when the browser cannot write files).
+ * `own`: the app named the file itself (in a folder chosen, or one of its own), so it is written in its own place. `createNew`: only as a new file.
+ */
+export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType, o: { own?: boolean; createNew?: boolean } = {}): Promise<void> {
   // (text goes to the desktop app as JSON, which can't carry half a surrogate pair)
   if (typeof data === 'string') data = wellFormed(data);
   if (ref.kind === 'path') {
-    if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data });
-    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path) } });
+    // (createNew: only as a new file, the file system's own test; fails with FILE_THERE_ALREADY when one is there)
+    if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data, chosen: !o.own, ...(o.createNew ? { createNew: true } : {}) });
+    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }), ...(o.createNew ? { 'create-new': '1' } : {}) } });
   } else if (ref.kind === 'embedded') {
     if (!embeddedWriter) throw new Error('drawings in other programs can only be edited in the Windows app');
     await embeddedWriter(ref, typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -327,6 +343,14 @@ export async function writeFile(ref: FileRef, name: string, data: string | Uint8
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
+}
+
+/** What the desktop app's create-new save says when a file of that name is there already (src-tauri/src/lib.rs FILE_THERE_ALREADY). */
+export const FILE_THERE_ALREADY = 'A file of that name is there already: ';
+
+/** Whether a save with createNew failed only because a file of that name is there already. */
+export function fileThereAlready(e: unknown): boolean {
+  return String(e instanceof Error ? e.message : e).startsWith(FILE_THERE_ALREADY);
 }
 
 /** Read a file by its path (desktop app only). */
