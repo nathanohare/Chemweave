@@ -35,11 +35,6 @@ const BY_NAME: Record<string, ToolHelp> = {
     keys: [['Shift', 'Add to selection'], ['Ctrl+drag', 'Copy']],
   },
   eraser: { what: 'Click an atom, bond, caption, arrow or shape to remove it.', steps: ['Click to delete'], keys: [] },
-  sketch: {
-    what: 'Draw freehand: a line is a bond, a zig-zag a chain, over a bond doubles it; a loop with corners is a ring, a circle benzene; write C, N, O, Cl, Br, + or − on an atom; scribble to erase.',
-    steps: ['Draw', 'Lift to convert'],
-    keys: [],
-  },
   connector: { what: 'Drag from one shape\'s blue connection point to another\'s; the connector stays attached as the shapes move.', steps: ['Drag from dot to dot'], keys: [] },
   'connector-elbow': { what: 'Drag from one shape\'s blue dot to another\'s: the connector bends square and follows the shapes when they move.', steps: ['Drag from dot to dot'], keys: [] },
   chain: {

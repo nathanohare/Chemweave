@@ -5,6 +5,8 @@
 // person's own changes are kept separately, as a small readable list in the settings file,
 // so new defaults in later versions still reach them.
 
+import { RETIRED_TOOLS } from '../retired';
+
 export type KeyContext = 'atom' | 'bond' | 'space' | 'command' | 'slides' | 'sheet' | 'document' | 'text';
 
 export const CONTEXTS: { id: KeyContext; canvas?: boolean; title: string; note: string }[] = [
@@ -304,7 +306,7 @@ export function validAction(ctx: KeyContext, action: string): boolean {
   switch (ctx) {
     case 'atom': return verb === 'label' || (verb === 'atom' && arg in ATOM_ACTIONS) || (verb === 'hotspot' && arg in HOTSPOT_ACTIONS);
     case 'bond': return (verb === 'bond' && arg in BOND_ACTIONS) || (verb === 'fuse' && arg in FUSE_ACTIONS) || (verb === 'hotspot' && arg in HOTSPOT_ACTIONS);
-    case 'space': return verb === 'tool';
+    case 'space': return verb === 'tool' && !RETIRED_TOOLS.has(arg);
     case 'command': case 'slides': case 'sheet': case 'document': return verb === 'command' && arg in COMMAND_NAMES;
     case 'text': return verb === 'text' && arg in TEXT_ACTIONS;
   }

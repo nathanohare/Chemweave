@@ -5,8 +5,6 @@ import { Doc } from '../src/model';
 import { mergeAtom } from '../src/chem/join';
 import { isTsLabel, labelFromParts } from '../src/design/energy';
 import { bondTo } from '../src/chem/chemgeom';
-import type { Vec } from '../src/geom';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 
 describe('Joining two atoms of a product', () => {
   it('keeps the animation pairing, dropping only a pair that would name one atom twice', () => {
@@ -38,18 +36,6 @@ describe('A double bond drawn with a dashed second line', () => {
     const id = doc.edit('Bond', () => doc.addBond(a.id, b.id, 2).id);
     doc.edit('Dash', () => doc.updateBond(id, { line2: 'dash' }));
     doc.edit('Single', () => bondTo(doc, doc.atoms.get(a.id)!, { x: 14.4, y: 0 }, 1));
-    expect(doc.bonds.get(id)!.line2).toBeUndefined();
-  });
-
-  it('loses it when a sketched stroke along it makes it triple', () => {
-    const doc = new Doc(), L = doc.style.bondLength;
-    const [a, b] = doc.edit('Draw', () => [doc.addAtom(0, 0), doc.addAtom(L, 0)]);
-    const id = doc.edit('Bond', () => doc.addBond(a.id, b.id, 2).id);
-    doc.edit('Dash', () => doc.updateBond(id, { line2: 'dash' }));
-    const h: SketchHost = { doc, label: () => {}, atomKey: () => {}, setHot: () => {}, done: () => {}, repaint: () => {}, say: () => {} };
-    const line: Vec[] = Array.from({ length: 11 }, (_, i) => ({ x: (L * i) / 10, y: 0.01 * L * Math.sin(i) }));
-    new Sketcher(h).stroke(line);
-    expect(doc.bonds.get(id)!.order).toBe(3);
     expect(doc.bonds.get(id)!.line2).toBeUndefined();
   });
 });
