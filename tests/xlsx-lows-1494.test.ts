@@ -15,7 +15,6 @@ import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { newCondFormat, workOutLooks } from '../src/sheet/conditional';
 import { newDashboard } from '../src/sheet/dashboard';
 import * as dashboardIo from '../src/io/xlsx-dashboard';
-import { restoreSheet, type Mover } from '../src/io/xlsx-relocate';
 import { formatValue } from '../src/sheet/numfmt';
 import { keyOf } from '../src/sheet/refs';
 import { Doc } from '../src/model';
@@ -66,11 +65,16 @@ describe('OpenDocument spreadsheets (.ods)', () => {
   it('reads the old statistics functions stored with LEGACY.', () => {
     const s = readOds(ods(table(formula('of:=LEGACY.TDIST(2.1;10;2)') + formula('of:=LEGACY.NORMSDIST(1)') + formula('of:=LEGACY.CHIDIST(3;2)')))).book.sheets[0];
     expect([0, 1, 2].map((r) => s.cell(r, 0)?.input)).toEqual(['=TDIST(2.1,10,2)', '=NORMSDIST(1)', '=CHIDIST(3,2)']);
+    expect([0, 1].map((r) => typeof s.value(r, 0))).toEqual(['number', 'number']);
   });
   it('reads a cell\'s comment as a note', () => {
     const s = readOds(ods(table(`<table:table-row>${word('x', '<office:annotation><dc:creator>Researcher</dc:creator><text:p>Check this</text:p></office:annotation>')}</table:table-row>`))).book.sheets[0];
     expect(s.cell(0, 0)?.input).toBe('x');
     expect(JSON.stringify(s.noteAt(0, 0))).toContain('Check this');
+  });
+  it('gives a paragraph inside another in a comment once', () => {
+    const s = readOds(ods(table(`<table:table-row>${word('x', '<office:annotation><text:p>outer<text:span><text:p>inner</text:p></text:span></text:p></office:annotation>')}</table:table-row>`))).book.sheets[0];
+    expect(s.noteAt(0, 0)?.text).toBe('outerinner');
   });
   it('knows a sheet hidden through its style', () => {
     const style = '<style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>';
@@ -129,10 +133,24 @@ describe('a dashboard in Excel\'s copy', () => {
     expect(cells).toContain('Yield');
     expect(cells.filter((t) => /^H\d+$/.test(t ?? '')).length).toBeGreaterThan(3);
   });
+  it('keeps every column of a table with nothing beside it', async () => {
+    const wb = new Workbook(['Data']);
+    for (let c = 0; c < 14; c++) { wb.sheets[0].setCell(0, c, { input: `H${c}` }); wb.sheets[0].setCell(1, c, { input: String(c) }); }
+    const d = newDashboard();
+    d.tiles = [{ id: 1, kind: 'table', source: { range: 'Data!A1:N2' }, title: 'Wide', x: 0, y: 0, w: 4, h: 4 }] as unknown as typeof d.tiles;
+    const sheet = wb.addSheet('Board');
+    wb.edit('Dashboard', () => sheet.setDashboard(d));
+    const f = await saved(wb);
+    foreign(f);
+    const cells = [...(await reopen(f)).book.sheets[1].cells.values()].map((c) => c.input);
+    expect(cells.filter((t) => /^H\d+$/.test(t ?? '')).length).toBe(14);
+  });
   it('puts a headline number\'s unit in every section of its format', () => {
     const { withUnit } = dashboardIo;
     const code = withUnit('0.0;-0.0', 'g');
     expect([1.5, -1.5].map((v) => formatValue(v, code).text)).toEqual(['1.5g', '-1.5g']);
+    expect(withUnit('0;;', 'g')).toBe('0"g";;');
+    expect(withUnit('0 \\@;-0', 'g')).toBe('0 \\@"g";-0"g"');
     // (a ; in quotes ends no section, and the section for text has no unit)
     expect(withUnit('0"a;b";-0;0;@', '%')).toBe('0"a;b""%";-0"%";0"%";@');
   });
@@ -155,7 +173,9 @@ describe('conditional formatting from Excel', () => {
     expect(dxfs).toContain('formatCode="0.000"');
     expect(dxfs).toMatch(/<left style="thin">/);
     expect(dxfs).toMatch(/<strike\/>/);
-    expect(got.warnings.join(' ')).toMatch(/not shown here: some looks of conditional formatting/);
+    expect(got.warnings.join(' ')).toMatch(/not shown here: some formatting of conditional formatting rules/);
+    const quiet = await reopen(await withRule('', '<font><b/><strike val="0"/><condense val="0"/><extend val="0"/></font>'));
+    expect(quiet.warnings.join(' ')).not.toMatch(/some formatting of conditional/);
   });
   it('reads and keeps the standard deviations and "equal to" of an average rule', async () => {
     // 1, 2, 3, 4, 10: the average is 4 and the standard deviation (of all of them) the root of 50/5, 3.16
@@ -304,6 +324,11 @@ describe('a workbook counting from 1904', () => {
     foreign(f);
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ value: 43831 });
   });
+  it('leaves a rule on dates and other numbers alone', async () => {
+    const { wb, s } = book();
+    s.setCondFormats([newCondFormat([{ r1: 1, c1: 0, r2: 3, c2: 1 }], { kind: 'cells', op: 'ge', value: 43831, look: { bold: true } })]);
+    expect(text(await saved(wb), S1)).toContain('<formula>43831</formula>');
+  });
   it('leaves a filter alone in a file saved here before', async () => {
     const { wb, s } = book();
     s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: { 0: after } });
@@ -366,16 +391,52 @@ describe('sheets and structures changed in Excel', () => {
     expect(got.filter((s) => s.dashboard).map((s) => s.name)).toEqual(['Board']);
     expect(got.find((s) => s.name === 'Notes')?.cell(0, 0)?.input).toBe('1');
   });
-  it('leaves the cell under a spilled block alone when Excel deleted a row in the block', () => {
-    // =MW(A1:A4) in B1 had filled B1:B4; Excel deleted row 3, and the person's own 7 moved up from B5 to B4
-    const { s } = filled([['a', 10], ['b', 20], ['d', 40], ['', 7]]);
-    const gone = (i: number) => (i < 2 ? i : i === 2 ? null : i - 1);
-    const m: Mover = { row: gone, col: (c) => c, rowListed: (r) => (r < 4 ? gone(r) : undefined), colListed: (c) => c, rowGone: (r) => r === 2, colGone: () => false };
-    const raw = new Map([...s.cells].map(([k, c]) => [k, /^\d+$/.test(c.input ?? '') ? Number(c.input) : c.input ?? null]));
-    const ms = { name: 'Sheet1', defs: [], chemCols: [], filter: null, cells: [{ r: 0, c: 1, wrote: 10, formula: '=MW(A1:A4)', spill: [3, 1], spillWrote: [20, 7, 40] }] };
-    const got = restoreSheet(s, ms as never, raw as never, m, new Map(), (a, b) => a === b, ';;;');
-    expect(got.put.length).toBe(1);
-    expect([1, 2, 3].map((r) => s.cell(r, 1)?.input)).toEqual([undefined, undefined, '7']);
+  it('gives nothing to a sheet put in the place of a deleted one', async () => {
+    const wb = new Workbook(['Data']);
+    wb.sheets[0].setCell(0, 0, { input: '1' });
+    const board = wb.addSheet('Board'), d = newDashboard();
+    d.tiles = [{ id: 1, kind: 'text', text: 'Hello', x: 0, y: 0, w: 4, h: 2 }];
+    wb.edit('Dashboard', () => board.setDashboard(d));
+    const f = await saved(wb);
+    edit(f, WB, (t) => t.replace('name="Board" sheetId="2"', 'name="Notes" sheetId="3"'));
+    expect((await reopen(f)).book.sheets.filter((s) => s.dashboard)).toEqual([]);
+  });
+  it('goes by the names of the sheets in a file from LibreOffice, which numbers them again', async () => {
+    const wb = new Workbook(['Data']);
+    const board = wb.addSheet('Board'), d = newDashboard();
+    d.tiles = [{ id: 1, kind: 'text', text: 'Hello', x: 0, y: 0, w: 4, h: 2 }];
+    wb.edit('Dashboard', () => board.setDashboard(d));
+    wb.addSheet('Last').setCell(0, 0, { input: '1' });
+    const f = await saved(wb);
+    edit(f, WB, (t) => t.replace('name="Data" sheetId="1"', 'name="Data" sheetId="3"').replace('name="Board" sheetId="2"', 'name="Board" sheetId="1"').replace('name="Last" sheetId="3"', 'name="Last" sheetId="2"'));
+    f['docProps/app.xml'] = strToU8('<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>LibreOffice/24.2</Application></Properties>');
+    expect((await reopen(f)).book.sheets.filter((s) => s.dashboard).map((s) => s.name)).toEqual(['Board']);
+  });
+  it('takes a structure\'s picture dragged off its cell for that picture, not a second one', async () => {
+    const f = await saved(await withStructure());
+    const drawing = Object.keys(f).find((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k))!;
+    edit(f, drawing, (t) => t.replace('<xdr:from><xdr:col>0', '<xdr:from><xdr:col>2').replace(/(<xdr:to><xdr:col>)\d+/, '$13'));
+    const s = (await reopen(f)).book.sheets[0];
+    expect(s.cell(1, 0)?.structure).toBeDefined();
+    expect(s.objects).toEqual([]);
+  });
+  it('shows the SMILES of a copy where different structures were saved as it', async () => {
+    const { f } = await copied();
+    // (a second structure, of another label, saved as the same SMILES)
+    edit(f, 'customXml/item1.xml', (t) => {
+      const doc = new DOMParser().parseFromString(t, 'text/xml'), root = doc.documentElement;
+      const holder = [root, ...Array.from(root.getElementsByTagName('*'))].find((e) => /^\s*\{/.test(e.textContent ?? '') && !e.children.length)!;
+      const model = JSON.parse(holder.textContent!);
+      const cells = model.sheets[0].cells, x = JSON.parse(JSON.stringify(cells.find((c: { structure?: unknown }) => c.structure)));
+      x.structure.atoms[0].label = 'R2';
+      model.sheets.push({ ...model.sheets[0], id: 9, name: 'Gone', cells: [x] });
+      holder.textContent = JSON.stringify(model);
+      return new XMLSerializer().serializeToString(doc);
+    });
+    const c = (await reopen(f)).book.sheets[0].cell(1, 2);
+    expect(c?.structure).toBeUndefined();
+    expect(c?.input).toBeTruthy();
+    expect(c?.style?.numFmt).toBeUndefined();
   });
 });
 

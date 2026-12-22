@@ -134,6 +134,8 @@ function cumulativeNames(f: string, old: boolean): string {
     else if (ch === ')' || ch === '}') {
       const was = open.pop();
       if (was?.args !== undefined && was.commas === was.args - 2) out += ',TRUE';
+      // (or there and empty)
+      else if (was?.args !== undefined && was.commas === was.args - 1 && /,\s*$/.test(out)) out += 'TRUE';
     } else if (ch === ',' && open.length) open[open.length - 1].commas++;
     out += ch;
     i++;
@@ -267,11 +269,12 @@ function matrixSpan(cell: Element): { rows: number; cols: number } | null {
 /** A cell's comment (office:annotation, OpenDocument 1.3 Part 3, 14.1) as a note, with its author. */
 function readAnnotation(el: Element): CellNote {
   const author = kid(el, 'creator')?.textContent?.trim() ?? '', date = kid(el, 'date')?.textContent?.trim() ?? '';
-  // (its paragraphs, those of a list in it included; no more than a cell's characters)
+  // (its paragraphs, those of a list in it included, and not one inside another again; no more than a cell's characters)
   const left = { n: CELL_CHARS };
-  const lines = Array.from(el.getElementsByTagNameNS(TEXT, 'p')).map((p) => paraText(p, left));
+  const inside = (p: Element) => { for (let up = p.parentElement; up && up !== el; up = up.parentElement) if (up.localName === 'p') return true; return false; };
+  const lines = Array.from(el.getElementsByTagNameNS(TEXT, 'p')).filter((p) => !inside(p)).map((p) => paraText(p, left));
   return {
-    kind: 'note', author, date: Number.isNaN(Date.parse(date)) ? '' : date, text: lines.join('\n'),
+    kind: 'note', author, date: Number.isNaN(Date.parse(date)) ? '' : date, text: lines.join('\n').slice(0, CELL_CHARS),
     ...(author ? { noAuthorLine: true as const } : {}),
     ...(oAttr(el, 'display') === 'true' ? { shown: true } : {}),
   };
@@ -664,7 +667,6 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const h = styles.rowHeights.get(tAttr(row, 'style-name') ?? '');
         // ('filter': hidden by the sheet's filter, which isn't read: said below)
         const vis = tAttr(row, 'visibility'), hidden = vis === 'collapse' || vis === 'filter';
-        if (vis === 'filter') filterRows += rn;
         // values and formulas go in every copy, each copy holding the same cells, while the file's
         // repeated rows come to no more than REPEATED_CELLS cells in all (the rest of a run is left
         // out, and said); a look on cells that hold nothing in the first 1000
@@ -710,7 +712,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // 18.3.1.81), and a height goes on the first 1000 only
         if (h !== undefined || hidden) {
           const tail = !holds && rn > 1000 && (r + rn >= MAX_ROWS || row === rowEls[rowEls.length - 1]);
-          if (tail && hidden) s.fileRowHeight = { pt: 15, zero: true };
+          // (empty rows a filter hid to the foot of the sheet are left showing: the filter isn't kept, and Show Hidden Rows has no such setting to clear)
+          if (tail && hidden && vis !== 'filter') s.fileRowHeight = { pt: 15, zero: true };
           // (empty rows' heights and hiding count against the budget too, a row each: run after
           // run of them in a small file would each set a million rows)
           let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
@@ -724,7 +727,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
           for (let k = 0; k < n; k++) {
             if (h !== undefined) s.setRowHeight(r + k, h);
-            if (hidden && !tail) s.setRowHidden(r + k, true);
+            if (hidden && !tail) { s.setRowHidden(r + k, true); if (vis === 'filter') filterRows++; }
           }
         }
         // the row's cells, made once: those that hold something in every copy, a look alone in the first 1000

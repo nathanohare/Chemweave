@@ -50,7 +50,7 @@ import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHA
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn, datesAsFiled } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
-import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds, withRuleNumbers } from './xlsx-format';
+import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds, withRuleNumbers, hidesLook } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
@@ -1634,7 +1634,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const cfOut = s.condFormats.filter((cf) => cfUsesChemistry(cf, chemHere));
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
     const cfX14: string[] = [];
-    const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)).map((cf) => withRuleNumbers(cf, limitIn(cf.ranges[0]))), (l) => styles.dxf(l), ruleFormula, cfX14);
+    const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)).map((cf) => withRuleNumbers(cf, limitIn(cf.ranges))), (l) => styles.dxf(l), ruleFormula, cfX14);
     if (s.condFormats.length) ms.cfX14 = true;
     const tableIds: string[] = [];
     for (const t of s.tables) {
@@ -1981,17 +1981,25 @@ const colBelow = (R: Range, c: number): Range => ({ r1: R.r1 + 1, c1: c, r2: R.r
 
 /**
  * The numbers of a filter or a rule on a range of cells moved between this program's count of days (from 1900) and the
- * file's: `by` -1 to write them, 1 to read them. Only in a workbook counting from 1904, and where the range holds dates
- * (by the first of its cells with a date's format), as the cells themselves are (holdsDate).
+ * file's: `by` -1 to write them, 1 to read them. Only in a workbook counting from 1904, and where the ranges hold dates
+ * (cells with a date's format, blank ones too) and no other numbers, as the cells themselves are (holdsDate): one limit
+ * can't be right for both, and is left as it is.
  */
-function limitShift(s: Sheet, date1904: boolean | undefined, by: 1 | -1): (R: Range | undefined) => (v: number) => number {
+function limitShift(s: Sheet, date1904: boolean | undefined, by: 1 | -1): (at: Range | Range[]) => (v: number) => number {
   const as = (v: number) => v;
   if (!date1904) return () => as;
-  return (R) => {
-    let code: string | undefined, left = 400;
-    if (R) for (let r = R.r1; r <= R.r2 && left > 0 && !code; r++) for (let c = R.c1; c <= R.c2 && left-- > 0; c++) {
+  return (at) => {
+    let code: string | undefined;
+    // (the first 2000 places of them, no further down than the sheet is in use)
+    let left = 2000;
+    const look = (r: number, c: number): boolean => {
       const f = s.styleAt(r, c)?.numFmt;
-      if (holdsDate(f, 1e5)) { code = f; break; }
+      if (holdsDate(f, 1e5)) { code ??= f; return true; }
+      const input = s.cell(r, c)?.input;
+      return !input || (!input.startsWith('=') && !Number.isFinite(Number(input)));
+    };
+    for (const R of Array.isArray(at) ? at : [at]) {
+      for (let r = R.r1; r <= Math.min(R.r2, Math.max(s.lastRow, R.r1)) && left > 0; r++) for (let c = R.c1; c <= R.c2 && left-- > 0; c++) if (!look(r, c)) return as;
     }
     if (!code) return as;
     return by < 0 ? (v) => (holdsDate(code, v) ? v - DAYS_1900_TO_1904 : v) : (v) => (holdsDate(code, v + DAYS_1900_TO_1904) ? v + DAYS_1900_TO_1904 : v);
@@ -2630,8 +2638,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   /** Copies made in Excel of a structure's ChemDraw object saved here (each structure is saved once, at its cell). */
   let ownCopies = 0;
   /**
-   * Our saved copy of each sheet of the file: by its id, else its name, else its place, each only where no other sheet
-   * has it by more than that (a sheet added in Excel is not the saved sheet that was at its place, or had its name).
+   * Our saved copy of each sheet of the file: by its id, else its name, each only where no other sheet has it by more than
+   * that; and by its place in a file saved before the ids were noted (a sheet added in Excel, which has an id of its own,
+   * is not the saved sheet that was at its place). LibreOffice numbers the sheets again by their places, so in its files
+   * the name goes first.
    */
   const savedSheets: (ModelSheet | undefined)[] = [];
   if (model) {
@@ -2645,17 +2655,25 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (x.id !== undefined && !byId.has(x.id)) byId.set(x.id, x);
       if (!byName.has(x.name)) byName.set(x.name, x);
     }
-    take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
-    take((si) => byName.get(book.sheets[si].name));
-    if (model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
+    const ids = () => take((si) => byId.get(Number(sheetEls[si].getAttribute('sheetId') ?? NaN)));
+    const names = () => take((si) => byName.get(book.sheets[si].name));
+    if (/^LibreOffice/i.test(kid(pkg.xml('docProps/app.xml')?.documentElement ?? null, 'Application')?.textContent?.trim() ?? '')) { names(); ids(); } else { ids(); names(); }
+    if (!byId.size && model.sheets.length === book.sheets.length) take((si) => model.sheets[si]);
   }
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
-  /** The workbook's saved structures, by the SMILES each was saved as: a cell copied in Excel is told by it. */
-  const savedStructures = new Map<string, ModelCell>();
+  /** The workbook's saved structures, by the SMILES each was saved as: a cell copied in Excel is told by it (null where different structures have one SMILES, such as R1 and R2, both *). */
+  const savedStructures = new Map<string, ModelCell | null>();
+  const labelsOf = (c: ModelCell) => (c.structure?.atoms ?? []).map((a) => `${a.label ?? ''}/${a.z}`).sort().join(' ');
   /** And the prints of the ChemDraw objects they were saved as. */
   const savedCdx = new Set<string>();
   for (const x of model?.sheets ?? []) for (const c of x.cells ?? []) if (c.structure && c.cdx) savedCdx.add(c.cdx);
-  for (const x of model?.sheets ?? []) for (const c of x.cells ?? []) if (c.structure && typeof c.wrote === 'string' && c.wrote && !savedStructures.has(c.wrote)) savedStructures.set(c.wrote, c);
+  for (const x of model?.sheets ?? []) for (const c of x.cells ?? []) {
+    // (an error, #VALUE!, says nothing of the structure)
+    if (!c.structure || typeof c.wrote !== 'string' || !c.wrote || c.wrote.startsWith('#')) continue;
+    const had = savedStructures.get(c.wrote);
+    if (had === undefined) savedStructures.set(c.wrote, c);
+    else if (had && labelsOf(had) !== labelsOf(c)) savedStructures.set(c.wrote, null);
+  }
   /** Where Excel moved a sheet's columns and rows, from its hidden grid name. */
   const moverOf = (el: Element, ms: ModelSheet): Mover => {
     const fileIndex = allSheetEls.indexOf(el);
@@ -2670,13 +2688,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   moversOf.forEach(({ ms, m }) => { if (ms?.name) sheetMovers.set(ms.name.toLowerCase(), m); });
   moversOf.forEach(({ m }, si) => sheetMovers.set(book.sheets[si].name.toLowerCase(), m));
   const othersMoved = moversOf.some(({ m }) => m !== STILL);
-  // sheets renamed in Excel (found by their sheetId): the chemistry formulas saved as values name them as they were,
+  // sheets renamed in Excel: the chemistry formulas saved as values name them as they were,
   // and are put back naming them as they are now, as Excel renamed them in its own formulas
   const renamed = new Map<string, string>();
   sheetEls.forEach((el, si) => {
-    const id = Number(el.getAttribute('sheetId') ?? NaN);
-    const ms = model?.sheets.find((x) => x.id !== undefined && x.id === id);
-    if (ms?.name && ms.name !== book.sheets[si].name) renamed.set(ms.name.toLowerCase(), book.sheets[si].name);
+    const ms = savedSheetOf(el, si);
+    if (ms?.id !== undefined && ms.name && ms.name !== book.sheets[si].name) renamed.set(ms.name.toLowerCase(), book.sheets[si].name);
   });
   const withNames = (text: string) => mapRefs(text, (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, (n) => renamed.get(n.toLowerCase())) } : r));
   const renamedSheet = (ms: ModelSheet): ModelSheet => !renamed.size ? ms : {
@@ -2729,7 +2746,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // a base width in digits, with padding and gridline, rounded up to 8 pixels (18.3.1.81)
         : fmtPr?.getAttribute('baseColWidth') ? Math.ceil((Number(fmtPr.getAttribute('baseColWidth')) * 7 + 5) / 8) * 8 : DEFAULT_COL_W;
       // other programs' standard widths, a few pixels either way, are the standard width here
-      if (Math.abs(defW - DEFAULT_COL_W) <= 3) defW = DEFAULT_COL_W;
+      // (a standard width of 0 would leave columns that can't be shown)
+      if (Math.abs(defW - DEFAULT_COL_W) <= 3 || !(defW > 0)) defW = DEFAULT_COL_W;
       const widthSet = new Set<number>();
       // (Excel's ranges don't overlap: a damaged file's are read only so far)
       let colBudget = 4 * MAX_COLS;
@@ -2786,7 +2804,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (row.hasAttribute('ht')) {
           const ht = Number(row.getAttribute('ht'));
           // (dragged shut in Excel, a height of 0: hidden, of the usual height once shown again)
-          if (ht <= 0) s.setRowHidden(r, true);
+          if (Number.isFinite(ht) && pxFromPt(ht) <= 0) s.setRowHidden(r, true);
           else if (isOn(row.getAttribute('customHeight'))) s.setRowHeight(r, pxFromPt(ht));
           // a height Excel fitted the row to (wrapped text, a bigger font): shown as Excel shows it
           else if (Number.isFinite(ht) && Math.abs(ht - rowPt) > 0.01) fitted.set(r, pxFromPt(ht));
@@ -2979,7 +2997,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const cond = readFilterColumn(fc);
           if (cond) conditions[col] = withLimits(cond, limitOut(colBelow(afRange, col)));
           else if (substructureMark(fc)) marked.add(col);
-          else notKept.add('some filter settings');
+          // (a column with only its button hidden says nothing of its rows)
+          else if (fc.firstElementChild) notKept.add('some filter settings');
         }
         filters.push({ s, f: { range: afRange, conditions }, marked });
       }
@@ -3020,7 +3039,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       }
       // conditional formatting: our own copy where it matches what Excel kept (it can say more)
       const cf = readCondFormats(ws, dxfs, colourOf);
-      let rules = cf.rules.map((x) => withRuleNumbers(x, limitOut(x.ranges[0])));
+      let rules = cf.rules.map((x) => withRuleNumbers(x, limitOut(x.ranges)));
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       const cfOut = new Set(ms?.cfLeftOut ?? []);
       if (ms?.condFormats) {
@@ -3036,7 +3055,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         for (const x of rules) seenCondFormatId(x.id);
       }
       if (rules.length) s.setCondFormats(rules);
-      if (rules.some((x) => 'look' in x.rule && x.rule.look?.fileLook)) keptUnshown.add('some looks of conditional formatting (such as borders and number formats)');
+      if (rules.some((x) => 'look' in x.rule && hidesLook(x.rule.look))) keptUnshown.add('some formatting of conditional formatting rules (such as borders and number formats)');
       if (cf.skipped) notKept.add('some conditional formatting rules');
       // tables
       const tables: TableDef[] = [];
@@ -3166,6 +3185,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const drawRels = pkg.rels(drawingPath!);
         // the cells our structures' pictures were saved over, by name (found once, not per picture)
         const ownPictures = new Map((ms?.cells ?? []).filter((x) => x.structure).map((x) => [cellName(x.r, x.c), x]));
+        // (how many pictures have each name: a copy made in Excel has its first one's)
+        const namedPictures = new Map<string, number>();
+        for (const x of ownPictures.size ? Array.from(dr.getElementsByTagNameNS(XDR, 'pic')) : []) { const n = x.getElementsByTagNameNS(XDR, 'cNvPr')[0]?.getAttribute('name') ?? ''; namedPictures.set(n, (namedPictures.get(n) ?? 0) + 1); }
         const got = readObjects(dr, (rid) => {
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
@@ -3178,6 +3200,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!m || !(ownPictures.has(m[1]) || savedStructures.size)) return false;
           const at = anchorPlace(el.parentElement!, colPx, rowPx, cells)?.from, own = ownPictures.get(m[1]);
           if (!at) return !!own;
+          // (its own picture, dragged off its cell in Excel, is no second picture while the cell holds the structure)
+          const home = own && { r: mover.row(own.r), c: mover.col(own.c) };
+          if (home && home.r !== null && home.c !== null && (namedPictures.get(name) ?? 0) < 2 && s.cell(home.r, home.c)?.structure) return true;
           return !!s.cell(at.row, at.col)?.structure || (!!own && mover.row(own.r) === at.row && mover.col(own.c) === at.col);
         }, (el, place) => {
           const part = el.localName === 'contentPart' ? el : inkChoice(el), xfrm = part && kid(part, 'xfrm');

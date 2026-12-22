@@ -98,8 +98,13 @@ export class SheetPage {
   }
 
   sizeMenu(x: number, y: number): void {
-    const cur = this.setup?.paper ?? defaultPaper(navigator.language);
-    popupMenu(x, y, PAPER_KEYS.map((k) => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k })]));
+    // (one from an Excel file that isn't in the list: ticked by itself, and gone from the list once another is picked)
+    const file = !this.setup?.paper && !!this.setup?.paperCode;
+    const cur = file ? null : this.setup?.paper ?? defaultPaper(navigator.language);
+    popupMenu(x, y, [
+      ...(file ? [['✓ From the Excel file', () => {}] as [string, () => void]] : []),
+      ...PAPER_KEYS.map((k): [string, () => void] => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k })]),
+    ]);
   }
 
   printAreaMenu(x: number, y: number): void {

@@ -51,7 +51,8 @@ export function withUnit(code: string, unit: string): string {
   }
   if (from <= code.length && parts.join(';').length < code.length) parts.push(code.slice(from));
   const tail = `"${unit.replace(/"/g, '')}"`;
-  return parts.map((p, i) => (i < 3 && !/@/.test(p.replace(/"[^"]*"/g, '')) ? p + tail : p)).join(';');
+  // (a section left empty shows nothing for its numbers, and stays so)
+  return parts.map((p, i) => (i < 3 && (p || parts.length === 1) && !/@/.test(p.replace(/"[^"]*"|\\./g, '')) ? p + tail : p)).join(';');
 }
 
 /** The sheet Excel is given for a dashboard (not part of the workbook: only written out). */
@@ -71,18 +72,24 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
   // the first column right of every tile: a chart's numbers that don't fit under it go there, each
   // chart's in columns of its own, so they never run into another tile's cells
   let spare = 0;
-  for (const t of d.tiles) { const b = tileBox(d, t); spare = Math.max(spare, cellAt(b.x + b.w, DEFAULT_COL_W) + 2); }
-  /** How many columns a tile's cells have: up to the next tile to its right beside it, else to the columns kept for charts' numbers. */
+  /** The columns a table's or a gallery's tile shows, by name. */
+  const tileColumns = (t: Extract<Tile, { kind: 'table' | 'gallery' }>): string[] => (t.kind === 'gallery' ? [t.structure, ...(t.labels ?? [])] : t.columns?.length ? t.columns : resolveSource(book, t.source)?.names ?? []);
+  /** How many columns a tile's cells have: up to the next tile to its right beside it, else as many as it needs. */
   const wide = (t: Tile): number => {
     const b = tileBox(d, t), c0 = cellAt(b.x, DEFAULT_COL_W), r1 = cellAt(b.y, DEFAULT_ROW_H), r2 = cellAt(b.y + b.h, DEFAULT_ROW_H);
-    let end = tileEnd;
+    let end = Infinity;
     for (const u of d.tiles) {
       const o = tileBox(d, u), c = cellAt(o.x, DEFAULT_COL_W);
       if (u !== t && c > c0 && cellAt(o.y, DEFAULT_ROW_H) < r2 && cellAt(o.y + o.h, DEFAULT_ROW_H) > r1) end = Math.min(end, c);
     }
     return Math.max(1, end - c0);
   };
-  const tileEnd = spare - 1;
+  for (const t of d.tiles) {
+    const b = tileBox(d, t);
+    spare = Math.max(spare, cellAt(b.x + b.w, DEFAULT_COL_W) + 2);
+    // (past every column of a table with nothing beside it)
+    if (t.kind === 'table' || t.kind === 'gallery') spare = Math.max(spare, cellAt(b.x, DEFAULT_COL_W) + Math.min(wide(t), tileColumns(t).length) + 1);
+  }
   tmp.build(() => {
     const put = (r: number, c: number, text: string | number, style?: CellStyle) => {
       if (out.cell(r, c)?.input) return; // tiles that overlap in cells: the first one wins
@@ -189,8 +196,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           title(t.title ?? sourceName(t.source));
           const res = resolveSource(book, t.source);
           if (!res) break;
-          const names = t.kind === 'table' ? (t.columns?.length ? t.columns : res.names) : [t.structure, ...(t.labels ?? [])];
-          const cols = names.map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null).slice(0, wide(t));
+          const cols = tileColumns(t).map((n) => ({ n, c: columnOf(res, n) })).filter((x): x is { n: string; c: number } => x.c !== null).slice(0, wide(t));
           cols.forEach(({ n }, i) => put(r0 + 1, c0 + i, n, { bold: true, borders: { bottom: { style: 'thin', color: '#9aa3b5' } } }));
           let list = shownRows(res, mask);
           if (t.kind === 'table') {
