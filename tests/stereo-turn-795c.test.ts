@@ -255,7 +255,7 @@ describe('A drawing turned edge-on never reads as its mirror image', () => {
       doc.edit('Turn', () => { prep.turn.apply(doc, anglesTurn(...t), true); });
       for (const again of [[40, 50, 0], [90, 0, 0], [200, 70, 0]] as const) {
         turned(doc, ...again);
-        // OpenSMILES 3.8 specifies the centre's hand.
+        // Source: OpenSMILES 3.8 (https://opensmiles.org) for the centre's hand; a turn changes no configuration.
         expect(smilesOf(doc), `${t} then ${again}`).toBe(canonical('CC[C@H](F)O'));
       }
     }
