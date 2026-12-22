@@ -141,12 +141,12 @@ describe('a pair of repeat brackets drawn as one shape at a fixed page edge', ()
   it('is pasted clear of a structure beside it by both its halves', async () => {
     const { doc, ed } = editor();
     let id = 0;
-    // (its spine is clear of propane, on the right; its other half, 30 to the left, is over it)
+    // (its spine is clear of propane, on the right; its other half, 48 to the left, is over it)
     doc.edit('There before', () => { chain(doc, [[41, 110], [55.5, 110], [70, 110]]); });
     const was = await formulas(doc);
     ed.walls = () => ({ x1: 0, y1: 0, x2: 400, y2: 400 });
     doc.edit('Paste', () => {
-      id = doc.addShape({ kind: 'bracket', x1: 88, y1: 85, x2: 88, y2: 135, pair: true, bracket: 'square', repeat: '4' } as never).id;
+      id = doc.addShape({ kind: 'bracket', x1: 120, y1: 70, x2: 120, y2: 150, pair: true, bracket: 'square', repeat: '4' } as never).id;
       ed.sel.shapes = new Set([id]);
       ed.placeClear();
     });
