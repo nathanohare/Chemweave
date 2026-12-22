@@ -281,7 +281,7 @@ describe('electron count of a label with the metal written last', () => {
     const c = countElectrons(d, pd);
     expect(c).toHaveLength(1);
     expect(c[0].ligands.map((l) => l.name)).toContain('PPh3');
-    // (two one-electron X ligands, as in PdCl2: issue 1293)
+    // (two one-electron X ligands, as in PdCl2)
     expect(c[0].ligands.find((l) => l.name === 'Cl')).toMatchObject({ x: 1 });
     expect(c[0].x).toBe(2);
     expect(c[0].notes.join(' ')).not.toMatch(/isn't read for its ligands/);
@@ -374,7 +374,7 @@ describe('electron count of a label with the metal written last, outside review 
       expect(c, label).toHaveLength(1);
       expect(c[0].ligands.map((l) => l.name), label).toContain('PPh3');
       expect(c[0].ligands.map((l) => l.name), label).not.toContain('Pd');
-      // (its halide or hydride is one X ligand, as in PdCl: issue 1293)
+      // (its halide or hydride is one X ligand, as in PdCl)
       expect(c[0].x, label).toBe(1);
       expect(c[0].notes.join(' '), label).not.toContain("isn't read for its ligands");
     }
