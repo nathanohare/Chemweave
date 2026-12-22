@@ -2529,7 +2529,7 @@ const inkOnly = (s: Shape): boolean => isPenInk(s) && plainInk(s) && s.x1 <= s.x
 
 /** An ink object as its file had it (p:contentPart, ECMA-376 Part 1, 19.3.1.14, with [MS-PPTX]'s p14 properties), with its `lines` as shapes for programs that don't know ink (LibreOffice takes a choice that asks only for p14, and shows nothing of it: aink, Office 2016's ink, it leaves alone). */
 function inkPartXml(id: number, rid: string, { ink, x, y }: KeptInk, lines: string): string {
-  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p14="${NS_P14}" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" Requires="p14 aink"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr><p14:cNvPr id="${id}" name="Ink ${id - 1}"${inkAlt(ink.box)}/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
+  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p14="${NS_P14}" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" Requires="p14 aink"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr><p14:cNvPr id="${id}" name="${xmlAttr(ink.box.name ?? `Ink ${id - 1}`)}"${inkAlt(ink.box)}/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
     `${inkXfrmXml('p14:xfrm', ink.box, x, y)}</p:contentPart></mc:Choice><mc:Fallback>${lines}</mc:Fallback></mc:AlternateContent>`;
 }
 

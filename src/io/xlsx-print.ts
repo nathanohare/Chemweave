@@ -11,6 +11,7 @@ import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../she
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
 import { inkGeomXml, inkLnXml, readInkXml } from './ink-xml';
 import { inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk, type OfficeInk } from './inkml';
+import { inkTag } from '../design/ink';
 import { isSheetInk, sheetInkLine } from '../sheet/sheet-ink';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 import { presetColorHex } from '../css-colors';
@@ -260,15 +261,27 @@ const hundredth = (v: number) => Math.round(v * 100) / 100;
 /** Excel 2010's drawing elements ([MS-ODRAWXML] 2.20). */
 const XDR14 = 'http://schemas.microsoft.com/office/excel/2010/spreadsheetDrawing';
 
-/** The Excel ink objects still whole among a sheet's objects, each by the place of its first line; `pos` gives where an object is on the sheet, in pixels. */
-export function sheetKeptInks(objects: SheetObject[], pos: (o: SheetObject) => { x: number; y: number }): Map<number, KeptInk> {
-  const got = keptInksInOrder(objects.map((o) => {
-    if (!isSheetInk(o) || o.rot || o.flipH || o.flipV || o.name || o.descr) return null;
-    const at = pos(o);
-    return { geo: o.geo, x: at.x * 0.75, y: at.y * 0.75, w: o.w * 0.75, h: o.h * 0.75, color: o.line ?? '#000000', transparency: o.clear ?? 0 };
-  }));
-  for (const [i, k] of got) if (k.lines.some((n) => objects[n].placement !== objects[i].placement)) got.delete(i);
-  return got;
+/**
+ * The Excel ink objects still whole among a sheet's objects, each by the place of its first line; `pos`
+ * gives where an object is on the sheet, in pixels, and `asRead` where the row heights it was read with
+ * put it (rows that grew since between its lines moved them apart, though nobody moved any).
+ */
+export function sheetKeptInks(objects: SheetObject[], pos: (o: SheetObject) => { x: number; y: number }, asRead = pos): Map<number, KeptInk> {
+  const out = new Map<number, KeptInk>();
+  if (!objects.some((o) => isSheetInk(o) && inkTag(o.geo))) return out;
+  for (const place of new Set([asRead, pos])) {
+    const got = keptInksInOrder(objects.map((o) => {
+      if (!isSheetInk(o) || o.rot || o.flipH || o.flipV || o.name || o.descr) return null;
+      const at = place(o);
+      return { geo: o.geo, x: at.x * 0.75, y: at.y * 0.75, w: o.w * 0.75, h: o.h * 0.75, color: o.line ?? '#000000', transparency: o.clear ?? 0 };
+    }));
+    for (const [i, k] of got) {
+      if (k.lines.some((n) => objects[n].placement !== objects[i].placement)) continue;
+      const at = pos(objects[i]), first = k.ink.pieces[0];
+      out.set(i, { ...k, x: at.x * 0.75 - first.x, y: at.y * 0.75 - first.y });
+    }
+  }
+  return out;
 }
 
 /** The cells of a sheet by their place on it: measured from its first row and column as far as is asked, once. */
@@ -299,7 +312,7 @@ export function inkAnchorXml(kept: KeptInk, lines: string[], from: Corner, to: C
   const off = (tag: string) => `<a:${tag} x="${e(kept.x)}" y="${e(kept.y)}"/>`, ext = (tag: string) => `<a:${tag} cx="${e(box.w)}" cy="${e(box.h)}"/>`;
   const plain = lines.length === 1 ? shapes : `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="${group}" name="Ink ${n}"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm>${off('off')}${ext('ext')}${off('chOff')}${ext('chExt')}</a:xfrm></xdr:grpSpPr>${shapes}</xdr:grpSp>`;
   const body = `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:xdr14="${XDR14}" Requires="xdr14"><xdr:contentPart bwMode="auto" r:id="${rid}">` +
-    `<xdr14:nvContentPartPr><xdr14:cNvPr id="${n}" name="Ink ${n}"${inkAlt(box)}/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/>${inkXfrmXml('xdr14:xfrm', box, kept.x, kept.y)}</xdr:contentPart></mc:Choice><mc:Fallback>${plain}</mc:Fallback></mc:AlternateContent>`;
+    `<xdr14:nvContentPartPr><xdr14:cNvPr id="${n}" name="${xmlAttr(box.name ?? `Ink ${n}`)}"${inkAlt(box)}/><xdr14:cNvContentPartPr/></xdr14:nvContentPartPr><xdr14:nvPr macro=""/>${inkXfrmXml('xdr14:xfrm', box, kept.x, kept.y)}</xdr:contentPart></mc:Choice><mc:Fallback>${plain}</mc:Fallback></mc:AlternateContent>`;
   if (placement === 'absolute') return `<xdr:absoluteAnchor><xdr:pos x="${e(kept.x)}" y="${e(kept.y)}"/><xdr:ext cx="${e(box.w)}" cy="${e(box.h)}"/>${body}<xdr:clientData/></xdr:absoluteAnchor>`;
   return `<xdr:twoCellAnchor editAs="${placement ?? 'twoCell'}">${corner('from', from)}${corner('to', to)}${body}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
@@ -357,7 +370,7 @@ export interface ReadAnchor {
  * not our structures' pictures). `image` gives a picture's data: URL from its relationship;
  * `place` turns an anchor element into a corner and size. Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (el: Element, at: ReadAnchor) => { ink: OfficeInk; at: SheetObject['at'][] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (el: Element, at: () => ReadAnchor | null) => { ink: OfficeInk; at: SheetObject['at'][]; placement: ReadAnchor['placement'] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
   let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
@@ -367,12 +380,12 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     if (!el || el.localName === 'graphicFrame') continue;
     if (el.localName === 'AlternateContent' || el.localName === 'contentPart') {
       // ink drawn in Excel: each of its lines, over the cell it is over
-      const at = place(anchor), got = at && ink?.(el, at);
+      const got = ink?.(el, () => place(anchor));
       if (got) {
         got.ink.pieces.forEach((p, k) => {
           objects.push({
             id: newObjectId(), kind: 'shape', geo: p.geo, at: got.at[k], w: hundredth(p.w / 0.75), h: hundredth(p.h / 0.75),
-            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...(at.placement !== 'twoCell' ? { placement: at.placement } : {}),
+            line: p.color, ...(p.transparency ? { clear: p.transparency } : {}), ...(got.placement !== 'twoCell' ? { placement: got.placement } : {}),
           });
         });
         continue;

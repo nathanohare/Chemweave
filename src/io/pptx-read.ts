@@ -543,7 +543,7 @@ class Reader {
   /** For a slide with animations: the object made from each PowerPoint shape (by its id). */
   private spidTargets: Map<number, AnimTarget> | null = null;
   /** The ids an animation on the slide being read plays. */
-  private played = new Set<string>();
+  private played = new Set<number>();
   /** …and the PowerPoint shape each of the slide's tables came from (by the table's place in `tables`). */
   private tableSpids = new Map<number, number>();
   /** The slide's structures (their box tags, where they went and the ids they got)… */
@@ -1475,7 +1475,7 @@ class Reader {
     for (const m of Object.values(this.savedIds)) m.clear();
     const root = s.doc.documentElement;
     this.spidTargets = kids(root, 'timing').length ? new Map() : null;
-    this.played = new Set(kids(root, 'timing').flatMap((x) => Array.from(x.getElementsByTagNameNS(NS.p, 'spTgt'), (g) => g.getAttribute('spid') ?? '')));
+    this.played = new Set(kids(root, 'timing').flatMap((x) => Array.from(x.getElementsByTagNameNS(NS.p, 'spTgt'), (g) => Number(g.getAttribute('spid') ?? NaN))));
     this.tableSpids.clear();
     this.drawn = [];
     this.highlightPics = [];
@@ -1931,11 +1931,13 @@ class Reader {
       }
       case 'graphicFrame': this.frame(s, el, t, doc); break;
       case 'contentPart': {
-        const ink = this.inkIn(s, el, t), box = boxOf(kid(el, 'xfrm'), t);
+        const ink = this.inkIn(s, el, t), box = boxOf(kid(el, 'xfrm'), t), mark = doc.idMark;
         for (const p of ink?.pieces ?? []) {
           const x1 = box!.x1 + p.x, y1 = box!.y1 + p.y;
           doc.addShape({ kind: 'geo', geo: p.geo, x1, y1, x2: x1 + p.w, y2: y1 + p.h, filled: true, fillColor: p.color, color: p.color, lineWidth: 0, ...(p.transparency ? { transparency: p.transparency } : {}), name: p.highlighter ? 'Highlighter ink' : 'Ink' });
         }
+        // (ink an animation plays is saved as its lines, so what it says is on the first of them)
+        if (ink?.box.descr && this.isPlayed(el)) doc.updateShape(mark, { alt: ink.box.descr });
         break;
       }
       case 'AlternateContent': {
@@ -1960,8 +1962,13 @@ class Reader {
   /** The ink a contentPart shows on a slide; null for one that isn't ink, and for several lines an animation plays as one (a picture then: only one thing here is played). */
   private inkIn(s: Part, part: Element, t: Xf): OfficeInk | null {
     const box = boxOf(kid(part, 'xfrm'), t);
-    const ink = box && contentPartInk(this.r, s.path, part, { w: box.x2 - box.x1, h: box.y2 - box.y1, ...(box.rot ? { rot: box.rot } : {}), ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
-    return ink && ink.pieces.length > 1 && this.spidTargets && this.played.has(kid(part, 'nvContentPartPr', 'cNvPr')?.getAttribute('id') ?? '') ? null : ink;
+    // (its picture is there only where the file has one)
+    const pictured = part.parentElement?.localName === 'Choice' && !!kid(part.parentElement.parentElement, 'Fallback')?.childElementCount;
+    return box && contentPartInk(this.r, s.path, part, { w: box.x2 - box.x1, h: box.y2 - box.y1, ...(box.rot ? { rot: box.rot } : {}), ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) }, pictured && this.isPlayed(part) ? 1 : undefined);
+  }
+  /** Whether an animation of the slide's plays a contentPart. */
+  private isPlayed(part: Element): boolean {
+    return !!this.spidTargets && this.played.has(Number(kid(part, 'nvContentPartPr', 'cNvPr')?.getAttribute('id') ?? -1));
   }
 
   /**

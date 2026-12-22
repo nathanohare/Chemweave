@@ -5,19 +5,20 @@
 // The files are made here, with ink added as [MS-ODRAWXML] 2.1.4 and 2.2.2 and the W3C's InkML
 // (Recommendation, 20 September 2011) describe it.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { inkLine, isPenInk } from '../src/design/ink';
 import { newDocument, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
-import { stackOrder } from '../src/document/arrange';
+import { restacked, stackOrder } from '../src/document/arrange';
 import { inkObjectLine, isInkObject, moveInk, recolorInk, removeInk, type InkObject } from '../src/document/ink-objects';
 import { readDocx, writeDocx } from '../src/io/docx';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
 import { readXlsx, writeXlsx } from '../src/io/xlsx';
+import { PackageReader } from '../src/io/ooxml';
 import { readInkml, readOfficeInk, traceValues } from '../src/io/inkml';
 import { isSheetInk, recolorSheetInk, sheetInkLine, type SheetInk } from '../src/sheet/sheet-ink';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
@@ -73,6 +74,8 @@ function sound(bytes: Uint8Array, part: string): void {
   const ids = [...root(text(f, part)).getElementsByTagNameNS('*', part.startsWith('word') ? 'docPr' : 'cNvPr')].map((e) => e.getAttribute('id'));
   expect(new Set(ids).size).toBe(ids.length);
 }
+/** Whether any part of a saved file, however it is named, still holds this text. */
+const holds = (bytes: Uint8Array, what: string) => Object.entries(unzipSync(bytes)).filter(([, b]) => strFromU8(b).includes(what)).map(([n]) => n);
 const traces = (xml: string) => [...root(xml).getElementsByTagNameNS(INK_NS, 'trace')].map((t) => t.textContent);
 const near = (got: { x: number; y: number }[], want: number[][], x = 0, y = 0) => {
   expect(got.length).toBe(want.length);
@@ -130,6 +133,40 @@ describe('InkML', () => {
   });
 });
 
+describe('InkML other programs may write', () => {
+  const strokes = (ink: string) => readInkml(root(ink));
+  it('takes the brush of its context where the line names none', () => {
+    const by = (ctx: string) => strokes(ONE.replace(' brushRef="#br0"', '').replace('<inkml:context xml:id="ctx0">', `<inkml:context xml:id="ctx0"${ctx}`));
+    expect(by(' brushRef="#br0">')[0].look.color).toBe('#e71224');
+    expect(by('><inkml:brush><inkml:brushProperty name="color" value="#00AA00"/></inkml:brush>')[0].look.color).toBe('#00aa00');
+  });
+  it('leaves out a line in a group among the definitions', () => {
+    expect(strokes(ONE.replace('</inkml:definitions>', '<inkml:traceGroup><inkml:trace>1 1,2 2</inkml:trace></inkml:traceGroup></inkml:definitions>')).length).toBe(1);
+  });
+  it('gives a pen whose width is in no unit of length the usual width', () => {
+    const usual = strokes(ONE.replaceAll(/<inkml:brushProperty name="(width|height)"[^>]*>/g, ''))[0].look.width;
+    expect(strokes(ONE.replaceAll('value="0.1" units="cm"', 'value="4" units="dev"'))[0].look.width).toBe(usual);
+  });
+  it('can\'t be read where a point has no Y', () => {
+    expect(strokes(ONE.replace(/1000 2000 9000,.*?</, '1000 2000 9000,1500<'))).toEqual([]);
+    expect(strokes(ONE.replace(/1000 2000 9000,.*?</, '1000 2000,1500 2000<')).length).toBe(1);
+  });
+  it('turned by no number is not turned, and by many times round is by what is left', () => {
+    const at = (rot: number) => readOfficeInk(root(INK), INK, { w: 60, h: 60, rot })!;
+    expect(at(Infinity).pieces.every((p) => Number.isFinite(p.x) && Number.isFinite(p.w))).toBe(true);
+    expect(at(Infinity).box.rot).toBeUndefined();
+    expect(at(360 * 4 + 90).box.rot).toBe(90);
+  });
+  it('with thousands of contexts naming one big source is read quickly', () => {
+    const many = ONE.replace('</inkml:channelProperties>', `${'<inkml:channelProperty channel="F" name="x" value="1"/>'.repeat(4000)}</inkml:channelProperties>`)
+      .replace('</inkml:definitions>', `${Array.from({ length: 4000 }, (_, i) => `<inkml:context xml:id="c${i}" inkSourceRef="#src0"/>`).join('')}</inkml:definitions>`)
+      .replace('</inkml:ink>', `${Array.from({ length: 4000 }, (_, i) => `<inkml:trace contextRef="#c${i}">1 1 1</inkml:trace>`).join('')}</inkml:ink>`);
+    const el = root(many), t0 = performance.now();
+    expect(readInkml(el).length).toBe(4001);
+    expect(performance.now() - t0).toBeLessThan(5000);
+  }, 20_000);
+});
+
 describe('ink made in Word', () => {
   const picture = { picture: async () => ({ png: new Uint8Array(), w: 1, h: 1 }) };
   /** `put` places the ink's run in the text; `more` are other files' contents. */
@@ -181,17 +218,78 @@ describe('ink made in Word', () => {
     expect(text(unzipSync(saved), 'word/document.xml')).toMatch(/<wp:docPr id="\d+" name="Ink \d+" descr="A &amp; B" title="Mark"\/>/);
   });
 
-  it('moved over other paragraphs, with text typed between its lines, is still that ink', async () => {
+  it('moved over other paragraphs, or with text typed between its lines, is still that ink', async () => {
     const { doc } = await readDocx(await file(INK, 'anchor', undefined, { runs: [{ text: Array.from({ length: 30 }, (_, i) => `Line ${i}`).join('\n'), size: 12 }] } as Partial<DocText>));
     const lay = (t: DocText) => new DocLayouter({ measure: (x: string, size: number) => x.length * size * 0.5, drawingSize: () => ({ w: 200, h: 100 }) }).layout(t);
     const moved = moveInk({ t: doc, anchor: 0, focus: 0 }, lay(doc), inks(doc).map(({ id }) => id), 20, 100).t;
     const paras = rt.plainText(moved.runs).split('\n').filter((l) => l.includes('\uFFFC')).length;
-    expect(paras).toBe(2);
+    // (in one place in the text, though its lines are beside different paragraphs)
+    expect(paras).toBe(1);
+    const at = moved.runs.findIndex((r) => r.obj !== undefined) + 1;
+    expect(inkParts(await writeDocx({ ...moved, runs: [...moved.runs.slice(0, at), { text: 'typed', size: 12 }, ...moved.runs.slice(at)] } as DocText, picture)).length).toBe(1);
     const saved = await writeDocx(moved, picture);
     expect(inkParts(saved).length).toBe(1);
     shown((await readDocx(saved)).doc).forEach((p, i) => near(p, LINES[i], 120, 300));
     // (one line of it moved alone is not)
     expect(inkParts(await writeDocx(moveInk({ t: doc, anchor: 0, focus: 0 }, lay(doc), [inks(doc)[1].id], 20, 100).t, picture)).length).toBe(0);
+  });
+
+  it('erased is nowhere in the file saved, nor in one saved again, though an older save kept it', async () => {
+    const f = unzipSync(await file(INK, 'anchor', undefined, undefined));
+    // (as a file saved before had it: the ink among the custom XML)
+    f['customXml/item7.xml'] = f['word/ink/ink1.xml'];
+    f['customXml/item8.xml'] = strToU8('<mine xmlns="urn:example">kept</mine>');
+    const { doc } = await readDocx(zipSync(f)), mark = '2000 9000';
+    const whole = await writeDocx(doc, picture);
+    expect(holds(whole, mark)).toEqual(['word/ink/ink1.xml']);
+    const gone = await writeDocx(removeInk({ t: (await readDocx(whole)).doc, anchor: 0, focus: 0 }, inks((await readDocx(whole)).doc).map(({ id }) => id)).t, picture);
+    expect(holds(gone, mark)).toEqual([]);
+    expect(holds(gone, INK_NS)).toEqual([]);
+    expect(holds(gone, 'urn:example').length).toBe(1);
+  });
+
+  it('with its lines in paragraphs of their own, which may be on other pages, is saved as lines there', async () => {
+    const { doc } = await readDocx(await file()), [a, b] = inks(doc);
+    const runs = doc.runs.filter((r) => r.obj === undefined), of = (id: number) => doc.runs.find((r) => r.obj === id)!;
+    const apart = { ...doc, runs: [of(a.id), ...runs, { text: '\n', size: 12 }, of(b.id), { text: 'Next page', size: 12 }], paras: [{}, { pageBreakBefore: true }] } as unknown as DocText;
+    const saved = await writeDocx(apart, picture);
+    expect(inkParts(saved).length).toBe(0);
+    const again = (await readDocx(saved)).doc, text = rt.plainText(again.runs);
+    expect(text.slice(text.indexOf('\n')).includes('\uFFFC')).toBe(true);
+  });
+
+  it('with one line brought in front of the other keeps that order', async () => {
+    const { doc } = await readDocx(await file()), [a, b] = inks(doc);
+    const saved = await writeDocx(restacked(doc, a.id, 'front'), picture);
+    expect(inkParts(saved).length).toBe(0);
+    const again = (await readDocx(saved)).doc, color = new Map(inks(again).map(({ id, o }) => [id, o.fill]));
+    expect(stackOrder(again).map((id) => color.get(id))).toEqual([b.o.fill, a.o.fill]);
+  });
+
+  it('one hundredth more or less see-through is saved so', async () => {
+    const { doc } = await readDocx(await file()), [, b] = inks(doc);
+    const saved = await writeDocx(recolorInk(doc, [b.id], { transparency: b.o.clear! + 0.01 }), picture);
+    expect(inks((await readDocx(saved)).doc)[1].o.clear).toBeCloseTo(b.o.clear! + 0.01, 5);
+  });
+
+  it('shown many times over in a small file does not make a huge one', async () => {
+    const big = ONE.replace('</inkml:ink>', `<inkml:annotation>${'x'.repeat(1_000_000)}</inkml:annotation></inkml:ink>`);
+    const { doc } = await readDocx(await file(big, 'anchor', (x, run) => x.replace('</w:p>', `${run.repeat(60)}</w:p>`)));
+    expect(inks(doc).length).toBe(60);
+    const saved = await writeDocx(doc, picture), parts = inkParts(saved);
+    expect(parts.length).toBeLessThan(8);
+    expect(text(unzipSync(saved), 'word/document.xml').match(/<w14:contentPart/g)!.length).toBe(60);
+    expect(inks((await readDocx(saved)).doc).length).toBe(60);
+  }, 20_000);
+
+  it('that can\'t be read is tried once, however many places show it under however many names', async () => {
+    const f = unzipSync(await file('<ink', 'anchor', (x, run) => x.replace('</w:p>', `${Array.from({ length: 20 }, (_, i) => run.replace('rIdInk', `rIdInk${i}`)).join('')}</w:p>`)));
+    const name = (i: number) => `/word/ink/${[...'ink1'].map((c, k) => ((i >> k) & 1 ? c.toUpperCase() : c)).join('')}.xml`;
+    f['word/_rels/document.xml.rels'] = strToU8(text(f, 'word/_rels/document.xml.rels').replace('</Relationships>', `${Array.from({ length: 20 }, (_, i) => `<Relationship Id="rIdInk${i}" Type="${REL}" Target="${name(i)}"/>`).join('')}</Relationships>`));
+    const xml = vi.spyOn(PackageReader.prototype, 'text');
+    await readDocx(zipSync(f));
+    expect(xml.mock.calls.filter(([p]) => /ink1\.xml$/i.test(p)).length).toBeLessThan(6);
+    xml.mockRestore();
   });
 
   it('in a table\'s cell, or inside a text box, leaves what is round it as it was', async () => {
@@ -279,14 +377,34 @@ describe('ink made in PowerPoint', () => {
     expect(inkParts(await deckOf([d])).map(traces)).toEqual([traces(ONE)]);
   });
 
+  /** The slide with its ink played by an animation, aimed at `spid`; `put` changes the slide. */
+  const played = async (ink: string, spid = '77', put = (x: string) => x) => {
+    const f = unzipSync(await file(ink)), slide = 'ppt/slides/slide1.xml';
+    f[slide] = strToU8(put(text(f, slide).replace(/(<\/p:clrMapOvr>|<\/p:cSld>)(?![\s\S]*<\/p:clrMapOvr>)/, `$1<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:childTnLst><p:par><p:cTn id="5" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:childTnLst><p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl></p:cBhvr></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`)));
+    return open(zipSync(f));
+  };
   it('that an animation plays is its picture, played whole; of one line, it is ink that is played', async () => {
-    const played = async (ink: string) => {
-      const f = unzipSync(await file(ink)), slide = 'ppt/slides/slide1.xml';
-      f[slide] = strToU8(text(f, slide).replace(/(<\/p:clrMapOvr>|<\/p:cSld>)(?![\s\S]*<\/p:clrMapOvr>)/, `$1<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst><p:par><p:cTn id="3" fill="hold"><p:childTnLst><p:par><p:cTn id="4" fill="hold"><p:childTnLst><p:par><p:cTn id="5" presetID="1" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:childTnLst><p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="77"/></p:tgtEl></p:cBhvr></p:set></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`));
-      return open(zipSync(f));
-    };
     expect([...(await played(INK)).shapes.values()].map((s) => isPenInk(s))).toEqual([false]);
     expect(inks(await played(ONE)).length).toBe(1);
+  });
+
+  it('that an animation plays is ink where the file has no picture of it, and found by the number of its id', async () => {
+    expect(inks(await played(INK, '77', (x) => x.replace(/<mc:Fallback>.*?<\/mc:Fallback>/s, '<mc:Fallback/>'))).length).toBe(2);
+    expect([...(await played(INK, '077')).shapes.values()].map((s) => isPenInk(s))).toEqual([false]);
+  });
+
+  it('keeps the name and the alt text it was given', async () => {
+    const f = unzipSync(await file()), slide = 'ppt/slides/slide1.xml', named = 'name="Arrow to the ester" descr="An arrow"';
+    f[slide] = strToU8(text(f, slide).replace('name="Ink 76"', named));
+    expect(text(unzipSync(await deckOf([open(zipSync(f))])), slide)).toContain(named);
+    const d = await played(ONE, '77', (x) => x.replace('name="Ink 76"', named));
+    expect(inks(d)[0].alt).toBe('An arrow');
+  });
+
+  it('erased is nowhere in the file saved', async () => {
+    const d = open(await file());
+    d.edit('Erase', () => { for (const s of inks(d)) d.shapes.delete(s.id); });
+    expect(holds(await deckOf([d]), '2000 9000')).toEqual([]);
   });
 
   it('with one line moved is saved as lines, and is ink again', async () => {
@@ -357,6 +475,34 @@ describe('ink made in Excel', () => {
     expect((await open(f)).sheets[0].objects!.length).toBeGreaterThan(0);
     expect(performance.now() - t0).toBeLessThan(8000);
   }, 20_000);
+
+  it('erased is nowhere in the file saved', async () => {
+    const b = await open(await file());
+    b.sheets[0].objects = b.sheets[0].objects!.filter((o) => !isSheetInk(o));
+    expect(holds(await save(b), '2000 9000')).toEqual([]);
+  });
+
+  it('over rows that grew to fit what is in them is still that ink, whole', async () => {
+    const grown = (b: Workbook) => writeXlsx(b, { rowHeights: () => [[4, 60]] } as never);
+    const b = await open(await file()), saved = await grown(b);
+    expect(inkParts(saved).map(traces)).toEqual([traces(INK)]);
+    // (from the cell it was over, and as big as it was)
+    const c = await open(saved);
+    expect(inks(c)[0].at).toEqual(inks(b)[0].at);
+    expect(inks(c).map((o) => [o.w, o.h])).toEqual(inks(b).map((o) => [o.w, o.h]));
+  });
+
+  it('hidden is not shown, and is counted with what is left out', async () => {
+    const b = await readXlsx(await file(INK, (a) => a.replace('name="Ink 76"', 'name="Ink 76" hidden="1"')));
+    expect(inks(b.book).length).toBe(0);
+    expect(b.warnings.join(' ')).toContain('1 picture or chart');
+  });
+
+  it('turned by no number is shown unturned', async () => {
+    const b = await open(await file(INK, (a) => a.replace('<xdr14:xfrm>', '<xdr14:xfrm rot="1e309">')));
+    expect(inks(b).map((o) => [o.w, o.h, o.at.dx].every(Number.isFinite))).toEqual([true, true]);
+    expect(holds(await save(b), 'NaN')).toEqual([]);
+  });
 
   it('recolored is saved as lines, and is ink again', async () => {
     const b = await open(await file()), [one] = inks(b);

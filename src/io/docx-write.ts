@@ -1845,11 +1845,11 @@ class DocxWriter {
     const order = new Map(stackOrder(this.t).map((id, i) => [id, i]));
     for (const got of found) {
       const lines = got.lines.map((i) => at[i]), f = lines[0].o.float, para = lines[0].para;
-      // (placed, named and shown as the first one is; from its paragraph only where that is one paragraph for all)
-      if (!lines.every(({ o: { float: g }, para: q }) => g.name === f.name && !!g.hidden === !!f.hidden && g.wrap === f.wrap && g.xFrom === f.xFrom && g.yFrom === f.yFrom && (q === para || g.yFrom === 'page' || g.yFrom === 'margin'))) continue;
-      // (nothing brought between them)
+      // (placed, named and shown as the first one is, and in one paragraph: in others they may be on other pages)
+      if (!lines.every(({ o: { float: g }, para: q }) => g.name === f.name && !!g.hidden === !!f.hidden && g.wrap === f.wrap && g.xFrom === f.xFrom && g.yFrom === f.yFrom && q === para)) continue;
+      // (in their own order in the stack, with nothing brought between them)
       const z = lines.flatMap(({ id }) => order.get(id) ?? []);
-      if (z.length && maxOf(z) - minOf(z) !== lines.length - 1) continue;
+      if (z.some((at, i) => at !== z[0] + i)) continue;
       const ids = lines.map(({ id }) => id);
       for (const id of ids) this.wordInks.set(id, { ids, kept: got });
     }
