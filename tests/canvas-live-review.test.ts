@@ -445,3 +445,34 @@ describe('a selected molecule of one atom', () => {
     expect(boxes([ids[1]]).length).toBe(0);
   });
 });
+
+describe('dashed lines after saving and opening', () => {
+  const build = (doc: Doc) => doc.edit('Build', () => {
+    doc.addArrow({ tail: { x: 20, y: 20 }, head: { x: 80, y: 20 }, line: 'dashed' } as any);
+    doc.addShape({ kind: 'line', x1: 20, y1: 40, x2: 80, y2: 40, dashed: true } as any);
+    doc.addShape({ kind: 'rect', x1: 20, y1: 60, x2: 80, y2: 90, dashed: true } as any);
+    doc.addArrow({ tail: { x: 20, y: 110 }, head: { x: 80, y: 110 }, line: 'dashed', hashSpacing: 5 } as any);
+  });
+  const dashes = (doc: Doc) => [...doc.arrows.values(), ...doc.shapes.values()].filter((x: any) => x.line === 'dashed' || x.dashed).map((x) => x.hashSpacing);
+
+  it('keep the dashes they are drawn with, in a new file and through CDX', () => {
+    const doc = new Doc();
+    build(doc);
+    const xml = writeCdxml(doc, { name: 'a.cdxml' });
+    expect(dashes(readCdxml(xml).doc)).toEqual([undefined, 5, undefined, undefined]);
+    expect(dashes(readCdxml(cdxToCdxml(cdxmlToCdx(xml))).doc)).toEqual([undefined, 5, undefined, undefined]);
+  });
+
+  it("keep them too when drawn in another program's file, whose own dashed lines follow its Hash Spacing", () => {
+    // (in CDXML, HashSpacing is an attribute of the document, and of an object where its own differs)
+    const other = '<?xml version="1.0" encoding="UTF-8"?><CDXML CreationProgram="Some Editor" HashSpacing="2.5" LineWidth="0.6" BondLength="14.4"><page id="1"><graphic id="9" BoundingBox="180 40 120 40" GraphicType="Line" LineType="Dashed"/></page></CDXML>';
+    const doc = readCdxml(other).doc;
+    expect(dashes(doc)).toEqual([2.5]);
+    build(doc);
+    const xml = writeCdxml(doc, { name: 'a.cdxml' });
+    expect(xml).toContain('CreationProgram="Some Editor"');
+    const back = readCdxml(xml).doc;
+    expect(dashes(back)).toEqual(dashes(doc));
+    expect(dashes(back).filter((d) => d === undefined).length).toBe(3);
+  });
+});

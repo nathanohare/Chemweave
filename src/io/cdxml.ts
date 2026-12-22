@@ -520,7 +520,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // carbons with ShowTerminalCarbonLabels or ShowNonTerminalCarbonLabels, their own or from their
   // fragment, page or document: shown by their bonds once all are read (terminal: one bond; non-terminal: two or more)
   const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
-  const ownFile = ['Chemweave', 'Chem Illustrator'].includes(root.getAttribute('CreationProgram') ?? '');
+  const ownFile = isOwnFile(root);
+  /** Is this dashed line drawn with this program's own dashes: in its own file, or marked so (DASH_TAG) in another program's, and given no HashSpacing? */
+  const ownDashes = (el: Element): boolean => el.getAttribute('HashSpacing') === null
+    && (ownFile || kids(el).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DASH_TAG));
   const inheritedYes = (el: Element, attr: string): boolean => {
     for (let p: Element | null = cellOrig.get(el) ?? el; p; p = p.parentElement) {
       const v = p.getAttribute(attr);
@@ -1223,7 +1226,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
     if (arrow.line === 'bold') arrow.boldWidth = num(a, 'BoldWidth', st.boldWidth);
     // (no finer than 0.1 pt, as the drawing's own: a damaged 1e-13 would dash a line into 1e13 pieces)
-    if (arrow.line === 'dashed') arrow.hashSpacing = Math.max(0.1, num(a, 'HashSpacing', st.hashSpacing));
+    // (a dashed one of this program's own with no HashSpacing has this program's dashes, by its line width)
+    if (arrow.line === 'dashed' && !ownDashes(a)) arrow.hashSpacing = Math.max(0.1, num(a, 'HashSpacing', st.hashSpacing));
     // two shafts with a full head: a retrosynthetic arrow (spacing in hundredths of the line width)
     const spacing = a.getAttribute('ArrowShaftSpacing');
     if (spacing !== null && !arrow.equilibrium && Number(spacing) > 0) arrow.shaftSpacing = (Number(spacing) / 100) * lw;
@@ -1424,7 +1428,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ownW = g.getAttribute(s.bold ? 'BoldWidth' : 'LineWidth');
       if (s.kind !== 'picture' && ownW !== null && Number(ownW) > 0 && Math.abs(Number(ownW) - (s.bold ? st.boldWidth : st.lineWidth)) > 0.005) s.lineWidth = Number(ownW);
       // ChemDraw dashes an outline at the HashSpacing, the graphic's or the drawing's
-      if (s.dashed) s.hashSpacing = Math.max(0.1, num(g, 'HashSpacing', st.hashSpacing));
+      if (s.dashed && !ownDashes(g)) s.hashSpacing = Math.max(0.1, num(g, 'HashSpacing', st.hashSpacing));
       doc.addShape(s); from('s', s.id, g); stats.shapes++;
     };
     switch (type) {
@@ -2713,6 +2717,10 @@ export const PIN_TAG = 'Chem Illustrator pin';
 export const GLUE_TAG = 'Chem Illustrator connector';
 /** An S-shaped arrow saved as a ChemDraw curve: its heads as they are here (JSON). */
 export const CURVE_ARROW_TAG = 'Chem Illustrator arrow';
+/** Was this file made by this program (under its name now, or its earlier one)? */
+export const isOwnFile = (root: Element): boolean => ['Chemweave', 'Chem Illustrator'].includes(root.getAttribute('CreationProgram') ?? '');
+/** Marks a dashed arrow or outline drawn here in a file from another program: this program's dashes, not the drawing's HashSpacing. */
+export const DASH_TAG = 'Chem Illustrator dash';
 /** An arrow's own settings for its text (Arrow.textLook): how each side lines up, and its text guides. */
 export const ARROW_LOOK_TAG = 'Chem Illustrator arrow text';
 
