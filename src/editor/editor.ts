@@ -8,7 +8,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
 import { Doc, isDataFrame, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, otherIsMetal, outsideValence, applyBase, captionBase, isChartFrame, stripBase, type Contents, type StepRoles, type MorphStep, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
-import { doubleBondGap, scaleOwnWidths } from '../style';
+import { doubleBondGap, scaleOwnLabels, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
 import { fixedText } from '../ui/minus-text';
@@ -8351,7 +8351,10 @@ export class Editor {
    * cycle is selected.
    */
   insertCycle(spec: CycleSpec, look: CycleLook, at: Vec, page?: { w: number; h: number }, exact = false): void {
-    const stations = this.selectedStructures();
+    // (a ready-made cycle takes as many as its first loop has places for; the rest stay where they
+    // are, outside the cycle, and are said to)
+    const picked = this.selectedStructures(), room = spec.loops[0].stations.length;
+    const stations = picked.slice(0, room), over = picked.length - stations.length;
     let smart: number | null = null;
     this.doc.edit('Catalytic Cycle', () => {
       const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations, this.sel.captions);
@@ -8360,6 +8363,7 @@ export class Editor {
     });
     if (smart !== null) this.selectOnly({ kind: 'shape', id: smart });
     this.changed();
+    if (over) this.onNotice(`This cycle has places for ${room} structures, so ${over} of the ${picked.length} selected ${over === 1 ? 'was' : 'were'} left out. The Catalytic Cycle layout makes a place for each.`);
   }
 
   /**
@@ -9203,10 +9207,10 @@ export class Editor {
         if (!a) continue;
         // (a 3-D place kept with it grows or shrinks with it too)
         const q = a.xyz && at({ x: a.xyz[0], y: a.xyz[1] });
-        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}) });
+        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}), ...scaleOwnLabels(a, f) });
       }
       for (const bd of doc.bonds.values()) {
-        if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f) });
+        if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f), ...scaleOwnLabels(bd, f) });
       }
       for (const id of s.captions) {
         const cap = doc.captions.get(id);

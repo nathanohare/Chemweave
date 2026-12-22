@@ -10,6 +10,7 @@ import { compoundLabels } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
+import { repeatGroups } from './polymer';
 import { flagOwners } from './chiral-flag';
 import { ionCharge } from './species';
 
@@ -377,11 +378,12 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   // enantiomer's: the engine's SMILES of it is a CXSMILES naming its group, &1)
   // (whose structure each flag is beside, worked out once for them all, not again for each structure)
   const owners = flagOwners(doc);
+  const groups = repeatGroups(doc);
   const list: Set<number>[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   for (const f of frags) {
     if (!f.size) continue;
-    const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners });
+    const ex = drawnOutMolfile(doc, f, { genericKeys, enhanced: true, flagOwners: owners }, groups);
     if (ex.repeatLeft) continue;
     list.push(f);
     mols.push({ molblock: ex.molblock, map: ex.map });
@@ -393,6 +395,24 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
     if (r && !r.error && r.smiles) for (const a of f) out.set(a, r.smiles);
   });
   return out;
+}
+
+/**
+ * The key of a structure that may be a salt of several drawn ions (structureKeys has one for each):
+ * its ions' keys together, in the same order however they were drawn, so a chloride is not the same
+ * as another chloride. Undefined when one of them has none.
+ */
+export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Iterable<number>): string | undefined {
+  const seen = new Set<number>();
+  const parts: string[] = [];
+  for (const a of atoms) {
+    if (seen.has(a)) continue;
+    const k = keys.get(a);
+    if (k === undefined) return undefined;
+    parts.push(k);
+    for (const x of doc.fragmentOf(a)) seen.add(x);
+  }
+  return parts.length ? parts.sort().join(' . ') : undefined;
 }
 
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
