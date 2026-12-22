@@ -130,6 +130,20 @@ describe('another part of the file with other headings', () => {
     expect(e.heads()).toEqual(['Run', 'Mass']);
   });
 
+  it('an item chosen while Change Source still reads the new file is the one shown from it', async () => {
+    const old = await xlsx({ Yields: PD, Runs: RUNS });
+    const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, old, stepsFor(PD), await bookOf(old));
+    // (the engine answers the new file's first reading only once the other item is chosen)
+    let answer: (() => void) | null = null, held = false;
+    e.wb.chem = { structure: () => null, prop: () => null, busy: true, settled: () => (held ? Promise.resolve() : new Promise<void>((ok) => { held = true; answer = ok; })) } as never;
+    await e.change('b.xlsx', await xlsx({ Yields: PD, Runs: [['Run', 'Mass', 'Purity'], ['3', '7', '99']] }));
+    await until(() => !!answer);
+    e.choose('Item', 'sheet:Runs');
+    answer!();
+    await until(() => !e.error() && e.heads().includes('Purity'));
+    expect(e.heads()).toEqual(['Run', 'Mass', 'Purity']);
+  });
+
   it('the same when the item is read again for its chemistry, with nothing to load until it is', async () => {
     const bytes = await xlsx({ Yields: PD, Runs: RUNS });
     const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, bytes, stepsFor(PD), await bookOf(bytes));

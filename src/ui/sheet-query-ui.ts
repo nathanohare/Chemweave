@@ -678,7 +678,12 @@ export class SheetQueries {
           // a workbook is read before anything is changed: one that can't be read leaves the editor as it was
           let book: Workbook | undefined;
           if (src.kind === 'workbook') {
-            try { book = await readBook(g.bytes, g.name, wb, q.source.kind === 'workbook' ? q.source.item : undefined); } catch (e) { this.host.flash((e as Error).message, 6000); return; }
+            // (read again when another item was chosen meanwhile: only the sheets the item needs are kept)
+            const item = () => (q.source.kind === 'workbook' ? q.source.item : undefined);
+            try {
+              // bounded: once more for each item the person chooses while the file is read
+              for (let read: string | undefined, first = true; first || item() !== read; first = false) book = await readBook(g.bytes, g.name, wb, (read = item()));
+            } catch (e) { this.host.flash((e as Error).message, 6000); return; }
           }
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };

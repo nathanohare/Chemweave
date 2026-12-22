@@ -205,8 +205,9 @@ export class SheetCompounds {
     const col = region.c2 + 1;
     if (!fitsOnSheet({ r1, c1: col, r2, c2: col })) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
+    // (cells an array spills into hold nothing typed, but a formula put there would block the array)
     let used = false;
-    for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;
+    for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure || s.spillOwner.has(keyOf(row, col))) used = true;
     // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
     if (table && table.range.c2 === col - 1) {
       const grown = { ...table.range, c1: col, c2: col };

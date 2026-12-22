@@ -3021,20 +3021,51 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
   return set;
 }
 
-/** The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). */
-function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
+/** A formula that can read a sum range larger than it is written. */
+const SUM_RANGED = /\b(?:SUMIF|AVERAGEIF)\s*\(/i;
+/** A LAMBDA as sumRangesIn follows it: what it is written as, and the LET names it was written among. */
+interface Followed { node: Extract<Node, { t: 'fn' }>; locals: Map<string, RefToken | Followed | undefined> }
+/** The most LAMBDA calls followed for one formula; the sum ranges of any after them are not seen. */
+const MAX_CALLS = 10_000;
+
+/**
+ * The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). `named` and
+ * `lambda`: the reference or the LAMBDA a defined name stands for.
+ */
+function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, lambda: (name: string) => Followed['node'] | undefined): RefToken[] {
   const out: RefToken[] = [];
-  let locals = new Map<string, RefToken | undefined>();
+  let locals: Followed['locals'] = new Map();
+  const defined = new Map<string, Followed | undefined>();
+  const isLambda = (x: RefToken | Followed | undefined): x is Followed => !!x && 'node' in x;
   const ref = (a: Node): RefToken | undefined => {
     if (a.t === 'ref') return a.v;
     if (a.t !== 'name') return undefined;
-    const key = a.v.toUpperCase();
-    return locals.has(key) ? locals.get(key) : named(a.v);
+    const key = a.v.toUpperCase(), local = locals.get(key);
+    return locals.has(key) ? (isLambda(local) ? undefined : local) : named(a.v);
   };
+  /** The LAMBDA a name stands for here: a LET name's first, which hides a defined name of the same spelling. */
+  const lambdaOf = (name: string): Followed | undefined => {
+    const key = name.toUpperCase(), local = locals.get(key);
+    if (locals.has(key)) return isLambda(local) ? local : undefined;
+    if (!defined.has(key)) { const node = lambda(name); defined.set(key, node && { node, locals: new Map() }); }
+    return defined.get(key);
+  };
+  /** The calls followed, by the cells they gave: one that calls itself with the same ones, or many alike, is followed once. */
+  const called = new Map<Followed, Set<string>>();
+  let calls = 0;
+  const callOf = (f: Followed, given: (RefToken | undefined)[]): void => {
+    const key = JSON.stringify(given.map((r) => r ?? null));
+    let on = called.get(f);
+    if (!on) called.set(f, (on = new Set()));
+    if (on.has(key) || ++calls > MAX_CALLS) return;
+    on.add(key);
+    todo.push({ f, given });
+  };
+  const todo: { f: Followed; given: (RefToken | undefined)[] }[] = [];
   // (`given`: what a LAMBDA called where it is written gets for its parameters)
   const walk = (x: Node, given?: (RefToken | undefined)[]): void => {
     switch (x.t) {
-      case 'fn':
+      case 'fn': {
         if (x.name === 'LET' && x.args.length >= 3 && x.args.length % 2 === 1) {
           const parent = locals;
           locals = new Map(parent);
@@ -3042,7 +3073,9 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           for (let i = 0; i + 1 < x.args.length; i += 2) {
             const name = x.args[i], value = x.args[i + 1];
             walk(value);
-            if (name.t === 'name') locals.set(name.v.toUpperCase(), ref(value));
+            if (name.t !== 'name') continue;
+            const f = value.t === 'fn' && value.name === 'LAMBDA' ? { node: value, locals: new Map(locals) } : value.t === 'name' ? lambdaOf(value.v) : undefined;
+            locals.set(name.v.toUpperCase(), f ?? ref(value));
           }
           walk(x.args[x.args.length - 1]);
           locals = parent;
@@ -3062,8 +3095,12 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
         }
+        // a LAMBDA called by its name
+        const f = lambdaOf(x.name);
+        if (f) callOf(f, x.args.map(ref));
         x.args.forEach((a) => walk(a));
         break;
+      }
       case 'call': walk(x.f, x.args.map(ref)); x.args.forEach((a) => walk(a)); break;
       case 'bin': walk(x.l); walk(x.r); break;
       case 'neg': case 'pct': case 'at': walk(x.x); break;
@@ -3072,6 +3109,12 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
     }
   };
   walk(n);
+  // (the calls one after another, not inside each other: a long chain of them doesn't run out of stack)
+  // bounded: MAX_CALLS
+  for (let i = 0; i < todo.length; i++) {
+    locals = todo[i].f.locals;
+    walk(todo[i].f.node, todo[i].given);
+  }
   return out;
 }
 
@@ -3855,12 +3898,33 @@ export class Workbook {
     return undefined;
   }
 
+  /** Whether a defined name's formula has SUMIF or AVERAGEIF, noted for the names as they are now. */
+  private sumRanged: { names: readonly DefinedName[]; any: boolean } | null = null;
+  private namesSumRanges(): boolean {
+    if (this.sumRanged?.names !== this.names) this.sumRanged = { names: this.names, any: this.names.some((n) => SUM_RANGED.test(n.formula)) };
+    return this.sumRanged!.any;
+  }
+
+  /** The LAMBDA a defined name is, written in it or in the name it stands for; undefined for one a formula picks. */
+  private namedLambda(name: string, home: Sheet): Extract<Node, { t: 'fn' }> | undefined {
+    const names = this.liveNames();
+    // A chain of aliases can visit at most this many names before repeating one.
+    for (let depth = 0; depth < names.length; depth++) {
+      const d = resolveName(names, name, home);
+      const tree = d && this.parse(d.formula);
+      if (!tree || isError(tree)) return undefined;
+      if (tree.t !== 'name') return tree.t === 'fn' && tree.name === 'LAMBDA' ? tree : undefined;
+      name = tree.v;
+    }
+    return undefined;
+  }
+
   private namedRefsIn(text: string, home: Sheet): RefToken[] {
     let refs = formulaRefs(text);
-    // SUMIF(A1:A10,">0",B1) reads B1:B10
-    if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(text)) {
+    // SUMIF(A1:A10,">0",B1) reads B1:B10 (and so does a LAMBDA with a name of its own that is given B1)
+    if (SUM_RANGED.test(text) || this.namesSumRanges()) {
       const tree = this.parse(text);
-      if (!isError(tree)) refs = [...refs, ...sumRangesIn(tree, (name) => this.nameReference(name, home))];
+      if (!isError(tree)) refs = [...refs, ...sumRangesIn(tree, (name) => this.nameReference(name, home), (name) => this.namedLambda(name, home))];
     }
     if (this.names.length) {
       let toks: Token[];
@@ -3875,7 +3939,8 @@ export class Workbook {
         if (n && n.formula !== text) refs = [...refs, ...this.refsIn(n.formula, home)];
       }
     }
-    return refs;
+    // (each once: names that each use all of the next ones' would otherwise come to a number growing with every level)
+    return this.names.length ? [...new Set(refs)] : refs;
   }
 
   private recalcOnce(): void {
@@ -5209,6 +5274,7 @@ export class Workbook {
         }
       },
       nameRef: (nm) => this.nameReference(nm, home),
+      nameLambda: (nm) => !!this.namedLambda(nm, home),
       spill: (sheet, row, col) => {
         const s = sheetOf(sheet);
         if (!s) return ERR.ref();
