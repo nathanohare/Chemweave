@@ -229,5 +229,11 @@ export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeO
 
 /** What the Warnings panel says for a salt left with a charge, or where there were too many ions to look (NaN; unbalancedIons). */
 export const unbalancedText = (q: number): string => Number.isNaN(q)
-  ? 'This drawing\'s charges don\'t add up to zero, but it has too many ions to find which salt is missing one.'
+  ? 'This drawing\'s charges don\'t add up to zero, but it has too many ions to find which salt has a missing counterion or a wrong charge.'
   : `This salt's charges add up to ${signedCharge(q)}, so a counterion is missing or a charge is wrong.`;
+
+/** The warning of a text box, from what unbalancedIons found, or null. */
+export const saltWarning = (found: ReadonlyMap<number, number>, caption: number): string | null => {
+  const q = found.get(caption);
+  return q === undefined ? null : unbalancedText(q);
+};

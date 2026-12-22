@@ -276,6 +276,8 @@ function readFormula(body: string, written: number): Species | null {
     dative = givenPairs(g, body);
     if (dative) { drawn = drawnComplex(g, body); g = dative; }
   }
+  // (nor C₆₀⁻ or [C60]−: as a label, C60- is a carbon with a charge of −60)
+  if (Math.abs(netCharge(g)) > MAX_CHARGE) return null;
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body: original, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
@@ -419,7 +421,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
       // set to Chemical, an element on its own is an atom of it (Cl, H)
       return { body, written: 0, charge: 0, graph: { atoms: [{ z, charge: 0, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, name: NOBLE_GASES.has(body) ? elementName(body) : `${elementName(body)} atom`, kind: 'atom' };
     }
-    // (a number too large to be a charge, C60− or O100−, counts atoms: on a label too, it is none)
+    // (a number too large to be a charge, C60− or O100−, is none: the text stays text)
     if (Math.abs(written) > MAX_CHARGE) return null;
     return { body, written, charge: written, graph: { atoms: [{ z, charge: written, aromatic: false, dummy: false, hCount: 0 }], bonds: [] }, kind: 'ion' };
   }

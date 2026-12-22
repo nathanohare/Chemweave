@@ -144,7 +144,7 @@ import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, pref
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
-import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
+import { counterionPartner, saltWarning, unbalancedIons } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, OpenedWindows, PerBookWalk } from './ui/shell-guards';
@@ -5523,8 +5523,7 @@ function captionWarning(c: Caption): string | null {
   if (saltsLeft?.doc !== doc || saltsLeft.version !== doc.version) {
     saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
   }
-  const q = saltsLeft.found.get(c.id);
-  return q === undefined ? null : unbalancedText(q);
+  return saltWarning(saltsLeft.found, c.id);
 }
 renderer.chemMarks = chemMark;
 renderer.holderHints = true;

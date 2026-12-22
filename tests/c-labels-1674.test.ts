@@ -11,7 +11,7 @@ import { Renderer } from '../src/render/renderer';
 import { toMolfile } from '../src/chem/molfile';
 import { hammettSites } from '../src/chem/hammett-match';
 import { readSpecies } from '../src/chem/species';
-import { unbalancedIons, unbalancedText } from '../src/chem/counterion';
+import { saltWarning, unbalancedIons } from '../src/chem/counterion';
 import { attachRefs, refAtoms, refLabel } from '../src/sheet/hammett-refs';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,25 +42,33 @@ function anisole(para: { attach: string; attachNum?: number }, beside?: { attach
 }
 
 describe('a polymer bead as the reference position', () => {
-  it('is named as a bead, and never answers to "numbered"', () => {
+  it('is named as a bead, and a diamond comes before it for "numbered"', () => {
     const doc = anisole({ attach: 'PolymerBead' }, { attach: 'Unspecified' });
     expect([...attachRefs(doc).keys()].sort()).toEqual(['bead', 'numbered']);
     expect(refAtoms(doc, 'bead').map((a) => a.attach)).toEqual(['PolymerBead']);
     expect(refAtoms(doc, 'numbered').map((a) => a.attach)).toEqual(['Unspecified']);
+    // (a bead given a number by a file still answers to it)
+    const three = anisole({ attach: 'PolymerBead', attachNum: 3 });
+    expect([...attachRefs(three).keys()]).toEqual(['3']);
+    expect(refAtoms(three, '3')).toHaveLength(1);
     expect(refLabel('bead')).toContain('Polymer bead');
     // (each drawn alone, as a second point on the ring is no group with a σ: the OMe is para to it)
-    const alone = (attach: string) => toMolfile(anisole({ attach }), doc.atoms.keys(), '', { attachKinds: true }).molblock!;
+    // (no source needed: C1 and C4 of the ring drawn, the para places by definition)
+    const alone = (attach: string) => { const d = anisole({ attach }); return toMolfile(d, d.atoms.keys(), '', { attachKinds: true }).molblock!; };
     for (const ref of ['bead', 'Polymer bead']) expect(hammettSites(RDKit, alone('PolymerBead'), ref), ref).toMatchObject({ sites: [{ place: 'para' }] });
-    expect(hammettSites(RDKit, alone('PolymerBead'), 'numbered')).toHaveProperty('error');
+    // (sheets saved when a bead's reference was called "numbered" still find it)
+    expect(hammettSites(RDKit, alone('PolymerBead'), 'numbered')).toMatchObject({ sites: [{ place: 'para' }] });
+    expect(refAtoms(anisole({ attach: 'PolymerBead' }), 'numbered')).toHaveLength(1);
+    expect(hammettSites(RDKit, alone('Star'), 'numbered')).toHaveProperty('error');
     expect(hammettSites(RDKit, alone('Star'), 'bead')).toEqual({ error: expect.stringMatching(/no polymer bead attachment point/) });
   });
 });
 
 describe('a text box of one element with a number', () => {
   it('has no charge of -60', () => {
-    for (const text of ['C60−', 'O100−', 'C16+']) expect(readSpecies(text)?.charge ?? 0, text).toBe(0);
+    for (const text of ['C60−', 'O100−', 'C16+', 'C₆₀⁻', 'O₁₀₀⁻', 'C60 -', '[C60]-']) expect(readSpecies(text)?.charge ?? 0, text).toBe(0);
     // (no source needed: the charges are the ones written)
-    for (const [text, q] of [['Fe3+', 3], ['Cl−', -1], ['Hf4+', 4]] as const) expect(readSpecies(text)?.charge, text).toBe(q);
+    for (const [text, q] of [['Fe3+', 3], ['Cl−', -1], ['Hf4+', 4], ['BF4−', -1], ['SO₄²⁻', -2]] as const) expect(readSpecies(text)?.charge, text).toBe(q);
   });
 });
 
@@ -81,21 +89,23 @@ describe('a drawing with very many ions', () => {
     expect(make(10).found.size).toBe(0);
     const { doc, found } = make(2100);
     expect([...found]).toEqual([[doc.captions.keys().next().value, NaN]]);
-    expect(unbalancedText(NaN)).toContain('too many ions');
-    expect(unbalancedText(1)).toContain('add up to');
+    const [first, second] = doc.captions.keys();
+    expect(saltWarning(found, first)).toContain('too many ions');
+    expect(saltWarning(found, second)).toBeNull();
+    expect(saltWarning(new Map([[first, 1]]), first)).toContain('add up to');
   });
 });
 
 describe('a label typed over a mass number an older version left on a hydrogen', () => {
   it('keeps it only for the same element', () => {
-    const typed = (text: string) => {
+    const typed = (text: string, was = 'H3Sn', isotope = 119) => {
       document.body.innerHTML = '';
       const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
       host.append(scene, overlay);
       document.body.append(host);
       const doc = new Doc();
       let id = 0;
-      doc.edit('d', () => { const c = doc.addAtom(0, 0, 6), s = doc.addAtom(20, 0, 1, { label: 'H3Sn', isotope: 119 }); id = s.id; doc.addBond(c.id, s.id); });
+      doc.edit('d', () => { const c = doc.addAtom(0, 0, 6), s = doc.addAtom(20, 0, 1, { label: was, isotope }); id = s.id; doc.addBond(c.id, s.id); });
       const ed = new Editor(doc, new Renderer(scene, overlay), host);
       ed.paused = true;
       doc.edit('Label', () => ed.applyLabel(id, text));
@@ -105,5 +115,9 @@ describe('a label typed over a mass number an older version left on a hydrogen',
     expect(typed('SnH3')).toBe(119);
     expect(typed('NH2')).toBe(0);
     expect(typed('OH')).toBe(0);
+    expect(typed('Bu3Sn')).toBe(119);
+    expect(typed('SnH3', 'H3SnCH2')).toBe(119);
+    expect(typed('CH3', 'H3SnCH2')).toBe(0);
+    expect(typed('Me2N', 'H2N', 15)).toBe(15);
   });
 });

@@ -15,8 +15,8 @@ export const ATTACH_OTHER = 100;
 export function attachCode(attach: string, num?: number): number {
   if (attach === 'Star') return ATTACH_STAR;
   if (attach === 'Wavy') return ATTACH_WAVY;
-  if (attach === 'PolymerBead') return ATTACH_BEAD;
   if (num !== undefined && num >= 1 && num <= 99) return num;
+  if (attach === 'PolymerBead') return ATTACH_BEAD;
   return ATTACH_OTHER;
 }
 
@@ -34,6 +34,19 @@ export function attachCodesFor(ref: string): ((code: number) => boolean) | null 
   if (n) { const k = Number(n[1]); return (c) => c === k; }
   if (/^(any|attachment|attachment point)$/.test(t)) return (c) => c >= 1;
   return null;
+}
+
+/**
+ * Which of a structure's attachment points (their codes, in order) a reference picks out: their places in
+ * the list. "numbered" is a bead where there is no diamond: a bead's reference was called that before it
+ * had a name of its own, so sheets saved then still find it.
+ */
+export function pickedPoints(codes: readonly number[], ref: string): number[] {
+  const wants = attachCodesFor(ref);
+  if (!wants) return [];
+  const at = (is: (c: number) => boolean) => codes.flatMap((c, i) => (is(c) ? [i] : []));
+  const found = at(wants);
+  return !found.length && wants(ATTACH_OTHER) ? at((c) => c === ATTACH_BEAD) : found;
 }
 
 /** How a reference is named in messages. */

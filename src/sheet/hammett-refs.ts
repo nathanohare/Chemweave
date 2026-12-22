@@ -4,7 +4,7 @@
 // the chemistry worker (chem/hammett-match.ts); this only reads the drawing.
 
 import type { Atom, Doc } from '../model';
-import { attachCode, attachCodesFor } from '../chem/attach-codes';
+import { attachCode, pickedPoints } from '../chem/attach-codes';
 import { ringsThroughBond } from '../chem/aromatic';
 
 /** The reference an attachment point answers to. */
@@ -12,8 +12,7 @@ export function attachRef(a: Atom): string | null {
   if (!a.attach) return null;
   if (a.attach === 'Wavy') return 'wavy';
   if (a.attach === 'Star') return 'star';
-  if (a.attach === 'PolymerBead') return 'bead';
-  return a.attachNum !== undefined ? String(a.attachNum) : 'numbered';
+  return a.attachNum !== undefined ? String(a.attachNum) : a.attach === 'PolymerBead' ? 'bead' : 'numbered';
 }
 
 /** How a reference is shown in the Reference position list. */
@@ -37,8 +36,8 @@ export function attachRefs(doc: Doc): Map<string, Atom[]> {
 
 /** The attachment points a reference picks out. */
 export function refAtoms(doc: Doc, ref: string): Atom[] {
-  const wants = attachCodesFor(ref);
-  return wants ? [...doc.atoms.values()].filter((a) => a.attach && wants(attachCode(a.attach, a.attachNum))) : [];
+  const points = [...doc.atoms.values()].filter((a) => a.attach);
+  return pickedPoints(points.map((a) => attachCode(a.attach!, a.attachNum)), ref).map((i) => points[i]);
 }
 
 export interface RefMarks {

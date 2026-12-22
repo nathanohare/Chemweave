@@ -105,6 +105,7 @@ export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
+import { isotopeOk } from '../chem/warnings';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
@@ -9467,9 +9468,13 @@ export class Editor {
     this.labelByRule(id, text, asElement);
     const now = this.doc.atoms.get(id);
     // (a mass number is the element's own: a deuterium typed over with NH2 or HN is a plain N, not ²N, and
-    // a ¹³C a plain N, not ¹³N. One kept on a hydrogen by an older version, the 119 of an H3Sn, is its tin's)
-    const head = (a: Atom) => (a.z === 1 && was!.isotope > 3 && a.label ? labelGraph(a.label)?.atoms[0]?.z ?? a.z : a.z);
-    if (was?.isotope && now?.isotope && head(was) !== head(now)) this.doc.updateAtom(id, { isotope: 0 });
+    // a ¹³C a plain N, not ¹³N. One kept on a hydrogen by an older version, the 119 of an H3Sn, is
+    // the tin's: it stays where the new label has a tin too (SnH3, Bu3Sn))
+    const elements = (a: Atom) => (a.label && labelGraph(a.label)?.atoms.map((x) => x.z)) || [a.z];
+    const same = (from: Atom, to: Atom) => (from.z === 1 && from.isotope > 3
+      ? elements(from).some((z) => z > 1 && isotopeOk(z, from.isotope) && elements(to).includes(z))
+      : from.z === to.z || (to.z === 1 && from.isotope > 3 && elements(to)[0] === from.z));
+    if (was?.isotope && now?.isotope && !same(was, now)) this.doc.updateAtom(id, { isotope: 0 });
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }
