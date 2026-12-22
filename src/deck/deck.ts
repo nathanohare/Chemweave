@@ -200,6 +200,9 @@ export interface Master {
   /** Notes Master: notes pages' way up, slide picture and type; Handout Master: slides to a page and more. */
   notesPage?: NotesPageSetup;
   handout?: HandoutSetup;
+  /** What else a PowerPoint file's Notes Master and Handout Master hold (a logo, a line), kept as it is and saved back. */
+  notesMasterShapes?: KeptXmlPart[];
+  handoutMasterShapes?: KeptXmlPart[];
   /** Size and colour of the slide numbers and footer. */
   footerSize: number;
   footerColor: string;

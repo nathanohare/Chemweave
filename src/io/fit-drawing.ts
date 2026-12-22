@@ -25,6 +25,12 @@ export function typicalBondLength(doc: Doc): number | null {
  * arrowheads grow or shrink with it. Changes `src`, a drawing just read from the clipboard.
  */
 export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
+  const L = typicalBondLength(src);
+  scalePasted(src, to, bondLength && L ? bondLength / L : 1);
+}
+
+/** fitPasted, with the drawing resized `k` times: for one with no bonds to go by too (text and arrows only). */
+export function scalePasted(src: Doc, to: DocStyle, k: number): void {
   const from = src.style;
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
@@ -48,8 +54,6 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
       if (Object.keys(mine).length) src.updateBond(b.id, mine);
     }
   });
-  const L = typicalBondLength(src);
-  const k = bondLength && L ? bondLength / L : 1;
   const ka = (k * from.labelSize) / to.labelSize, kb = (k * from.lineWidth) / to.lineWidth;
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
   if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize)) return;
