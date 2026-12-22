@@ -2009,6 +2009,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const typing = document.activeElement;
       if (spanMode || hit.path !== lastJ || hit.col !== activeCol || (typing !== selNameField.el && typing !== activePathField.el)) finishTyped();
       keepKeyboard();
+      // (another level or handle had the keyboard: it goes to the level pressed, which the arrow keys then move)
+      if (svgOverlay.contains(document.activeElement)) svgOverlay.querySelector<SVGGElement>(`[data-hit-path="${hit.path}"][data-hit-col="${hit.col}"]`)?.focus({ preventScroll: true });
       if (spanMode) {
         handleStateClick(hit.path, hit.col);
         return;

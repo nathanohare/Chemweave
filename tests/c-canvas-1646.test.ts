@@ -7,6 +7,7 @@
 // reads as propane, C3H8 (PubChem CID 6334).
 
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
@@ -30,6 +31,7 @@ import { LayersPanel } from '../src/ui/layers-panel';
 import { axialTags } from '../src/chem/axial';
 import { withAxes } from '../src/chem/axis-3d';
 import { flipMadeOtherMolecule, flipMolfile } from '../src/chem/flip-mirror';
+import { askEnergy } from '../src/ui/energy-dialog';
 import { NmrPanel, type NmrHost } from '../src/ui/nmr-panel';
 
 const L = 14.4;
@@ -390,5 +392,25 @@ describe('a closed NMR section', () => {
     d.open = true;
     panel.drawStrip(0, d, null);
     expect(asked).toHaveBeenCalled();
+  });
+});
+
+describe('a level pressed in the Energy Diagram window', () => {
+  it('is the one the arrow keys move, though another had the keyboard', async () => {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
+    editor();
+    const proto = HTMLDialogElement.prototype;
+    proto.showModal = function () { this.setAttribute('open', ''); };
+    proto.close = function () { this.removeAttribute('open'); };
+    void askEnergy({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 300, h: 180, paths: [{ name: '', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 10 }, { label: 'P', g: -5 }] }] }, { w: 300, h: 180 });
+    await new Promise((r) => setTimeout(r, 0));
+    const d = document.querySelector<HTMLDialogElement>('dialog.energy-dialog')!;
+    onTestFinished(() => d.remove());
+    const handle = (col: number) => d.querySelector<SVGGElement>(`[data-hit-path="0"][data-hit-col="${col}"]`)!;
+    handle(0).focus();
+    for (const type of ['pointerdown', 'pointerup']) handle(1).dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true }), { pointerId: 1 }));
+    expect(document.activeElement).toBe(handle(1));
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    expect([...d.querySelectorAll<HTMLInputElement>('.energy-table tbody [data-g]')].map((x) => x.value)).toEqual(['0', '10.5', '-5']);
   });
 });

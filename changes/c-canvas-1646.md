@@ -13,3 +13,4 @@ Fixed: Document: the Highlighter's Snap to Text reaches text that a rotated floa
 Fixed: Document: the Highlighter's Snap to Text no longer takes the blank space above the text beside a tall picture for the text.
 Fixed: Analysis panel: Check Data in the NMR Spectrum window says at once that a structure needs to be selected, instead of after three seconds.
 Fixed: Analysis panel: an NMR section that is closed no longer calculates its small spectrum.
+Fixed: Canvas: in the Energy Diagram window, a level pressed with the mouse is the one the arrow keys then move, also when another level was moved with them before.
