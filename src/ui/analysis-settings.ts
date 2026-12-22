@@ -274,12 +274,14 @@ export async function askLabCalc(c: LabCalc, sample: FragmentResult | null, benc
   const inPanel = isNew || p.rows.some((r) => r.key === key && r.on);
   const inRibbon = p.ribbon.lines.includes(key as RowKey);
   const inDesc = p.descriptors.some((r) => r.key === key && r.on);
+  // (an amount or scale left empty, or not above 0, is no amount: the one it had is kept)
+  const above0 = (s: string, was: number) => { const n = Number(s); return n > 0 && isFinite(n) ? n : was; };
   const from = (v: Record<string, string>): LabCalc => ({
     id: c.id,
     name: v.name.trim(),
-    amount: Math.max(0, Number(v.amount) || 0),
+    amount: above0(v.amount, c.amount),
     unit: v.unit as CalcUnit,
-    scale: Math.max(0, Number(v.scale) || 0) || 1,
+    scale: above0(v.scale, c.scale),
     mass: v.mass === 'true',
     volume: v.volume === 'true',
     mmol: v.mmol === 'true',
