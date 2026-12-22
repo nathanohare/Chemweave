@@ -655,6 +655,7 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'TableCell.borders': "Documents only (src/model.ts \"Documents:\"): a Word table's cell borders",
     'TableCell.pad': "Documents only (src/model.ts \"Documents:\"): a Word table's cell margins",
     'TableCell.valign': "Documents only (src/model.ts \"Documents:\"): a Word table's text up and down in a cell",
+    'TableCell.textDir': "Documents only (src/model.ts \"Documents:\"): the way a Word table cell's text runs",
     'TableData.autofit': "Documents only (src/model.ts \"Documents:\"): a Word table's AutoFit",
     'TableData.float': "Documents only (src/model.ts \"Documents:\"): a Word table's place on the page (a floating table)",
     'TableData.indent': "Documents only (src/model.ts \"Documents:\"): a Word table's indent from the margin",

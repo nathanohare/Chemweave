@@ -7,6 +7,7 @@
 import { withoutBom } from '../text/bom';
 import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
+import { formulaCharacters } from '../chem/formula';
 
 /** A reference in the library: a file's reference plus what only the library keeps. */
 export interface LibReference extends Reference {
@@ -416,7 +417,7 @@ export function compoundText(c: LibCompound): string {
 
 /** A compound's name for lists: "12a · ethyl acetate". */
 export function compoundTitle(c: LibCompound): string {
-  return [c.label, c.name || c.synonyms[0] || c.formula].filter(Boolean).join(' · ') || 'Unnamed compound';
+  return [c.label, c.name || c.synonyms[0] || formulaCharacters(c.formula)].filter(Boolean).join(' · ') || 'Unnamed compound';
 }
 
 /** The compound with this structure (the same SMILES), if the library has one. */

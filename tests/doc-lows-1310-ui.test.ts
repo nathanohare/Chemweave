@@ -501,6 +501,8 @@ describe('the References window', () => {
     (w as unknown as { add(r: Reference): void }).add(ref('x', 'Acids'));
     expect(d.querySelector('tr.picked')?.getAttribute('data-id')).toBe('a');
     expect(edit().disabled).toBe(false);
+    // (closed, as the search's timer would otherwise go off after the page is gone)
+    d.dispatchEvent(new Event('close'));
   });
 });
 

@@ -4,7 +4,10 @@
 
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle } from '../document/document';
+import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
+
+/** The longest custom mark a note can have (Word takes ten characters at most). */
+export const MAX_NOTE_MARK = 10;
 
 /** Style ids for headings by level, and the title (as Word's and ours are). */
 export const headingId = (level: number): string => `Heading${Math.max(1, Math.min(9, Math.round(level)))}`;
@@ -20,6 +23,19 @@ export function styleIdOf(name: string | undefined): string | undefined {
   return undefined;
 }
 
+/** Take up to `count` characters off the end of `runs`, in place, stopping at an object or a paragraph's end; how many were. */
+export function cutRunsEnd(runs: TextRun[], count: number): number {
+  let left = count;
+  while (left > 0 && runs.length) { // bounded: each pass takes at least one character, or the last run
+    const last = runs[runs.length - 1];
+    if (last.obj !== undefined || last.text.endsWith('\n')) break;
+    const n = Math.min(left, last.text.length);
+    if (n === last.text.length) runs.pop(); else runs[runs.length - 1] = { ...last, text: last.text.slice(0, -n) };
+    left -= n;
+  }
+  return count - left;
+}
+
 export class DocBuilder {
   readonly doc: DocText = newDocument();
   private runs: TextRun[] = [];
@@ -30,6 +46,10 @@ export class DocBuilder {
   private open = false;
   /** Something before the next paragraph (a page break read before its text). */
   pendingBreak = false;
+  /** The next paragraph starts a new column. */
+  pendingColumn = false;
+  /** The next paragraph starts this section. */
+  pendingSection: SectionBreak | null = null;
   /** Characters put in so far (each paragraph's end and object counts one): where the next text starts. */
   length = 0;
 
@@ -58,6 +78,14 @@ export class DocBuilder {
     return id;
   }
 
+  /** Take characters off the end of the paragraph being read (a note's own mark, read as text before the note was). */
+  cutEnd(count: number): void {
+    this.length -= cutRunsEnd(this.runs, count);
+  }
+
+  /** The text runs read last. */
+  get lastRuns(): readonly TextRun[] { return this.runs; }
+
   /** An object kept by id but not in the text yet (a note's text holds its own objects). */
   reserve(o: DocObject): number {
     const id = this.nextId++;
@@ -72,12 +100,22 @@ export class DocBuilder {
   endPara(ps: ParaStyle, rev?: string): void {
     const p = { ...ps };
     if (this.pendingBreak) { p.pageBreak = true; this.pendingBreak = false; }
+    if (this.pendingColumn) { p.colBreak = true; this.pendingColumn = false; }
+    if (this.pendingSection) { p.section = this.pendingSection; this.pendingSection = null; }
     this.paras.push(p);
     // (the line break takes the look of the text before it, not its link, tracked change, comment,
     // content control or field: a paragraph mark after deleted text is not deleted with it)
     this.runs.push({ ...(this.runs.length ? rt.lookOnly(rt.styleOf(this.runs[this.runs.length - 1])) : {}), ...(rev ? { rev } : {}), text: '\n' });
     this.length++;
     this.open = false;
+  }
+
+  /** Take off the last paragraph, an empty one just ended (it only kept two tables apart). */
+  dropPara(): void {
+    if (this.open || this.runs[this.runs.length - 1]?.text !== '\n') return;
+    this.runs.pop();
+    this.paras.pop();
+    this.length--;
   }
 
   /** Bookmarks on a paragraph already ended (the first line of a paragraph read as lines: a mark that starts in a later line is the paragraph's, not that line's). */

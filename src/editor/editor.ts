@@ -9048,8 +9048,9 @@ export class Editor {
     // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
     if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
     // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down, a ribbon
-    // fly-out menu (Align), a ribbon group dropped down from its button or the Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
-    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar, .rb-fly-menu, .rb-popped')) return;
+    // fly-out menu (Align), a ribbon group dropped down from its button, the Assistant, the NMR Spectrum
+    // window, the template window or the reference list belong to that window, not the selection; Undo, Copy and tool keys still work there)
+    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar, .rb-fly-menu, .rb-popped, .nmr-spec-win, .template-window, .refs-box')) return;
     // (and Delete and Backspace in any other pop-up on the page: Shape Styles, a color menu, Insert ▸ Shapes, Scheme
     // Format, a pane's settings, a right-click menu; Esc there is the pop-up's own business, each closes on it)
     if ((e.key === 'Delete' || e.key === 'Backspace') && !inOwnDialogHost) {
