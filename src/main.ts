@@ -48,6 +48,7 @@ import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
+import { addInk } from './editor/stacking';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
@@ -804,7 +805,7 @@ const INK_TOOLS: PaletteDef = {
   items: [
     { name: 'ink-pen', title: INK_TIPS.pen },
     { name: 'ink-highlighter', title: INK_TIPS.highlighter },
-    { name: 'ink-eraser', title: `Ink ${INK_TIPS.eraser}` },
+    { name: 'ink-eraser', title: INK_TIPS.eraser },
   ],
   columns: 3,
 };
@@ -10495,7 +10496,7 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
     const indices = [...ink.keys()].filter((i) => i >= 0 && i < d.slides.length);
     if (!indices.length) return;
     d.editSlides('Keep ink', indices, (sd, i) => {
-      for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) sd.addShape(sh); }
+      for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) addInk(sd, sh); }
     });
     ws.noteChange(ws.tabs.find((t) => t.deck === d));
     editor.requestScene();

@@ -43,7 +43,7 @@ The drawing tools run down the left side, in groups. A button with a small arrow
 The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger (until a stylus is used: then fingers and the palm only move the page), in a canvas, a presentation and a design. What you draw is ink: it stays as you drew it, and is never read as chemistry. (To draw structures, use the drawing tools; they work with a stylus too.)
 
 - **Pen** and **Highlighter** draw as you drag. Each keeps its own color, thickness and transparency, set in the **Ink** group. Esc, or the button again, puts the pen down.
-- **Eraser** removes ink a stroke at a time: click it or drag over it. It leaves everything else alone. The eraser end of a stylus does the same, whatever tool is selected.
+- **Ink Eraser** removes ink a stroke at a time: click it or drag over it. It leaves everything else alone. The eraser end of a stylus does the same, whatever tool is selected.
 - **Select** or **Lasso Select** picks up ink to move, resize, rotate, copy or delete it. With ink selected, the **Ink** group changes that ink instead of the pen.
 - **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, except the Eraser and Lasso Select, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
 

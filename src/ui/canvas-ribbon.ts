@@ -83,7 +83,7 @@ export const buttonsOf = (g: RibbonGroup): RibbonButton[] => g.items.flatMap((it
 export const INK_TIPS = {
   pen: 'Pen: write or draw freehand with a stylus, a mouse, or a finger until a stylus is used',
   highlighter: 'Highlighter: mark over anything with see-through ink',
-  eraser: 'Eraser: click or drag over ink to remove it, a stroke at a time',
+  eraser: 'Ink Eraser: click or drag over ink to remove it, a stroke at a time',
   always: 'Pen Always Draws Ink: a stylus draws ink whatever tool is selected, except the Eraser and Lasso Select. The mouse and fingers keep the tool',
 };
 
@@ -155,7 +155,7 @@ export const CANVAS_TABS: RibbonTab[] = [
       { name: 'Drawing Tools', items: [
         { ...c('draw-select', 'Select', true), tip: 'Select: put the pen down, and click or drag a box around what to select' },
         { ...c('draw-lasso', 'Lasso Select', true), tip: 'Lasso Select: drag a loop around ink or anything else to select it' },
-        { ...c('ink-eraser', 'Eraser', true), tip: INK_TIPS.eraser },
+        { ...c('ink-eraser', 'Ink Eraser', true), tip: INK_TIPS.eraser },
         { ...c('ink-pen', 'Pen', true), tip: INK_TIPS.pen },
         { ...c('ink-highlighter', 'Highlighter', true), tip: INK_TIPS.highlighter },
       ] },
