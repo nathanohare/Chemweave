@@ -14,12 +14,12 @@
 // The atom's charge is placed after its pairs (charge-signs.ts), in a corner they leave.
 
 import { isMetalAtom, outsideValence } from '../model';
-import type { Arrow, Doc, Shape } from '../model';
+import type { Arrow, Atom, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
-import { electronsOf, type Electrons } from './atom-electrons';
-import { groupNumber, implicitHydrogens } from './elements';
+import { electronsOf, OCTET, type Electrons } from './atom-electrons';
+import { groupNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { heldAtoms } from './hydrogens';
 import { makePin, shapeAxis } from './pins';
 import { atomLabelGraph } from './labels';
@@ -253,7 +253,9 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   if (group === null || group < 13) return null;
   let bonds = Math.round(ext);
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
-  const h = head.hCount ?? 0, v = group - 10, charge = (head.charge ?? 0) || a.charge;
+  const v = group - 10, charge = (head.charge ?? 0) || a.charge;
+  // (a label that leaves its hydrogens unsaid still has them: the three of Me)
+  const h = head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
   return { v, h, bonds, nb: v - charge - bonds - h };
 }
 
@@ -319,8 +321,10 @@ export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: n
   const held = heldAtoms(doc);
   const h = bonds.find((b) => { const o = other(b); return b.order === 1 && b.display === 'solid' && o.z === 1 && !o.label && !o.charge && !o.isotope && !o.mapNo && !o.color && !held.has(o.id) && doc.degree(o.id) === 1; });
   if (h) { doc.removeAtom(other(h).id); charge(id, a.charge - 1); return true; }
-  // (the π bond to the atom that can best be left without it: a carbon before a nitrogen or oxygen)
-  const pi = bonds.filter((b) => (b.order === 2 || b.order === 3) && !outsideValence(b) && !isMetalAtom(other(b)) && !other(b).label).sort((x, y) => Number(other(x).z !== 6) - Number(other(y).z !== 6))[0];
+  // (the π bond to the atom that can best be left without it: a carbon before a sulfur or phosphorus. Never one that can't
+  // be: the O of C=O or N of C≡N would be read as OH2⁺, given hydrogens nobody drew, and an N⁺ has no more to lose)
+  const spares = (o: Atom) => { const v = doc.valenceSum(o.id); return !(OCTET.has(o.z) && o.charge > 0) && (!hasImplicitH(o.z) || implicitHydrogens(o.z, v - 1, o.charge + 1) <= implicitHydrogens(o.z, v, o.charge)); };
+  const pi = bonds.filter((b) => (b.order === 2 || b.order === 3) && !outsideValence(b) && !isMetalAtom(other(b)) && !other(b).label && spares(other(b))).sort((x, y) => Number(other(x).z !== 6) - Number(other(y).z !== 6))[0];
   if (!pi) return false;
   const o = other(pi).id, was = doc.atoms.get(o)!.charge;
   doc.updateBond(pi.id, { order: (pi.order - 1) as 1 | 2 });

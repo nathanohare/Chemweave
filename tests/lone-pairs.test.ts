@@ -359,6 +359,34 @@ describe('what the last reviews found', () => {
     expect(x.doc.atoms.get(x.id)!.charge).toBe(before);
   });
 
+  it('gives no atom hydrogens when a click on C=O, C≡N, N=N or a nitro group has no room for the pair', () => {
+    // (at, charge, neighbor, its charge, bond order): the carbon of C=O, C≡N and C=S, an azo N, and an O of a nitro group
+    for (const [z, to, n, order] of [[6, 8, 0, 2], [6, 7, 0, 3], [6, 16, 0, 2], [7, 7, 0, 2], [8, 7, 1, 2]] as const) {
+      const x = center(z, z === 8 ? [90] : z === 6 && order === 2 ? [90, 210, 330] : [90, 210], {}, order), o = x.doc.atoms.get([...x.doc.adj.get(x.id)!].map((b) => x.doc.bonds.get(b)!).find((b) => b.order === order)!.a2)!;
+      x.doc.edit('t', () => { x.doc.updateAtom(o.id, { z: to, charge: n }); });
+      const drawn = () => JSON.stringify([[...x.doc.atoms.values()].map((a) => [a.z, a.charge]), [...x.doc.bonds.values()].map((b) => b.order)]), was = drawn();
+      for (let i = 0; i < 4; i++) click(x);
+      expect(pairs(x.doc, x.id), `${z} ${to}`).toHaveLength(4);
+      expect(drawn(), `${z} ${to}`).toBe(was);
+    }
+  });
+
+  it('still moves the π bond where the other atom can hold a positive charge: C=C, and the O of S=O and C=O', () => {
+    for (const [z, to] of [[6, 6], [8, 16], [8, 6]]) {
+      const x = center(z, [90], {}, 2), o = [...x.doc.atoms.values()].find((a) => a.id !== x.id)!;
+      x.doc.edit('t', () => { x.doc.updateAtom(o.id, { z: to }); if (z === 8) for (const d of [30, 150]) x.doc.addBond(o.id, x.doc.addAtom(o.x + L * Math.cos(d * Math.PI / 180), o.y - L * Math.sin(d * Math.PI / 180), 6).id); });
+      x.doc.edit('t', () => { makeRoomForPair(x.doc, x.id, setCharge(x.doc)); });
+      // (a carbon with a hydrogen loses that first)
+      if (z === 8) expect([x.doc.atoms.get(x.id)!.charge, x.doc.atoms.get(o.id)!.charge]).toEqual([-1, 1]);
+      else expect(x.doc.atoms.get(o.id)!.charge).toBe(0);
+    }
+  });
+
+  it('counts the hydrogens a label leaves unsaid: no pairs on Me, Et, Bn, iPr or CHO', () => {
+    for (const label of ['Me', 'Et', 'Bn', 'iPr', 'Bu', 'tBu', 'CHO', 'CF3']) for (const at of [[90], [30, 150]]) expect(pairCount(center(6, at, { label }).doc, center(6, at, { label }).id), `${label} ${at.length}`).toBe(0);
+    for (const [z, label, n] of [[8, 'OMe', 2], [7, 'NMe2', 1], [16, 'SMe', 2], [7, 'NO2', 0]] as const) { const x = center(z, [90], { label }); expect(pairCount(x.doc, x.id), label).toBe(n); }
+  });
+
   it('spaces all the pairs again when a click breaks a double bond', () => {
     const x = center(8, [90], {}, 2);
     for (let i = 0; i < 3; i++) click(x);
