@@ -12,7 +12,7 @@ import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionO
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, distToSegment, inPolygon, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
@@ -20,6 +20,8 @@ import { chainSide } from '../chem/double-bond-side';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
+import { carbonCharge } from './carbon-charge';
+export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
 import { bracketPath, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
@@ -31,7 +33,7 @@ import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, fillShade, flatInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -203,46 +205,6 @@ function shadeGradient(ctx: CanvasRenderingContext2D, { shaded, from, to, radial
   g.addColorStop(0, ink(from));
   g.addColorStop(1, ink(to));
   return g;
-}
-
-/**
- * Where a carbon drawn without a label shows its charge: its text and size, and the sign's middle. Away
- * from its bonds; where they cancel (three at 120°), up to the right, or as near that as is off the bonds.
- * Settings ▸ Structure Drawing keeps it off the bonds, or outside the atom's rings, everywhere (chargePrefs).
- */
-export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; at: Vec } {
-  let sx = 0, sy = 0;
-  for (const n of doc.neighbors(a.id)) { const d = norm(sub(n, a)); sx += d.x; sy += d.y; }
-  const cancel = len({ x: sx, y: sy }) <= 0.1;
-  const away = cancel ? { x: 0.7, y: -0.7 } : norm({ x: -sx, y: -sy });
-  // (at the atom's own size, as its label and radical dots are, for a resized structure)
-  const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
-  const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
-  const spot = (u: Vec, r = 0.8) => ({ x: a.x + u.x * size * r, y: a.y + u.y * size * r });
-  const bonds = cancel || chargePrefs.clear || chargePrefs.outside ? labelBonds(doc, a) : [];
-  const rings = chargePrefs.outside ? bonds.flatMap((b) => b.rings ?? []) : [];
-  // (a number with its sign, 2+, is a box; a sign alone is small and round)
-  const w = text.length > 1 ? arialWidth(text, size) / 2 : 0, h = 0.36 * size;
-  const clear = (p: Vec, rings: Vec[][]) => {
-    const m = { x: p.x - a.x, y: p.y - a.y };
-    return !rings.some((r) => inPolygon(m, r)) && bonds.every((b) => {
-      if (!b.len) return true;
-      const q = { x: b.x * b.len, y: b.y * b.len }, g = (b.spread ?? 0) + 0.04 * size;
-      if (w) return passParam({ x: 0, y: 0 }, q, { x1: m.x - w - g, y1: m.y - h - g, x2: m.x + w + g, y2: m.y + h + g }) <= 0;
-      return distToSegment(m, { x: 0, y: 0 }, q) > 0.35 * size + (b.spread ?? 0);
-    });
-  };
-  let at = spot(away);
-  if (bonds.length && !clear(at, rings)) {
-    // the nearest way round that is clear, a little further out where the bonds are close together
-    const from = Math.atan2(away.y, away.x);
-    // (with rings on every side, off the bonds is all there is)
-    search: for (const out of rings.length ? [rings, []] : [[]]) for (const r of [0.8, 1, 1.2]) for (let i = 1; i <= 36; i++) for (const side of [i, -i]) {
-      const t = from + (side * Math.PI) / 36, p = spot({ x: Math.cos(t), y: Math.sin(t) }, r);
-      if (clear(p, out)) { at = p; break search; }
-    }
-  }
-  return { text, size, at };
 }
 
 /** The width a design shape's outline is drawn at (0: none). */
@@ -733,7 +695,7 @@ export class Renderer {
       if (!o) continue;
       const ds = doc.style, w = bondWidths(ds, b);
       let h = w.lineWidth / 2;
-      if (b.order === 1 || b.order === PARTIAL || b.display === 'dative' || (b.order === 1.5 && b.plain && !b.circle) || this.bondInfo(doc, b).pi) {
+      if (b.order === 1 || b.order === PARTIAL || b.display === 'dative' || (b.order === 1.5 && (b.circle ? circledLook(b) : b.plain)) || this.bondInfo(doc, b).pi) {
         // (a dashed bond starts and ends with a dash, so it meets other lines as a plain one does)
         if (b.display === 'dative' || b.display === 'hash' || b.display === 'hashWedge' || b.display === 'wavy' || b.display === 'wavyWedge' || b.display === 'hydrogen') continue;
         if (b.display === 'bold') h = w.boldWidth / 2;
@@ -1710,10 +1672,11 @@ export class Renderer {
     // ChemDraw's aromatic bond drawn as one line (no ring circle): drawn as the single bond would be
     if (b.order === 1.5 && b.plain && !b.circle) { this.bondPaths(doc, { ...b, order: 1, plain: undefined }, p, q, bb); return; }
 
-    // an aromatic ring drawn with a circle: a plain line, and the stretch of each ring's circle
-    // that faces this bond
+    // an aromatic ring drawn with a circle: a plain line (or the bond's own look, a wedge or dashes,
+    // as a single bond has it), and the stretch of each ring's circle that faces this bond
     if (b.order === 1.5 && b.circle) {
-      line(b.display === 'bold' ? bold : thin, s, e);
+      if (circledLook(b)) this.bondPaths(doc, { ...b, order: 1, circle: undefined, plain: undefined }, p, q, bb);
+      else line(b.display === 'bold' ? bold : thin, s, e);
       for (const { center, radius, ellipse } of this.bondInfo(doc, b).circles ?? []) {
         if (ellipse) {
           // a ring seen at an angle: its circle is an ellipse
@@ -1993,7 +1956,7 @@ export class Renderer {
     const t2 = qLabelled ? 0 : Math.min(gap * info.trim2, l * 0.3);
     // a wedged or hashed main line (a perspective ring) is drawn as the single bond would be
     if (b.display === 'wedge') { if (!this.fillBand(doc, b, p, q, fills, gaps)) line(thin, s, e); }
-    else if (b.display === 'hashWedge' || b.display === 'hash') this.bondPaths(doc, { ...b, order: 1 }, p, q, bb);
+    else if (b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge' || b.display === 'wavyWedge') this.bondPaths(doc, { ...b, order: 1 }, p, q, bb);
     else if (main !== bold || !this.fillBand(doc, b, p, q, fills)) line(main, s, e);
     secondLine(add(add(s, off), mul(dir, t1)), sub(add(e, off), mul(dir, t2)));
   }
@@ -3636,6 +3599,15 @@ function ovalShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: n
  * minus the box itself (corners of radius `r`).
  */
 function shadowBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, d: number): void {
+  if (d <= 0) return;
+  // (a shadow as far off as the box is wide or high: the moved box doesn't meet the box, and shows whole)
+  if (d >= Math.min(w, h)) { ctx.roundRect(x + d, y + d, w, h, r); return; }
+  // (nearly so: the moved box's far corner is past where the box's round corners begin, so the outline
+  // below would cross itself; drawn in pieces instead)
+  if (d + r > Math.min(w, h)) {
+    traceRegion(ctx, shadowPieces(shapePolygons({ id: 0, kind: 'rect', x1: x, y1: y, x2: x + w, y2: y + h, rounded: true, radius: r })[0], d, d));
+    return;
+  }
   const R = x + w, B = y + h;
   if (r >= d && r > 0) {
     // the two rounded outlines cross near the top-right and bottom-left corners
@@ -3668,6 +3640,9 @@ function shadowBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   }
   ctx.closePath();
 }
+
+/** Whether an aromatic bond of a ring drawn with a circle has a look of its own (a wedge, hashes, dashes), not a plain or bold line. */
+const circledLook = (b: Bond): boolean => !!b.display && b.display !== 'solid' && b.display !== 'bold';
 
 /** `tips`: the part-round tips of square-ended thin lines (see endTip). */
 interface BondBatch { thin: Path2D; bold: Path2D; dashed: Path2D; fills: Path2D; tips: Path2D }
