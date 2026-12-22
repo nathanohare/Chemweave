@@ -77,6 +77,8 @@ interface Box {
   joining?: boolean;
   /** A header or footer: the document before it was typed into. */
   before?: DocText;
+  /** A header or footer opened again after a change made while it was typed into: Undo takes back that change, not only this opening. */
+  again?: boolean;
 }
 
 /** A header or footer on a page: its page, header or footer, which of the section's, and the section it belongs to (a section linked to the one before shows that one's). */

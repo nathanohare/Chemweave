@@ -9,6 +9,7 @@ import { rig, stubBrowser } from './review-batch12-harness';
 const dialog: { answer: Record<string, string> | null } = { answer: null };
 vi.mock('../src/ui/ask', async (orig) => ({ ...(await orig<typeof import('../src/ui/ask')>()), ask: async () => dialog.answer }));
 import { createRequire } from 'node:module';
+import ts from 'typescript';
 import { zlibSync } from 'fflate';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -322,6 +323,21 @@ describe('compressed pictures in CDXML', () => {
     // (a method of the file's own that is not a Sync unpacker's name is still the file's)
     expect(one(`import { inflate } from 'fflate';\nconst t = stream.inflate(bytes);`)).toEqual([]);
   });
+
+  it('the unpack audit sees an unpacker given another name, passed on or exported again', () => {
+    const one = (src: string) => auditUnpacks([{ file: 'src/x.ts', src }], {}, {});
+    expect(one(`import { unzlibSync } from 'fflate';\nconst unpack = unzlibSync;\nunpack(bytes);`)).toHaveLength(1);
+    expect(one(`import { inflateSync as open } from 'fflate';\nparts.map(open);`)).toHaveLength(1);
+    expect(one(`import { unzip } from 'fflate';\nconst read = promisify(unzip);`)).toHaveLength(1);
+    expect(one(`import { gunzipSync } from 'fflate';\nexport const tools = { gunzipSync };`)).toHaveLength(1);
+    expect(one(`import * as fflate from 'fflate';\nparts.map(fflate.unzipSync);`)).toHaveLength(1);
+    expect(one(`import * as fflate from 'fflate';\nconst { unzipSync: open } = fflate;`)).toHaveLength(1);
+    expect(one(`export { inflate } from 'fflate';`)).toHaveLength(1);
+    // (its type, a capped call, the packers, and a property of the file's own with the same name are none of these)
+    expect(one(`import { unzlibSync } from 'fflate';\ntype F = typeof unzlibSync;\nunzlibSync(b, { out: new Uint8Array(n) });`)).toEqual([]);
+    expect(one(`import { zlibSync } from 'fflate';\nparts.map(zlibSync);`)).toEqual([]);
+    expect(one(`import { inflate } from 'fflate/browser';\nconst t = { inflate: 1 }.inflate;`)).toEqual([]);
+  });
 });
 
 describe('Insert ▸ Isotope Pattern on a cell still being worked out', () => {
@@ -391,7 +407,54 @@ function auditUnpacks(sources: { file: string; src: string }[], own: Record<stri
       if (allowed && ++plain <= allowed.plain) continue;
       bad.push(`${file}: ${m[1] ? `${m[1]}.` : ''}${m[2]}(${src.slice(m.index + m[0].length, end).slice(0, 60)})`);
     }
+    // (only a file that names one is parsed: main.ts, by far the biggest, imports only fflate's packers)
+    if (src.includes('fflate') && [...UNPACKERS].some((n) => src.includes(n))) bad.push(...unpackersPassedOn(file, src, UNPACKERS));
   }
+  return bad;
+}
+
+/**
+ * fflate's unpackers used other than by calling them, whose calls the audit can't follow: given another
+ * name, passed as a callback, put in an object, or exported again.
+ */
+function unpackersPassedOn(file: string, src: string, unpackers: Set<string>): string[] {
+  const tree = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
+  const isFflate = (n: ts.Node | undefined) => !!n && ts.isStringLiteral(n) && /^fflate(\/[\w-]+)?$/.test(n.text);
+  /** Whether an expression is fflate's module loaded by import(), awaited or not. */
+  const loaded = (n: ts.Expression | undefined): boolean => !!n && (ts.isAwaitExpression(n) || ts.isParenthesizedExpression(n) ? loaded(n.expression)
+    : ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && isFflate(n.arguments[0]));
+  const local = new Set<string>(), spaces = new Set<string>(), bad: string[] = [];
+  const say = (n: ts.Node) => bad.push(`${file}: ${n.getText().slice(0, 60)} passed on`);
+  const walk = (n: ts.Node, visit: (n: ts.Node) => void): void => { visit(n); n.forEachChild((c) => walk(c, visit)); };
+  const taken = (list: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier | ts.BindingElement>) =>
+    list.filter((x) => unpackers.has((x.propertyName ?? x.name).getText()));
+  walk(tree, (n) => {
+    if (ts.isImportDeclaration(n) && isFflate(n.moduleSpecifier)) {
+      const b = n.importClause?.namedBindings;
+      if (b && ts.isNamespaceImport(b)) spaces.add(b.name.text);
+      else if (b) for (const x of taken(b.elements)) local.add(x.name.getText());
+    } else if (ts.isVariableDeclaration(n) && loaded(n.initializer)) {
+      if (ts.isIdentifier(n.name)) spaces.add(n.name.text);
+      else if (ts.isObjectBindingPattern(n.name)) for (const x of taken(n.name.elements)) local.add(x.name.getText());
+    }
+  });
+  walk(tree, (n) => {
+    if (ts.isExportDeclaration(n) && isFflate(n.moduleSpecifier) && n.exportClause && ts.isNamedExports(n.exportClause)) taken(n.exportClause.elements).forEach(say);
+    // (const { unzipSync: open } = fflate)
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.initializer) && spaces.has(n.initializer.text) && ts.isObjectBindingPattern(n.name)) taken(n.name.elements).forEach(say);
+    if (!ts.isIdentifier(n)) return;
+    const up = n.parent;
+    let use: ts.Node = n;
+    if (ts.isPropertyAccessExpression(up) && up.name === n) {
+      if (!unpackers.has(n.text) || !ts.isIdentifier(up.expression) || !spaces.has(up.expression.text)) return;
+      use = up;
+    } else if (!local.has(n.text)) return;
+    const by = use.parent;
+    // (its import, its type, and a name of something else: a property, or a declaration of the file's own)
+    if (ts.isImportSpecifier(by) || ts.isBindingElement(by) || ts.isTypeQueryNode(by)) return;
+    if ((ts.isPropertyAssignment(by) || ts.isMethodDeclaration(by) || ts.isPropertySignature(by) || ts.isParameter(by) || ts.isVariableDeclaration(by)) && by.name === use) return;
+    if (!(ts.isCallExpression(by) && by.expression === use)) say(use);
+  });
   return bad;
 }
 

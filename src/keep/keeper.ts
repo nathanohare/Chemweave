@@ -704,6 +704,12 @@ export class Keeper {
       ]);
   }
 
+  /** What to finish before a tab can be replaced (a structure drawn for it, a cell being typed in), or null. */
+  private unfinished(t: Tab): string | null {
+    return this.ws.drawnOver?.(t) ? 'finish the structure being drawn (Apply or Cancel)'
+      : this.ws.typingOver?.(t) ? 'finish typing in the cell (Enter or Esc)' : null;
+  }
+
   /**
    * Read the tab's file again, in place of what the tab has. A tab with no unsaved changes when
    * the reload starts (always so when the app reloads by itself, `auto`) is not replaced when it is
@@ -711,11 +717,12 @@ export class Keeper {
    */
   async reload(t: Tab, auto = false): Promise<boolean> {
     // (a structure for a figure or cell drawn while this canvas waits aside, beside the document or
-    // sheet: reloaded when it is next checked after Apply or Cancel; asked for, it says why not)
+    // sheet, or a cell being typed in: reloaded when it is next checked after that is finished; asked for, it says why not)
     const busy = () => {
-      if (!this.ws.drawnOver?.(t)) return false;
+      const why = this.unfinished(t);
+      if (!why) return false;
       if (!auto) {
-        this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Apply or Cancel) first. The change on disk is offered again then.`, 6000);
+        this.host.flash(`${t.name} was not reloaded: ${why} first. The change on disk is offered again then.`, 6000);
         // (the notice that offered it is closed: offered again at the next check)
         this.told.delete(t.id);
       }
@@ -1092,7 +1099,8 @@ export class Keeper {
     if (!this.ws.tabs.includes(tab)) return false;
     // (nor while the tab is being saved, as for Reload: the save would go on for the tab taken away)
     const refused = () => {
-      const why = this.ws.drawnOver?.(tab) ? 'finish the structure being drawn (Apply or Cancel) first, then restore it.'
+      const busy = this.unfinished(tab);
+      const why = busy ? `${busy} first, then restore it.`
         : this.isSaving(tab) ? `${tab.name} is being saved. Restore it again once it is saved.` : '';
       if (why) this.host.flash(`The version wasn’t restored: ${why}`, 6000);
       return !!why;

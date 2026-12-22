@@ -44,8 +44,8 @@ export function isBlankDrawing(c: Contents): boolean {
 }
 
 /** A cell's drawing as one molfile (all its molecules together, and its typed counterions), or why it can't be. */
-export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean } = {}): { molblock: string | null; problem?: string; repeatLeft?: boolean } {
-  if (!contents.atoms.length) return { molblock: null, problem: 'There is no structure in this cell' };
+export function structureMolfile(contents: Contents, style: DocStyle, opts: { attachKinds?: boolean } = {}): { molblock: string | null; problem?: string; repeatLeft?: boolean; empty?: boolean } {
+  if (!contents.atoms.length) return { molblock: null, problem: 'There is no structure in this cell', empty: true };
   const d = structureDoc(contents, style);
   // (with the counterions typed as text that balance its charge and what is grouped with it or set
   // to Chemical, as every whole-drawing path counts them (drawingSpecies), and its drawn and/or stereo groups and Rac or Rel flag: DUPLICATE, INCHIKEY, the formula
