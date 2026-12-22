@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, endsInDeuterated, findSolvent, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -218,7 +218,8 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const protiated = !!label && label[1] === '2H';
   const fromEarly = early ? headerSolventOf(early.before, early.after, true, protiated) : null;
   if (fromEarly) return fromEarly;
-  let pre = text.slice(0, preambleEnd(text));
+  // (a literature comparison's bracket in the preamble names no solvent of this sample: "1H NMR; cf. lit. (300 MHz, acetone); δ")
+  let pre = withoutLiteratureBrackets(text.slice(0, preambleEnd(text)));
   // (the header was read above and names no solvent: what is inside it is not read again, "(400 MHz, (acetone))")
   if (early && early.index < pre.length) pre = pre.slice(0, early.index) + ',' + pre.slice(early.index + early.length);
   let start = 0;
@@ -265,7 +266,7 @@ export function reportSolvent(text: string): HeaderSolvent | null {
 const AS_STANDARD = /\sas\s{1,3}(?:an?\s{1,3}|the\s{1,3})?(?:(?:internal|int\.?)\s{1,3}(?:standard|std|reference|ref)|standard|reference)(?![A-Za-z])/i;
 /** A solvent with no deuterium written in the header beside the standard, "H2O, CD3OD as internal standard", or a sample with
  *  none, "neat": the sample is not in the standard. */
-const PROTIATED_BESIDE = /(?:^|[^A-Za-z\d])(?:neat|H2O|water|CH3OH|CHCl3|CH2Cl2|CH3CN|MeCN|(?:CH3)2SO|CCl4|CS2|CFCl3|SO2|H2SO4|TFA|CF3CO2H|CF3COOH|trifluoroacetic\s{1,3}acid|AcOH|CH3CO2H|CH3COOH|acetic\s{1,3}acid|formic\s{1,3}acid|dioxane|ethanol|EtOH|iPrOH|isopropanol|DMF|DMA|NMP|hexanes?|pentane|heptane|cyclohexane|Et2O|ether|EtOAc|ethyl\s{1,3}acetate|HFIP|TFE|DCE)(?![A-Za-z\d])/i;
+const PROTIATED_BESIDE = /(?:^|[^A-Za-z\d])(?:neat|H2O|water|CH3OH|CHCl3|CH2Cl2|CH3CN|MeCN|(?:CH3)2SO|CCl4|CS2|CFCl3|SO2|H2SO4|TFA|CF3CO2H|CF3COOH|trifluoroacetic\s{1,3}acid|AcOH|CH3CO2H|CH3COOH|acetic\s{1,3}acid|formic\s{1,3}acid|dioxane|ethanol|EtOH|iPrOH|isopropanol|DMF|DMA|NMP|hexanes?|pentane|heptane|cyclohexane|Et2O|ether|EtOAc|ethyl\s{1,3}acetate|HFIP|TFE|DCE|(?:acetone|THF|toluene|benzene|MeOH|methanol|DCM|chloroform|pyridine)(?!-?d\d|-?\[))(?![A-Za-z\d])/i;
 /** The protiated form of the standard's own solvent, which is no other solvent: "residual CHCl3 in CDCl3". */
 const RESIDUAL_FORM = /(?:residual\s{1,3}(?:CHCl3|CH2Cl2|CHDCl2|CH3OH|CH3CN|H2O|water)|(?:CHCl3|CH3OH|CH2Cl2|CH3CN|H2O)(?=\s{1,3}in\s))/gi;
 /** A bracket that gives only how much of the standard there is, "C6D6 (0.05%) as internal standard": the sample is not in it. */

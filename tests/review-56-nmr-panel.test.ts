@@ -155,6 +155,20 @@ describe('V02-48: the Spectrum window follows its structure', () => {
     expect(t.win().textContent).not.toMatch(/no longer selected/);
   });
 
+  it('does not take a compound joined to its structure for a while, then cut off again, for its own', async () => {
+    const t = setup();
+    const [a, b] = [itemOf(ETHANOL), itemOf(PROPANOL, 10)];
+    t.edit(a, b);
+    await t.openWindow();
+    t.edit({ molblock: PROPANOL, map: [0, 1, 2, 10, 11, 12, 13] });
+    await settle();
+    expect(t.blank()).toBe(false);
+    t.edit(b);
+    await settle();
+    expect(t.blank()).toBe(true);
+    expect(t.win().textContent).toMatch(/no longer selected/);
+  });
+
   it('says so when its structure is gone, and shows it again when it is back', async () => {
     const t = setup();
     const [a, b] = [itemOf(ETHANOL), itemOf(PROPANOL, 10)];

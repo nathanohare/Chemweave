@@ -52,6 +52,7 @@ describe('NMR: the solvent of a header with an internal standard', () => {
   it('is not the standard when another solvent is named, in a 2H report, or when it is kept outside the sample', () => {
     expect(solvent(proton('CD3OD, C6D6 as internal standard'))).toBe('CD3OD');
     expect(solvent(proton('H2O, CD3OD as internal standard'))).toBe('');
+    expect(solvent(proton('C6D6 as internal standard in acetone'))).toBe('');
     expect(solvent(proton('CDCl3 as external reference'))).toBe('');
     expect(siNmr.solventOf(proton('C6D6 as external standard, D2O'))).toBe('D2O');
     expect(siNmr.solventOf(proton('TMS as external reference (CDCl3)'))).toBe('');
@@ -73,6 +74,9 @@ describe('Check NMR Data: a count of carbons written with no bracket', () => {
   });
   it('keeps the rest of a list of whole numbers', () => {
     expect(shifts(carbon('138, 129 2C, 128, 125, 21'))).toEqual([138, 129, 128, 125, 21]);
+    // (ethyl acetate's shifts, rounded: the unit straight after one, and a C too big for a count)
+    expect(checkPeaks(carbon('171, 60, 21, 14ppm')).map((p) => p.value)).toEqual([171, 60, 21, 14]);
+    expect(checkPeaks(carbon('60, 21, 14, 171C')).map((p) => [p.value, p.n])).toEqual([[60, undefined], [21, undefined], [14, undefined], [171, undefined]]);
   });
   it('still reads a count in brackets, and a whole-number shift', () => {
     expect(checkPeaks(carbon('129.07 (2C), 21')).map((p) => [p.value, p.n])).toEqual([[129.07, 2]]);

@@ -496,7 +496,7 @@ export class NmrPanel {
   /** The place in `items` of the structure the Spectrum window shows; -1 when it is not among them. */
   private winItem = 0;
   /** That structure, to find it again when the list changes: its drawing, its molfile, and its atoms when the window was opened and as last found. */
-  private winOf: { drawing: object | undefined; molblock: string; ids: Set<number>; now: Set<number> } | null = null;
+  private winOf: { drawing: object | undefined; molblock: string; ids: Set<number> } | null = null;
   /** The latest fill of each structure (an older one still running is dropped when it ends). */
   private fillTok = new Map<number, number>();
   /** Network shifts by structure and solvent: the Analysis panel is rebuilt on every selection
@@ -574,27 +574,23 @@ export class NmrPanel {
     for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open || this.inWindow(Number(el.dataset.item))) void this.fill(Number(el.dataset.item), el, this.seq);
   }
 
-  /** Finds the Spectrum window's structure in a new list: the one with most of its atoms (as it was when the window was opened,
-   *  else as last found), on a tie the same molfile, then the same place. With none it shows no spectrum and says why, never another
-   *  compound's; selected again, or brought back by Undo, the structure is shown again. */
+  /** Finds the Spectrum window's structure in a new list: the one with most of the atoms it had when the window was opened, on a tie
+   *  the same molfile, then the same place. (Not by atoms it gained since: another compound's, joined to it for a while, would then pass
+   *  for it.) With none it shows no spectrum and says why, never another compound's; selected again, or brought back by Undo, the
+   *  structure is shown again. */
   private followWindow(items: (Item | null)[]): void {
     const w = this.winOf;
-    let at = -1;
-    if (w) for (const ids of [w.ids, w.now]) {
-      let best = 0;
-      items.forEach((item, k) => {
-        if (!item || item.drawing !== w.drawing) return;
-        const common = [...atomsOf(item)].filter((id) => ids.has(id)).length;
-        // (a structure with no atom of the drawing is known by its molfile alone)
-        if (!common && (ids.size || item.molblock !== w.molblock)) return;
-        const score = 4 * common + (item.molblock === w.molblock ? 2 : 0) + (k === this.winItem ? 1 : 0);
-        if (score > best) { best = score; at = k; }
-      });
-      if (at >= 0) break;
-    }
-    if (at < 0) { this.stopCheckWait(); this.winItem = -1; this.win!.refresh(); return; }
+    let at = -1, best = 0;
+    if (w) items.forEach((item, k) => {
+      if (!item || item.drawing !== w.drawing) return;
+      const common = [...atomsOf(item)].filter((id) => w.ids.has(id)).length;
+      // (a structure with no atom of the drawing is known by its molfile alone)
+      if (!common && (w.ids.size || item.molblock !== w.molblock)) return;
+      const score = 4 * common + (item.molblock === w.molblock ? 2 : 0) + (k === this.winItem ? 1 : 0);
+      if (score > best) { best = score; at = k; }
+    });
     this.winItem = at;
-    w!.now = atomsOf(items[at]!);
+    if (at < 0) { this.stopCheckWait(); this.win!.refresh(); return; }
     w!.molblock = items[at]!.molblock;
   }
 
@@ -1139,7 +1135,7 @@ export class NmrPanel {
     if (this.win && this.winItem !== i) { this.win.forget(); this.stopCheckWait(); }
     this.winItem = i;
     const item = this.items[i];
-    this.winOf = item ? { drawing: item.drawing, molblock: item.molblock, ids: atomsOf(item), now: atomsOf(item) } : null;
+    this.winOf = item ? { drawing: item.drawing, molblock: item.molblock, ids: atomsOf(item) } : null;
     this.win ??= new SpectrumWindow({
       emptyNote: () => (this.winItem < 0 ? 'The structure shown here is no longer selected, or was deleted. Select it again, or open another structure\'s spectrum from its NMR section.' : null),
       // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)

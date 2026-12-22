@@ -12,7 +12,8 @@
 // is its heaviest natural isotope: IUPAC Red Book 2005, IR-3.3.2), nor is an unpaired electron on an
 // atom with a label of its own.
 
-import { elementNumber } from './elements';
+import { elementNumber, implicitHydrogens, negativeChargeSite } from './elements';
+import { labelCharge } from '../label-charge';
 
 /** The masses set on the atoms of a label with several heavy atoms, by element: the natural isotopes (IUPAC, Isotopic
  *  compositions of the elements 2009, Pure Appl. Chem. 2011, 83, 397) and the usual tracers ¹¹C, ¹⁴C, ¹⁸F, ³²P, ³³P, ³⁵S, ¹²³I to ¹²⁵I and ¹³¹I. */
@@ -22,10 +23,16 @@ const MASSES: Record<number, readonly number[]> = {
 };
 
 /** The heavy atoms a label typed hydrogen first names, in order ("HOCH2": O, C), each its element and whether it is one atom alone, not
- *  the O of "HNO2"; none for any other label ("Hg", "Ph"). */
+ *  the O of "HNO2" or the C of "H(CH2)2OH"; none for any other label ("Hg", "Ph"). */
 function heavyOf(label: string): { z: number; one: boolean }[] {
   if (!/^H[\d₀-₉]{0,2}[A-Z(]/.test(label)) return [];
-  return [...label.slice(0, 200).matchAll(/([A-Z][a-z]?)([\d₀-₉]?)/g)].map((m) => ({ z: elementNumber(m[1]) ?? 0, one: !m[2] })).filter((h) => h.z !== 1);
+  const text = label.slice(0, 200), out: { z: number; one: boolean }[] = [], open: number[] = [];
+  for (const [, el, n, bracket, times] of text.matchAll(/([A-Z][a-z]?)([\d₀-₉]?)|([()])([\d₀-₉]?)/g)) {
+    if (bracket === '(') open.push(out.length);
+    else if (bracket) { const from = open.pop() ?? out.length; if (times) for (let i = from; i < out.length; i++) out[i].one = false; }
+    else if (el !== 'H') out.push({ z: elementNumber(el) ?? 0, one: !n });
+  }
+  return out;
 }
 
 /**
@@ -42,8 +49,24 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
   const heavy = heavyOf(label);
   if (!heavy.length || firstZ === 1) return false;
   if (mark !== 'radical' && !(typeof mark === 'number' && mark > 3)) return false;
-  if (heavy.length === 1) return heavy[0].z === firstZ;
+  if (heavy.length === 1) return heavy[0].z === firstZ && heavy[0].one;
   if (!heavy.some((h) => h.z === firstZ && h.one)) return false;
   if (mark === 'radical') return true;
   return !!MASSES[firstZ]?.includes(mark) && !heavy.some((h) => h.z !== firstZ && (h.z === 0 || MASSES[h.z]?.includes(mark)));
+}
+
+/**
+ * Puts a label's own charge (kept apart from its text: NH3 with a +) on the atom of its graph that takes it: the
+ * first, or for a negative one the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), in the place of
+ * one of that atom's hydrogens. None when the label writes its charge too (NMe3+): its atoms carry it already.
+ * `used` is each atom's bond total, the first's with the label's bond to the rest. Returns that atom, or -1.
+ */
+export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number): number {
+  if (!charge || labelCharge(label)) return -1;
+  const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
+  const at = negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
+  const m = atoms[at];
+  if (at !== 0 && m.hCount) m.hCount -= 1;
+  m.charge += charge;
+  return at;
 }

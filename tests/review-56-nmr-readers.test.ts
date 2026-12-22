@@ -142,10 +142,18 @@ describe('Crystal data: space groups with a threefold axis and no spaces', () =>
     expect(spaceGroupMarked('P31m')).toBe('*P*31*m*');
     expect(spaceGroupMarked('P31c')).toBe('*P*31*c*');
     expect(spaceGroupMarked('H32')).toBe('*H*32');
+    expect(spaceGroupMarked('P 31 m')).toBe('*P*31*m*');
   });
   it('and keep the ones they have', () => {
     expect(spaceGroupMarked('P31')).toBe('*P*3_{1}');
     expect(spaceGroupMarked('P61')).toBe('*P*6_{1}');
     expect(spaceGroupMarked('P42/mnm')).toBe('*P*4_{2}/*mnm*');
+    // (P4_32_12, no. 96, with an underscore on one axis only)
+    expect(spaceGroupMarked('P 4_3 21 2')).toBe('*P*4_{3}2_{1}2');
+  });
+  it('reads a long made-up one in one pass', () => {
+    const start = performance.now();
+    spaceGroupMarked('P' + '31a'.repeat(40000));
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

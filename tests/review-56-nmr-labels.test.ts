@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { expandWithMolblock, labelSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
+import { labelSpec } from '../src/chem/labels';
 import { atomWarnings } from '../src/chem/warnings';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -75,6 +76,24 @@ describe('a label typed hydrogen first keeps its heavy atom\'s own marks', () =>
       const { doc, x } = labeled(label, { radical: 'doublet' }, 1);
       expect([label, saved(doc)]).toEqual([label, expect.stringMatching(/^M {2}RAD {2}1 {3}2 {3}2$/m)]);
       expect([label, expand(doc, x, z).radical]).toEqual([label, 'doublet']);
+    }
+  });
+
+  it('H3CCO: drawn beside the carbon the saved file has it on, the one the label is joined through', () => {
+    // (acetyl, –C(=O)CH3: joined through its C=O. The drawn label's tokens: H, C, C, O)
+    for (const [label, z, at] of [['H3CCO', 1, 2], ['H3C', 1, 1]] as const) {
+      const spec = labelSpec(z, label, 0, 13, 1, 1)!;
+      expect([label, spec.isotope, spec.isoAt]).toEqual([label, 13, at]);
+    }
+    const { doc, x } = labeled('H3CCO', { isotope: 13 }, 1);
+    expect(saved(doc)).toMatch(/^M {2}ISO {2}1 {3}2 {2}13$/m);
+    expect(expand(doc, x, 6)).toMatchObject({ isotope: 13 });
+  });
+
+  it('nor on one of several atoms written together, H5C2 and H(CH2)2OH', () => {
+    for (const label of ['H5C2', 'H(CH2)2OH']) {
+      expect([label, saved(labeled(label, { isotope: 13 }, 1).doc)]).toEqual([label, expect.not.stringMatching(/^M {2}ISO/m)]);
+      expect([label, labelSpec(1, label, 0, 13, 1, 1)!.isotope]).toEqual([label, undefined]);
     }
   });
 
