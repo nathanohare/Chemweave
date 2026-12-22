@@ -22,16 +22,18 @@ const dot = (a: Vec, b: Vec) => a.x * b.x + a.y * b.y;
  * circle would, so evenly spaced points give a circle and points moved off it give a rounded,
  * egg-like loop with no corners.
  */
-export function smoothLoop(pts: Vec[]): Vec[][] {
+export function smoothLoop(pts: Vec[], anticlockwise = false): Vec[][] {
   const n = pts.length;
   if (n < 2) return [];
   const at = (k: number) => pts[((k % n) + n) % n];
   // the direction through each point: halfway between the way in and the way out
   const dirs = pts.map((p, k) => {
     const d = add(unit(sub(p, at(k - 1))), unit(sub(at(k + 1), p)));
-    // two species only: the loop goes round, square to the line to the next one (so it leaves
-    // one going one way and the other going back: (0, 1) and then (0, −1) for two side by side)
-    if (len(d) < 1e-9 || n === 2) { const c = unit(sub(at(k + 1), p)); return { x: -c.y, y: c.x }; }
+    // Two points alone cannot tell which way the loop runs.
+    if (len(d) < 1e-9 || n === 2) {
+      const c = unit(sub(at(k + 1), p));
+      return n === 2 && !anticlockwise ? { x: c.y, y: -c.x } : { x: -c.y, y: c.x };
+    }
     return unit(d);
   });
   const out: Vec[][] = [];
@@ -199,7 +201,7 @@ export type StepCurve = Vec[];
  * boxes `boxes` (already padded by the gap to leave). `pts` must be in loop order; arrow k goes
  * from species k to species k + 1. A step whose species overlap gets null.
  */
-export function cycleCurves(pts: Vec[], boxes: Rect[], ellipse?: Ellipse | null): (StepCurve | null)[] {
+export function cycleCurves(pts: Vec[], boxes: Rect[], ellipse?: Ellipse | null, anticlockwise = false): (StepCurve | null)[] {
   const n = pts.length;
   if (n < 2) return [];
   // on an ellipse (Clean Up Cycle): its own arcs
@@ -212,7 +214,7 @@ export function cycleCurves(pts: Vec[], boxes: Rect[], ellipse?: Ellipse | null)
       return ellipseArc(e, from + (to - from) * s, from + (to - from) * en);
     });
   }
-  return smoothLoop(pts).map((p, k) => {
+  return smoothLoop(pts, anticlockwise).map((p, k) => {
     const f = (t: number) => bezAt(p, t);
     const s = exit(f, boxes[k], false), e = exit(f, boxes[(k + 1) % n], true);
     if (s === null || e === null || e - s < 0.02) return null;

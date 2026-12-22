@@ -439,8 +439,8 @@ function delocalIn(doc: Doc, b: Bond): PiLook[] {
   return b.display === 'solid' && (b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) ? piLooksOf(doc, b) : [];
 }
 
-/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order and side. */
-function mainLook(b: Bond, order: number, side: number): MainLook {
+/** What the renderer draws a bond's main line as (Renderer.bondPaths), by its order. */
+function mainLook(b: Bond, order: number): MainLook {
   const d = b.display;
   if (b.order === 1.5 && b.circle) return d === 'bold' ? d : 'solid';
   if (d === 'dative') return d;
@@ -449,8 +449,7 @@ function mainLook(b: Bond, order: number, side: number): MainLook {
   if (order !== 2) return d;
   if (d === 'dash') return 'dashed';
   if (d === 'wavy') return b.order === 2 ? 'cross' : 'solid';
-  if (d === 'wedge' || d === 'hashWedge' || d === 'hash' || d === 'bold') return d;
-  return !side && (d === 'hollowWedge' || d === 'wavyWedge') ? d : 'solid';
+  return ['wedge', 'hashWedge', 'hash', 'bold', 'hollowWedge', 'wavyWedge'].includes(d) ? d : 'solid';
 }
 
 /**
@@ -481,7 +480,7 @@ function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
   const order = one ? 1 : b.order === 1.5 ? 2 : b.order;
   // (an either double bond is two crossed lines, whichever side its second line was on)
   const side = order === 2 && !(b.order === 2 && b.display === 'wavy') ? r.doubleSide(doc, b) : order === 3 && b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
-  const main = ringed ? 'solid' : mainLook(b, order, side);
+  const main = ringed ? 'solid' : mainLook(b, order);
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
   const label = (a: Atom) => r.atomInfo(doc, a).boxes.length > 0;
   const bare: [boolean, boolean] = [doc.degree(p.id) > 1 && !label(p), doc.degree(q.id) > 1 && !label(q)];
