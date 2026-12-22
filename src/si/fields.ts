@@ -113,6 +113,9 @@ export function eeWithUnit(value: string): string {
   return text;
 }
 
+/** A yield's percent as it prints: "94" → "94%"; words ("quant.", as Import SI keeps it) and a value with its own % sign as they are. */
+export const percentText = (value: string): string => (/\d/.test(value) && !value.includes('%') ? `${value}%` : value);
+
 const num = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'number', ...more });
 const text = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'text', ...more });
 
