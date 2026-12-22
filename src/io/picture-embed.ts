@@ -14,7 +14,7 @@
 // file's SVG. The editable drawing a person reopens (Embed Source, ChemDraw's copy, a Word object's
 // data, a Slides file's tag, Chemweave's own clipboard formats) keeps everything, hidden things too.
 
-import { Doc, frozenStereo } from '../model';
+import { Doc, carryStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { withoutHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
@@ -33,7 +33,7 @@ export function snapshotOf(doc: Doc): Doc {
   out.textStyles = doc.textStyles;
   out.onlyHighlights = doc.onlyHighlights;
   // (the labels as they are now, not the window's live ones, which change with another tab)
-  out.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys());
+  carryStereo(out, doc.stereo);
   return out;
 }
 

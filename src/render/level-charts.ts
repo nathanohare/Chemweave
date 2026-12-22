@@ -6,7 +6,7 @@
 // of is drawn faded, so what was picked stands out.
 
 import type { Chart, SeriesData } from '../sheet/chart';
-import { chartPalette } from '../sheet/chart';
+import { chartPalette, labelTexts } from '../sheet/chart';
 import { findNode, levelFlows, levelRows, levelTree, reachablePath, squarify, type LevelNode } from '../sheet/levels';
 import { generalNumber } from '../sheet/numfmt';
 import type { VectorContext } from './vector';
@@ -110,6 +110,7 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   const count = columns.length;
   if (!columns.some((c) => c.length)) return parts;
   const colors = paletteOf(chart);
+  const textOf = labelTexts(data);
   const key = (...bits: (string | number)[]) => bits.join('\u0001');
   let lit: { nodes: Set<string>; bands: Set<string> } | null = null;
   if (shown) {
@@ -187,7 +188,7 @@ export function drawSankey(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       ctx.fillRect(s.x, s.y, nodeW, s.h);
       parts.push({ shape: 'rect', x: s.x, y: s.y, w: nodeW, h: s.h, pick: [{ level, value: n.label }] });
       if (col.length > 1 && s.h < size * 0.7) continue; // no room for its label
-      const words = `${n.label} (${generalNumber(n.total)})`;
+      const words = `${textOf(level, n.label)} (${generalNumber(n.total)})`;
       pen.write(words, onLeft ? s.x - 4 : s.x + nodeW + 4, s.y + s.h / 2 + size * 0.35, size, { align: onLeft ? 'right' : 'left' });
     }
   });
@@ -218,10 +219,11 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
   const here = findNode(tree, path)!;
   const shownTree = shown ? levelTree(levelRows(shown)) : null;
   const colors = paletteOf(chart);
+  const textOf = labelTexts(data);
 
   let top = area.y;
   if (path.length) {
-    const steps = ['All', ...path];
+    const steps = ['All', ...path.map((c, level) => textOf(level, c))];
     let x = area.x;
     steps.forEach((step, i) => {
       const current = i === steps.length - 1;
@@ -232,12 +234,13 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
     });
     top += size * 1.8;
   }
+  const nameOf = (n: LevelNode): string => textOf(n.path.length - 1, n.label);
   const room = { x: area.x, y: top, w: area.w, h: Math.max(1, area.y + area.h - top) };
 
   /** A box's category, with its total under it when there's room. */
   const caption = (n: LevelNode, r: Box): void => {
     if (r.w < size * 1.5 || r.h < size * 1.3) return;
-    const label = shorten(pen, n.label, r.w - 8, size, { color: '#ffffff' });
+    const label = shorten(pen, nameOf(n), r.w - 8, size, { color: '#ffffff' });
     if (!label) return;
     pen.write(label, r.x + 4, r.y + size + 2, size, { color: '#ffffff' });
     // (a number is never cut short, which would make it another number: it is left out where it doesn't fit)
@@ -263,7 +266,7 @@ export function drawTreemap(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[]
       return;
     }
     const style = { color: '#ffffff', bold: true };
-    const head = shorten(pen, `${n.label} (${generalNumber(n.total)})`, r.w - 8, size, style) || shorten(pen, n.label, r.w - 8, size, style);
+    const head = shorten(pen, `${nameOf(n)} (${generalNumber(n.total)})`, r.w - 8, size, style) || shorten(pen, nameOf(n), r.w - 8, size, style);
     if (head) pen.write(head, r.x + 4, r.y + size * 1.15, size, style);
     const inner = { x: r.x + 2, y: r.y + band, w: r.w - 4, h: r.h - band - 2 };
     const small = squarify(n.kids.map((c) => c.total), inner);
@@ -297,6 +300,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
   const path = reachablePath(tree, chart.path).slice(0, levels - 1);
   const shownTree = shown ? levelTree(levelRows(shown)) : null;
   const color = paletteOf(chart)[0];
+  const textOf = labelTexts(data);
 
   // column 0 is the total; column i + 1 holds what the node expanded at level i - 1 splits into
   const columns: LevelNode[][] = [[tree]];
@@ -353,7 +357,7 @@ export function drawDecomp(ctx: Ctx, pen: Pen, chart: Chart, data: SeriesData[],
       const amount = generalNumber(n.total);
       const amountW = pen.write(amount, x + barW, y + size * 1.05, size, { align: 'right', color: ink });
       const labelStyle = { bold: i === 0 || expanded, color: ink };
-      pen.write(shorten(pen, i === 0 ? 'Total' : n.label, barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, labelStyle);
+      pen.write(shorten(pen, i === 0 ? 'Total' : textOf(i - 1, n.label), barW - amountW - 6, size, labelStyle), x, y + size * 1.05, size, labelStyle);
       if (i === 0 || expanded) nextFrom = { x: x + barW, y: barMid };
       // (a node with nothing under it has nothing to expand to)
       const drill = i === 0 ? [] : expanded ? path.slice(0, i - 1) : i < levels && n.kids.length ? n.path : undefined;

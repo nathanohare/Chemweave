@@ -19,8 +19,8 @@ export interface ToolOutput {
   cells: OutCell[][];
   /** Formatting for blocks of the results (headings in italics, lines under tables, percentages). */
   styles: { r1: number; c1: number; r2: number; c2: number; style: CellStyle }[];
-  /** Where the histogram tool's table sits (for its chart): rows of bins and frequencies. */
-  chart?: { r1: number; r2: number; cumulative: boolean };
+  /** Where the table the histogram tool's chart shows sits: its rows of bins and frequencies, and its first column (the sorted table's, with Pareto). */
+  chart?: { r1: number; r2: number; c: number; cumulative: boolean };
 }
 
 /** One group of numbers (a column or row of the input), with its label. Blank cells are null. */
@@ -234,13 +234,15 @@ export function histogram(data: number[], o: HistogramOptions): ToolOutput | str
   };
   const order = labels.map((_, i) => i);
   table(0, order, o.binLabel || 'Bin');
+  // (Pareto's chart shows the sorted table, whose columns come after the first table's and a blank one)
+  const sortedAt = o.cumulative ? 4 : 3;
   if (o.pareto) {
     // largest first; ties keep the bin order, and the More bin goes last among its equals
     const sorted = [...order].sort((a, b) => counts[b] - counts[a] || a - b);
-    table(o.cumulative ? 4 : 3, sorted, o.binLabel || 'Bin');
+    table(sortedAt, sorted, o.binLabel || 'Bin');
   }
   const res = out.done();
-  res.chart = { r1: 1, r2: labels.length, cumulative: !!o.cumulative };
+  res.chart = { r1: 1, r2: labels.length, c: o.pareto ? sortedAt : 0, cumulative: !!o.cumulative };
   return res;
 }
 
@@ -528,7 +530,8 @@ export function tTest(kind: TTestKind, a: Group, b: Group, hypDiff: number, alph
     out.row(r++, 0, ['Hypothesized Mean Difference', hypDiff]);
     t = (m1 - m2 - hypDiff) / Math.sqrt(q1 + q2);
   }
-  out.row(r++, 0, ['df', df]);
+  // (two samples with no spread have none: 0/0)
+  out.row(r++, 0, ['df', orDiv0(df)]);
   const ok = Number.isFinite(t) && df >= 1;
   out.row(r++, 0, ['t Stat', ok ? t : ERR.div0()]);
   out.row(r++, 0, ['P(T<=t) one-tail', ok ? tTail(Math.abs(t), df) : ERR.div0()]);

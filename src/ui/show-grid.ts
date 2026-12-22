@@ -5,10 +5,11 @@ import type { Deck } from '../deck/deck';
 import type { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
 import { paintFewAtATime, repaintWhenPictures } from '../render/images';
+import { labelledPaint, repaintWhenLabels } from './labelled-paint';
 
 export class ShowGrid {
   private el: HTMLDivElement;
-  /** Stops painting the slides again as pictures load. */
+  /** Stops painting the slides again as pictures load and R/S and E/Z labels come. */
   private repaint: (() => void) | null = null;
 
   /** `pick`: a slide was picked, with its place in a custom show's order (which may play a slide twice). `closed`: the grid is gone. */
@@ -44,9 +45,10 @@ export class ShowGrid {
     grid.querySelector('.now')?.scrollIntoView?.({ block: 'center' });
     // the pictures a few at a time, so the grid comes up at once
     const open = () => grid.isConnected;
-    const paints = todo.map(([c, i]) => () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); });
+    const paints = todo.map(([c, i]) => labelledPaint(() => d.slides[i] && d.docOf(i), () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); }));
     // (pictures still loading draw grey at first: the slides again once they are in, a few at a time too, until the grid is closed)
-    this.repaint = repaintWhenPictures(open, () => paintFewAtATime(paints, open));
+    const pictures = repaintWhenPictures(open, () => paintFewAtATime(paints, open)), labels = repaintWhenLabels(open, () => paints);
+    this.repaint = () => { pictures(); labels(); };
     paintFewAtATime(paints, open);
   }
 

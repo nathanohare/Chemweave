@@ -2,7 +2,7 @@
 // copies of a drawing, each with its structures turned to a view (wedges and crossings follow
 // the depth, as with the Perspective tools).
 
-import { Doc } from '../model';
+import { Doc, frozenStereo } from '../model';
 import { sheetTurn, type PerspectiveTurn } from '../editor/perspective';
 import type { M3 } from '../chem/perspective';
 import { isSameView, type View3 } from './turn3d';
@@ -32,6 +32,8 @@ export class Turner {
     d.background = this.base.background;
     d.textStyles = this.base.textStyles;
     d.restoreContents(this.base.contents());
+    // (a turn changes no configuration: each frame has the drawing's labels, and asks the engine nothing)
+    d.stereo = frozenStereo(this.base.stereo, d.atoms.keys(), d.bonds.keys(), true);
     if (!isSameView(view) && !this.empty) d.edit('3-D Rotation', () => { this.turn.apply(d, view as M3); });
     return d;
   }

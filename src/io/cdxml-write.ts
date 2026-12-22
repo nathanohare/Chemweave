@@ -12,10 +12,11 @@ import { guidesText } from '../editor/guides';
 import { CdxmlSource, PARTIAL, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
+import { diatomicBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { labelBonds, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
+import { labelBonds, atomLabelGraph, chargedDiatomic, readingBonds, labelSpec, layoutLabel, labelDir, labelGraph, labelJoinAt, tokenize, isGenericLabel, fileLabelZ, Measure, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
-import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
+import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid } from '../objects';
 import { kids, descendants, wellFormed, withoutDoctype } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
 import { withoutCdxOnly } from './cdx';
@@ -23,12 +24,12 @@ import { CDX_OBJECT } from './chemdraw-names';
 import { arialWidth } from '../text-metrics';
 import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
-import { labelMarksGoTo } from '../chem/label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
-import { captionSpecies } from '../chem/species';
+import { captionSpecies, loneIon } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { flagOwners } from '../chem/chiral-flag';
 import { drawnDepthWedges } from '../chem/ring-views';
@@ -1531,8 +1532,21 @@ class CdxmlWriter {
     // label is read with only the rest on its first atom, as the molfile writer reads it, or its
     // carbonyl C has no room left for its own =O)
     const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative);
+    // (N2 or O2 between two atoms: a bond on each of its atoms, as the molfile writer joins it)
+    const bridge = diatomicBridge(this.doc, a);
+    if (bridge) { joins.clear(); joins.set(bridge.second, { k: 1, dative: false }); }
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
-    const g = chargedDiatomic(label, ext - later, a.charge) ?? labelGraph(label, readingBonds(label, ext - later, a.charge));
+    const ion = !a.group && !(this.doc.adj.get(a.id) ?? []).length ? loneIon(label, a.charge) : null;
+    if (ion) {
+      n.removeAttribute('Element');
+      n.setAttribute('NodeType', 'Fragment');
+      n.insertBefore(this.innerFragment(a, ion, donations), n.firstChild);
+      return;
+    }
+    const bonds = readingBonds(label, ext - later, a.charge);
+    const diatomic = chargedDiatomic(label, ext - later, a.charge);
+    // (read with the charge beside it, as the molfile writer reads it: an SO2 − is S(=O)O−, an N2 + on a bond N≡N)
+    const g = bridge?.graph ?? diatomic ?? (a.group || bonds !== ext - later ? labelGraph(label, bonds, this.doc.degree(a.id)) : atomLabelGraph(a, bonds, this.doc.degree(a.id)));
     if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
@@ -1557,8 +1571,10 @@ class CdxmlWriter {
     }
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
-    const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
-    n.insertBefore(this.innerFragment(a, inner, donations, joins), n.firstChild);
+    const read = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
+    // (the charge beside the label is on one of the group's atoms, as in a molfile: another program reads the inner atoms)
+    const inner = a.group || bridge || diatomic ? read : withLabelCharge(read, label, a.charge, ext - later);
+    n.insertBefore(this.innerFragment(a, inner, donations, joins, !!bridge), n.firstChild);
   }
 
   /**
@@ -1681,7 +1697,7 @@ class CdxmlWriter {
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */
-  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>, joins: ReadonlyMap<number, { k: number; dative: boolean }> = new Map()): Element {
+  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>, joins: ReadonlyMap<number, { k: number; dative: boolean }> = new Map(), orders = false): Element {
     const doc = this.doc;
     // (an atom giving a metal its lone pair, inside the label or by a line to it (joins), states its
     // hydrogens, as ChemDraw would otherwise count the dative bond against them: the NH2 of a
@@ -1695,6 +1711,8 @@ class CdxmlWriter {
     const L = doc.style.bondLength * (a.s ?? 1);
     const across = { x: -away.y, y: away.x };
     const ids: string[] = [];
+    // (and one on the O of HOCH2, whose first atom is the C, on that O: labelIsotopeAtom)
+    const isoAt = a.isotope && g.atoms.length ? a.group || !a.label ? (labelMarksGoTo(a.z, g.atoms[0].z, null, a.isotope) ? 0 : -1) : labelIsotopeAtom(a.label, a.z, g.atoms.map((m) => m.z), a.isotope) : -1;
     g.atoms.forEach((m, i) => {
       // a simple zig-zag away from the structure; ChemDraw lays it out properly if the label is expanded
       const p = { x: a.x + away.x * L * 0.87 * i + across.x * (i % 2) * L * 0.5, y: a.y + away.y * L * 0.87 * i + across.y * (i % 2) * L * 0.5 };
@@ -1707,7 +1725,7 @@ class CdxmlWriter {
         // (a mass number the label gives, the D of CD3 or ¹³C: ChemDraw's Isotope on the inner atom;
         // and the drawn atom's own, a ¹³C labelled CH2OH, on the label's first atom when that is the
         // atom's element, as the molfile writer puts it; coordinators #1346)
-        Isotope: !m.dummy && m.iso ? m.iso : i === 0 && !m.dummy && a.isotope && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, a.isotope) ? a.isotope : null,
+        Isotope: !m.dummy && m.iso ? m.iso : i === isoAt && !m.dummy ? a.isotope : null,
         Radical: m.rad === 2 ? 'Doublet' : i === 0 && !m.dummy && a.radical && labelMarksGoTo(a.z, m.z, a.group ? null : a.label, 'radical') ? a.radical[0].toUpperCase() + a.radical.slice(1) : null,
         NumHydrogens: m.hCount === 0 || donors.has(i) || (i === 0 && donations.size) ? m.hCount ?? null : null,
         NodeType: m.dummy ? 'GenericNickname' : null,
@@ -1731,7 +1749,8 @@ class CdxmlWriter {
       const to = j && j.k < ids.length ? ids[j.k] : ids[0];
       if (bond && donations.has(bond.id)) f.appendChild(this.el('b', { id: this.id(), B: ids[0], E: x, Order: 'dative' }));
       else if (j?.dative && j.k < ids.length) f.appendChild(this.el('b', { id: this.id(), B: to, E: x, Order: 'dative' }));
-      else f.appendChild(this.el('b', { id: this.id(), B: x, E: to }));
+      // (`orders`: an N2 or O2 between two atoms, whose bonds may be double)
+      else f.appendChild(this.el('b', { id: this.id(), B: x, E: to, ...(orders && bond ? { Order: orderAttr(bond.order) } : {}) }));
     });
     return f;
   }
@@ -2364,7 +2383,7 @@ class CdxmlWriter {
     const legacy = this.source('r', r.id, ['graphic']);
     if (legacy) {
       if (o && sameExcept(r, o, ['step', 'reagentFor', 'pin', 'textLook', 'kind']) && this.ownValue(r) === this.ownValue(o)) return;
-      if (r.bez?.length || r.elbow) { this.writeCurveArrow(r, legacy, null); return; }
+      if (r.bez?.length || isElbow(r)) { this.writeCurveArrow(r, legacy, null); return; }
       const a = this.el('arrow', { id: legacy.getAttribute('id') ?? r.id });
       this.fillArrow(a, r);
       this.writeMorph(a, r);
@@ -2378,7 +2397,7 @@ class CdxmlWriter {
     if (e?.nodeName === 'arrow' && o?.bez?.length && e.hasAttribute('AngularSize') && deepEqual(r.bez, o.bez) && this.writeEllipseArrow(e, r, o)) return;
     // an S-shaped arrow is a ChemDraw curve (and one made back into an arc, an arrow again)
     // (and an elbow connector, which ChemDraw gets as a curve along its bends)
-    if (r.bez?.length || r.elbow || e?.nodeName === 'curve') { this.writeCurveArrow(r, e, o); return; }
+    if (r.bez?.length || isElbow(r) || e?.nodeName === 'curve') { this.writeCurveArrow(r, e, o); return; }
     if (e && o) {
       if (!deepEqual(r.morph, o.morph)) { this.writeMorph(e, r); this.changed = true; }
       if (this.ownValue(r) !== this.ownValue(o)) { this.writePin(e, r); this.changed = true; }
@@ -2454,8 +2473,8 @@ class CdxmlWriter {
     }
     // still the arc of an ellipse ChemDraw drew (moved, turned or scaled whole): its arc arrow again,
     // whose head and line ChemDraw draws its own way, not a curve
-    const ell = r.elbow ? null : arrowEllipse(r);
-    const pts = ell ? null : r.elbow ? elbowBez(r) : bezPoints(r);
+    const ell = isElbow(r) ? null : arrowEllipse(r);
+    const pts = ell ? null : isElbow(r) ? elbowBez(r) : bezPoints(r);
     const el = this.el(pts ? 'curve' : 'arrow', { id: (e?.nodeName === 'graphic' && e.getAttribute('id')) || r.id });
     if (ell) {
       this.fillArrow(el, { ...r, sweep: 0, bez: undefined });
@@ -2540,9 +2559,9 @@ class CdxmlWriter {
       return id && g ? { shape: id, port: g.port } : undefined;
     };
     const from = end(r.from), to = end(r.to);
-    if (!from && !to && !r.elbow) return '';
+    if (!from && !to && !isElbow(r)) return '';
     const p = (v: Vec) => [+v.x.toFixed(2), +v.y.toFixed(2)];
-    return JSON.stringify({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(r.elbow ? { elbow: true } : {}), seen: { tail: p(r.tail), head: p(r.head) } });
+    return JSON.stringify({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(isElbow(r) ? { elbow: true } : {}), seen: { tail: p(r.tail), head: p(r.head) } });
   }
 
   /** An arrow's own text settings and its kind chosen by hand, as its tag saves them ('' for none). */

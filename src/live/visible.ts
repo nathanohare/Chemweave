@@ -2,7 +2,7 @@
 // A text box or shape hidden in the Selection Pane or the Layers panel is not drawn or printed, so
 // it is not sent either; the file keeps it, but the person hid it.
 
-import { Doc, DATA_FRAME_KINDS, frozenStereo, type Shape } from '../model';
+import { Doc, DATA_FRAME_KINDS, carryStereo, type Shape } from '../model';
 import { plainText } from '../richtext';
 import { figureHeld } from '../editor/frames';
 import { holdsRef } from '../io/extract-drawing';
@@ -39,7 +39,7 @@ export function withoutHidden(d: Doc): Doc {
   // (the stereo labels the chemistry engine worked out, and whether only highlights are drawn, as
   // the drawing has them: a picture made from the copy shows what the drawing shows)
   out.onlyHighlights = d.onlyHighlights;
-  out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
+  carryStereo(out, d.stereo);
   // (a kept ChemDraw object, not drawn here, goes only with the shown things it names: one that names something
   // left out is only meaningful with it, and one that names nothing shown here (no names, or only names of things
   // the drawing hasn't got) can't be told apart from hidden content)

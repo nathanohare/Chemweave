@@ -5,7 +5,7 @@
 import './old-webkit';
 import { isTauri } from '@tauri-apps/api/core';
 import { Player } from './deck/playback';
-import { ShowLink, deckFromData, type ShowMessage } from './deck/show-link';
+import { ShowLink, deckFromData, takeLabels, type ShowMessage } from './deck/show-link';
 import { registerBundledFonts } from './fonts';
 import { onImageReady } from './render/images';
 import { ShowInk } from './ui/show-ink';
@@ -70,6 +70,9 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     size();
     // (straight to the steps the presenter has shown: clicking through them would only start every other one)
     player.show(m.i, { done: m.done, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
+  } else if (m.kind === 'labels') {
+    for (const [i, labels] of player ? m.slides : []) takeLabels(player!.deck, i, labels);
+    player?.labelsCame();
   } else if (m.kind === 'next') player?.next();
   else if (m.kind === 'prev') player?.prev();
   else if (m.kind === 'go' && player) {
