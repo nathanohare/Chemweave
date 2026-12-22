@@ -86,7 +86,8 @@ lin('Outline transparency 50%', 'loss', '§20.1.2.3.1 alpha in ln; Line ▸ Tran
 lin('Gradient line', 'loss', '§20.1.8.33 gradFill in ln; Line ▸ Gradient line', ln('', 4, '', '<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="1B7F79"/></a:gs><a:gs pos="100000"><a:srgbClr val="C8553D"/></a:gs></a:gsLst><a:lin ang="0" scaled="1"/></a:gradFill>'), (e) => !!kid(lnOf(e), 'a:gradFill'), 'pptx-read.ts:2626 (line color only)');
 lin('Dash type Dash', 'supported', '§20.1.8.48 prstDash dash; Line ▸ Dash type', ln('<a:prstDash val="dash"/>'), (e) => a(kid(lnOf(e), 'a:prstDash'), 'val') === 'dash', 'pptx-read.ts:2630 dashed; pptx-write.ts:2014');
 for (const d of ['sysDot', 'sysDash', 'dashDot', 'lgDash', 'lgDashDot', 'lgDashDotDot', 'sysDashDot', 'sysDashDotDot']) {
-  lin(`Dash type ${d}`, 'loss', `§20.1.10.49 ST_PresetLineDashVal ${d}; Line ▸ Dash type`, ln(`<a:prstDash val="${d}"/>`), (e) => a(kid(lnOf(e), 'a:prstDash'), 'val') === d, 'pptx-read.ts or pptx-write.ts, not traced to a line: dashes collapse to dash (or sysDot on boxes)');
+  // (sysDot, Office's Round Dot, is read and saved as Dotted; the others come back as a plain dash)
+  lin(`Dash type ${d}`, d === 'sysDot' ? 'supported' : 'loss', `§20.1.10.49 ST_PresetLineDashVal ${d}; Line ▸ Dash type`, ln(`<a:prstDash val="${d}"/>`), (e) => a(kid(lnOf(e), 'a:prstDash'), 'val') === d, 'pptx-read.ts or pptx-write.ts, not traced to a line: dashes collapse to dash (or sysDot on boxes)');
 }
 lin('Round Dot on a plain box (no text)', 'supported', '§20.1.10.49 sysDot', ln('<a:prstDash val="sysDot"/>'), (e) => a(kid(lnOf(e), 'a:prstDash'), 'val') === 'sysDot', 'pptx-read.ts plain box (dotted); pptx-write.ts shapeXml', prst('rect'), false);
 lin('Outline width 3 pt on a plain box (no text)', 'supported', '§20.1.2.2.24 ln@w', ln('', 3), (e) => a(lnOf(e), 'w') === '38100', 'pptx-read.ts plain box (Shape.lineWidth); pptx-write.ts shapeXml', prst('rect'), false);
