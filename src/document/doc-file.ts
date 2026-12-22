@@ -5,6 +5,7 @@
 import type { Measure, TextFrame } from '../text/layout';
 import { TextEditing, type ChangeKind } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
+import { isInkObject } from './ink-objects';
 import { cellMargins } from './table-styles';
 import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
 import { reviewAuthor, revisionDate, type ReviewView } from './revisions';
@@ -99,6 +100,7 @@ export class DocFile {
     // Review > Track Changes: edits to the text are marked with who made them and when
     this.ed.track = () => (this.t.track ? { author: reviewAuthor() || 'Author', date: revisionDate() } : null);
     this.ed.indentStep = INDENT;
+    this.ed.isAnchor = (r) => r.obj !== undefined && isInkObject(this.t.objects[r.obj]);
     // Review > Restrict Editing: only the changes the protection allows
     this.ed.guard = (before, after) => allowedEdit(before as DocText, after as DocText);
     this.ed.refused = () => this.onRefused();

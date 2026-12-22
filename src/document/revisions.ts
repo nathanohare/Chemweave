@@ -61,15 +61,16 @@ export interface Revisable { runs: TextRun[]; paras: ParaStyle[] }
  * The runs a spelling or grammar check reads: without the text tracked as deleted (it is not
  * part of the text any more, so a word replaced reads as the new word alone). `at` is the
  * place in the full text of each character kept, then the full text's length (null: nothing
- * is deleted, so places are the same).
+ * is left out, so places are the same). `skip`: other runs that are no part of the text (ink's anchors).
  */
-export function proofedRuns(runs: TextRun[]): { runs: TextRun[]; at: number[] | null } {
-  if (!runs.some((r) => r.rev !== undefined && parseRev(r.rev)?.kind === 'del')) return { runs, at: null };
+export function proofedRuns(runs: TextRun[], skip?: ((r: TextRun) => boolean) | null): { runs: TextRun[]; at: number[] | null } {
+  const out = (r: TextRun) => (r.rev !== undefined && parseRev(r.rev)?.kind === 'del') || !!skip?.(r);
+  if (!runs.some(out)) return { runs, at: null };
   const kept: TextRun[] = [];
   const at: number[] = [];
   let pos = 0;
   for (const r of runs) {
-    if (parseRev(r.rev)?.kind !== 'del') {
+    if (!out(r)) {
       kept.push(r);
       for (let i = 0; i < r.text.length; i++) at.push(pos + i);
     }
