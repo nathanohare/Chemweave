@@ -66,6 +66,8 @@ interface Rings { /** Rings of 3 to 7 atoms, as links. */ small: number[][]; /**
 /** Pauling electronegativities (A. L. Allred, J. Inorg. Nucl. Chem. 1961, 17, 215). */
 const EN: Record<number, number> = { 1: 2.2, 5: 2.04, 6: 2.55, 7: 3.04, 8: 3.44, 9: 3.98, 13: 1.61, 14: 1.9, 15: 2.19, 16: 2.58, 17: 3.16, 33: 2.18, 34: 2.55, 35: 2.96, 53: 2.66 };
 const en = (z: number) => EN[z] ?? 2;
+/** How well an atom carries a minus charge: its electronegativity, but for sulfur and selenium, which their size makes as good as oxygen. */
+const holds = (z: number) => z === 16 || z === 34 ? EN[8] : en(z);
 const HALOGENS = new Set([9, 17, 35, 53]);
 /** Atoms never drawn with six electrons. */
 const KEEPS_OCTET = new Set([7, 8, 16, 34, ...HALOGENS]);
@@ -345,22 +347,85 @@ function alternating(f: Frame, s: Lewis): number[][] {
 }
 
 // ------------------------------------------------------------------ ranking
+//
+// How good each structure is, by the first of these rules that tells two apart:
+//
+//  1. Octets. The more atoms with a full shell the better. Electrons only move here, so this is also the rule of the
+//     most covalent bonds: each π bond more fills two shells. Six electrons on N, O, S or a halogen is never drawn.
+//     Boron is content with six next to oxygen or a halogen (BF3, boronic acids are drawn neutral), but not next to a
+//     nitrogen or carbon that can share its pair: an aminoborane's B=N and a borylcarbanion's B=C are the better ones.
+//  2. The least charge separation.
+//  3. Charges where they belong: minus on the more electronegative atom, plus on the less. Sulfur and selenium, being
+//     large, carry a minus as well as oxygen does.
+//  4. Double bonds between second-row atoms rather than to a larger one: C=O before C=S. (With rule 3 this puts a
+//     thiocarboxylate's minus on its sulfur.)
+//  5. The most six-membered rings with three double bonds (Clar's sextets), aromatic rings being the more stable; then
+//     an unpaired electron on the less electronegative atom.
+//  6. Like charges far apart, then opposite charges close together.
+//  7. A plus or an unpaired electron on a carbon that is not itself in a double bond, then on the more substituted
+//     carbon; a minus on the less substituted one.
+//
+// Rules 1 to 3, in that order: R. B. Grossman, The Art of Writing Reasonable Organic Reaction Mechanisms, 3rd ed.,
+// 2019, section 1.1.1; P. H. Scudder, Electron Flow in Organic Chemistry, 2nd ed., 2013, section 1.3; S. Hardinger,
+// Illustrated Glossary of Organic Chemistry (UCLA), "Resonance contributor preference rules", which also has rules 4 and 5.
+// Rule 6: Intro Organic Chemistry (University of Saskatchewan Open Press), section 5.5. Rule 7: J. Ashenhurst,
+// Master Organic Chemistry, "Evaluating Resonance Forms", which also has the size of the atom in rule 3. The order of
+// 4 to 7 among themselves is this program's.
+//
+// A minor structure that makes a ring aromatic matters more than its charges say (a cyclopropenone's C–O−), and says so.
+// S=O and P=O against S+–O− and P+–O− is left open (grade "either"). Structures that break a σ bond ("no-bond" forms,
+// H+ Cl−) or split a π bond into two unpaired electrons are not drawn.
 
-/** What decides between two structures, the most important first; the lower the better. */
+/** Is this boron short of an octet that a nitrogen or carbon by it could fill? */
+const openBoron = (f: Frame, s: Lewis, i: number): boolean => f.sites[i].z === 5 && f.sites[i].nbrs.some((n) => (f.sites[n.to].z === 7 || f.sites[n.to].z === 6) && s.nb[n.to] >= 2 && piAt(f, s, n.to) === 0);
+/** Short of an octet, where that counts against a structure. */
+const lacking = (f: Frame, s: Lewis, i: number): boolean => deficient(f, s, i) && (f.sites[i].z !== 5 || openBoron(f, s, i));
+
+/** How many bonds apart the charged atoms are: how near like charges are to each other, and how far opposite ones. */
+function spread(f: Frame, q: number[]): [number, number] {
+  const on = q.flatMap((c, i) => c ? [i] : []);
+  let like = 0, opposite = 0;
+  if (on.length < 2) return [0, 0];
+  for (const start of on) {
+    const far = new Map([[start, 0]]), queue = [start];
+    for (let k = 0; k < queue.length; k++) for (const n of f.sites[queue[k]].nbrs) if (!far.has(n.to)) { far.set(n.to, far.get(queue[k])! + 1); queue.push(n.to); }
+    for (const i of on) { const d = i > start ? far.get(i) : undefined; if (!d) continue; if (q[i] * q[start] > 0) like += 1 / d; else opposite += d; }
+  }
+  return [Math.round(like * 1000), opposite];
+}
+
+/** The small rings that are aromatic as drawn (Hückel's 4n + 2): each atom in a double bond of the ring, or with an empty orbital or a lone pair to share. */
+function aromaticRings(f: Frame, s: Lewis): number {
+  return f.rings.small.filter((ring) => {
+    const inside = new Set(ring.flatMap((b) => [f.links[b].i, f.links[b].j]));
+    let electrons = 0;
+    for (const i of inside) {
+      const own = ring.some((b) => s.pi[b] > 0 && (f.links[b].i === i || f.links[b].j === i));
+      if (own) electrons += 1;
+      else if (piAt(f, s, i)) return false;
+      else if (s.nb[i] >= 2) electrons += 2;
+      else if (!deficient(f, s, i)) return false;
+    }
+    return electrons % 4 === 2;
+  }).length;
+}
+
+/** What decides between two structures, the most important first (the rules above); the lower the better. */
 function scoreOf(f: Frame, s: Lewis): number[] {
   let six = 0, sep = 0, q = 0, odd = 0, onDouble = 0, sub = 0;
+  const charges = f.sites.map((_x, i) => chargeOf(f, s, i));
   f.sites.forEach((x, i) => {
-    const c = chargeOf(f, s, i);
-    // (boron is content with six: BF3's neutral structure is the good one)
-    if (x.z !== 5 && deficient(f, s, i)) { six++; if (x.z === 6) { sub -= x.carbons; if (piAt(f, s, i)) onDouble++; } }
+    const c = charges[i];
+    if (lacking(f, s, i)) { six++; if (x.z === 6) { sub -= x.carbons; if (piAt(f, s, i)) onDouble++; } }
     // (a carbanion is the better for fewer alkyl groups, a cation or radical for more)
     else if (x.z === 6 && c < 0) sub += x.carbons;
     sep += Math.abs(c);
-    q += c * en(x.z);
+    q += c * (c < 0 ? holds(x.z) : en(x.z));
     if (s.nb[i] % 2) { odd += en(x.z); if (x.z === 6) { sub -= x.carbons; if (piAt(f, s, i)) onDouble++; } }
   });
   const sextets = f.rings.six.filter((r) => r.reduce((t, b) => t + s.pi[b], 0) === 3).length;
-  return [six, sep, Math.round(q * 100), Math.round(odd * 100), -sextets, onDouble, sub];
+  const heavy = f.links.reduce((t, l, b) => t + (f.sites[l.i].z > 10 || f.sites[l.j].z > 10 ? s.pi[b] : 0), 0);
+  return [six, sep, Math.round(q * 100), heavy, -sextets, Math.round(odd * 100), ...spread(f, charges), onDouble, sub];
 }
 const compare = (a: number[], b: number[]): number => { for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] - b[k]; return 0; };
 const firstDiff = (a: number[], b: number[]): number => a.findIndex((x, k) => x !== b[k]);
@@ -400,20 +465,25 @@ const who = (f: Frame, s: Lewis): string => f.sites.some((_x, i) => s.nb[i] % 2)
 function whyMinor(f: Frame, s: Lewis, best: Lewis): string {
   const at = (t: Lewis, sign: number) => f.sites.flatMap((_x, i) => Math.sign(chargeOf(f, t, i)) === sign ? [i] : []);
   switch (firstDiff(scoreOf(f, s), scoreOf(f, best))) {
-    case 0: return `Not every atom has an octet: ${elementsAt(f, f.sites.flatMap((x, i) => x.z !== 5 && deficient(f, s, i) ? [i] : []))} has only six electrons.`;
+    case 0: return `Not every atom has an octet: ${elementsAt(f, f.sites.flatMap((_x, i) => lacking(f, s, i) ? [i] : []))} has only six electrons.`;
     case 1: return 'It has more charge separation than the major structure.';
     case 2: {
       const n = at(s, -1), m = at(best, -1), p = at(s, 1), r = at(best, 1);
       // (a charge both have, a nitro group's, says nothing of the difference)
       const only = (x: number[], y: number[]) => { const l = y.map((i) => f.sites[i].z); return x.filter((i) => { const k = l.indexOf(f.sites[i].z); if (k >= 0) l.splice(k, 1); return k < 0; }); };
       const a = only(n, m), b = only(m, n), c = only(p, r), d = only(r, p);
+      // (a minus on sulfur is there for its size, not its electronegativity)
+      if (a.length && b.some((i) => holds(f.sites[i].z) !== en(f.sites[i].z))) return `The negative charge is on ${elementsAt(f, a)}, which carries it less well than the larger ${elementsAt(f, b)}.`;
       if (a.length && b.length) return `The negative charge is on ${elementsAt(f, a)}, which is less electronegative than ${elementsAt(f, b)}.`;
       if (c.length && d.length) return `The positive charge is on ${elementsAt(f, c)}, which is more electronegative than ${elementsAt(f, d)}.`;
       return 'Its charges are on less suitable atoms than in the major structure.';
     }
-    case 3: return 'The unpaired electron is on a more electronegative atom.';
+    case 3: return 'It has a double bond to a larger atom, which is weaker than one between second-row atoms.';
     case 4: return 'Fewer six-membered rings have three double bonds.';
-    case 5: return `The ${who(f, s)} is on a carbon that is also in a double bond.`;
+    case 5: return 'The unpaired electron is on a more electronegative atom.';
+    case 6: return 'Its like charges are closer together.';
+    case 7: return 'Its opposite charges are farther apart.';
+    case 8: return `The ${who(f, s)} is on a carbon that is also in a double bond.`;
     default: return `The ${who(f, s)} is on a ${who(f, s) === 'negative charge' ? 'more' : 'less'} substituted carbon.`;
   }
 }
@@ -425,11 +495,14 @@ function whyMajor(f: Frame, best: Lewis, others: Lewis[]): string {
   switch (by) {
     case 0: return 'Every atom has an octet, with the most covalent bonds.';
     case 1: return b[1] === Math.abs(f.charge) ? (f.charge ? 'It has no charges beyond the ion’s own.' : 'It has no charge separation.') : 'It has the least charge separation.';
-    case 2: return minus.length ? `The negative charge is on ${elementsAt(f, minus)}, the more electronegative atom.` : 'The positive charge is on the less electronegative atom.';
-    case 3: return 'The unpaired electron is on the less electronegative atom.';
+    case 2: return minus.some((i) => holds(f.sites[i].z) !== en(f.sites[i].z)) ? `The negative charge is on ${elementsAt(f, minus)}, where the atom’s size spreads it out.` : minus.length ? `The negative charge is on ${elementsAt(f, minus)}, the more electronegative atom.` : 'The positive charge is on the less electronegative atom.';
+    case 3: return 'Its double bond is between second-row atoms, not to a larger one.';
     case 4: return 'It has the most six-membered rings with three double bonds.';
-    case 5: return `The ${who(f, best)} is not on a carbon of a double bond.`;
-    case 6: return `The ${who(f, best)} is on the ${who(f, best) === 'negative charge' ? 'less' : 'more'} substituted carbon.`;
+    case 5: return 'The unpaired electron is on the less electronegative atom.';
+    case 6: return 'Its like charges are farther apart.';
+    case 7: return 'Its opposite charges are closer together.';
+    case 8: return `The ${who(f, best)} is not on a carbon of a double bond.`;
+    case 9: return `The ${who(f, best)} is on the ${who(f, best) === 'negative charge' ? 'less' : 'more'} substituted carbon.`;
     default: return 'It is as good as the others.';
   }
 }
@@ -581,7 +654,7 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[], notes: string[]): Contrib
   const others = scored.slice(best.length).map((x) => x.s);
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
-    if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) };
+    if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) + (aromaticRings(f, s) > aromaticRings(f, best[0]) ? ' It makes a ring aromatic, so it matters more than most minor structures.' : '') };
     return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   graded.push(...plain.map((s): Contributor => ({ ...s, grade: 'either', why: 'Every atom keeps an octet. Calculations favor this structure over one with an expanded octet.' })));

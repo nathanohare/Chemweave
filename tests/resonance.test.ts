@@ -106,6 +106,48 @@ describe('which resonance structures a molecule has', () => {
     expect(minus).toEqual(new Set([ids[1], ids[5], ids[3]]));
   });
 
+  // The ranking rules, in order: octets, charge separation, where the charges are (R. B. Grossman, The Art of Writing
+  // Reasonable Organic Reaction Mechanisms, 3rd ed., 2019, section 1.1.1; P. H. Scudder, Electron Flow in Organic
+  // Chemistry, 2nd ed., 2013, section 1.3), then double bonds within the second row and aromatic rings (S. Hardinger,
+  // Illustrated Glossary of Organic Chemistry, UCLA, "Resonance contributor preference rules").
+  /** The charges of the major structures. */
+  const major = (r: Resonance) => charges(r).filter((_q, k) => r.list[k].grade !== 'minor');
+
+  it('octets come before charge separation: MeO–CH2+ and an aminoborane share the heteroatom’s pair', () => {
+    expect(major(res(build([[0, 0], [C30, 0.5, 8], [2 * C30, 0, 6, { charge: 1 }]], [[0, 1], [1, 2]]).doc))).toEqual(['O+1']);
+    const r = res(build([[0, 0], [C30, 0.5, 5], [C30, 1.5], [2 * C30, 0, 7], [2 * C30, -1], [3 * C30, 0.5]], [[0, 1], [1, 2], [1, 3], [3, 4], [3, 5]]).doc);
+    const best = r.list.find((c) => c.grade === 'major')!;
+    expect(best.drawn).toBeFalsy();
+    expect(best.pi.reduce((t, n) => t + n, 0)).toBe(1);
+  });
+
+  it('boron trifluoride is best with six electrons on boron and no charges', () => {
+    const r = res(build([[0, 0, 5], [0, 1, 9], [C30, -0.5, 9], [-C30, -0.5, 9]], [[0, 1], [0, 2], [0, 3]]).doc);
+    expect(r.list.find((c) => c.drawn)!.grade).toBe('major');
+    expect(r.list.filter((c) => c.grade === 'major')).toHaveLength(1);
+  });
+
+  it('a thiocarboxylate has its minus on sulfur and keeps C=O', () => {
+    // (the larger atom carries a minus better: J. Ashenhurst, Master Organic Chemistry, "Evaluating Resonance Forms")
+    const r = res(build([[0, 0], [C30, 0.5], [C30, 1.5, 8, { charge: -1 }], [2 * C30, 0, 16]], [[0, 1], [1, 2], [1, 3, 2]]).doc);
+    expect(major(r)).toEqual(['S−1']);
+    expect(charges(r)).toContain('O−1');
+  });
+
+  it('a phenoxyl radical keeps its benzene ring in the major structures', () => {
+    const { doc, ids } = build([...hexagon(), [2 * C30, 1, 8, { radical: 'doublet' }]], [...kekule, [0, 6]]), r = res(doc);
+    const o = r.frame.at.get(ids[6])!;
+    for (const c of r.list) if (c.grade !== 'minor') expect(c.nb[o] % 2).toBe(1);
+  });
+
+  it('a minor structure that makes a ring aromatic says so: cyclopropenone, and not acrolein', () => {
+    // (Hückel’s 4n + 2 rule, IUPAC Gold Book, https://goldbook.iupac.org/terms/view/H02867)
+    const r = res(build([[0, 0, 8], [1, 0], [1 + C30, 0.5], [1 + C30, -0.5]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 1]]).doc);
+    expect(r.list.filter((c) => c.grade === 'minor').length).toBeGreaterThan(0);
+    for (const c of r.list) if (c.grade === 'minor') expect(c.why).toMatch(/makes a ring aromatic/);
+    for (const c of res(acrolein().doc).list) expect(c.why).not.toMatch(/aromatic/);
+  });
+
   it('nitrobenzene: the plus on ortho and para carbons', () => {
     const { doc, ids } = build([...hexagon(), [2 * C30, 1, 7, { charge: 1 }], [2 * C30, 2, 8], [3 * C30, 0.5, 8, { charge: -1 }]], [...kekule, [0, 6], [6, 7, 2], [6, 8]]), r = res(doc);
     const plus = new Set(r.list.flatMap((c) => r.frame.sites.flatMap((s, i) => s.z === 6 && chargeOf(r.frame, c, i) > 0 ? [s.id] : [])));
