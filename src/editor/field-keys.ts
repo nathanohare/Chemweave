@@ -71,10 +71,50 @@ export function leaveTypedBox(root: Document = document): void {
   if (isTypingField(at) && !at.closest(NOT_LEFT)) at.blur();
 }
 
+/** What a text box held when the keys came to it (or its text was last taken), and whether anything was typed since. */
+const typedIn = new WeakMap<HTMLElement, { was: string; typed: boolean; undone?: boolean }>();
+const heldBy = (el: HTMLElement): string => (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ? (el as HTMLInputElement).value : el.innerHTML);
+
+/** The box's text counts as nothing of its own to undo from here on: it was just used (Replace All) or saved. */
+export function settleField(el: HTMLElement): void { typedIn.set(el, { was: heldBy(el), typed: false }); }
+
+/**
+ * Does Undo (or Redo) belong to the text box the keys are in? It does while the box holds something
+ * typed in it since the keys came to it; a box nobody has typed in has nothing to undo, so the key
+ * is the project's or document's. Undone with Ctrl+Z
+ * back to what it held, only its Redo is still its own.
+ */
+export function fieldKeepsUndo(el: HTMLElement, redo = false): boolean {
+  const s = typedIn.get(el);
+  return !s || (s.typed && (redo || !s.undone));
+}
+
+/** Is this key Undo or Redo? (main.ts sets `of` to the keys chosen for them.) */
+export const historyKeys: { of(e: KeyboardEvent): 'undo' | 'redo' | null } = {
+  of: (e) => {
+    const k = e.key.toLowerCase();
+    return !(e.ctrlKey || e.metaKey) || e.altKey ? null : k === 'y' || (k === 'z' && e.shiftKey) ? 'redo' : k === 'z' ? 'undo' : null;
+  },
+};
+
+/** Watch the text boxes under `root` for fieldKeepsUndo. */
+export function watchFieldTyping(root: Document = document): void {
+  root.addEventListener('focusin', (e) => { if (isTypingField(e.target)) settleField(e.target); }, true);
+  root.addEventListener('input', (e) => {
+    if (!isTypingField(e.target)) return;
+    const s = typedIn.get(e.target);
+    if (s) { s.typed = true; s.undone = (e as InputEvent).inputType === 'historyUndo' && heldBy(e.target) === s.was; }
+  }, true);
+  // (a box's value taken with the keys still in it: Enter; in a Find box that only looks for it)
+  root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find')) settleField(e.target); }, true);
+}
+
 /** What the Undo and Redo keys' handler needs from the app. */
 export interface HistoryKeyHooks {
   /** Is something in front whose own keys don't undo (an SI project, Slide Sorter, a Notes Page view), and the key for it, not for a window over it? */
   active(e: KeyboardEvent): boolean;
+  /** Does the text box the keys are in answer the key itself? (Not given: always.) */
+  fieldKeeps?(el: HTMLElement, redo: boolean): boolean;
   lookup(chord: string, e: KeyboardEvent): string | undefined | null;
   undo(): void;
   redo(): void;
@@ -82,13 +122,15 @@ export interface HistoryKeyHooks {
 
 /**
  * The window's handler for the keys set for Undo and Redo where the drawing that answers them
- * elsewhere is covered. A text box keeps its own undo while typing, and a window its keys.
+ * elsewhere is covered. A text box keeps its own undo while it has
+ * something to undo (fieldKeeps), and a window its keys.
  */
 export function historyKeyHandler(h: HistoryKeyHooks): (e: KeyboardEvent) => void {
   return (e) => {
-    if (e.defaultPrevented || !h.active(e) || isTypingField(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+    if (e.defaultPrevented || !h.active(e) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
     const chord = chordOf(e), act = chord ? h.lookup(chord, e) : null;
     if (act !== 'command undo' && act !== 'command redo') return;
+    if (isTypingField(e.target) && (h.fieldKeeps?.(e.target, act === 'command redo') ?? true)) return;
     e.preventDefault();
     if (act === 'command undo') h.undo(); else h.redo();
   };

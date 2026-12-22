@@ -231,6 +231,8 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
     if (st.fontWeight === 'bold' || Number(st.fontWeight) >= 600) g.bold = true;
     if (st.fontStyle === 'italic') g.italic = true;
     if (/underline/.test(st.textDecoration)) g.underline = true;
+    if (st.verticalAlign === 'super') g.valign = 'super';
+    else if (st.verticalAlign === 'sub') g.valign = 'sub';
     for (const c of node.childNodes) walk(c, g);
   };
   /** Whether anything shows after `node` in its paragraph (text or a link). */

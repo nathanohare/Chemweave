@@ -516,8 +516,17 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
   // (a name by place that a heading of the file already has, "Column 1", is made unique, "Column 1 (2)",
   // so two columns never have one name)
   const taken = new Set(keep.filter(({ h }) => h).map(({ h }) => h.toLowerCase()));
+  // (and a heading the file itself gives twice, "Yield", "Yield": the second is "Yield (2)")
+  // (`next`: the number the next one of each heading gets, so thousands of one heading are named in one pass)
+  const next = new Map<string, number>();
   const heads = keep.map(({ h, i }) => {
-    if (h) return h;
+    if (h) {
+      let k = next.get(h.toLowerCase()) ?? 1, name = k === 1 ? h : `${h} (${k})`;
+      while (k > 1 && taken.has(name.toLowerCase())) name = `${h} (${++k})`; // bounded: one more name per column taken
+      next.set(h.toLowerCase(), k + 1);
+      taken.add(name.toLowerCase());
+      return name;
+    }
     let name = `Column ${i + 1}`;
     for (let k = 2; taken.has(name.toLowerCase()); k++) name = `Column ${i + 1} (${k})`; // bounded: one more name per column taken
     taken.add(name.toLowerCase());
@@ -532,7 +541,7 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     const c: KbColumn = { key, label: h };
     const shift = headingShift(h);
     if (shift) c.shift = shift;
-    if (/^(solvent|nucleus|kind|type|class|group)$/i.test(h)) c.filter = true;
+    if (/^(solvent|nucleus|kind|type|class|group)(?: \(\d{1,5}\))?$/i.test(h)) c.filter = true;
     return c;
   });
   if (columns.some((c) => c.key === 'cas')) { /* searched as CAS */ }

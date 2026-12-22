@@ -90,6 +90,10 @@ const PICS: Record<string, (v: string) => string> = {
     return pic[v] ? svg(36, 46, pic[v]) : '';
   },
   textdir: (v) => (v === 'horz' ? textAnglePic(0) : v === 'vert' ? textAnglePic(-90) : v === 'vert270' ? textAnglePic(90) : ''),
+  valign: (v) => {
+    const y = ({ top: 5, middle: 8, bottom: 11 } as Record<string, number>)[v];
+    return y ? svg(20, 20, '<rect class="gal-paper" x="2.5" y="2.5" width="15" height="15" rx="1"/>' + lines(5, y, 10, 5, 3, 0.6)) : '';
+  },
   tcols: (v) => {
     const n = Number(v);
     if (!(n >= 1 && n <= 3)) return '';
@@ -221,7 +225,11 @@ export function buildSelectGalleries(root: ParentNode = document): void {
     });
     // a list that can't be used now (Wrap Text with nothing picked) greys its button
     btn.disabled = sel.disabled;
-    new MutationObserver(() => { btn.disabled = sel.disabled; }).observe(sel, { attributes: true, attributeFilter: ['disabled'] });
+    // (and says why, when the list's own tooltip changes to say so)
+    new MutationObserver((seen) => {
+      btn.disabled = sel.disabled;
+      if (sel.title && seen.some((m) => m.attributeName === 'title' && m.oldValue !== sel.title)) btn.title = sel.title;
+    }).observe(sel, { attributes: true, attributeOldValue: true, attributeFilter: ['disabled', 'title'] });
   }
 }
 
