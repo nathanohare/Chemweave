@@ -11,6 +11,7 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { readCdxml, CHAIR_WEDGE_NOTE } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { wedgedChairCdxml } from './chair-wedge-files';
 import { MORE_TAG } from '../src/io/cdxml-more';
 import { possibleStereocentres } from '../src/chem/stereo';
@@ -108,6 +109,11 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
       const back = readCdxml(dropped).doc;
       expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
       expect(otherProgram(wedgedChairCdxml(back))).toBe(canonical(BETA_GLUCOSE));
+      // (saved again with nothing changed: its wedges come off, so its depths are written)
+      const again = writeCdxml(back);
+      expect(again).not.toMatch(/Display="(Wedge|WedgedHash)/);
+      expect(smilesOf(readCdxml(again).doc)).toBe(canonical(BETA_GLUCOSE));
+      expect(smilesOf(readCdxml(cdxToCdxml(cdxmlToCdx(writeCdxml(readCdxml(cdxToCdxml(cdxmlToCdx(dropped))).doc)))).doc)).toBe(canonical(BETA_GLUCOSE));
     }
   });
 
@@ -220,7 +226,11 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     // (the conflicting wedge drawn plain: the drawing, the file saved again and the engine agree)
     expect([...back.doc.bonds.values()].every((b) => b.display === 'solid')).toBe(true);
     expect(smilesOf(back.doc)).toBe(canonical(BETA_GLUCOSE));
-    expect(smilesOf(readCdxml(writeCdxml(back.doc)).doc)).toBe(canonical(BETA_GLUCOSE));
+    const again = writeCdxml(back.doc);
+    expect(smilesOf(readCdxml(again).doc)).toBe(canonical(BETA_GLUCOSE));
+    // (saved as drawn, so it opens with nothing to say)
+    expect(again).not.toContain('Display=');
+    expect(readCdxml(again).stats.notes ?? []).not.toContain(CHAIR_WEDGE_NOTE);
   });
 
   it('reads a turned chair marked with hollow wedges and none of our tags as its wedges show it', () => {

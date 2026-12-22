@@ -466,6 +466,26 @@ describe('a chair in a Chem4Word structure (Word)', () => {
     }
   });
 
+  it('opens fused rings drawn in perspective with plain bonds, as drawn, and saves them so again', () => {
+    for (const id of ['trans-decalin', 'cis-decalin', 'cis-decalin-2', 'trans-hydrindane', 'cis-hydrindane', 'trans-perhydrophenanthrene', 'trans-perhydroanthracene', 'steroid-5a', 'steroid-5b', 'cis-bicyclooctane', 'perhydroazulene', 'camphor', 'pinane', 'bch-12', 'twistane', 'tropane', 'bicyclo321', 'bicyclo330', 'bicyclo410', 'bicyclo420', 'bicyclo421', 'bicyclo431']) {
+      const d = new Doc();
+      d.bulk(() => placeTemplate(d, templateById(id)!, freePlacement({ x: 200, y: 200 }, d.style.bondLength)));
+      const smi = canonical(toMolfile(d, d.atoms.keys()).molblock);
+      const cml = writeCml(d.contents(), 'g');
+      const back = readCml(cml)!;
+      expect(back.bonds.map((b) => b.display), id).toEqual([...d.bonds.values()].map((b) => b.display));
+      expect(read(back), id).toBe(smi);
+      const again = writeCml(back, 'g');
+      expect(again, id).not.toContain('bondStereo');
+      expect(read(readCml(again)!), id).toBe(smi);
+      // (its shape changed by another program, the depths no longer fitting it: the wedge noted is
+      // drawn, so the configuration isn't lost)
+      const flipped = cml.replace(/c4w:depth="([^"]*)"/g, (_, z) => `c4w:depth="${-Number(z)}"`);
+      expect(flipped, id).not.toBe(cml);
+      expect(read(readCml(flipped)!), id).toBe(smi);
+    }
+  });
+
   it('gives no kept name to a chair whose cis or trans was changed', () => {
     // (cis and trans, OpenSMILES 3.8.3 and IUPAC 2013 recommendations, P-93.5.2.2)
     for (const [cis, trans] of [['C[C@H]1CCCC[C@H]1C', 'C[C@@H]1CCCC[C@H]1C'], ['C[C@H]1CC[C@@H](C)CC1', 'C[C@H]1CC[C@H](C)CC1'], ['C[C@H]1CCC[C@@H](C)C1', 'C[C@H]1CCC[C@H](C)C1']]) {

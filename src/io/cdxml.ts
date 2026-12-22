@@ -224,7 +224,7 @@ export function keptAbbreviationNote(name: string): string {
 export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: false } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
   let damaged = false;
-  /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
+  /** Bonds drawn plain that a file from an earlier version wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
   const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   // (nested deeper than is read, MAX_NESTING below, or than the command line's --max-nesting: refused

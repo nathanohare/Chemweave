@@ -133,12 +133,13 @@ export function readCml(text: string): Contents | null {
   return root && isCml(root) ? readRoot(root) : null;
 }
 
-/** What readRoot tells beside the drawing: each atom and bond element's id, and the plain bonds of a chair or boat written as the wedges its shape shows (writeCml), by bond id. */
-interface ReadNotes { ids: Map<Element, number>; wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }> }
+/** What readRoot tells beside the drawing: each atom and bond element's id, and the plain bonds of a chair or boat with the wedges its shape shows, noted beside them or written by an earlier version (writeCml), by bond id; and each atom's depth noted the same way. */
+interface ReadNotes { ids: Map<Element, number>; wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>; depths?: Map<number, number> }
 
 /** readCml's reading of a parsed document. */
 function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: new Map() }): Contents | null {
   const { ids, wedges } = notes;
+  const depths = notes.depths ?? new Map<number, number>();
   const atoms: Atom[] = [];
   const bonds: Bond[] = [];
   // atom ids are looked up in the bond's own molecule: two molecules can both have an a1. Each
@@ -199,6 +200,8 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
       ...(a.getAttribute('radical')?.trim() === 'divalent1' ? { radical: 'singlet' as const } : {}),
       ...(enhIn(a.getAttribute('mrvStereoGroup')) ? { enhStereo: enhIn(a.getAttribute('mrvStereoGroup'))! } : {}),
     });
+    const dz = a.getAttributeNS(C4W_NS, 'depth') ?? a.getAttribute('c4w:depth');
+    if (dz?.trim() && Number.isFinite(Number(dz))) depths.set(id, Number(dz));
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
     if (a.getAttribute('spinMultiplicity')?.trim() === '1') { singletMark.add(id); molOf.set(id, mol); }
@@ -261,7 +264,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     if (label) a.label = label;
   }
   const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
-  if (wedges.size) shapeWedgesRead(c, wedges);
+  if (wedges.size) shapeWedgesRead(c, wedges, depths);
   return c;
 }
 
@@ -279,15 +282,27 @@ function shapeDoc(c: Contents): Doc {
 }
 
 /**
- * CML keeps no depths, so the plain bonds of a ring drawn in perspective that were written as wedges
- * (`wedges`) stay plain only where its shape on the page shows the same configuration, with the
- * depths the wedges show where a chair reads as its mirror image; others, a fused ring's that only
- * its depths showed, are drawn as the file's wedges, so the configuration isn't lost (keepShapeWedges,
- * as CDXML files are read).
+ * The plain bonds of a ring drawn in perspective whose wedges are noted or written in the file
+ * (`wedges`) stay plain only where the ring still shows the same configuration: by the depths noted
+ * for its atoms (`depths`), or else by its shape on the page, with the depths the wedges show where a
+ * chair reads as its mirror image. Others (the structure changed in another program, or a fused ring
+ * saved by an earlier version, which noted no depths) are drawn as the file's wedges, so the
+ * configuration isn't lost (keepShapeWedges, as CDXML files are read).
  */
-function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>): void {
+function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | 'hashWedge'; a1: number }>, depths: ReadonlyMap<number, number>): void {
+  let left: typeof wedges = wedges;
   const d = shapeDoc(c);
-  d.bulk(() => keepShapeWedges(d, wedges));
+  if (depths.size) {
+    const kept = new Set<number>();
+    for (const [id] of wedges) for (const x of d.fragmentOf(d.bonds.get(id)!.a1)) kept.add(x);
+    for (const id of kept) { const z = depths.get(id); if (z !== undefined) d.atoms.get(id)!.depth = z; }
+    // (each structure whose depths no longer show its wedges is read again without them)
+    const e = shapeDoc(d.contents());
+    e.bulk(() => keepShapeWedges(e, wedges));
+    left = new Map([...wedges].filter(([id]) => [...d.fragmentOf(d.bonds.get(id)!.a1)].some((x) => (e.adj.get(x) ?? []).some((b) => wedges.has(b) && e.bonds.get(b)!.display !== 'solid'))));
+    for (const [id] of left) for (const x of d.fragmentOf(d.bonds.get(id)!.a1)) delete d.atoms.get(x)!.depth;
+  }
+  if (left.size) d.bulk(() => keepShapeWedges(d, left));
   for (const a of c.atoms) { const z = d.atoms.get(a.id)?.depth; if (z !== undefined) a.depth = z; }
   for (const b of c.bonds) { const w = d.bonds.get(b.id); if (w && wedges.has(b.id)) { b.display = w.display; b.a1 = w.a1; b.a2 = w.a2; } }
 }
@@ -682,7 +697,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
   const root = text ? parse(text) : null;
   if (!root || !isCml(root)) return out;
   const ser = new XMLSerializer();
-  // (the wedges a chair's shape shows, as writeCml gives them, for a file whose chair has none written,
+  // (the wedges a chair's shape shows, as writeCml notes them, for a file whose chair has none noted,
   // Chem4Word's own or one saved before: with them on both sides, a chair moved keeps its names and one
   // made cis from trans doesn't. Read only when there is a name to give back)
   const notes: ReadNotes = { ids: new Map(), wedges: new Map() };
@@ -827,6 +842,9 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   const atomId = new Map<number, string>();
   for (const { atoms, bonds } of groups.values()) {
     m++;
+    // (CML has no depths: those of a structure drawn in perspective are noted for this program, as a
+    // fused ring's shape can't be read from the page alone)
+    const deep = bonds.some((b) => shapeWedgeOf(b));
     const atomXml = atoms.map((a) => {
       const id = `a${atomId.size + 1}`;
       atomId.set(a.id, id);
@@ -839,13 +857,13 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const n = hydrogenCount(a, stats);
       const hc = n !== null ? ` hydrogenCount="${n}"` : '';
       const enh = a.enhStereo ? ` mrvStereoGroup="${enhOut(a.enhStereo)}"` : '';
-      return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}/>`;
+      return `<cml:atom id="${id}" elementType="${xml(sym)}" x2="${num(a.x)}" y2="${num(a.y)}"${charge}${iso}${spin}${hc}${enh}${deep && a.depth !== undefined ? ` c4w:depth="${num(a.depth)}"` : ''}/>`;
     });
     const bondXml = bonds.map((b, i) => {
       const order = orderOut(b.order);
       // (a plain bond of a chair or boat is written plain, so Chem4Word draws it as it is drawn here
-      // (the maintainer's choice, coordinators #1629). CML has no depths, so the wedge that shows the
-      // shape's configuration is only noted beside it, for this program to read back: shapeMark)
+      // (the maintainer's choice, coordinators #1629). The wedge that shows the shape's configuration is
+      // only noted beside it, for this program to read back: shapeMark)
       const w = shapeWedgeOf(b);
       const stereo = STEREO_OUT[b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
@@ -904,7 +922,7 @@ function handsOf(c: Contents, wedges: ReadonlyMap<number, { display: Bond['displ
 
 /**
  * The wedges a chair, boat or other ring drawn in perspective shows its configuration by, at the
- * atoms' drawn places (drawnDepthWedges, as the CDXML writer gives them), by bond id: for each
+ * atoms' drawn places (drawnDepthWedges), by bond id: for each
  * structure of six or more atoms with an atom of three or more bonds. Empty where there is none, or
  * where reading them fails (the structure is then written as drawn).
  */

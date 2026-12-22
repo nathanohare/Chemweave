@@ -1049,6 +1049,9 @@ class CdxmlWriter {
     return done;
   }
 
+  /** A wedge an earlier version wrote for a chair's shape was taken off (shapeWedgeOff). */
+  private shapeWedgesOff = false;
+
   private writeBond(b: Bond): boolean {
     const target = this.fragOfAtom.get(b.a1)!;
     const e = this.source('b', b.id, ['b']);
@@ -2198,21 +2201,17 @@ class CdxmlWriter {
    * A ring drawn in perspective (a chair) is saved as it is drawn: its plain bonds get no wedges, so
    * it looks the same in every program (the maintainer's choice, which replaces the wedges written
    * for other programs before; coordinators #1629). A wedge an earlier version wrote on such a bond,
-   * with our tag saying it is drawn plain here, is taken off when the file is saved again. True when
-   * the element changed.
+   * with our tag saying it is drawn plain here, is taken off when the file is saved again, also one
+   * another program changed since, as the bond is drawn plain here. True when the element changed.
    */
   private shapeWedgeOff(e: Element, b: Bond): boolean {
     const tag = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG);
-    let had: string | null = null;
-    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); if (v?.display === 'solid' && WEDGE_WORDS.has(v.as)) had = v.as; } catch { /* not ours */ }
-    if (!tag || had === null) return false;
+    let ours = false;
+    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); ours = v?.display === 'solid' && WEDGE_WORDS.has(v.as); } catch { /* not ours */ }
+    if (!tag || !ours) return false;
     e.removeChild(tag);
-    if (b.display === 'solid') {
-      // (the word written, or its twin from the other end: patchBond turns a WedgeEnd round to a
-      // WedgeBegin when it writes the bond's ends afresh, #321 on #1148)
-      const d = e.getAttribute('Display'), twin = had.endsWith('Begin') ? had.replace(/Begin$/, 'End') : had.replace(/End$/, 'Begin');
-      if (d === had || d === twin) e.removeAttribute('Display');
-    }
+    if (b.display === 'solid') e.removeAttribute('Display');
+    this.shapeWedgesOff = true;
     return true;
   }
 
@@ -4064,7 +4063,9 @@ class CdxmlWriter {
    */
   private writeMore(): void {
     // (nothing drawn changed since the file was read: the tags in it are the ones it was read with)
-    if (this.unchangedSinceRead()) return;
+    // (but for a chair whose wedges came off, shapeWedgeOff: its depths, which another program may have
+    // dropped and the reader worked out from those wedges, now say which way round it is)
+    if (this.unchangedSinceRead() && !this.shapeWedgesOff) return;
     const doc = this.doc;
     const ided = this.idedFinder();
     const SHAPE_NAMES = TAGGED_SHAPE_ELEMENTS;

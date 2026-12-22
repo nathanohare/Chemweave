@@ -509,8 +509,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const shown = vr.subs.some((x) => {
       if (x.at !== at || (faces.get(x.first) ?? 0) === 0) return false;
       const sb = doc.bonds.get(x.bond)!;
-      // (on a chair or boat the shape shows the =O's face, which the depths keep, and a saved file
-      // wedges a single bond of the atom for it as for any centre, drawnDepthWedges: the ring bond's
+      // (on a chair or boat the shape shows the =O's face, which the depths keep, and a file saved
+      // flat wedges a single bond of the atom for it as for any centre, drawnDepthWedges: the ring bond's
       // stereo bond, drawn for the flat ring, can read the other way at the shape's places, a boat's
       // bow S-oxide; coordinators #1172)
       return (sb.order === 1 || (fromShape && !sb.faceGuessed) || (view !== 'flat' && !sb.faceGuessed)) && !outsideValence(sb);
@@ -1415,11 +1415,11 @@ export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number,
 
 /**
  * A file's wedges that stand for plain bonds of rings drawn in perspective (`want`, by bond id, from
- * their narrow end `a1`; written for other programs by drawnDepthWedges), put on a drawing read with
+ * their narrow end `a1`; written for other programs by earlier versions, or noted in Chem4Word's CML), put on a drawing read with
  * those bonds plain: they stay plain where the drawing, as read, still shows that configuration (its
  * depths back, or its chair's shape), and where a chair whose depths were dropped reads as its mirror
  * image it gets the depths the wedges show; where neither can be done (the structure changed in
- * another program, or fused rings whose depths the file doesn't keep), the file's wedge is drawn, so
+ * another program, or fused rings whose depths the file doesn't have), the file's wedge is drawn, so
  * the configuration is not lost (#321 on #1148). A damaged structure the reading fails on keeps every wedge.
  */
 export function keepShapeWedges(doc: Doc, want: ReadonlyMap<number, { display: BondDisplay; a1: number }>): void {
