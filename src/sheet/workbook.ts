@@ -3003,7 +3003,8 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
     const key = a.v.toUpperCase();
     return locals.has(key) ? locals.get(key) : named(a.v);
   };
-  const walk = (x: Node): void => {
+  // (`given`: what a LAMBDA called where it is written gets for its parameters)
+  const walk = (x: Node, given?: (RefToken | undefined)[]): void => {
     switch (x.t) {
       case 'fn':
         if (x.name === 'LET' && x.args.length >= 3 && x.args.length % 2 === 1) {
@@ -3023,7 +3024,7 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           // a LAMBDA's parameters hide the LET names they share a name with: they stand for what the call gives
           const parent = locals;
           locals = new Map(parent);
-          for (const p of x.args.slice(0, -1)) if (p.t === 'name') locals.set(p.v.toUpperCase(), undefined);
+          x.args.slice(0, -1).forEach((p, i) => { if (p.t === 'name') locals.set(p.v.toUpperCase(), given?.[i]); });
           walk(x.args[x.args.length - 1]);
           locals = parent;
           break;
@@ -3033,12 +3034,12 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
         }
-        x.args.forEach(walk);
+        x.args.forEach((a) => walk(a));
         break;
-      case 'call': walk(x.f); x.args.forEach(walk); break;
+      case 'call': walk(x.f, x.args.map(ref)); x.args.forEach((a) => walk(a)); break;
       case 'bin': walk(x.l); walk(x.r); break;
       case 'neg': case 'pct': case 'at': walk(x.x); break;
-      case 'arr': x.rows.forEach((r) => r.forEach(walk)); break;
+      case 'arr': x.rows.forEach((r) => r.forEach((a) => walk(a))); break;
       default: break;
     }
   };

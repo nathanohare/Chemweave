@@ -893,7 +893,7 @@ export class SheetAnalysis {
 
   /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step; after an answer is taken back (`keepRedo`), not over the steps that can be redone. */
   private saveSolverModel(s: Sheet, mm: SolverModel, keepRedo = false): void {
-    if (keepRedo && this.wb.canRedo()) { this.keptModels.set(s, mm); return; }
+    if (keepRedo && s.wb.canRedo()) { this.keptModels.set(s, mm); return; }
     this.keptModels.delete(s);
     const next = this.solverNames(s, mm);
     if (!next) return;

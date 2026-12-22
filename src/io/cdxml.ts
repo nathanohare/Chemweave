@@ -35,6 +35,7 @@ import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
+import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
@@ -2990,7 +2991,8 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     if (!mime) return { hash };
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
-    const px = imageSize(bytes, mime);
+    // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
+    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;

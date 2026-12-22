@@ -87,7 +87,7 @@ describe('tool windows after another tab is shown', () => {
     expect(g.wb.undoLabel).toBe(steps);
   });
 
-  it('Custom Views neither shows nor deletes a view of a workbook that is not in front', () => {
+  it('Custom Views neither shows nor deletes a view of a workbook that is not in front', async () => {
     const g = rig();
     g.wb.edit('view', () => g.wb.setCustomViews([{ name: 'Print', guid: '{1}', activeSheet: 'Sheet1', printSettings: false, hiddenAndFilters: false, sheets: [] } as never]));
     vi.stubGlobal('confirm', () => true);
@@ -101,7 +101,7 @@ describe('tool windows after another tab is shown', () => {
     expect(ToolWindow.open!.d.querySelector('.tool-error')!.textContent).toContain('opened for another workbook');
     showTab(g, g.wb);
     byText(ToolWindow.open!.d, 'Delete').click();
-    expect(g.wb.customViews).toHaveLength(0);
+    await vi.waitFor(() => expect(g.wb.customViews).toHaveLength(0));
   });
 
   it('a Find All result goes nowhere while another tab shows', () => {

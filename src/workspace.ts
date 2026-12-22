@@ -35,7 +35,7 @@ import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff
 import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, savesAsDownload, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -302,52 +302,59 @@ export function valuesFileLoses(sheet: Sheet, ext: string): boolean {
 /** CSV and SD files, which keep one sheet's values (and an SD file its structures) and nothing else. */
 const VALUES_FILES = new Set(['csv', 'sdf', 'sd']);
 
-/** The formatting a workbook read from a CSV or SD file came with, to tell formatting added by hand from it. */
-const formatsRead = new WeakMap<Workbook, string>();
+/** How many cells, rows and columns of each sheet have each look (formatsOf). */
+type Formats = Map<string, number>;
+
+/** The formatting a workbook read from a CSV or SD file came with, or was last saved to one with, to tell formatting added by hand from it. */
+const formatsRead = new WeakMap<Workbook, { formats: Formats; ext: string }>();
+
+/** The look opening an SD file gives its header row (bold, a thin line below): never added by hand, wherever the row's cells have moved. */
+function isRecordHeader(st: CellStyle): boolean {
+  const { bold, borders, ...rest } = st;
+  delete rest.numFmt;
+  const b = borders?.bottom;
+  return bold === true && b?.style === 'thin' && !b.color && Object.keys(borders!).length === 1 && !Object.keys(rest).length;
+}
 
 /**
- * The formatting of every sheet of a workbook, as one string to compare. Number formats are left
+ * The formatting of every sheet of a workbook, to compare: how many cells (rows, columns) have each
+ * look, not where they are, since inserting, deleting and sorting move them. Number formats are left
  * out: the file keeps each value as it shows (12%, a date, 5 mL, 1.50), and typing gives a cell
- * the format of what was typed. `only`: just the cells it says yes to (and no rows, columns or blocks).
+ * the format of what was typed. For an SD file (`ext`), so is the look of the header row, the
+ * first row with a cell of it, which opening the file gives again.
  */
-function formatsOf(book: Workbook, only?: (row: number, look: CellStyle) => boolean): string {
-  const look = (st: CellStyle | undefined, row = -1): string | null => {
-    if (!st) return null;
-    const rest: CellStyle = { ...st };
-    delete rest.numFmt;
-    if (only && !only(row, rest)) return null;
-    return Object.keys(rest).length ? JSON.stringify(rest) : null;
-  };
-  const lines = (m: Map<number, CellStyle>) => [...m].flatMap(([k, st]) => { const l = look(st); return l ? [`${k}:${l}`] : []; }).sort();
-  return JSON.stringify(book.sheets.map((s) => {
-    const cells: string[] = [];
-    for (const [k, c] of s.cells) { const l = look(c.style, rowOf(k)); if (l) cells.push(`${k}:${l}`); }
-    const ranges = s.rangeStyles.flatMap((x) => { const l = look(x.style); return l ? [`${JSON.stringify(x.range)}:${l}`] : []; });
-    const rows = lines(s.rowStyles), cols = lines(s.colStyles);
-    // (a sheet with none, as one added since, is the same as no sheet)
-    return cells.length || rows.length || cols.length || ranges.length ? [s.uid, cells.sort(), rows, cols, ranges] : null;
-  }).filter((x) => x));
+function formatsOf(book: Workbook, ext: string): Formats {
+  const out: Formats = new Map();
+  for (const s of book.sheets) {
+    const add = (kind: string, st: CellStyle | undefined, n = 1) => {
+      if (!st) return;
+      const rest: CellStyle = { ...st };
+      delete rest.numFmt;
+      if (!Object.keys(rest).length) return;
+      const k = `${s.uid} ${kind} ${JSON.stringify(rest)}`;
+      out.set(k, (out.get(k) ?? 0) + n);
+    };
+    const heads = new Set<number>();
+    let head = Infinity;
+    if (ext !== CSV.extension) for (const [k, c] of s.cells) if (c.style && isRecordHeader(c.style)) { heads.add(k); head = Math.min(head, rowOf(k)); }
+    for (const [k, c] of s.cells) if (!heads.has(k) || rowOf(k) !== head) add('cell', c.style);
+    for (const st of s.rowStyles.values()) add('row', st);
+    for (const st of s.colStyles.values()) add('col', st);
+    for (const { range: R, style } of s.rangeStyles) add('cell', style, (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1));
+  }
+  return out;
 }
 
 /**
- * The formatting opening a CSV or SD file gives a workbook, for one restored from a copy of another
- * kind (a recovery copy or an earlier version, kept as a workbook), whose own formatting may have been
- * added by hand: none for a CSV file, and an SD file's header row (io/sheet-files.ts readSdf).
+ * Whether the sheets of a workbook have formatting a CSV or SD file would leave out: bold, fills or
+ * borders (not number formats: see formatsOf) other than what opening such a file gave them (an SD
+ * file's header row) or it was last saved to one with. All of it counts for a workbook that was
+ * never either.
  */
-function formatsOpened(book: Workbook, ext: string): string {
-  return formatsOf(book, (row, look) => ext !== CSV.extension && row === 0 && look.bold === true && look.borders?.bottom?.style === 'thin'
-    && Object.keys(look).every((k) => k === 'bold' || k === 'borders') && Object.keys(look.borders).length === 1);
-}
-
-/**
- * Whether the sheets of a workbook read from a CSV or SD file have formatting other than what
- * opening the file gave them (an SD file's header row): bold, fills or borders added by hand,
- * which the file would leave out (not number formats: see formatsOf). False for a workbook not
- * read from one.
- */
-export function formattedByHand(book: Workbook): boolean {
-  const read = formatsRead.get(book);
-  return read !== undefined && read !== formatsOf(book);
+export function formattedByHand(book: Workbook, ext = formatsRead.get(book)?.ext ?? CSV.extension): boolean {
+  const read = formatsRead.get(book)?.formats;
+  for (const [look, n] of formatsOf(book, ext)) if (n > (read?.get(look) ?? 0)) return true;
+  return false;
 }
 
 /**
@@ -359,7 +366,7 @@ export function valuesFileLeavesOut(book: Workbook, ext: string): string {
   const others = book.sheets.length - 1;
   if (others > 0) out.push(others === 1 ? 'the other sheet' : `the other ${others} sheets`);
   out.push(...valuesFileLosses(book.sheet, ext));
-  if (formattedByHand(book)) out.push('formatting');
+  if (formattedByHand(book, ext)) out.push('formatting');
   return out.length > 1 ? `${out.slice(0, -1).join(', ')} and ${out[out.length - 1]}` : out.join('');
 }
 
@@ -1220,9 +1227,10 @@ export class Workspace {
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
-    // (a copy kept as a workbook, reopened under its CSV or SD file's name, holds formatting added by hand too)
-    const kind = extensionOf(name);
-    if (VALUES_FILES.has(kind)) formatsRead.set(book, VALUES_FILES.has(extensionOf(file)) ? formatsOf(book) : formatsOpened(book, kind));
+    // (a copy of a CSV or SD tab kept as a workbook, opened again under the tab's name after a crash:
+    // the file itself has none of the copy's formatting)
+    const ext = extensionOf(name);
+    if (VALUES_FILES.has(ext)) formatsRead.set(book, { ext, formats: VALUES_FILES.has(extensionOf(file)) ? formatsOf(book, ext) : new Map() });
     this.place(t, at);
     if (spare) this.dropUntouched(spare);
     const n = book.sheets.length;
@@ -1678,9 +1686,13 @@ export class Workspace {
     return '';
   }
 
+  /** Tabs whose Save has just asked about keeping the CSV or SD format, a workbook chosen: Save As does not ask again. */
+  private workbookChosen = new WeakSet<Tab>();
+
   async saveAs(tab: Tab = this.active): Promise<boolean> {
+    const asWorkbook = this.workbookChosen.delete(tab);
     if (tab.mode === 'si') return this.hooks.si ? this.hooks.si.saveAs(tab) : false;
-    return this.saveAsTelling(this.mainOf(tab), []);
+    return this.saveAsTelling(this.mainOf(tab), [], asWorkbook);
   }
 
   /** What was done for a Save As that then wasn't saved, still to be told. */
@@ -1690,17 +1702,26 @@ export class Workspace {
   }
 
   /** Save As, with `said` to tell in its message: from a Save As before it that ended in asking for another place. */
-  private async saveAsTelling(tab: Tab, said: string[]): Promise<boolean> {
+  private async saveAsTelling(tab: Tab, said: string[], asWorkbook = false): Promise<boolean> {
     const types = SAVE_TYPES[tab.mode];
     const ext = extensionOf(tab.name);
     // (a file of another kind, such as a template, as the usual kind: a workbook with macros as .xlsm)
     // (a CSV or SD file that would leave something out is offered as a workbook first, as its copy in a workspace is)
-    const workbook = !!tab.book && VALUES_FILES.has(ext) && valuesFileLeavesOut(tab.book, ext) !== '';
-    const first = (workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === ext)) ?? (tab.book?.macros ? XLSM : types[0]);
+    const lost = tab.book && VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
+    let workbook = lost !== '', asked = false;
+    // (a browser with no Save window downloads the name offered: the question about keeping the
+    // format comes first there, and is not asked again as the file is written)
+    if (workbook && !asWorkbook && this.hooks.valuesFile && savesAsDownload()) {
+      const answer = await this.hooks.valuesFile(tab.name, ext === 'csv' ? 'csv' : 'sd', lost);
+      if (answer === 'cancel' || !this.tabs.includes(tab)) return this.tellUnsaved(said);
+      workbook = answer === 'save-as';
+      asked = true;
+    }
+    const first = (workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(tab.name, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return this.tellUnsaved(said);
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
-    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more]);
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -1709,8 +1730,8 @@ export class Workspace {
   /** Each tab's save in progress (the last one started), which the next save of it waits for. */
   private writing = new Map<Tab, Promise<unknown>>();
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = []): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `asked`: keeping its CSV or SD format was asked about already. */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], asked = false): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -1726,14 +1747,14 @@ export class Workspace {
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said, asked);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
       if (going.on) this.hooks.written?.(tab);
     }
     // (Save As, asked once this save is over)
-    if (got === 'save-as') return said.length ? this.saveAsTelling(tab, said) : this.saveAs(tab);
+    if (got === 'save-as') return said.length ? this.saveAsTelling(tab, said, this.workbookChosen.delete(tab)) : this.saveAs(tab);
     return got || this.tellUnsaved(said);
   }
 
@@ -1751,7 +1772,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = []): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], asked = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -1770,10 +1791,10 @@ export class Workspace {
       if (tab.book && !auto) {
         const ext = extensionOf(name);
         const lost = VALUES_FILES.has(ext) ? valuesFileLeavesOut(tab.book, ext) : '';
-        if (lost && this.hooks.valuesFile) {
+        if (lost && !asked && this.hooks.valuesFile) {
           const answer = await this.hooks.valuesFile(name, ext === 'csv' ? 'csv' : 'sd', lost);
           if (answer === 'cancel') return false;
-          if (answer === 'save-as') return 'save-as';
+          if (answer === 'save-as') { this.workbookChosen.add(tab); return 'save-as'; }
         }
         if ((ext === 'xlsx' || ext === 'xlsm') && VALUES_FILES.has(extensionOf(tab.name)) && excelLimitNote(tab.book) && this.hooks.excelLimit && !(await this.hooks.excelLimit(name))) return false;
       }
@@ -1801,7 +1822,7 @@ export class Workspace {
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, enc.data, enc.type);
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
-      if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, formatsOf(tab.book));
+      if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, { ext: extensionOf(name), formats: formatsOf(tab.book, extensionOf(name)) });
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
       else if (!enc.pictureNote) this.autoTold.delete(tab);

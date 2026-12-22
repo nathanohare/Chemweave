@@ -269,6 +269,11 @@ export function savedPath(path: string, types: { extension: string }[]): string 
   return types.some((t) => name.endsWith('.' + t.extension.toLowerCase())) ? path : path + '.' + types[0].extension;
 }
 
+/** Whether saveFileDialog asks nothing and the file is downloaded under the name suggested (Firefox and Safari). */
+export function savesAsDownload(): boolean {
+  return !desktop && !pw.showSaveFilePicker;
+}
+
 /**
  * Ask where to save, offering one or more file types (the first is the default). The type
  * chosen is the extension of the name returned. Null when the user cancels. In browsers

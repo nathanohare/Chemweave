@@ -38,6 +38,8 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 export { fitPasted, typicalBondLength };
 import { fxDrawingReady } from '../render/fx-ready';
 import { fxPicturesReady, hasFx } from '../render/picture-fx';
+import { turnedSvgImage } from '../render/upright';
+import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
@@ -48,7 +50,7 @@ import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
-import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -930,7 +932,8 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
 /**
  * The selected things (everything when `sel` is null) as an SVG picture, or null when there is
  * nothing to show. A picture made as SVG here (a crystal structure, say) picked on its own goes
- * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture.
+ * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture
+ * (not one with a border, rounded corners or a shadow, which its own file doesn't have).
  */
 export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string | null {
   return partSvg(extractDrawing(doc, sel), margin);
@@ -940,7 +943,7 @@ export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string 
 function partSvg(part: Doc, margin = 2): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
-  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
+  if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
     try {
       // (without a drawing of ours the picture holds from before: the caller puts in the one it is now,
       // when drawings are kept in pictures, and none is kept otherwise)
@@ -995,25 +998,37 @@ export function missedPicturesNote(n: number): string {
 
 /**
  * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
- * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
- * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
+ * background removed) or flipped drawn as shown, through drawingSvgToShare, never as its original;
+ * others as themselves (an SVG picture as its own file, one with a frame or shadow and any other
+ * picture inside an SVG, a turned photo upright), sized as placed, in points.
  */
-export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; look?: FigureLook; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
   const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
-  if (hasFx(o.fx)) {
+  const { frame = 0, frameColor, shadow } = o.look ?? {};
+  if (hasFx(o.fx) || o.flipH || o.flipV) {
+    const look = { ...(frame ? { line: frame, ...(frameColor ? { lineColor: frameColor } : {}) } : {}), ...(shadow ? { shadow } : {}) };
     const d = new Doc();
-    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), ...(o.fx ? { fx: o.fx } : {}), ...(frame || shadow ? { look } : {}), ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
-  if (/^data:image\/svg\+xml/.test(o.src)) {
+  let src = o.src;
+  if (/^data:image\/svg\+xml/.test(src)) {
     try {
       // (without a drawing of ours the picture holds from before, as Copy as SVG of a drawing's picture gives it)
-      return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
+      const svg = withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes));
+      if (!frame && !shadow) return { svg, missed: 0 };
+      src = dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
     } catch { /* goes inside an SVG below */ }
   }
-  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`, missed: 0 };
+  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const image = turnedSvgImage(src, 0, 0, w, h) ?? `<image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc(src)}"/>`;
+  // (a frame and shadow as a picture on a slide has them in an SVG: a plain gray box for the shadow, and white under the picture, as on the page)
+  const off = shadow ? SHADOWS[shadow].off : 0;
+  const under = shadow ? `<rect x="${off}" y="${off}" width="${w}" height="${h}" fill="${shadow === 'soft' ? '#c9c9c9' : '#8c8c8c'}"/><rect width="${w}" height="${h}" fill="#ffffff"/>` : '';
+  const edge = frame ? `<rect width="${w}" height="${h}" fill="none" stroke="${esc(frameColor ?? '#000000')}" stroke-width="${frame}"/>` : '';
+  const [l, t, r, b] = lookExtent(o.look), W = +(w + l + r).toFixed(2), H = +(h + t + b).toFixed(2);
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${W}pt" height="${H}pt" viewBox="${-l || 0} ${-t || 0} ${W} ${H}">${under}${image}${edge}</svg>`, missed: 0 };
 }
 
 /**

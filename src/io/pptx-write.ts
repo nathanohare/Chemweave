@@ -47,6 +47,7 @@ import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, type KeptPar
 import { oleIds, olePrint, picturePrint, svgWithDrawing, type KeptOle, type KeptPicture } from './ole-kept';
 import { facesToEmbed, toEot, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
+import { srcTurn, uprightPicture } from '../render/upright';
 import { picturePart } from './picture-parts';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
 import { FADE, tint } from '../colours';
@@ -888,7 +889,7 @@ class Writer {
     let blip: BlipIds | null = null;
     if (bg.kind === 'picture') {
       try {
-        const pic = fromDataUrl(bg.src);
+        const pic = await uprightPicture(fromDataUrl(bg.src), this.opts.svgToPng);
         const { mime, bytes } = pic;
         const ext = mediaExt(pic);
         if (ext === 'svg') {
@@ -1248,6 +1249,7 @@ class Writer {
     // (an SVG picture fill goes with a PNG of it for PowerPoint, made here before the shapes are written)
     for (const sh of doc.shapes.values()) {
       const src = sh.picFill?.src;
+      if (src && !this.uprightFills.has(src) && srcTurn(src) > 1) this.uprightFills.set(src, await uprightPicture(fromDataUrl(src), this.opts.svgToPng));
       if (!src || this.svgFills.has(src) || !/^data:image\/svg\+xml[;,]/.test(src)) continue;
       try {
         const px = sh.picFill!.px ?? { w: Math.abs(sh.x2 - sh.x1), h: Math.abs(sh.y2 - sh.y1) };
@@ -1982,12 +1984,14 @@ class Writer {
 
   /** PNGs of the SVG picture fills on the slide being written, by the fill's data URL (made in slide). */
   private svgFills = new Map<string, Uint8Array>();
+  /** The picture fills turned by their Exif orientation, upright (made in slide). */
+  private uprightFills = new Map<string, { mime: string; bytes: Uint8Array; ext?: string }>();
 
   /** A shape's picture fill as PowerPoint's blipFill, the picture added to the file (null when it can't be read). */
   private picFillXml(path: string, f: NonNullable<Shape['picFill']>): string | null {
     let pic: { mime: string; bytes: Uint8Array; ext?: string };
     try {
-      pic = fromDataUrl(f.src);
+      pic = this.uprightFills.get(f.src) ?? fromDataUrl(f.src);
     } catch {
       return null;
     }
@@ -2049,6 +2053,8 @@ class Writer {
     } catch {
       return '';
     }
+    // (a photo turned by its Exif orientation goes in upright)
+    ({ mime, bytes } = await uprightPicture({ mime, bytes }, this.opts.svgToPng));
     const ext = mediaExt({ mime, bytes, ext: came });
     if (!ext) return '';
     const fx = tidyFx(pic?.fx);
