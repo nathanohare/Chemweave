@@ -12114,9 +12114,10 @@ export function applyCharge(doc: Doc, id: number, charge: number, circled: boole
   for (const s of near) doc.removeShape(s.id);
   if (ring && Math.abs(charge) === 1) {
     const size = 4.5;
+    // (placed round the label as it will be: a charge can add or take away a hydrogen)
+    doc.updateAtom(id, { charge, hideCharge: true });
     const at = spot(doc.atoms.get(id)!, size);
     doc.addShape({ kind: 'symbol', symbol: charge > 0 ? 'CirclePlus' : 'CircleMinus', x1: at.x - size / 2, y1: at.y - size / 2, x2: at.x + size / 2, y2: at.y + size / 2 });
-    doc.updateAtom(id, { charge, hideCharge: true });
   } else doc.updateAtom(id, { charge, hideCharge: undefined });
 }
 

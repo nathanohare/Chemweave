@@ -939,7 +939,7 @@ function arrowStarts(doc: Doc, m: Measure, from: PushEnd, c1: Vec, tail: Vec, le
   // swings out wide, across where the next one goes)
   const aside = (s: Shape) => {
     const owner = pairOwner(doc, s), a = owner === null ? null : doc.atoms.get(owner);
-    return a ? 0.5 * Math.max(0, Math.cos(50 * DEG) - dot(norm(sub(shapeCentre(s), a)), norm(sub(c1, a)))) : 0;
+    return a ? Math.max(0, Math.cos(50 * DEG) - dot(norm(sub(shapeCentre(s), a)), norm(sub(c1, a)))) : 0;
   };
   // (the first is the one `from` names)
   return facing.length < 2 ? [{ at: tail, out: lean, cost: 0 }]
