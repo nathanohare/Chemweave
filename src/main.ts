@@ -1141,6 +1141,7 @@ const pagePens: InkPens = {
   tool: () => (onPageInk() ? PAGE_INK_TOOLS[editor.toolName] ?? null : null),
   always: () => (onPageInk() && editor.options.penInk ? editor.inkNow().pen : null),
   look: (pen) => editor.inkLooks[pen],
+  snap: () => editor.inkSnap,
   stop: () => pickTool('select'),
   changed: () => showInk(),
   write: async (html) => {
@@ -1159,6 +1160,8 @@ const pagePens: InkPens = {
 const inkHost: InkOptionsHost = {
   now: () => pageInkNow()?.now() ?? editor.inkNow(),
   set: (pen, patch) => { if (!pageInkNow()?.set(patch)) editor.setInkLook(pen, patch); showInk(); storeSettings(); },
+  snap: () => editor.inkSnap,
+  setSnap: (on) => { editor.inkSnap = on; showInk(); storeSettings(); },
 };
 const inkShown = inkRows.map((row) => inkOptions(row, inkHost));
 /** Shows the Ink toolbox's options as they are now (null until it is built). */
@@ -1168,7 +1171,7 @@ function showInk(): void {
   for (const f of inkShown) f();
   inkToolbox?.();
   for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`:is(.ribbon, .toolbox) button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
-  for (const b of document.querySelectorAll('[data-cmd="pen-draws-ink"]')) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(editor.options.penInk));
+  for (const [cmd, on] of [['pen-draws-ink', editor.options.penInk], ['ink-snap', editor.inkSnap]] as const) for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(on));
 }
 editor.onToolChange = (name) => {
   toolbar.setActive(name);
@@ -11867,6 +11870,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'ink-snap': () => COMMANDS['ink-snap'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -13827,6 +13831,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'ink-snap': () => COMMANDS['ink-snap'](),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -14884,6 +14889,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'ink-pen': () => pickTool(editor.toolName === 'ink-pen' ? 'select' : 'ink-pen'),
   'ink-highlighter': () => pickTool(editor.toolName === 'ink-highlighter' ? 'select' : 'ink-highlighter'),
   'ink-eraser': () => pickTool(editor.toolName === 'ink-eraser' ? 'select' : 'ink-eraser'),
+  'ink-snap': () => inkHost.setSnap(!editor.inkSnap),
   'pen-draws-ink': () => { editor.options.penInk = !editor.options.penInk; showInk(); storeSettings(); },
   'dark-page': () => { showDark(!dark.on); storeSettings(); },
   'dark-colours': () => settingsWindow.open('dark'),
@@ -17646,6 +17652,7 @@ function currentSettings(): Settings {
     touchMode: touchMode(),
     penInk: editor.options.penInk,
     inkLooks: editor.inkLooks,
+    inkSnap: editor.inkSnap,
     chemTyping: typingPrefs.chemistry,
     autoChemRules: { ...DEFAULT_SETTINGS.autoChemRules, ...typingPrefs.autoChemRules },
     stereoItalic: typingPrefs.stereoItalic,
@@ -17937,6 +17944,7 @@ function applySettings(s: Settings): void {
   setTouchMode(s.touchMode);
   editor.options.penInk = s.penInk;
   editor.inkLooks = structuredClone(s.inkLooks);
+  editor.inkSnap = s.inkSnap;
   showInk();
   modeColours = s.modeColours;
   applyModeColours(ws.active.mode, modeColours);
@@ -21620,7 +21628,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     id: 'toolboxes', group: 'Appearance and Workspace', title: 'Ribbon, Toolboxes and Bars',
     words: 'toolbox ribbon classic simplified one row two rows collapse auto fold menu bar file tabs title bar text formatting bar scroll bars icons icon set classic chemdraw color category shapes cells grid lines raised bevel button size tooltips touch mode stylus pen ink draw',
     open: toolboxPreferences,
-    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode', 'penInk', 'inkLooks']),
+    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode', 'penInk', 'inkLooks', 'inkSnap']),
   },
   {
     id: 'canvas-view', group: 'Appearance and Workspace', title: 'Canvas Page and Navigation',

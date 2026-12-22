@@ -45,7 +45,7 @@ import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
 import { fieldLength } from './para-rows';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
-import { WORD_HIGHLIGHTS } from '../io/docx-base';
+import { closeHighlightMenu, FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { searchDocument } from '../document/navigation';
@@ -61,6 +61,7 @@ import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
 import { cellsText, countText, documentText, rangeText, rangesText } from '../document/word-count';
 import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { addInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
@@ -1429,6 +1430,7 @@ export class DocumentMode {
     this.stopReading();
     t.document.listener = () => {};
     this.closeMenu();
+    closeHighlightMenu();
     this.notes.clear();
     this.finder.close(false);
   }
@@ -2149,60 +2151,20 @@ export class DocumentMode {
   }
 
   /** The highlighter's colour (the bar under "ab"); yellow to start with, as in Word. */
-  private highlighter = '#ffff00';
+  private highlighter = FIRST_HIGHLIGHT;
   /** The style chosen for the last table inserted (offered first next time). */
   private lastTableKind = 'grid';
   private keepTableTab = false;
 
   /** Word's highlighter colours, then no colour and any other colour. */
   private highlightMenu(): void {
-    this.closeMenu();
-    const anchor = this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!;
-    const menu = document.createElement('div');
-    menu.className = 'hl-menu';
-    menu.setAttribute('role', 'menu');
-    const grid = document.createElement('div');
-    grid.className = 'hl-grid';
     // the text being typed in (a table cell, a text box or a note too), as the Text Highlight Color button
-    const cur = this.file?.textEd.currentStyle().highlight;
-    const use = (c: string | undefined) => {
-      this.closeMenu();
+    showHighlightMenu(this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter, word: true }, (c) => {
       if (c) this.highlighter = c;
       this.paintHighlighter();
       if (this.file) this.setTextStyle({ highlight: c });
       this.focus();
-    };
-    for (const [name, c] of Object.entries(WORD_HIGHLIGHTS)) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.style.background = c;
-      b.title = name.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, (x) => x.toUpperCase());
-      b.setAttribute('aria-pressed', String(cur === c));
-      b.addEventListener('mousedown', (e) => e.preventDefault());
-      b.addEventListener('click', () => use(c));
-      grid.append(b);
-    }
-    const row = document.createElement('div');
-    row.className = 'hl-row';
-    const none = document.createElement('button');
-    none.type = 'button';
-    none.textContent = 'No Color';
-    none.title = 'Remove highlighting from the selected text';
-    none.addEventListener('mousedown', (e) => e.preventDefault());
-    none.addEventListener('click', () => use(undefined));
-    const other = document.createElement('input');
-    other.type = 'color';
-    other.value = this.highlighter;
-    other.title = 'Any other color (saved to Word as shading, which it shows the same way)';
-    other.addEventListener('change', () => use(other.value));
-    row.append(none, other);
-    menu.append(grid, row);
-    document.body.append(menu);
-    const r = anchor.getBoundingClientRect();
-    menu.style.left = `${Math.max(4, Math.min(r.left - 60, window.innerWidth - menu.offsetWidth - 4))}px`;
-    menu.style.top = `${r.bottom + 4}px`;
-    this.menu = menu;
-    document.addEventListener('pointerdown', this.closeMenuOutside, true);
+    });
   }
 
   private paintHighlighter(): void {
@@ -2973,6 +2935,13 @@ export class DocumentMode {
         const had = new Set(Object.keys(this.file?.t.objects ?? {}));
         change(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (d, lay) => addInk(d, lay, ...s));
         return Object.keys(this.file?.t.objects ?? {}).filter((id) => !had.has(id)).map(Number);
+      },
+      snap: (stroke, look) => {
+        const f = this.file, t = f && highlightUnder(f.t, f.layout(), stroke, look.color, f.ed.track?.() ?? null);
+        if (!f || !t) return false;
+        const was = f.t;
+        change('Highlight', (d) => ({ ...d, t }));
+        return f.t !== was;
       },
       remove: (ids) => change('Erase Ink', (d) => removeInk(d, ids)),
       move: (ids, dx, dy) => change('Move', (d, lay) => moveInk(d, lay, ids, dx, dy)),
