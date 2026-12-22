@@ -625,7 +625,7 @@ export function resonanceOf(doc: Doc, atoms: Iterable<number>, /** Nothing for a
   }
   const kept = rest.slice(0, MAX_SHOWN - 1), left = rest.length - kept.length;
   if (left) notes.push(`${left} more structure${left > 1 ? 's are' : ' is'} not shown.${parts.length > 1 ? ' Select a part of the structure to see its own.' : ''}`);
-  if (folded.length) notes.push(`Expand ${list([...new Set(folded.map((a) => a.label!.replace(/(?<=[A-Za-z)])\d/g, (d) => String.fromCharCode(0x2080 + +d))))])} to let ${folded.length > 1 ? 'them' : 'it'} take part.`);
+  if (folded.length) notes.push(`Expand ${list([...new Set(folded.map((a) => a.label!.replace(/([A-Za-z)])(\d)/g, (_, c: string, d: string) => c + String.fromCharCode(0x2080 + +d))))])} to let ${folded.length > 1 ? 'them' : 'it'} take part.`);
   return { base, frame: f, list: inOrder(f, drawn, kept), notes, picked: [...picked] };
 }
 
