@@ -47,7 +47,7 @@ import { fieldLength } from './para-rows';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { closeHighlightMenu, FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
-import { pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { searchDocument } from '../document/navigation';
 import type { NavHit } from '../document/navigation';
@@ -376,8 +376,6 @@ const VIEW_COMMANDS: Record<string, DocViewKind> = {
 /** Our own copy of document text, figures and all, for pasting back into a document. */
 const OWN_KIND = 'chem-illustrator-document';
 
-/** Said when Keep Text Only meets a drawing with no text. */
-const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 /** Said when Paste finds nothing a document takes. */
 const NOTHING_TO_PASTE = 'There is nothing to paste here.';
 

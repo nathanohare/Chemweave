@@ -43,7 +43,7 @@ describe('an any-bond drawn as a single bond is said', () => {
     const fill = vi.fn();
     const box = run<(h: number, got: object) => Promise<string>>(from('async function pasteIntoSpeciesBox(', '\n}\n'), 'pasteIntoSpeciesBox', {
       sameDrawing: stay, chem: { ready: true, smilesToMol }, molfileOrSmiles, molContents, doc: { style: ACS_1996 }, ownMolfile, is3D: () => false, structureDoc, drawnLeftOut, cxLeftOutNote,
-      labelsAllowPaste: async () => true, askStereoGroups: async () => 'renumber', editor: { fillSpeciesBox: fill }, flash: (m: string) => flashes.push(m),
+      labelsAllowPaste: async () => true, askStereoGroups: async () => 'renumber', editor: { fillSpeciesBox: fill, boxHeld: () => false }, flash: (m: string) => flashes.push(m),
     });
     expect(await box(1, { kind: 'text', text: 'C~C' })).toBe('filled');
     expect(fill).toHaveBeenCalledTimes(1);

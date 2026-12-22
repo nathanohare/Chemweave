@@ -475,10 +475,16 @@ export function forgetShifts(t: TableData): void { shifts.delete(t); }
 /**
  * Where the cell at `r,c` of table `from` is in table `to` when `to` was made from it by putting in or taking out rows or
  * columns; null when that cell was taken out. The same place when `to` wasn't made that way (or isn't known to be).
+ * A place joined into another cell in `to` is that cell's.
  * (`to` is the very table the commands made, which the document keeps as it is; `from` is a copy of the old one, so it
  * is told by its size.)
  */
 export function cellMovedTo(from: TableData, to: TableData, r: number, c: number): { r: number; c: number } | null {
+  const at = renumbered(from, to, r, c);
+  return at && coveringCell(to, at.r, at.c);
+}
+
+function renumbered(from: TableData, to: TableData, r: number, c: number): { r: number; c: number } | null {
   const steps = shifts.get(to);
   // (the same table: nothing was renumbered between them)
   if (!steps || from === to) return { r, c };
@@ -600,14 +606,53 @@ function tidySpan(cell: TableCell): TableCell {
 export function setSpan(t: TableData, r: number, c: number, span: number): TableData {
   const s = Math.max(1, Math.min(Math.floor(span), t.cols.length - c));
   const rows = t.rows.map((row, k) => k !== r ? row : row.map((cell, j) => j === c ? tidySpan({ ...cell, span: s }) : cell));
-  return { ...t, rows };
+  return takeCovered(t, { ...t, rows }, r, c);
 }
 
 /** Merge a cell down into the rows under it (documents), or split it again with 1. */
 export function setRowSpan(t: TableData, r: number, c: number, down: number): TableData {
   const s = Math.max(1, Math.min(Math.floor(down), t.rows.length - r));
   const rows = t.rows.map((row, k) => k !== r ? row : row.map((cell, j) => j === c ? tidySpan({ ...cell, rowSpan: s }) : cell));
-  return { ...t, rows };
+  return takeCovered(t, { ...t, rows }, r, c);
+}
+
+/** Do any of these runs say anything? */
+const hasText = (x: TableCell): boolean => x.runs.some((y) => y.text);
+
+/** The text of `next` after the text of `cell`: as a new paragraph, or after a space on the same line. */
+function joinText(cell: TableCell, next: TableCell, how: 'paragraph' | 'space'): Pick<TableCell, 'runs' | 'paras'> {
+  if (!hasText(next)) return { runs: cell.runs, paras: cell.paras };
+  if (!hasText(cell)) return { runs: next.runs, paras: next.paras };
+  // (the separator has the look of the text before it, not that text's link, comment or tracked change)
+  const runs = [...cell.runs, { ...rt.lookOnly(rt.styleOf(cell.runs[cell.runs.length - 1])), text: how === 'space' ? ' ' : '\n' }, ...next.runs];
+  if (!cell.paras && !next.paras) return { runs };
+  const lines = (x: TableCell) => x.runs.reduce((a, y) => a + (y.text.match(/\n/g)?.length ?? 0), 0) + 1;
+  const own = (x: TableCell) => Array.from({ length: lines(x) }, (_, i) => x.paras?.[i] ?? {});
+  // (on the same line, the first of the next cell's paragraphs is the last of this one's)
+  return { runs, paras: [...own(cell), ...(how === 'space' ? own(next).slice(1) : own(next))] };
+}
+
+/**
+ * The text of the cells the one at `r, c` covers in `joined` and didn't in `was` goes into it, as Merge Right
+ * and Merge Down put it (after a space along a row, as a new paragraph from a row below): a covered cell isn't
+ * drawn or saved, so text left in it would be lost.
+ */
+function takeCovered(was: TableData, joined: TableData, r: number, c: number): TableData {
+  let into = joined.rows[r]?.[c], row = r;
+  if (!into) return joined;
+  const hidden = new Set<TableCell>();
+  joined.rows.forEach((cells, rr) => cells.forEach((cell, cc) => {
+    const o = coveringCell(joined, rr, cc);
+    if (o.r !== r || o.c !== c || (rr === r && cc === c) || isCovered(was, rr, cc)) return;
+    hidden.add(cell);
+    if (!hasText(cell)) return;
+    const { paras: _, ...rest } = into!, { runs, paras } = joinText(into!, cell, rr === row ? 'space' : 'paragraph');
+    into = { ...rest, runs, ...(paras ? { paras } : {}) };
+    row = rr;
+  }));
+  if (!hidden.size) return joined;
+  const cleared = ({ paras: _p, span: _s, rowSpan: _r, fig: _f, ...cell }: TableCell): TableCell => ({ ...cell, runs: [] });
+  return { ...joined, rows: joined.rows.map((cells, rr) => cells.map((cell, cc) => (rr === r && cc === c ? into! : hidden.has(cell) ? cleared(cell) : cell))) };
 }
 
 /** Split a merged cell back into single cells (across and down), its text staying in the first. */
@@ -627,24 +672,6 @@ export function canMerge(t: TableData, r: number, c: number, dir: 'right' | 'dow
   return k < t.rows.length && !isCovered(t, k, c) && spanOf(t, k, c) === span;
 }
 
-/**
- * The text of two cells merged into one, with `sep` between them (the text of one alone when the other is empty), and
- * its paragraphs' looks: after a space, the second cell's first paragraph goes on from the first's last.
- */
-function joinedText(cell: TableCell, next: TableCell, sep: ' ' | '\n'): Pick<TableCell, 'runs' | 'paras'> {
-  const has = (x: TableCell) => x.runs.some((y) => y.text);
-  if (!has(next)) return { runs: cell.runs, paras: cell.paras };
-  if (!has(cell)) return { runs: next.runs, paras: next.paras };
-  // (the separator has the look of the text before it, not that text's link, comment or tracked change)
-  const runs = [...cell.runs, { ...rt.lookOnly(rt.styleOf(cell.runs[cell.runs.length - 1])), text: sep }, ...next.runs];
-  if (!cell.paras && !next.paras) return { runs };
-  const looks = (x: TableCell) => {
-    const n = x.runs.reduce((a, y) => a + (y.text.match(/\n/g)?.length ?? 0), 0) + 1;
-    return Array.from({ length: n }, (_, i) => x.paras?.[i] ?? {});
-  };
-  return { runs, paras: [...looks(cell), ...looks(next).slice(sep === ' ' ? 1 : 0)] };
-}
-
 /** A cell with other text in it. */
 function withText(x: TableCell, text: Pick<TableCell, 'runs' | 'paras'>): TableCell {
   const out: TableCell = { ...x, runs: text.runs };
@@ -658,7 +685,7 @@ export function mergeDown(t: TableData, r: number, c: number): TableData {
   const down = rowSpanOf(t, r, c);
   const k = r + down;
   const cell = t.rows[r][c], next = t.rows[k][c];
-  const text = joinedText(cell, next, '\n');
+  const text = joinText(cell, next, 'paragraph');
   const joined = setRowSpan(t, r, c, down + rowSpanOf(t, k, c));
   return {
     ...joined,
@@ -757,7 +784,7 @@ export function mergeRight(t: TableData, r: number, c: number): TableData {
   if (!next) return t;
   const nextSpan = spanOf(t, r, c + span);
   const cell = t.rows[r][c];
-  const text = joinedText(cell, next, ' ');
+  const text = joinText(cell, next, 'space');
   const joined = setSpan(t, r, c, span + nextSpan);
   return { ...joined, rows: joined.rows.map((row, rr) => row.map((x, cc) => (rr === r && cc === c ? withText(x, text) : rr === r && cc === c + span ? { runs: [] } : x))) };
 }
