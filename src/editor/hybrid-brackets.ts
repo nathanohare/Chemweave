@@ -65,6 +65,29 @@ function between(a: { x: number; y: number }, m: { x: number; y: number }, n: { 
   return across > 0 && across < 1 && Math.abs((a.x - m.x) * ux + (a.y - m.y) * uy) < h / 2;
 }
 
+/** The δ• signs of radicals' hybrids, each with the atom it is by. */
+function dots(v: View, L: number): { caption: Caption; atom: Atom }[] {
+  const out: { caption: Caption; atom: Atom }[] = [];
+  if (!v.atoms.some((a) => a.radical && a.hybrid === true)) return out;
+  for (const c of v.captions) {
+    if (plain(c) !== 'δ•') continue;
+    let atom: Atom | null = null, near = 1.6 * L;
+    for (const a of v.atoms) { const w = dist(a, c); if (w < near) { near = w; atom = a; } }
+    if (atom) out.push({ caption: c, atom });
+  }
+  return out;
+}
+
+/** What goes with these atoms when they are copied: the brackets and charge of a hybrid wholly among them, and its δ•. */
+export function hybridPartsOf(d: Doc, atoms: ReadonlySet<number>): { captions: number[]; shapes: number[] } {
+  if (![...atoms].some((id) => d.atoms.get(id)?.hybrid)) return { captions: [], shapes: [] };
+  const v = now(d), L = d.style.bondLength, whole = signs(v, L).filter((s) => s.inside.every((id) => atoms.has(id)));
+  return {
+    captions: [...whole.map((s) => s.caption), ...dots(v, L).filter((x) => [...d.fragmentOf(x.atom.id)].every((id) => atoms.has(id))).map((x) => x.caption.id)],
+    shapes: whole.flatMap((s) => s.shapes),
+  };
+}
+
 /** Show on these atoms what a hybrid shows for the whole ion. */
 function showOn(d: Doc, ids: Iterable<number>): void {
   for (const id of ids) if (d.atoms.get(id)?.hybrid) d.updateAtom(id, { hybrid: undefined, hideCharge: undefined });
@@ -78,7 +101,7 @@ export function showLostCharges(d: Doc, ids: Iterable<number>): void {
   const mine = new Set([...ids].filter((id) => d.atoms.get(id)?.hybrid));
   if (!mine.size) return;
   const L = d.style.bondLength, said = new Set(signs(now(d), L).flatMap((s) => s.own));
-  const dots = [...d.captions.values()].filter((c) => plain(c) === 'δ•');
+  const dotted = new Set(dots(now(d), L).map((x) => x.atom.id));
   const seen = new Set<number>();
   for (const id of mine) {
     if (seen.has(id)) continue;
@@ -89,8 +112,19 @@ export function showLostCharges(d: Doc, ids: Iterable<number>): void {
     if (net(own)) showOn(d, own.filter((a) => a.charge).map((a) => a.id));
     // (the electron's δ• are by the atoms it moves over)
     const odd = own.filter((a) => a.radical && a.hybrid === true);
-    if (odd.length && !dots.some((c) => all.some((x) => dist(d.atoms.get(x)!, c) < 1.6 * L))) showOn(d, odd.map((a) => a.id));
+    if (odd.length && !all.some((x) => dotted.has(x))) showOn(d, odd.map((a) => a.id));
   }
+}
+
+/** The atoms joined to this one by a hybrid's bonds before the change. */
+function linked(d: Doc, before: Before, id: number): Set<number> {
+  const bonds = [...d.bonds.values()].filter((b) => !before.has('b' + b.id));
+  for (const [k, was] of before) if (k[0] === 'b' && was) bonds.push(was as Bond);
+  const next = new Map<number, number[]>();
+  for (const b of bonds) if (b.hybrid) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) next.set(p, [...next.get(p) ?? [], q]);
+  const out = new Set([id]);
+  for (const x of out) for (const y of next.get(x) ?? []) out.add(y);
+  return out;
 }
 
 /** Keep hybrids' brackets and charges in step with their atoms as a change finishes (`before`: how what it changed was). Call inside an edit. */
@@ -120,6 +154,20 @@ export function refitHybridBrackets(d: Doc, before: Before): void {
     const c = d.captions.get(s.caption)!;
     d.updateCaption(c.id, { x: c.x + t.x, y: c.y + t.y });
     for (const id of s.shapes) { const b = d.shapes.get(id)!; d.updateShape(id, { x1: b.x1 + t.x, y1: b.y1 + t.y, x2: b.x2 + t.x, y2: b.y2 + t.y }); }
+  }
+  // a radical's δ• go with their atoms, and when its unpaired electron does
+  const signsOf = dots(old, d.style.bondLength), over = new Set([...before].filter(([k, w]) => k[0] === 'a' && w && (w as Atom).radical && (w as Atom).hybrid === true && !d.atoms.get(w.id)?.radical).map(([, w]) => w!.id));
+  if (signsOf.length) {
+    const ended = new Set<number>();
+    for (const id of over) for (const x of linked(d, before, id)) ended.add(x);
+    for (const b of [...d.bonds.values()]) if (b.hybrid && ended.has(b.a1) && ended.has(b.a2)) d.updateBond(b.id, { hybrid: undefined, dpos: 'auto' });
+    showOn(d, ended);
+    for (const { caption, atom } of signsOf) {
+      if (before.has('c' + caption.id)) continue;
+      const a = d.atoms.get(atom.id);
+      if (!a || ended.has(atom.id)) d.removeCaption(caption.id);
+      else if (a.x !== atom.x || a.y !== atom.y) d.updateCaption(caption.id, { x: caption.x + a.x - atom.x, y: caption.y + a.y - atom.y });
+    }
   }
   // a copy made without its brackets
   showLostCharges(d, [...before].filter(([k, was]) => k[0] === 'a' && !was).map(([k]) => Number(k.slice(1))));

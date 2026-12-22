@@ -126,12 +126,13 @@ describe('commands on a drawn hybrid', () => {
     expect(c.atoms.size).toBeGreaterThan(0);
   });
 
-  it('only the atoms of an ion’s hybrid copied: the charge is shown on its atom, and with its brackets it is not', () => {
-    const { d } = hybridOf(propionate()), none = { arrows: new Set<number>() };
-    const atoms = copiedDrawing(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(), shapes: new Set(), ...none });
-    const whole = copiedDrawing(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), shapes: new Set(d.shapes.keys()), ...none });
-    expect([shownCharge(atoms), shownCharge(whole), shownCharge(d)]).toEqual([-1, 0, 0]);
-    expect(smiles(atoms)).toBe(smiles(d));
+  it('the atoms of an ion’s hybrid are copied with its brackets, and some of them with the charge on its atom', () => {
+    const { d } = hybridOf(propionate()), none = new Set<number>();
+    const copy = (atoms: number[]) => copiedDrawing(d, { atoms: new Set(atoms), bonds: none, captions: none, arrows: none, shapes: none });
+    const all = [...d.atoms.keys()], whole = copy(all), part = copy(all.slice(1));
+    expect([shownCharge(whole), whole.captions.size, whole.shapes.size]).toEqual([0, 1, 2]);
+    expect([shownCharge(part), part.captions.size, part.shapes.size]).toEqual([-1, 0, 0]);
+    expect(smiles(whole)).toBe(smiles(d));
   });
 
   it('Show Explicit Hydrogens on a sulfinate’s hybrid adds the methyl’s three and no more', () => {
@@ -210,11 +211,17 @@ describe('a drawn hybrid’s brackets and the charge outside them', () => {
     d.edit('copy', () => { const to = new Map(all.map((a) => [a.id, d.addAtom(a.x + 4 * L, a.y, a.z, { charge: a.charge, hybrid: a.hybrid, hideCharge: a.hideCharge }).id])); for (const b of [...d.bonds.values()]) d.addBond(to.get(b.a1)!, to.get(b.a2)!, b.order, b.display, { hybrid: b.hybrid }); });
     expect([sign(d), shown(d)]).toEqual(['−', [-1]]);
   });
-  it('the atoms of a radical’s hybrid copied without their δ• have its unpaired electron', () => {
-    const r = res(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { radical: 'doublet' }]], [[0, 1, 2], [1, 2]]).doc), d = hybridDrawing(r, r.list), none = new Set<number>();
-    const pick = (captions: Set<number>) => copiedDrawing(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions, arrows: none, shapes: none });
-    const dots = (x: Doc) => [...x.atoms.values()].filter((a) => a.radical && a.hybrid !== true).length;
-    expect([dots(pick(none)), dots(pick(new Set(d.captions.keys())))]).toEqual([1, 0]);
+  it('a radical’s δ• are copied, moved and taken away with its atoms', () => {
+    const allyl = () => build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { radical: 'doublet' }]], [[0, 1, 2], [1, 2]]), d = drawn(allyl), none = new Set<number>();
+    const copy = (atoms: number[]) => { const c = copiedDrawing(d, { atoms: new Set(atoms), bonds: none, captions: none, arrows: none, shapes: none }); return [sign(c), [...c.atoms.values()].filter((a) => a.radical && a.hybrid !== true).length]; };
+    const all = [...d.atoms.keys()], odd = [...d.atoms.values()].find((a) => a.radical)!.id;
+    expect(copy(all)).toEqual(['δ•,δ•', 0]);
+    expect(copy([odd])).toEqual(['', 1]);
+    const at = [...d.captions.values()].map((c) => c.x);
+    d.edit('move', () => d.moveAtoms(all, 50, 0));
+    expect([...d.captions.values()].map((c, k) => Math.round(c.x - at[k]))).toEqual([50, 50]);
+    d.edit('H', () => d.updateAtom(odd, { radical: undefined }));
+    expect([sign(d), [...d.bonds.values()].some((b) => b.hybrid)]).toEqual(['', false]);
   });
   it('a hybrid of a structure whose minus is a sign beside it has the charge once', () => {
     const { doc } = acetate(), r0 = res(doc);
