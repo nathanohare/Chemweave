@@ -226,6 +226,16 @@ describe('bent double arrows', () => {
   });
 });
 
+describe('an S-shaped equilibrium arrow', () => {
+  it('is still one after the drawing is saved and opened', () => {
+    const doc = new Doc();
+    doc.edit('make', () => { const { id: _, ...r } = arrow({ ...EQ, bez: S_BEND }); doc.addArrow(r); });
+    const again = [...readCdxml(writeCdxml(doc, {})).doc.arrows.values()][0];
+    expect([again.equilibrium, again.bez?.length]).toEqual([true, 2]);
+    expect(drawn(again).strokes.length).toBe(drawn(arrow({ ...EQ, bez: S_BEND })).strokes.length);
+  });
+});
+
 describe('a dashed arrow', () => {
   it('keeps its own dash spacing when it is curved', () => {
     for (const extra of [{}, { sweep: 1 }, { bez: S_BEND }, { sweep: 1, ...EQ }, { sweep: 1, ...RETRO }]) {

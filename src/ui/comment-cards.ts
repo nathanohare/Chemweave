@@ -4,6 +4,7 @@
 // back through `actions`, so it is one step of the file's Undo.
 
 import { cleanNoteRuns, initials, noteRuns, shortDate, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
+import { copyWasRefused } from '../io/clipboard';
 import { RichInput } from './rich-input';
 import { mentionRanges } from '../si/flag-threads';
 import type { RunLook } from '../sheet/rich-text';
@@ -123,7 +124,8 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   // (the file keys, Ctrl+S, take what is typed first)
   box.addEventListener('change', () => finish(true));
   // keys typed here are the comment's, not the page's
-  for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
+  // (a paste after a refused copy goes on to the window, which leaves out the older text and says why)
+  for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => { if (ev !== 'paste' || !copyWasRefused()) e.stopPropagation(); });
   return { el: box, focus };
 }
 

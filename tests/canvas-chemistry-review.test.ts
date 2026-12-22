@@ -193,7 +193,17 @@ describe('a paste into a text box after a drawing the browser would not put on t
     paste(grid.el.querySelector('td.rg-val input')!, 'Et\nPr');
     expect(rich.el.textContent).toBe('');
     expect(grid.read()).toEqual([{ values: ['Me'] }]);
-    expect(said).toEqual(Array(3).fill('There is no text to paste: the drawing copied last has none.'));
+    // comment boxes and sheet notes, which keep their own keys and pastes from the page
+    const { threadCard } = await import('../src/ui/comment-cards');
+    const none = () => {};
+    for (const isRich of [true, false]) {
+      const card = threadCard({ id: 1, author: 'Researcher', date: '', text: '' }, { active: true, editing: true, rich: isRich, actions: { focus: none, edit: none, remove: none, reply: none, removeReply: none, resolve: none } as unknown as Parameters<typeof threadCard>[1]['actions'] });
+      document.body.append(card);
+      const box = card.querySelector('.cmt-input')!;
+      paste(box, 'older');
+      expect(box.textContent).toBe('');
+    }
+    expect(said).toEqual(Array(5).fill('There is no text to paste: the drawing copied last has none.'));
     document.body.removeEventListener('paste', onPaste);
   });
 });

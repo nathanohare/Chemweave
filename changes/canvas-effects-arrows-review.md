@@ -6,6 +6,7 @@ Fixed: Canvas: Soft Edges, Reflection and the other Shape Effects leave an icon'
 Fixed: Canvas: an icon with a gradient fill keeps its holes in exported pictures.
 Fixed: Canvas: an equilibrium arrow bent by its middle handle is two curves side by side with a half head on each, not a closed lens with four heads.
 Fixed: Canvas: a retrosynthetic arrow bent by its middle handle keeps its double line, also when it is S-shaped and after the drawing is saved and opened.
+Fixed: Canvas: an S-shaped equilibrium arrow is still an equilibrium arrow after the drawing is saved and opened.
 Fixed: Canvas: on a bent equilibrium or retrosynthetic arrow, the cross of a reaction that does not go sits on the curve, and a click on either line picks the arrow.
 Fixed: Canvas: a dashed arrow keeps its own dash spacing when it is curved, and after the drawing is saved and opened when it is S-shaped.
 Fixed: Copy and paste: a drawing scaled as it is pasted scales its character spacing, column gap, tab stops, indents and bracket labels along with its text.
@@ -17,7 +18,7 @@ Fixed: Files: a V2000 RXN file with more molecules than its counts line names no
 Fixed: Canvas: Arrange Scheme leaves a hidden reaction arrow where it is and does not count it as a step.
 Fixed: Canvas: Clean Up Structure, Smart Clean, Clean Up Options and Contract Label no longer work on other structures when the selection changes while the chemistry engine is working. They stop and say so.
 Fixed: Canvas: Expand Label leaves a label or text box that was changed while its structure was being made as it is now, and says so.
-Fixed: Copy and paste: after the browser refuses to copy a drawing, text boxes, grids and dialog boxes no longer paste the older text still on the clipboard, and a message says why.
+Fixed: Copy and paste: after the browser refuses to copy a drawing, text boxes, comments, sheet notes, grids and dialog boxes no longer paste the older text still on the clipboard, and a message says why.
 Fixed: Canvas: rows with semicolons between the cells and decimal commas, such as TS;0,1, can be pasted into the Energy Diagram window.
 Fixed: Canvas: the Energy Diagram window's preview handles line up with the levels after a structure is replaced by another with the same number of atoms.
 Fixed: Copy and paste: orbitals pasted from two groups are no longer taken for one orbital when they are grouped together.

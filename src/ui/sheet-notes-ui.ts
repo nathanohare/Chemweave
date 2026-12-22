@@ -5,6 +5,7 @@
 // Notes set to show all the time (Show Note, or View > Sheet > Show All Notes) sit beside their cells.
 // Every change is a step of the workbook's Undo.
 
+import { copyWasRefused } from '../io/clipboard';
 import type { Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { copyNote } from '../sheet/notes';
@@ -181,7 +182,8 @@ export class SheetNotes {
       else if (k === '=' || k === '+') { e.preventDefault(); ri.togglePos(e.shiftKey || k === '+' ? 'sup' : 'sub'); }
     });
     ta.addEventListener('blur', () => finish(true));
-    for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) ta.addEventListener(ev, (e) => e.stopPropagation());
+    // (a paste after a refused copy goes on to the window, which leaves out the older text and says why)
+    for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) ta.addEventListener(ev, (e) => { if (ev !== 'paste' || !copyWasRefused()) e.stopPropagation(); });
     card.append(ta);
     queueMicrotask(() => { ri.focus(); ri.setSelectionRange(ri.value.length, ri.value.length); });
     return card;
