@@ -119,7 +119,7 @@ export function isCarbonH(doc: Doc, id: number): boolean {
 /** Whether an arrow can take electrons from this atom only by a bond to hydrogen: it has no lone pair, nor a plus charge (BH4−, AlH4−, BH3; not NH4+). */
 export function onlyBondsToGive(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
-  if (!a || a.charge > 0 || /\+$/.test(a.label?.trim() ?? '') || (a.radical ?? null) !== null) return false;
+  if (!a || a.charge > 0 || (a.label?.trim() ?? '').endsWith('+') || (a.radical ?? null) !== null) return false;
   return !isCarbonH(doc, id) && !acidOf(doc, id) && undrawnCount(doc, id) > 0 && !pairCount(doc, id) && !pairsOn(doc, id).length;
 }
 
