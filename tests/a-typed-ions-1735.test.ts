@@ -78,6 +78,13 @@ describe('an ion typed with its charge straight after a count', () => {
     }
   });
 
+  it('reads a ligand\'s capitals in brackets as that ligand, not as elements', () => {
+    // each written by hand from the ligand's formula: BINOL C20H14O2 (PubChem CID 11762) without its two O–H hydrogens, dppe
+    // C26H24P2 (CID 74267), DMAP C7H10N2 (CID 14284); the chelates of Greenwood and Earnshaw, ch. 21, 13 and 27
+    for (const [label, formula, charge] of [['Ti(BINOL)2', 'C40H24O4Ti', 0], ['Ti(BINOL)Cl2', 'C20H12Cl2O2Ti', 0], ['B(BINOL)2-', 'C40H24BO4', -1],
+      ['Pd(DPPE)Cl2', 'C26H24Cl2P2Pd', 0], ['Pd(DMAP)2Cl2', 'C14H20Cl2N4Pd', 0]] as const) expect([label, ...read(label)]).toEqual([label, formula, charge, []]);
+  });
+
   it('is said to be unread where its atoms would need hydrogens it doesn\'t write', () => {
     for (const label of ['N2O22-', 'C2O42-', 'P2O74-', 'S2O82-']) { const { doc, id } = drawn(label); expect(atomWarnings(doc, doc.atoms.get(id)!).join(), label).toContain('can\'t be read as chemistry'); }
     // on a structure too: a carboxylate has one charge

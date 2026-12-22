@@ -481,7 +481,13 @@ export function tokenize(label: string): Token[] {
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
     const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
       && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, hasMetal, n)));
-    if (nick && (!g || nick.length >= g.length)) {
+    // (a name alone in brackets that is one abbreviation as a whole label, Ti(BINOL)2, is one there too)
+    const alone = /^[([]$/.test(out[out.length - 1]?.text ?? '') ? /^[A-Za-z]+(?=[)\]])/.exec(rest)?.[0] : undefined;
+    const whole = alone && WHOLE_ONLY.has(alone) ? tokenize(alone) : [];
+    if (whole.length === 1 && whole[0].kind === 'nick') {
+      tok = whole[0];
+      i += tok.text.length;
+    } else if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
     } else if (g && !(g.length === 1 && elementNumber(rest.slice(0, 2)) !== undefined && /[a-z]/.test(rest[1] ?? ''))) {
