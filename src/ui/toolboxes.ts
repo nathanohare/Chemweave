@@ -144,7 +144,7 @@ export function withSideFolded(st: ToolboxState, mode: string, folded: boolean):
  * Smart Schemes, Diagrams, Tables and Charts, Biopolymers and Perspective and 3-D are context
  * toolboxes: hidden until opened, and brought out while their kind of object is selected.
  */
-export const TOOLBOX_IDS = ['main', 'structure', 'arrange', 'templates', 'colours', 'highlight', 'text', 'guides', 'custom', 'smart', 'schemes', 'diagrams', 'tables', 'biopolymers', 'perspective', 'details'] as const;
+export const TOOLBOX_IDS = ['main', 'structure', 'arrange', 'templates', 'colours', 'highlight', 'text', 'guides', 'custom', 'smart', 'schemes', 'diagrams', 'tables', 'biopolymers', 'perspective', 'ink', 'details'] as const;
 export type ToolboxId = (typeof TOOLBOX_IDS)[number];
 /** The context toolboxes (see TOOLBOX_IDS). */
 /**
@@ -160,11 +160,18 @@ function webToolboxes(): boolean {
   try { return !isTauri(); } catch { return true; }
 }
 
+/** Whether this is a tablet: a finger or a pen is what points here first (a laptop with a touch screen has its touchpad). */
+const tablet = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 export function defaultToolboxes(): ToolboxState {
   const places: Record<string, BoxPlace> = {};
   TOOLBOX_IDS.forEach((id, i) => { places[id] = { shown: id === 'main', dock: id === 'main' ? 'left' : 'float', x: 110 + i * 24, y: 90 + i * 64 }; });
   // the web app's Drawing Tools float at the top left of the drawing, with no dock beside it (maintainer, 2026-11-25)
   if (webToolboxes()) places.main = { ...places.main, dock: 'float', x: 70, y: 90, corner: 'left' };
+  // the Ink toolbox floats near the foot of the window, free to drag; on a tablet, where the ribbon is a
+  // reach away from the pen, it shows from the start, above the atom keypad
+  const pad = tablet(), [wide, high] = typeof innerWidth === 'number' ? [innerWidth, innerHeight] : [1280, 800];
+  places.ink = { ...places.ink, shown: pad, x: Math.max(8, Math.round(wide / 2) - (pad ? 390 : 330)), y: Math.max(90, high - (pad ? 200 : 90)), locked: false };
   // the side panel (Style, Warnings, Analysis) is always shown, floating at the top right of the drawing to start with
   places.details = { shown: true, dock: 'float', x: 900, y: 90, corner: true };
   // the Smart Scheme species list floats beside its scheme until docked (then it is a toolbox, at the right to start with)
@@ -691,7 +698,8 @@ export class Toolboxes {
     const shown = show ?? !p.shown;
     this.change({ ...st, places: { ...st.places, [id]: { ...p, shown } } });
     this.found.delete(id);
-    if (shown && !p.shown && p.dock === 'float') { this.findRoom(id); this.found.add(id); }
+    // (the Ink toolbox comes back where it was left: it goes by the hand that draws)
+    if (shown && !p.shown && p.dock === 'float' && id !== 'ink') { this.findRoom(id); this.found.add(id); }
     // a toolbox opened fades in
     if (shown && !p.shown) enter(this.frames.get(id), 'fade');
   }
@@ -1048,7 +1056,7 @@ export class Toolboxes {
       // (a toolbox hidden for now, in another kind of tab, has no size to place by: it keeps its place)
       if (!f.offsetWidth) continue;
       // (at least its title shows above the status bar, to drag it by: a big one in Touch Mode)
-      const least = Math.max(40, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 8);
+      const least = Math.max(40, titleHeight(f) + 8);
       if (st.places[id]?.corner) {
         this.toCorner(f);
         // (a drawing area shorter than the title, in a short window in Touch Mode: the title moves up
@@ -1066,6 +1074,11 @@ export class Toolboxes {
     }
     this.clearFound();
   }
+}
+
+/** How tall a toolbox's title is: its title bar's height, or the row's where the title is an end of the row (the Ink toolbox). */
+function titleHeight(f: HTMLElement): number {
+  return f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight || f.querySelector<HTMLElement>(':scope > .tb-head > .tb-grip')?.offsetHeight || 0;
 }
 
 /** A padlock, shut or open, for the lock buttons (in the text colour). */

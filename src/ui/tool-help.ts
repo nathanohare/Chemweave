@@ -34,12 +34,7 @@ const BY_NAME: Record<string, ToolHelp> = {
     steps: ['Drag a loop around what to select'],
     keys: [['Shift', 'Add to selection'], ['Ctrl+drag', 'Copy']],
   },
-  eraser: { what: 'Click an atom, bond, caption, arrow or shape to remove it.', steps: ['Click to delete'], keys: [] },
-  sketch: {
-    what: 'Draw freehand: a line is a bond, a zig-zag a chain, over a bond doubles it; a loop with corners is a ring, a circle benzene; write C, N, O, Cl, Br, + or − on an atom; scribble to erase.',
-    steps: ['Draw', 'Lift to convert'],
-    keys: [],
-  },
+  eraser: { what: 'Click an atom, bond, caption, arrow or shape to remove it. Drag over ink to remove the strokes it passes.', steps: ['Click to delete', 'Drag over ink'], keys: [] },
   connector: { what: 'Drag from one shape\'s blue connection point to another\'s; the connector stays attached as the shapes move.', steps: ['Drag from dot to dot'], keys: [] },
   'connector-elbow': { what: 'Drag from one shape\'s blue dot to another\'s: the connector bends square and follows the shapes when they move.', steps: ['Drag from dot to dot'], keys: [] },
   chain: {
@@ -133,6 +128,10 @@ export function toolHelp(name: string, t: Tool | undefined): ToolHelp {
         keys: [],
         dragKeys: [['Shift', 'Snap to 15°']],
       };
+    case 'ink':
+      return t.ink === 'eraser'
+        ? { what: 'Click or drag over ink to remove it, a stroke at a time. Nothing else is erased.', steps: ['Click or drag over ink'], keys: [['Esc', 'Stop']] }
+        : { what: t.ink === 'pen' ? 'Write or draw freehand with a stylus, a mouse, or a finger until a stylus is used. Ink stays ink: it is not read as chemistry.' : 'Mark over anything with see-through ink.', steps: ['Drag to draw'], keys: [['Esc', 'Stop']] };
     case 'pen':
       return {
         what: 'Draw a freeform shape point by point. Click for a corner; drag out from a point to curve through it.',

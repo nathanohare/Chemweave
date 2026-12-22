@@ -33,6 +33,8 @@ const inBox = (i: HTMLInputElement, n: number) => Number.isFinite(n) && n >= Num
 export class MasterPanel {
   /** What the panel shows now (its controls are made again only when this changes). */
   private shown = '';
+  /** The presentation its controls were made for (each writes into that one). */
+  private shownFor: Deck | null = null;
   /** Each control's way of showing the current value. */
   private fills: (() => void)[] = [];
 
@@ -43,12 +45,14 @@ export class MasterPanel {
     const deck = this.hooks.deck();
     const on = !!deck?.inMasterView;
     this.el.hidden = !on;
-    if (!deck || !on) { this.shown = ''; return; }
+    if (!deck || !on) { this.shown = ''; this.shownFor = null; return; }
     const caps = this.hooks.picked();
     const page = deck.current?.layout ?? '';
     const key = caps.length ? `ph:${page}:${caps.map((c) => c.id).join(',')}` : page === MASTER_PAGE ? 'master' : `layout:${page}`;
-    if (key !== this.shown) {
+    // (another presentation's Slide Master view, on the same page, needs controls of its own)
+    if (key !== this.shown || deck !== this.shownFor) {
       this.shown = key;
+      this.shownFor = deck;
       this.fills = [];
       this.el.replaceChildren();
       if (caps.length) this.placeholder(deck, caps);
@@ -276,7 +280,13 @@ export class MasterPanel {
 
   private master(deck: Deck): void {
     const m = () => deck.master;
-    const set = (patch: Partial<Master>) => { this.hooks.finishTyping(); deck.setMaster({ ...m(), ...patch }); };
+    const set = (patch: Partial<Master>) => {
+      // (a box can say the same twice, on a key and as it is left: one step to undo)
+      const was = m();
+      if ((Object.keys(patch) as (keyof Master)[]).every((k) => JSON.stringify(patch[k]) === JSON.stringify(was[k]))) return;
+      this.hooks.finishTyping();
+      deck.setMaster({ ...m(), ...patch });
+    };
     this.head('Slide Master', 'Every slide\'s background, shapes, logo, numbers and footer. Select the title or text box on the page to set the text styles every layout starts from.');
 
     this.sub('Text styles');

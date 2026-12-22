@@ -23,9 +23,13 @@ pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// "diagnostics/…" (the error
 /// log, src/diagnostics.ts) or "library/…" (your compound and reference library, its PDFs and
 /// the index of structures found in folders, src/library), one to four plain names
-/// (letters, digits, '.', '_' and '-'), so a key can never point outside it.
+/// (letters, digits, '.', '_' and '-'), so a key can never point outside it. On Windows none may be
+/// a device's name (CON, nul.json) either: a copy written there would go to the device and be lost.
 fn ok_part(p: &str) -> bool {
-    !p.is_empty() && p != "." && p != ".." && p.len() <= 120 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+    ok_part_on(p, cfg!(windows))
+}
+fn ok_part_on(p: &str, windows: bool) -> bool {
+    !(windows && crate::windows_device_path(p)) && !p.is_empty() && p != "." && p != ".." && p.len() <= 120 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
 /// A `temp_beside` file (`.~saving.<part>.<pid>-<n>.saving`) left beside a `Kept/` file if a save
@@ -363,7 +367,7 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, key_path_in, list_kept, lock_session, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
+    use super::{is_lock_file, key_path_in, list_kept, lock_session, ok_part_on, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
 
     #[test]
@@ -372,6 +376,15 @@ mod tests {
         // (src/keep/store.ts reads the first as nothing kept, the second as a failure)
         assert_eq!(read_error("versions/a/index.json", &Error::from(ErrorKind::NotFound)), "not kept: versions/a/index.json");
         assert!(read_error("versions/a/index.json", &Error::from(ErrorKind::PermissionDenied)).starts_with("Could not read versions/a/index.json: "));
+    }
+
+    #[test]
+    fn a_kept_copy_never_goes_to_a_windows_device() {
+        for p in ["CON", "nul", "aux.json", "com1.cdxml"] {
+            assert!(!ok_part_on(p, true), "{p}");
+            assert!(ok_part_on(p, false), "{p}");
+        }
+        assert!(ok_part_on("console.json", true) && !ok_part_on("..", true) && !ok_part_on("a:b", true));
     }
 
     #[test]

@@ -53,6 +53,7 @@ import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, 
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
+import { inkWidthPatch, isInk } from '../design/ink';
 import { cleanDiagram, textFromShapes } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -3197,7 +3198,17 @@ class Reader {
         if (dragged) { if (theirGeom!.adjust) sh.adjust = theirGeom!.adjust; else delete sh.adjust; }
         // its fill, outline or effects changed in PowerPoint: PowerPoint's look, the rest as saved
         const theirs = typeof pr?.l === 'string' && pr.l !== spPrPrint(spPr, 'look', kid(sp, 'style')) ? native(saved.s.geo) : null;
-        if (theirs) {
+        if (theirs && isInk(sh)) {
+          // ink is written as a line: its color, thickness and transparency are the line's there (a
+          // line with none keeps the ink as it was)
+          const l = this.look(sp, spPr), ln = kid(spPr, 'ln');
+          if (l.line) {
+            sh.color = sh.fillColor = l.line;
+            const clear = fillClear(ln);
+            if (clear) sh.transparency = clear; else delete sh.transparency;
+            if (ln?.getAttribute('w')) Object.assign(sh, inkWidthPatch(sh as Shape, l.width));
+          }
+        } else if (theirs) {
           const out = sh as Record<string, unknown>, from = theirs as Record<string, unknown>;
           for (const k of GEO_LOOK_KEYS) { delete out[k]; if (from[k] !== undefined) out[k] = from[k]; }
         }

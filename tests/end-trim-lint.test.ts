@@ -17,10 +17,8 @@ const ROOT = join(__dirname, '..');
 /** End-anchored trims per file when the check began. */
 export const KNOWN: Record<string, number> = {
   'src/chem/hrms.ts': 2,
-  'src/chem/labels.ts': 1,
   'src/chem/nmr/frequency.ts': 1,
   'src/chem/nmr/known-peaks.ts': 1,
-  'src/chem/r-numbers.ts': 1,
   'src/chem/species.ts': 1,
   'src/cli/figures.ts': 1,
   'src/document/references.ts': 2,
