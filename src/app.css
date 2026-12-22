@@ -2977,7 +2977,7 @@ dialog.palette-dialog > p { margin: 2px 0 8px; }
 .palette-hex { width: 9em; }
 /* Customize Toolboxes: every tool and command on the left; the toolbox as jiggling icons on the right */
 dialog.toolbox-dialog { width: min(96vw, 900px); }
-dialog.toolbox-dialog:focus { outline: none; }
+dialog.toolbox-dialog:focus { outline: 2px solid transparent; }
 .tbe-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 14px; }
 @media (max-width: 640px) { .tbe-cols { grid-template-columns: minmax(0, 1fr); } }
 .tbe-all { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
