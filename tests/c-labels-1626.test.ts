@@ -124,7 +124,7 @@ describe('a label on its own, with no bond', () => {
   };
 
   it('is drawn out by Expand Label with no more hydrogens than it writes', () => {
-    // (counted by hand from each label, by atomic number)
+    // (no source needed: the atoms each label writes, counted by hand, by atomic number)
     for (const [label, want] of [['C2F5', { 6: 2, 9: 5 }], ['C3F7', { 6: 3, 9: 7 }], ['C2D5', { 1: 5, 6: 2 }], ['SnSO4', { 8: 4, 16: 1, 50: 1 }]] as const) {
       const { doc, id } = alone(label);
       const m = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!));
