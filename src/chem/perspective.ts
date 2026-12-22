@@ -89,17 +89,88 @@ export function fitTurn(P: V3[], Q: V3[]): { R: M3; pc: V3; qc: V3; rms: number 
   return { R, pc: f.pc, qc: f.qc, rms: Math.sqrt(e / (P.length || 1)) };
 }
 
-/** A sheet seen this near edge-on (the depth part of its unit normal) shows no face by itself: more than a saved file's rounding. */
-const EDGE_ON = 2e-3;
+/**
+ * Which face of a sheet with this normal its wedges are drawn for: the one toward the reader.
+ * Only the depth part says it: turning or flipping the drawing in the page never changes that.
+ */
+export const sheetSide = (n: V3): number => (n[2] < 0 ? -1 : 1);
 
 /**
- * Which face of a sheet with this normal is the one its wedges are drawn for: the one toward the
- * reader, and exactly edge-on (where rounding would say either) the one to the right, or down the page. A turn
- * draws the wedges by it and the drawing is read by it, so the two always agree.
+ * How far from edge-on (the depth part of its unit normal) a sheet must be for a drawing to say
+ * which face shows, when its atoms are rounded as a saved file's are (a hundredth of a point), for
+ * a sheet `width` points across at its narrowest.
  */
-export function sheetSide([x, y, z]: V3): number {
-  const tol = EDGE_ON * Math.hypot(x, y, z);
-  return (Math.abs(z) > tol ? z : Math.abs(x) > tol ? x : y) < 0 ? -1 : 1;
+export const faceTold = (width: number): number => Math.max(5e-3, 0.01 / (width || 1e-9));
+
+/**
+ * A turn of a sheet with this normal that leaves it at least twice that far from edge-on (0.6° for
+ * any but the smallest drawing), so which face its wedges are for is always in the drawing: the
+ * turn itself, or with the least tilt added.
+ */
+export function clearOfEdge(R: M3, normal: V3, width: number): M3 {
+  const v = apply(R, normal), r = Math.hypot(v[0], v[1]);
+  const least = Math.min(0.17, 2 * faceTold(width));
+  if (Math.abs(v[2]) >= least || !r) return R;
+  // (about the line in the page the sheet is seen as)
+  const t = Math.asin(sheetSide(v) * least) - Math.atan2(v[2], r);
+  const [x, y] = [v[1] / r, -v[0] / r], c = Math.cos(t), s = Math.sin(t), k = 1 - c;
+  return times([c + x * x * k, x * y * k, y * s, x * y * k, c + y * y * k, -x * s, -y * s, x * s, c], R);
+}
+
+/** How wide a set of points in a plane is across its longest reach. */
+export function sheetWidth(ps: V3[]): number {
+  const [a, b] = ends(ps);
+  const u = sub3(ps[b], ps[a]), l = len3(u);
+  if (!l) return 0;
+  let w = 0;
+  for (const p of ps) w = Math.max(w, len3(cross3(u, sub3(p, ps[a]))) / l);
+  return w;
+}
+
+const cross3 = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+
+/** Two points about as far apart as any of the set. */
+function ends(ps: V3[]): [number, number] {
+  let a = 0, b = 0, far = -1;
+  for (let i = 0; i < ps.length; i++) { const d = len3(sub3(ps[i], ps[0])); if (d > far) { far = d; b = i; } }
+  far = -1;
+  for (let i = 0; i < ps.length; i++) { const d = len3(sub3(ps[i], ps[b])); if (d > far) { far = d; a = i; } }
+  return [a, b];
+}
+
+/**
+ * The plane more than half of the points lie in (within `tol`), facing the reader, whatever the
+ * others do (an atom of a turned sheet nudged or dragged by hand); null when there is none. Three
+ * points at a time are tried: every three of a few, or a fixed, repeatable choice of them.
+ */
+export function mostlyPlane(ps: V3[], tol: number): { n: V3; c: V3 } | null {
+  const N = ps.length;
+  if (N < 4) return null;
+  const inOf = (n: V3, c: V3) => ps.filter((p) => Math.abs((p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1] + (p[2] - c[2]) * n[2]) <= tol);
+  let best: V3[] = [];
+  const attempt = (i: number, j: number, k: number) => {
+    const w = cross3(sub3(ps[j], ps[i]), sub3(ps[k], ps[i])), l = len3(w);
+    if (l < 1e-6) return;
+    const got = inOf([w[0] / l, w[1] / l, w[2] / l], ps[i]);
+    if (got.length > best.length) best = got;
+  };
+  if (N <= 8) { for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) for (let k = j + 1; k < N; k++) attempt(i, j, k); }
+  else {
+    let seed = 1;
+    const pick = () => { seed = (seed * 48271) % 2147483647; return seed % N; };
+    for (let t = 0; t < 80 && best.length < N - 1; t++) { const i = pick(), j = pick(), k = pick(); if (i !== j && j !== k && i !== k) attempt(i, j, k); }
+  }
+  // (again through the widest of the points found, so a small first triangle's rounding doesn't count)
+  for (let t = 0; t < 2 && best.length >= 4; t++) {
+    const n = facingNormal(best);
+    if (!n) return null;
+    const got = inOf(n, centroid(best));
+    if (got.length <= best.length && t) break;
+    if (got.length >= best.length) best = got;
+  }
+  if (best.length < 4 || best.length * 2 <= N) return null;
+  const n = facingNormal(best);
+  return n && { n, c: centroid(best) };
 }
 
 /**
@@ -108,11 +179,8 @@ export function sheetSide([x, y, z]: V3): number {
  */
 export function facingNormal(ps: V3[]): V3 | null {
   if (ps.length < 3) return null;
-  let a = 0, b = 0, far = -1;
-  for (let i = 0; i < ps.length; i++) { const d = len3(sub3(ps[i], ps[0])); if (d > far) { far = d; b = i; } }
-  far = -1;
-  for (let i = 0; i < ps.length; i++) { const d = len3(sub3(ps[i], ps[b])); if (d > far) { far = d; a = i; } }
-  const u = sub3(ps[b], ps[a]);
+  const [a, b] = ends(ps);
+  const u = sub3(ps[b], ps[a]), far = len3(u);
   let best: V3 | null = null, area = 0;
   for (const p of ps) {
     const v = sub3(p, ps[a]);

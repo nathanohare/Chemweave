@@ -1476,7 +1476,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // by a dative, hydrogen, ionic or partial bond, nor through a metal (an η² alkene drawn with a
       // bond from each carbon), nor through a label that stands for more than one atom.)
       const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4
-        : order === 2 && b.order === 2 && b.display === 'wavy'
+        : order === 2 && b.order === 2 && drawn.display === 'wavy'
           && !doc.ringThroughBond(b.id, 7, (e) => !outsideValence(e) && ringPlace(e.a1) && ringPlace(e.a2)) ? 3 : 0;
       const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       // (each end on the label atom it meets: b's own ends, BeginAttach on its a1)
@@ -1495,7 +1495,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     const k = attach.get(id);
-    if (!a.hDot || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
+    if (!a.hDot || stand?.unread?.has(id) || k === undefined || map[k] !== id || atoms[k].sym !== 'C' || atoms[k].charge || atoms[k].rad) continue;
     // (a carbon with an H: no label, or CH; and all its bonds written, none to an atom left out)
     if ((a.label && !/^(CH|HC)$/.test(a.label)) || doc.neighbors(id).length !== 3) continue;
     const mine = bonds.filter((b) => b.a === k || b.b === k);

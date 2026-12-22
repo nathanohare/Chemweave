@@ -47,11 +47,19 @@ it('rejects a plane intersection hundreds of bonds away', () => {
 });
 
 it('keeps a bounded plane intersection beyond the nearby samples', () => {
-  const { doc, L, r } = alkene([-0.5, -0.002, -2], [1.5, 0.001, 1]);
-  doc.edit('Move', () => doc.moveAtoms([r], 0, 0.003 * L));
+  // The plane is z = 10y, tilted enough for the picture to show each side.
+  const { doc, L, r } = alkene([-0.5, -0.2, -2], [1.5, 0.15, 1.5]);
+  doc.edit('Move', () => doc.moveAtoms([r], 0, 0.35 * L));
   const a = doc.atoms.get(r)!;
-  expect(a.depth).toBeCloseTo(L);
-  expect(a.xyz?.[2]).toBeCloseTo(-L);
+  expect(a.depth).toBeCloseTo(1.5 * L);
+  expect(a.xyz?.[2]).toBeCloseTo(-1.5 * L);
+});
+
+it('leaves the depths alone when an atom is nudged on a bond seen edge-on', () => {
+  // Neither side shows in the picture before or after, so E and Z are not the hand's to change.
+  const { doc, L, r } = alkene([-0.5, -0.008, -0.8], [1.5, 0.008, 0.8]);
+  doc.edit('Move', () => doc.moveAtoms([r], 0, 0.04 * L));
+  expect(doc.atoms.get(r)!.depth).toBe(-0.8 * L);
 });
 
 it('drops a contradictory depth when no candidate matches and restores it on undo', () => {

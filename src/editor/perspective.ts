@@ -9,10 +9,10 @@ import { toMolfile, type MolExport } from '../chem/molfile';
 import { layerByDepth } from '../chem/crossing';
 import { redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
-import { depthCentres } from '../chem/ring-views';
+import { depthCentres, flatCentre, sheetOf } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
-  IDENT, apply, centroid, cisTrans3d, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, sheetSide, turnAbout,
+  IDENT, apply, centroid, cisTrans3d, clearOfEdge, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, modelScale, neighbours, offPlane, sheetSide, sheetWidth, turnAbout,
   type DepthCues, type M3, type V3,
 } from '../chem/perspective';
 
@@ -191,6 +191,8 @@ interface Piece {
   centres: Set<number>;
   /** A flat sheet: the side facing the reader at the start, and its wedges as drawn. */
   normal?: V3;
+  /** How wide the sheet is at its narrowest (clearOfEdge). */
+  width?: number;
   /** A flat sheet's stereo bonds: as drawn, and turned over for when the sheet is seen from behind. */
   wedges?: Map<number, [BondDisplay, BondDisplay]>;
   /**
@@ -201,15 +203,19 @@ interface Piece {
   hDots?: Map<number, { h: 'dot' | 'dash'; ref: V3 }>;
   /** The real shape's hydrogens (start positions), by the drawn atom each is on: for a crowded centre's wedge. */
   hs?: Map<number, V3>;
+  /** Stereocentres of a solid drawn flat (on a chair's side chain), with the side facing the reader: their wedges turn over with it. */
+  flats?: Map<number, V3>;
   /** For the shape kept for this structure. */
   key?: string;
 }
 
 /** A drawing turned as a flat sheet, keeping any depth its atoms have (a chair, a structure turned before). */
 function flatPiece(doc: Doc, ids: number[]): Piece {
-  const start = ids.map((id) => posOf(doc, id));
+  // (a sheet turned before, as it is read: an atom nudged, or drawn since, turns with it)
+  const sheet = ids.some((id) => doc.atoms.get(id)?.depth !== undefined) ? sheetOf(doc, ids) : null;
+  const start = sheet?.at ?? ids.map((id) => posOf(doc, id));
   const L = doc.style.bondLength || 14.4;
-  const normal = facingNormal(start) ?? [0, 0, 1];
+  const normal = sheet?.n ?? facingNormal(start) ?? [0, 0, 1];
   const set = new Set(ids);
   // (every bond that says which way a stereocentre points: wedges, and plain bold, hashed or dashed
   // bonds read for one, a ring's edge too where it is read for one: turnedOver)
@@ -236,13 +242,24 @@ function flatPiece(doc: Doc, ids: number[]): Piece {
       if (bonds.every((b) => doc.atoms.get(b.a1 === c ? b.a2 : b.a1)?.depth !== undefined)) { centres.add(c); byDepth = true; }
     }
   }
-  const solid = byDepth || offPlane(start, normal) > 0.25 * L;
+  // (a small 3-D shape is hardly thicker than that: its centres' bonds don't lie in a plane)
+  const flats = new Map<number, V3>();
+  let shaped = false;
+  if (!sheet) for (const c of centres) {
+    if (doc.neighbors(c).length < 3 || doc.neighbors(c).some((a) => a.depth === undefined) || doc.atoms.get(c)!.depth === undefined) continue;
+    const n = flatCentre(doc, c);
+    if (n) flats.set(c, n);
+    else shaped = true;
+  }
+  const solid = byDepth || shaped || (!sheet && offPlane(start, normal) > 0.25 * L);
+  if (solid) for (const c of flats.keys()) centres.delete(c);
   const hDots = hDotRefs(doc, ids, start);
   if (!solid) for (const id of ids) {
     const h = doc.atoms.get(id)?.hDot;
     if (h) hDots.set(id, { h, ref: normal });
   }
-  return { ids, start, solid, centres, normal, wedges, ...(hDots.size ? { hDots } : {}) };
+  const width = sheetWidth(sheet ? start.filter((_, i) => sheet.near[i]) : start);
+  return { ids, start, solid, centres, normal, width, wedges, ...(solid && flats.size ? { flats } : {}), ...(hDots.size ? { hDots } : {}) };
 }
 
 /**
@@ -316,13 +333,16 @@ export class PerspectiveTurn {
   get atomIds(): number[] { return this.pieces.flatMap((p) => p.ids); }
 
   /**
-   * Put every atom where the turn R takes it, wedges and crossings following. `final` (at the
+   * Put every atom where the turn takes it, wedges and crossings following. `final` (at the
    * end of a turn) also draws a crowded centre's hydrogen when no bond can carry its wedge.
    * Call inside an edit. Returns how many stereocentres can't be drawn so they read right.
    */
-  apply(doc: Doc, R: M3, final = false): number {
+  apply(doc: Doc, turn: M3, final = false): number {
     let unshown = 0;
     for (const piece of this.pieces) {
+      // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
+      let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
+      for (const n of piece.flats?.values() ?? []) R = clearOfEdge(R, n, doc.style.bondLength || 14.4);
       const pts = turnAbout(R, this.centre, piece.start);
       piece.ids.forEach((id, i) => {
         if (!doc.atoms.has(id)) return;
@@ -334,6 +354,13 @@ export class PerspectiveTurn {
         const hs = piece.hs;
         const hydrogen = final && hs ? (c: number) => { const h = hs.get(c); return h ? turnAbout(R, this.centre, [h])[0] : null; } : undefined;
         unshown += redrawWedges(doc, piece.centres, new Set(piece.ids), hydrogen);
+        for (const [c, n] of piece.flats ?? []) {
+          const behind = sheetSide(apply(R, n)) < 0;
+          for (const bid of doc.adj.get(c) ?? []) {
+            const w = piece.wedges?.get(bid);
+            if (w && doc.bonds.get(bid)!.a1 === c) doc.updateBond(bid, { display: behind ? w[1] : w[0] });
+          }
+        }
       } else if (piece.wedges?.size) {
         // a flat sheet seen from behind: what pointed towards the reader now points away
         const behind = sheetSide(apply(R, piece.normal!)) < 0;

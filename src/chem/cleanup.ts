@@ -312,7 +312,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     copy.bulk(() => {
       for (const id of f) {
         const a = doc.atoms.get(id)!, m = stand.moves.get(id);
-        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined });
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}) });
       }
       for (const b of bondsWithin(doc, f)) {
         const n = stand.bonds.get(b.id);

@@ -59,9 +59,10 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
  * neighbours' (Morgan's method, J. Chem. Doc. 1965, 5, 107), so a methyl, the two branches of an
  * adamantane bridgehead or quinuclidine's three arms count as alike. An atom labelled as one atom
  * with its hydrogens (CH, N+) is read as that atom, as the molfile writer exports it; abbreviations
- * are never centres.
+ * are never centres. With `axial`, also the atoms at the ends of a chain of spiro rings whose
+ * chirality is axial (3,9-dimethylspiro[5.5]undecane's C3 and C9), which hold no center each.
  */
-export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<number> {
+export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial = false): Set<number> {
   const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map(() => []);
@@ -179,8 +180,32 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (pairs.length === 1 && pairs[0].length === 2 && groups.size === nb[i].length + hKeys.length - 1 && pairs[0].every((j) => inRing(i, j))) ring.add(i);
   });
   const out = new Set<number>([...full].map((i) => ids[i]));
+  // Another such atom in the same rings, or past spiro atoms with two like branches each way, each
+  // of which turns the next ring a quarter round: past two (or any even number) the end rings lie in
+  // one plane again and the ends are cis or trans; past one or three the chirality is axial. (The
+  // same as for the end groups of a cumulene: an even number of double bonds, as in an allene, gives
+  // axial chirality and an odd number cis and trans. IUPAC Gold Book, "axial chirality" and "cumulenes".)
+  const likePair = (s: number, block: number[]): boolean => {
+    const l = nb[s].map(([j]) => j).filter((j) => block.includes(j));
+    return l.length === 2 && cls[l[0]] === cls[l[1]];
+  };
+  const partner = (i: number): boolean => {
+    const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
+    if (blocks[i].some((block) => block.some(other))) return true;
+    const seen = new Set(blocks[i]);
+    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    for (const { block, turns } of todo) for (const s of block) {
+      if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
+      const next = blocks[s].find((b) => b !== block)!;
+      if (seen.has(next) || !likePair(s, next)) continue;
+      seen.add(next);
+      if ((axial || turns % 2 === 1) && next.some((k) => k !== s && other(k))) return true;
+      todo.push({ block: next, turns: turns + 1 });
+    }
+    return false;
+  };
   for (const i of ring) {
-    if (!blocks[i].some((block) => block.some((k) => k !== i && (full.has(k) || ring.has(k))))) continue;
+    if (!partner(i)) continue;
     // A bridgehead of a bridged ring system (norbornane, 2-oxabicyclo[2.2.2]octane: three ring
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
@@ -255,7 +280,7 @@ export function turnedDisplay(d: BondDisplay): BondDisplay {
  * (hashed and hollow too), and a plain bold, hashed or dashed single bond read for a stereocentre
  * (stereoAnchor) that is not a ring bond. A ring's plain bold or hashed edge is turned over when
  * the chemistry engine reads it as the wedge of a stereocentre (one it can read a configuration
- * for, possibleStereocentres): kept as it was, the mirror image would invert that centre. On a
+ * for, possibleStereocentres, or one end of an axial spiro system): kept as it was, the mirror image would invert that centre. On a
  * ring atom with no configuration to keep (the front edge of a ring in perspective, a
  * methylcyclohexane's C1) it stays as drawn. Any other bond stays as drawn.
  */
@@ -267,7 +292,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     let got = centres.get(id);
     if (!got) {
       const f = doc.fragmentOf(id);
-      got = possibleStereocentres(doc, f);
+      got = possibleStereocentres(doc, f, true);
       for (const x of f) centres.set(x, got);
     }
     return got.has(id);

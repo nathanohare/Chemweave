@@ -2861,6 +2861,10 @@ export class Doc {
       const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
       const p0 = picture(was), p1 = picture(now);
       if (!p0 || !p1 || p0 === p1) continue;
+      // (nearly in line with the bond, as all are seen edge-on, the picture shows no side: a nudge there changes nothing)
+      const off = (n: number) => Math.abs((now[1][0] - now[0][0]) * (now[n][1] - now[0][1]) - (now[1][1] - now[0][1]) * (now[n][0] - now[0][0])) / (Math.hypot(now[1][0] - now[0][0], now[1][1] - now[0][1]) || 1);
+      const [o1, o2] = [off(2), off(3)].sort((a, b) => a - b).map((d) => d / (this.style.bondLength || 14.4));
+      if (o2 < 0.1 || (o1 < 0.05 && o2 < 0.25)) continue;
       // (E or Z as the picture now shows it)
       const want = p1;
       // the neighbour to set: one that moved (or the first)

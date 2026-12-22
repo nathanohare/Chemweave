@@ -299,6 +299,20 @@ it('adding explicit H beside another molecule leaves the molecules separate', ()
   expect(doc.bonds.size).toBe(1);
 });
 
+it('an explicit H is never drawn on another molecule\'s atom, at either length', () => {
+  const doc = new Doc(), L = doc.style.bondLength;
+  const end = doc.edit('Draw', () => {
+    const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0);
+    doc.addBond(a.id, b.id, 3);
+    doc.addAtom(-L, 0, 8); doc.addAtom(-0.65 * L, 0, 7);
+    return a.id;
+  });
+  doc.edit('Add H', () => addExplicitHydrogens(doc, [end]));
+  const h = doc.neighbors(end).find((a) => a.z === 1)!;
+  for (const o of doc.atoms.values()) if (o.id !== h.id) expect(Math.hypot(o.x - h.x, o.y - h.y) / L).toBeGreaterThan(0.25);
+  expect(doc.fragments()).toHaveLength(3);
+});
+
 describe('Template choices', () => {
   it('tell two ways that draw the same atoms with a wedge turned round', () => {
     const t = { id: 'w', name: 'Wedge', group: 'own', attach: 0, atoms: [[0, 0, 'C'], [1, 0, 'C']], bonds: [[0, 1, 1, 'wedge']] } as unknown as Template;
