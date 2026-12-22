@@ -203,7 +203,7 @@ describe('#298 ODT reading and writing', () => {
 
   it('numbers a list whose paragraph style names a numbered list style', () => {
     // ODF 1.3 Part 3 §19.509 style:list-style-name on a paragraph style
-    const styles = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>'
+    const styles = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/></text:list-style>'
       + '<style:style style:name="P1" style:family="paragraph" style:list-style-name="L1"/>';
     const { doc } = readOdt(odt('<text:list><text:list-item><text:p text:style-name="P1">First</text:p></text:list-item><text:list-item><text:p text:style-name="P1">Second</text:p></text:list-item></text:list>', styles));
     expect(doc.paras.map((p) => p.list)).toEqual(['number', 'number']);

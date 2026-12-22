@@ -461,6 +461,9 @@ function placeAt(path: string): number {
 
 const HASH_ESCAPES = /%23/gi;
 
+/** An address with a scheme (file:, zotero:, onenote:), of two letters or more: one letter is a drive (C:). */
+const OTHER_SCHEME = /^[a-z][\w+.-]+:/i;
+
 /**
  * The file a file link goes to and the place in it: Book2.xlsx#Sheet1!A1, report.docx#Results. The
  * place starts at the # after the ending of a kind of file that has places (HAS_PLACES); any other #
@@ -468,7 +471,8 @@ const HASH_ESCAPES = /%23/gi;
  * Any other link is all in `file`.
  */
 export function splitPlace(link: string): { file: string; place: string } {
-  if (linkKind(link) !== 'file') return { file: link, place: '' };
+  // (another program's address, zotero: or onenote:, is all its own)
+  if (linkKind(link) !== 'file' || (OTHER_SCHEME.test(link) && !/^file:/i.test(link))) return { file: link, place: '' };
   if (/^file:/i.test(link)) {
     // (a # typed in the name itself, file:///C:/a#b.pdf, is the name's)
     const at = placeAt(link);
@@ -504,7 +508,9 @@ export function officeLink(link: string): { target: string; place: string } {
   // (a web or e-mail address as the file gives it back: the characters XML can't hold are left out when it is written, and a tab or line break in an attribute is read as a space)
   if (linkKind(link) !== 'file') return { target: asReadBack(link), place: '' };
   const { file, place } = splitPlace(link);
-  if (/^file:/i.test(file)) return { target: asReadBack(file), place: asReadBack(place) };
+  // (another program's address, zotero: or onenote:, too: linkFromTarget gives it back as written, so encoding it here would encode it again at every save; one letter is a drive.
+  // A space, which no address has, as one is written)
+  if (OTHER_SCHEME.test(file)) return { target: asReadBack(file).replace(/ /g, '%20'), place: asReadBack(place) };
   const path = encoded(file.replace(/\\/g, '/'));
   const target = /^[a-z]:[\\/]/i.test(file) ? `file:///${path}` : /^\\\\/.test(file) ? `file:${path}` : file.startsWith('/') ? `file://${path}` : path;
   return { target, place: asReadBack(place) };
@@ -528,7 +534,7 @@ function asReadBack(text: string): string {
 /** A link from an Office file's relationship target (the other way from officeTarget), with the place the file gives apart from it (Excel's location, Word's w:anchor). */
 export function linkFromTarget(target: string, place = ''): string {
   const t = target.trim();
-  const url = /^[a-z][\w+.-]*:/i.test(t) && !/^[a-z]:[\\/]/i.test(t);
+  const url = OTHER_SCHEME.test(t);
   if (url && !/^file:/i.test(t)) return place ? `${t}#${place}` : t;
   const at = t.indexOf('#');
   const inside = at < 0 ? '' : decodedHash(t.slice(at + 1));

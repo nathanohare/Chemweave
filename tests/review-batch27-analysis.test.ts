@@ -526,6 +526,42 @@ describe('Solver: a Max Time of 0 seconds', () => {
   });
 });
 
+describe('Solver: a Max Time of 0 seconds read from a file', () => {
+  it('shows the saved 0 with a message, not quietly 30', async () => {
+    const { wb, ui } = setup(['Sheet1'], 0);
+    wb.edit('fill', () => { wb.sheets[0].setInput(0, 0, '1'); wb.sheets[0].setInput(0, 1, '=10-(A1-3)^2'); });
+    const { modelNames, defaultModel } = await import('../src/sheet/solver');
+    // a model as a file keeps it (solver_tim 0), put in the sheet's names as the reader does
+    wb.names = modelNames({ ...defaultModel(), objective: '=$B$1', vars: '=$A$1', maxTime: 0 }, wb.sheets[0]);
+    expect(wb.names.find((n) => n.name === 'solver_tim')!.formula.replace(/^=/, '')).toBe('0');
+    expect((await import('../src/sheet/solver')).modelFromNames(wb.names, wb.sheets[0])!.maxTime).toBe(0);
+    ui.solverWindow();
+    const d = open();
+    const box = (label: string) => [...d.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector('input')!;
+    expect(box('Max Time').value).toBe('0');
+    const err = d.querySelector<HTMLElement>('.tool-error')!;
+    expect(err.hidden).toBe(false);
+    expect(err.textContent).toContain('Max Time');
+    ToolWindow.open!.close();
+  });
+
+  it('shows this program\'s own 30 seconds, without a message, where Excel\'s file has no limit', async () => {
+    // (Excel writes 2147483647 for a Max Time left empty; a limit of a million seconds or more is not kept here either)
+    const { modelNames, modelFromNames, defaultModel } = await import('../src/sheet/solver');
+    for (const maxTime of [2147483647, 1000000]) {
+      const { wb, ui } = setup(['Sheet1'], 0);
+      wb.edit('fill', () => { wb.sheets[0].setInput(0, 0, '1'); wb.sheets[0].setInput(0, 1, '=10-(A1-3)^2'); });
+      wb.names = modelNames({ ...defaultModel(), objective: '=$B$1', vars: '=$A$1', maxTime }, wb.sheets[0]);
+      expect(modelFromNames(wb.names, wb.sheets[0])!.maxTime).toBe(maxTime);
+      ui.solverWindow();
+      const d = open();
+      expect([...d.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Max Time'))!.querySelector('input')!.value).toBe('30');
+      expect(d.querySelector<HTMLElement>('.tool-error')!.hidden).toBe(true);
+      ToolWindow.open!.close();
+    }
+  });
+});
+
 describe('F1012: Number of Samples and Random Numbers typed as words', () => {
   it('sample() and randomNumbers() refuse a count that is not a number', () => {
     expect(typeof sample([1, 2, 3], { random: NaN }, () => 0.5)).toBe('string');

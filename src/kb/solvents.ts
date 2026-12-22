@@ -19,6 +19,11 @@ import PICS from './solvent-pics.json';
  * under its hPa heading; here 23.4 (2.339 kPa at 20 °C, CRC Handbook of Chemistry and Physics,
  * "Vapor Pressure of Water from 0 to 370 °C") and 20.0 (0.001999 MPa at 20 °C, Hill, MacMillan and
  * Lee, J. Phys. Chem. Ref. Data 1982, 11, 1, Table 4).
+ * And except four viscosities, here as measured at 25 °C (each read from NIST's ThermoML copy of the paper's data,
+ * trc.nist.gov/ThermoML): 1-hexanol (Table 1 prints 0.59); isobutanol 3.453 mPa s (prints 6.68, methyl acetate's
+ * dielectric constant), J. Chem. Eng. Data 2017, 62, 4252, doi:10.1021/acs.jced.7b00621 (3.435 in 2005, 50, 677,
+ * doi:10.1021/je0496140); 1,2-dimethoxyethane 0.414 (prints 1.1), 2013, 58, 909, doi:10.1021/je301095j; diglyme 1.011
+ * (prints 1.88), 2015, 60, 3721, doi:10.1021/acs.jced.5b00662 (0.998 in 2015, 60, 2, doi:10.1021/je500389t).
  */
 const TABLE_1 = `
 acetic acid|118|16.6|1.049|M|0.648|>1|10|15.3|1.68|6.2|1.12
@@ -33,7 +38,7 @@ benzonitrile|205|-13|0.996|0.2|0.333||10|12|4.1|26|1.27
 benzyl alcohol|205.4|-15.3|1.042|3.5|0.608|||0.094*|1.7|13|5.47
 1-butanol|117.6|-89.5|0.81|7.7|0.586||20|6.3|1.7|17.5|2.59
 2-butanol|99.5|-114.7|0.808|18.1|0.506||100|18.3*|1.7|17.3|3.1
-i-butanol|107.9|-108.2|0.803|8.5|0.552|||10.5*|1.8|17.9|6.68
+i-butanol|107.9|-108.2|0.803|8.5|0.552|||10.5*|1.8|17.9|3.45
 2-butanone|79.6|-86.3|0.805|25.6|0.327|0.51|200|105|2.8|18.6|0.41
 t-butyl alcohol|82.2|25.5|0.786|M|0.389||100|41|1.7|12.4|3.35
 carbon disulfide|46.3|-111.6|1.263|0.2|0.065|0.15|10|400|0|2.6|0.36
@@ -48,8 +53,8 @@ di-n-butylphthalate|340|-35|1.049|0.0011|0.272||||||16.6
 1,2-dichloroethane|83.5|-35.4|1.235|0.87|0.327|||79*|1.8|10.4|0.78
 diethylamine|56.3|-48|0.706|M|0.145|0.63|5|260|1.2|3.8|0.32
 diethylene glycol|245|-10|1.118|M|0.713|||0.027|2.3|31.8|30.2
-diglyme|162|-64|0.945|M|0.244||||1.9|7.23|1.88
-dimethoxyethane (glyme)|85|-58|0.868|M|0.231||||1.7|7.3|1.1
+diglyme|162|-64|0.945|M|0.244||||1.9|7.23|1.0
+dimethoxyethane (glyme)|85|-58|0.868|M|0.231||||1.7|7.3|0.41
 N,N-dimethylaniline|194.2|2.4|0.956|0.14|0.179||||||1.40
 dimethylformamide (DMF)|153|-61|0.944|M|0.386||10|3.5|3.8|37|0.80
 dimethylphthalate|283.8|1|1.190|0.43|0.309||||||
@@ -227,7 +232,7 @@ export const SOLVENTS_TABLE: KbTable = {
     { key: 'vp', label: 'VP (hPa)', numeric: true, info: 'Vapor pressure (VP) at 20 °C, in hectopascals (1 hPa = 0.75 mmHg); values marked * are at 25 °C. Higher evaporates faster and fills the air sooner. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from Solvents and Solvent Effects in Organic Chemistry and ChemIDplus, except water and heavy water: Table 1 prints their values in mmHg (17.5 and 15); 23.4 and 20.0 hPa are from the CRC Handbook of Chemistry and Physics (water, 2.339 kPa) and J. Phys. Chem. Ref. Data 1982, 11, 1 (heavy water, 1.999 kPa).' },
     { key: 'dipole', label: 'Dipole (D)', numeric: true, info: 'Dipole moment in debye (D). Zero for symmetric molecules (benzene, CCl₄, hexane) even when their bonds are polar.' },
     { key: 'dielectric', label: 'ε', numeric: true, info: 'Dielectric constant (relative permittivity, ε): how well the solvent separates charges. Above about 15, ions and charged intermediates are well stabilized (polar solvents); below about 5, hardly at all.' },
-    { key: 'viscosity', label: 'η (cP)', numeric: true, info: 'Viscosity (η) in centipoise (cP), the same number as millipascal-seconds (mPa·s). Water is 0.89 at 25 °C. Thicker solvents run slower through a column or a filter. Source: Properties of Solvents Used in Organic Chemistry, Table 1, except 1-hexanol: Table 1 prints 0.59 (the solubility figure repeated); 4.6 is the measured value at 25 °C (J. Chem. Eng. Data 2015, 60, 1945, doi:10.1021/je501133u, via NIST TRC ThermoML).' },
+    { key: 'viscosity', label: 'η (cP)', numeric: true, info: 'Viscosity (η) in centipoise (cP), the same number as millipascal-seconds (mPa·s). Water is 0.89 at 25 °C. Thicker solvents run slower through a column or a filter. Source: Properties of Solvents Used in Organic Chemistry, Table 1, except 1-hexanol: Table 1 prints 0.59 (the solubility figure repeated); 4.6 is the measured value at 25 °C (J. Chem. Eng. Data 2015, 60, 1945, doi:10.1021/je501133u, via NIST TRC ThermoML), and isobutanol, 1,2-dimethoxyethane and diglyme: Table 1 prints 6.68, 1.1 and 1.88; 3.45, 0.41 and 1.0 are the measured values at 25 °C (J. Chem. Eng. Data 2017, 62, 4252; 2013, 58, 909; 2015, 60, 3721, via NIST TRC ThermoML).' },
     { key: 'ich', label: 'ICH class', info: 'ICH Q3C(R8) residual-solvent class: how much of a solvent may be left in a medicine, set by its toxicity. Class 1: avoid (known or suspected carcinogens, environmental hazards). Class 2: limit (a ppm cap for each). Class 3: low toxic potential (up to 5,000 ppm). "No adequate data": listed, but no limit set. A safety limit for drug products, not a green-chemistry ranking. Source: ICH Q3C(R8), 2021.' },
     { key: 'aka', label: 'Also called', hidden: true },
     { key: 'smiles', label: 'SMILES', hidden: true },
@@ -237,6 +242,9 @@ export const SOLVENTS_TABLE: KbTable = {
   sources: [
     TABLE_1_SOURCE,
     { label: 'J. Chem. Eng. Data 2015, 60, 1945 (1-hexanol viscosity, 4.56 mPa·s at 25 °C; Table 1 prints 0.59)', url: 'https://doi.org/10.1021/je501133u' },
+    { label: 'J. Chem. Eng. Data 2017, 62, 4252 (isobutanol viscosity, 3.453 mPa·s at 25 °C; Table 1 prints 6.68)', url: 'https://doi.org/10.1021/acs.jced.7b00621' },
+    { label: 'J. Chem. Eng. Data 2013, 58, 909 (1,2-dimethoxyethane viscosity, 0.414 mPa·s at 25 °C; Table 1 prints 1.1)', url: 'https://doi.org/10.1021/je301095j' },
+    { label: 'J. Chem. Eng. Data 2015, 60, 3721 (diglyme viscosity, 1.011 mPa·s at 25 °C; Table 1 prints 1.88)', url: 'https://doi.org/10.1021/acs.jced.5b00662' },
     { label: 'J. Phys. Chem. Ref. Data 1982, 11, 1 (heavy water vapor pressure, 1.999 kPa at 20 °C; Table 1 prints 15, in mmHg)', url: 'https://doi.org/10.1063/1.555661' },
     { label: 'ICH Q3C(R8) Impurities: Guideline for Residual Solvents, 2021 (class)', url: 'https://database.ich.org/sites/default/files/ICH_Q3C-R8_Guideline_Step4_2021_0422_1.pdf' },
   ],
