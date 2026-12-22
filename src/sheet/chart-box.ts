@@ -91,7 +91,7 @@ export class BoxCache<T extends object> {
     if (size < 50_000) return got;
     this.large.push({ box: new WeakRef(b), size });
     let sum = this.large.reduce((n, x) => n + x.size, 0);
-    while (sum > KEPT_CELLS && this.large.length > 1) {
+    while (sum > KEPT_CELLS && this.large.length > 1) { // bounded: one entry fewer each time
       const old = this.large.shift()!, box = old.box.deref();
       if (box) this.made.delete(box);
       sum -= old.size;
