@@ -353,11 +353,27 @@ describe('ready-made catalytic cycles', () => {
 });
 
 describe('pairing the atoms of a condensation', () => {
+  /** Numbers from 0 to 1, the same ones for the same seed (mulberry32). */
+  const seeded = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const order = (n: number, random: () => number) => { const l = Array.from({ length: n }, (_, i) => i); for (let i = n - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; };
+  /** The molecule with its atoms and bonds in another order, laid out again from that order. */
+  const shuffled = (block: string, random: () => number): string => {
+    const l = block.split('\n'), na = parseInt(l[3].slice(0, 3)), nb = parseInt(l[3].slice(3, 6));
+    const atoms = order(na, random), at = new Map(atoms.map((old, i) => [old + 1, i + 1])), n3 = (n: number) => String(n).padStart(3);
+    const bonds = order(nb, random).map((i) => { const b = l[4 + na + i], ends = [at.get(parseInt(b.slice(0, 3)))!, at.get(parseInt(b.slice(3, 6)))!]; if (random() < 0.5) ends.reverse(); return n3(ends[0]) + n3(ends[1]) + b.slice(6); });
+    // (a charge line counts atoms too: a nitro group's M  CHG)
+    const props = l.slice(4 + na + nb).map((x) => (x.startsWith('M  CHG') ? x.slice(0, 9) + x.slice(9).trim().split(/\s+/).map(Number).map((n, i) => String(i % 2 ? n : at.get(n)).padStart(4)).join('') : x));
+    const mol = RDKit.get_mol([...l.slice(0, 4), ...atoms.map((i) => l[4 + i]), ...bonds, ...props].join('\n'));
+    mol.set_new_coords(true);
+    const out = mol.get_molblock();
+    mol.delete();
+    return out;
+  };
   /** The structures of a SMILES side by side in a drawing; the atoms of each in the order written. */
-  const draw = (doc: Doc, smiles: string[], x0: number) => {
+  const draw = (doc: Doc, smiles: string[], x0: number, random?: () => number) => {
     let x = x0;
     return smiles.map((s) => {
-      const mol = RDKit.get_mol(s), lines = mol.get_molblock().split('\n');
+      const mol = RDKit.get_mol(s), lines = (random ? shuffled(mol.get_molblock(), random) : mol.get_molblock()).split('\n');
       mol.delete();
       const L = doc.style.bondLength / 1.5, na = parseInt(lines[3].slice(0, 3)), nb = parseInt(lines[3].slice(3, 6));
       const ids: number[] = [];
@@ -370,10 +386,10 @@ describe('pairing the atoms of a condensation', () => {
       return ids;
     });
   };
-  const pair = (from: string[], to: string[], pairs?: (a: number[][], b: number[][]) => [string, string][]) => withMeasure((t, s) => arialWidth(t, s), () => {
+  const pair = (from: string[], to: string[], pairs?: (a: number[][], b: number[][]) => [string, string][], random?: () => number) => withMeasure((t, s) => arialWidth(t, s), () => {
     const doc = new Doc();
     let a: number[][] = [], b: number[][] = [];
-    doc.edit('build', () => { a = draw(doc, from, 0); b = draw(doc, to, 1000); });
+    doc.edit('build', () => { a = draw(doc, from, 0, random); b = draw(doc, to, 1000, random); });
     const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
     const got = resolve(pairs ? { pairs: pairs(a, b) } : {}, sceneOf(doc, a.flat(), r), sceneOf(doc, b.flat(), r));
     return { doc, a, b, to: (id: number) => Number(got.nmap.get(String(id))), size: got.nmap.size };
@@ -429,6 +445,43 @@ describe('pairing the atoms of a condensation', () => {
       }
     });
   }
+
+  // Whichever way each molecule is drawn and its atoms numbered, the bond that breaks is the same: `keeps` is the
+  // reactant whole in the product, and the other one loses its leaving group.
+  const more: typeof ACYL = [
+    ['acetic acid and methanol', 'CC(=O)O', 'CO', 'CC(=O)OC', 'O'],
+    ['acetic acid and 1-propanol', 'CC(=O)O', 'CCCO', 'CC(=O)OCCC', 'O'],
+    ['propanoic acid and 1-propanol', 'CCC(=O)O', 'CCCO', 'CCC(=O)OCCC', 'O'],
+    ['acetic anhydride and phenol', 'CC(=O)OC(C)=O', 'Oc1ccccc1', 'CC(=O)Oc1ccccc1', 'CC(=O)O'],
+    ['acetic anhydride and ethanol', 'CC(=O)OC(C)=O', 'CCO', 'CC(=O)OCC', 'CC(=O)O'],
+    ['ethyl acetate and methanol (transesterification)', 'CC(=O)OCC', 'CO', 'CC(=O)OC', 'CCO'],
+    ['ethyl acetate and water (hydrolysis)', 'CC(=O)OCC', 'O', 'CC(=O)O', 'CCO'],
+    ['ethyl acetate and ammonia', 'CC(=O)OCC', 'N', 'CC(=O)N', 'CCO'],
+    // a tertiary alcohol loses its OH as the cation, and the acid stays whole (Clayden, ch. 15)
+    ['2-methylpropan-2-ol and acetic acid', 'CC(C)(C)O', 'CC(=O)O', 'CC(=O)OC(C)(C)C', 'O'],
+  ];
+  it.each([...ACYL, ...more])('%s: the same bond breaks in every drawing and atom order', (_name, acyl, other, product, byproduct) => {
+    const wrong: string[] = [];
+    for (let seed = 1; seed <= 24; seed++) {
+      const first = seed % 2, drawn = seed % 4 < 2;
+      const { doc, a, b, to } = pair(first ? [other, acyl] : [acyl, other], drawn ? [product, byproduct] : [product], undefined, seeded(seed));
+      const mine = a[1 - first];
+      const whole = mine.every((id) => b[0].includes(to(id))) && [...doc.bonds.values()].every((bond) => !mine.includes(bond.a1) || !!doc.bondBetween(to(bond.a1), to(bond.a2)));
+      const gone = !drawn || a[first].filter((id) => b[1].includes(to(id))).length === b[1].length;
+      if (!whole || !gone) wrong.push(`seed ${seed}${first ? ', the other way round' : ''}${drawn ? '' : ', no byproduct'}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('closes a lactone by the acid\'s C–O bond, whichever way it is drawn', () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const { doc, a, b, to } = pair(['OCCCC(=O)O'], ['O=C1CCCO1', 'O'], undefined, seeded(seed));
+      const left = a[0].find((id) => to(id) === b[1][0])!;
+      const c = doc.neighbors(left);
+      // (the OH on the carbon that has the C=O)
+      expect(c.length === 1 && doc.neighbors(c[0].id).filter((x) => x.z === 8).length, `seed ${seed}`).toBe(2);
+    }
+  });
 
   it('keeps the phenol\'s oxygen, not the alcohol\'s, in a Mitsunobu ether', () => {
     // Mitsunobu, Synthesis 1981, 1: the alcohol's oxygen leaves on phosphorus
