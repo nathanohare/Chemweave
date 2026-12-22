@@ -12,6 +12,7 @@ import type { Atom, Doc } from '../model';
 import { bondEndHalf, doubleBondGap } from '../style';
 import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, negativeChargeSite, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
+import { metalOxide } from './metal-oxides';
 import { labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -139,7 +140,7 @@ export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
  * Is the label an isocyanide, R–N≡C, written with its C last (MeNC, H3CNC, C2H5NC, Me3SiNC, PhNC)
  * or first (CNMe, CNPh): an N then a C with nothing on it, and one whole alkyl, aryl or silyl group R
  * on the N's other side (not CH2NC, an isocyanomethyl group joined by its CH2; not Me2NC or Et3NC,
- * with two or three groups on the N; not CNCN, whose R is a cyano group)? Its terminal C gives
+ * with two or three groups on the N; not MeHNC, whose N has a hydrogen; not CNCN, whose R is a cyano group)? Its terminal C gives
  * a metal its lone pair (Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed.,
  * section 4.1: isocyanides, CNR, are L ligands like CO).
  */
@@ -159,6 +160,9 @@ function isocyanideR(label: string): string | null {
   const toks = tokenize(r);
   const next = last ? toks[toks.length - 1] : toks[0];
   if (!next || (next.text !== 'H' && next.count > 1 && (last || next.kind !== 'el'))) return null;
+  // (a hydrogen of the N's own, after a whole abbreviation or a group in brackets, MeHNC, or right after the N, CNHMe: an amine)
+  const before = toks[toks.length - 2];
+  if (next.text === 'H' && next.count <= 1 && (!last || before?.kind === 'nick' || before?.text === ')')) return null;
   const g = labelGraph(r, 1);
   const head = g?.atoms[0];
   if (!g || !head || head.dummy || (head.z !== 6 && head.z !== 14)) return null;
@@ -170,7 +174,9 @@ function isocyanideR(label: string): string | null {
   const low = lowestValence(head.z, head.charge);
   const own = valenceOfBonds(g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order), head.z) + (head.hCount ?? 0) + 1;
   if (written?.has(0) && !head.aromatic && (low === undefined || own < low)) return null;
-  return shortLater(g, written) ? null : r;
+  // (nor one with an atom over-full, the C of CH3HNC or CH3CH2HNC: an amine's hydrogen written before its N)
+  const over = (k: number) => g.atoms[k].z === 6 && !g.atoms[k].aromatic && valenceOfBonds(g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), 6) + (g.atoms[k].hCount ?? 0) + (k ? 0 : 1) > 4;
+  return shortLater(g, written) || g.atoms.some((_, k) => over(k)) ? null : r;
 }
 
 /**
@@ -3401,6 +3407,9 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
   let ion: MiniGraph | undefined;
+  // (a metal's oxide alone, Mn2O7 or Fe3O4: its atoms as they are, with no hydrogens; one not read is left so)
+  const oxide = ext === 0 && !charge && !mass && !nick ? metalOxide(label) : undefined;
+  if (oxide !== undefined) { r.g = oxide; return r; }
   const whole = nick ? undefined : WHOLE_FORMULAS[label.replace('−', '-')];
   if (whole) {
     r.g = parseSmiles(whole);

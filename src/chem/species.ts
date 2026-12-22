@@ -19,6 +19,7 @@ import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
 import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
+import { metalOxide } from './metal-oxides';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
@@ -343,14 +344,21 @@ function metalFree(g: MiniGraph, i: number): number {
 /** Whether two bonded aluminum or lead atoms both have a bond free (metalFree). */
 const metalPair = (g: MiniGraph): boolean => g.bonds.some((b) => b.order === 1 && metalFree(g, b.a) > 0 && metalFree(g, b.b) > 0);
 
-/** How many bonds each atom has free, counting the hydrogens written on it (0 for ones without). */
+/**
+ * How many bonds each atom has free, counting the hydrogens written on it (0 for ones without). Two bonded tin
+ * atoms each two short are tin(II), whose pairs stay their own, as lead's do (metalFree): HSnSnH has a single bond, as
+ * ArSnSnAr is drawn with its lone pairs, not a triple one (P. P. Power, Chem. Rev. 1999, 99, 3463).
+ */
 function freeValence(g: MiniGraph): number[] {
   const bonds = kekulize(g);
-  return g.atoms.map((a, i) => {
+  const free = g.atoms.map((a, i) => {
     if (a.dummy || a.hCount === undefined || !hasImplicitH(a.z)) return 0;
     const used = bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
     return Math.max(0, implicitHydrogens(a.z, used, a.charge) - a.hCount);
   });
+  const tin2 = (i: number) => g.atoms[i].z === 50 && free[i] === 2;
+  const paired = new Set(g.bonds.filter((b) => b.order === 1 && tin2(b.a) && tin2(b.b)).flatMap((b) => [b.a, b.b]));
+  return free.map((n, i) => (paired.has(i) ? 0 : n));
 }
 
 /**
@@ -489,6 +497,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     }
     const salt = readSalt(body);
     if (salt) return salt;
+    // (Mn2O7, Fe3O4, CrO2Cl2; not an abbreviation someone defined under that name)
+    const oxide = NICKNAMES[body] ? undefined : metalOxide(body);
+    if (oxide !== undefined) return oxide && { body, written: 0, charge: 0, graph: oxide, kind: 'formula' };
   }
   return readFormula(body, written) ?? (opts.fragments && !written ? readFragment(body) : null);
 }
