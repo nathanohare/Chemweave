@@ -17,10 +17,12 @@ import { molToSmiles, smilesToMol } from '../src/cli/engine';
 import { toMolfile } from '../src/chem/molfile';
 import { Doc, type Contents } from '../src/model';
 import type { Vec } from '../src/geom';
+import { colOf, rowOf } from '../src/sheet/refs';
 
 const ask = vi.hoisted(() => ({ asked: [] as unknown[], answer: '' as string | Error }));
 vi.mock('../src/ai/link', async (real) => ({
   ...await real<typeof import('../src/ai/link')>(),
+  aiReady: async () => true,
   aiAsk: async (_p: unknown, q: unknown) => { ask.asked.push(q); if (ask.answer instanceof Error) throw ask.answer; return ask.answer; },
 }));
 
@@ -87,6 +89,10 @@ describe('the answer read', () => {
   it('keeps a double bond\'s backslash, doubled or not', () => {
     // no source needed: the text of the answer itself, read back unchanged
     for (const s of ['C/C=C\\C', 'C/C=C\\\\C']) expect((readInkAnswer(`{"items":[{"type":"structure","marks":[1,2,3],"smiles":"${s}"}]}`, marks)![0] as { smiles: string }).smiles).toBe('C/C=C\\C');
+  });
+  it('leaves JSON\'s own escapes in a SMILES as they are', () => {
+    // no source needed: the text of the answer itself, decoded
+    for (const s of ['CC\\u0023N', 'C\\/C=C\\C#N']) expect((readInkAnswer(`{"items":[{"type":"structure","marks":[1,2,3],"smiles":"${s}"}]}`, marks)![0] as { smiles: string }).smiles).toBe(s.includes('u') ? 'CC#N' : 'C/C=C\\C#N');
   });
   it('that was cut off keeps the items that are whole', () => {
     const got = readInkAnswer(answer({ type: 'structure', marks: [1], smiles: 'CCO' }, { type: 'text', marks: [3], text: '+' }).slice(0, -12), marks)!;
@@ -229,7 +235,24 @@ describe('what was read, placed', () => {
   it('raises the charge of an ion written on the line, and leaves other formulas alone', () => {
     const doc = new Doc();
     doc.edit('c', () => drawThings(doc, [words('Fe3+ salt', box(0, 0)), words('K2CO3', box(0, 200))]));
-    expect([...doc.captions.values()].map((c) => c.runs.map((r) => [r.text, !!r.sup, !!r.formula]))).toEqual([[['Fe', false, true], ['3+', true, false], [' salt', false, true]], [['K2CO3', false, true]]]);
+    expect([...doc.captions.values()].map((c) => c.runs.map((r) => [r.text, !!r.sup, !!r.formula]))).toEqual([[['Fe', false, false], ['3+', true, false], [' salt', false, false]], [['K2CO3', false, true]]]);
+  });
+  it('sets only formulas as formulas: ranges, times, yields, dates and compound numbers are plain', () => {
+    // (each text as it shows: _n lowered, ^n raised; digits of a formula are lowered by the formula style)
+    const shown = (t: string) => {
+      const doc = new Doc();
+      doc.edit('c', () => drawThings(doc, [words(t, box(0, 0))]));
+      return [...doc.captions.values()][0].runs.map((r) => (r.sup ? `^${r.text}` : r.formula ? `{${r.text}}` : r.text)).join('');
+    };
+    for (const t of ['80-90 °C', '80–90 °C', '2-3 h', '85-90%', '85–90% yield', '10/22/2026', '2026-10-22', '1a-c', '1-2', 'C8-12', '12-', '0.1 M', 'THF, rt, 12 h', 'SN2', '-78 °C', '9:1 dr']) expect(shown(t), t).toBe(t);
+    // no source needed: which characters of a formula are its counts and its charge, not a value
+    expect(['K2CO3 (2 equiv), 80-90 °C', 'Pd(PPh3)4', 'H2, Pd/C', 'CuSO4·5H2O', '2 H2O', 'NH4+', 'SO42-', 'Na+ Cl-', 'CH2Cl2, 2-3 h'].map(shown)).toEqual(['{K2CO3} (2 equiv), 80-90 °C', '{Pd(PPh3)4}', '{H2}, Pd/C', '{CuSO4}·5{H2O}', '2 {H2O}', '{NH4}^+', '{SO4}^2-', 'Na^+ Cl^-', '{CH2Cl2}, 2-3 h']);
+  });
+  it('gives an arrow the size the drawing\'s style gives arrows', () => {
+    const doc = new Doc();
+    doc.style = { ...doc.style, arrowWidth: 2, arrowHeadLength: 14, arrowHeadWidth: 5 };
+    doc.edit('c', () => drawThings(doc, [{ item: { ...read, kind: 'arrow', arrow: 'forward', direction: null, above: '', below: '' }, box: box(100, 100, 60, 1), line: { tail: { x: 100, y: 100 }, head: { x: 160, y: 100 }, sweep: 0 } }]));
+    expect([...doc.arrows.values()][0]).toMatchObject({ lineWidth: 2, headLength: 14, headWidth: 5 });
   });
   it('puts text beside a sloping arrow clear of it', () => {
     const doc = new Doc(), t: InkThing = { item: { ...read, kind: 'arrow', arrow: 'forward', direction: null, above: 'K2CO3, acetone', below: '' }, box: box(100, 100, 60, 50), line: { tail: { x: 100, y: 150 }, head: { x: 160, y: 100 }, sweep: 0 } };
@@ -250,7 +273,7 @@ describe('the window', () => {
   const open = async (extra: object = {}, prefs = PREFS) => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
     const { openInkReview } = await import('../src/ui/ink-review');
-    const convert = vi.fn<(t: InkThing[], ink: number[]) => void>();
+    const convert = vi.fn<(t: InkThing[], ink: number[]) => string | null>(() => null);
     const done = openInkReview({ lines, prefs, style: new Doc().style, chem, convert, edit: async () => null, ...extra });
     return { convert, done };
   };
@@ -412,6 +435,41 @@ describe('the window', () => {
     expect([document.querySelector('.ink-review'), convert.mock.calls.length]).toEqual([null, 0]);
   });
 
+  it('reads a salt written with spaces round its dot whole, and says when more of a SMILES was not read', async () => {
+    await open();
+    ask.answer = answer({ type: 'structure', marks: [1], smiles: 'CC[NH3+] .[Cl-]' }, { type: 'structure', marks: [2], smiles: 'CCO CCN' }, { type: 'text', marks: [3], text: 'O2-' });
+    button(/^Send$/).click();
+    await wait(() => rows().length === 3 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
+    expect(ticks().map((t) => t.checked)).toEqual([true, false, false]);
+    expect(rows()[1].textContent).toContain('what comes after it (CCN) was not read');
+    expect(rows()[2].textContent).toContain('could be a count or the charge');
+    expect(document.querySelector('.import-status')!.textContent).toContain('2 marked ⚠ need a closer look');
+    button(/^Cancel$/).click();
+  });
+  it('reads such a salt whole in a picture made editable too, and draws no part of an answer', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ putImageData() {} } as never);
+    vi.stubGlobal('ImageData', class {});
+    const { readForEditing } = await import('../src/ui/import-structures'), smilesToMol = vi.fn(async (t: string) => t);
+    const read = () => readForEditing({ style: () => new Doc().style, chem: { ...chem, ready: true, smilesToMol }, ai: () => PREFS, flash: () => {}, place: () => {} }, { width: 1, height: 1, data: new Uint8ClampedArray(4) } as never);
+    ask.answer = '{"smiles": "CC[NH3+] .[Cl-]", "note": ""}';
+    // no source needed: the answer's own text without the space
+    expect((await read())!.molblock).toBe('CC[NH3+].[Cl-]');
+    ask.answer = '{"smiles": "CCO CCN", "note": ""}';
+    expect((await read())!.molblock).toBeNull();
+  });
+  it('stays open, saying why, when what was read can\'t go in', async () => {
+    const convert = vi.fn(() => 'Nothing could be drawn here.' as string | null), { done } = await open({ convert });
+    ask.answer = items;
+    button(/^Send$/).click();
+    await wait(() => rows().length === 3 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
+    button(/^Replace/).click();
+    expect([rows().length, document.querySelector('.import-status')!.textContent]).toEqual([3, 'Nothing could be drawn here.']);
+    convert.mockReturnValue(null);
+    button(/^Replace/).click();
+    await done;
+    expect(convert).toHaveBeenCalledTimes(2);
+  });
   it('says why nothing was read, keeps Send, and does nothing when canceled', async () => {
     const { convert, done } = await open();
     ask.answer = new Error('The service is busy.');
@@ -449,7 +507,7 @@ describe('the window, where an item needs a closer look', () => {
   it('leaves a curved arrow and an arrow it can\'t tell from a structure unchecked, and says the answer was cut off', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
     const { openInkReview } = await import('../src/ui/ink-review');
-    const convert = vi.fn<(t: InkThing[], ink: number[]) => void>(), lines = [ring(50, 50), line([140, 50], [200, 50]), line([240, 50], [300, 50])];
+    const convert = vi.fn<(t: InkThing[], ink: number[]) => string | null>(() => null), lines = [ring(50, 50), line([140, 50], [200, 50]), line([240, 50], [300, 50])];
     const done = openInkReview({ lines, prefs: PREFS, style: new Doc().style, chem, convert, edit: async () => null });
     ask.answer = answer({ type: 'structure', marks: [1], smiles: 'c1ccccc1' }, { type: 'arrow', marks: [1], arrow: 'forward' }, { type: 'arrow', marks: [2], arrow: 'curved' }, { type: 'arrow', marks: [3], arrow: 'forward' }, { type: 'text', marks: [3], text: 'x' }).slice(0, -20);
     button(/^Send$/).click();
@@ -555,6 +613,22 @@ describe('ink converted in each mode', () => {
     expect(mode.convertInk([words('1-2', at(5)), words('85%', at(8))], [n.id])).toBe(true);
     expect([s.cell(5, 0)?.input, s.cell(6, 0)?.input, [...s.cells.values()].some((c) => c.input === '85%')]).toEqual([undefined, '1-2', true]);
     expect([...s.cells.values()].find((c) => c.input === '1-2')).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
+  it('Spreadsheet: never over a What-If data table\'s or a PivotTable\'s results, nor in a hidden column', () => {
+    stubBrowser();
+    const { mode, wb } = rig(), s = wb.sheets[0];
+    const at = (r: number, c: number) => box(c * 48 + 10, (r * 20 + 4) * 0.75, 20, 6);
+    s.setDataTables([{ id: 5, ref: { r1: 1, c1: 0, r2: 3, c2: 0 }, colInput: '=$F$1' }]);
+    s.pivots = [{ last: { r1: 1, c1: 2, r2: 2, c2: 2 } } as never];
+    expect(mode.convertInk([words('rt', at(1, 0)), words('neat', at(1, 2))], [])).toBe(true);
+    const where = (t: string) => { const k = [...s.cells.entries()].find(([, c]) => c.input === t)![0]; return [rowOf(k), colOf(k)]; };
+    expect([where('rt'), where('neat')]).toEqual([[4, 0], [3, 2]]);
+    s.merge({ r1: 8, c1: 4, r2: 8, c2: 6 });
+    s.setColHidden(4, true);
+    expect(mode.convertInk([words('reflux', box(5 * 48 - 38, (8 * 20 + 4) * 0.75, 20, 6))], [])).toBe(true);
+    expect(s.hiddenCols.has(where('reflux')[1])).toBe(false);
     vi.unstubAllGlobals();
   });
 });

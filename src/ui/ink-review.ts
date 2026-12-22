@@ -6,7 +6,7 @@
 import { aiAsk, aiBase, aiName, isLocalAddress, localOnlyBlock, type AiPrefs } from '../ai/link';
 import { logRequest } from '../ai/assistant';
 import { arrowInk, arrowLine, boxOfPoints, INK_ARROWS, inkMarks, inkPicture, inkQuestion, readInkAnswer, missedItems, replacedInk, type InkItem, type InkLine, type InkMark } from '../ai/ink-read';
-import { drawThings, type InkThing } from '../ai/ink-draw';
+import { drawThings, unsureCharges, type InkThing } from '../ai/ink-draw';
 import { checkRead, type Engine } from '../recognise/check';
 import { resultPicture } from './import-review';
 import { Doc, type Contents } from '../model';
@@ -26,13 +26,13 @@ export interface InkReviewHost {
   edit(contents: Contents | null, title: string, ink: HTMLElement | null): Promise<Contents | null | 'gone'>;
   /** Why results can't be opened in the drawing tools here. */
   noEdit?: string;
-  /** Draws what was chosen in place of the ink, in one step. */
-  convert(things: InkThing[], ink: number[]): void;
+  /** Draws what was chosen in place of the ink, in one step; gives why it couldn't (nothing was changed), or null. */
+  convert(things: InkThing[], ink: number[]): string | null;
 }
 
 const NOTE = 'Read by the AI model you linked, which can make mistakes: compare each one with your ink. Double-click a result to change it with the drawing tools. Ones marked ⚠ need a closer look and start unchecked. Only the ink of what you check is replaced, in one step that Undo takes back.';
 
-interface Row { item: InkItem; tick: HTMLInputElement; el: HTMLElement; out: HTMLElement; notes: HTMLElement; thing: InkThing | null; edit: HTMLButtonElement; /** Changed by hand: what it was made into. */ made?: Contents; /** Counts each check, so a late one is ignored. */ gen: number; busy: boolean; /** Deselect All was pressed while it was being checked. */ off?: boolean }
+interface Row { item: InkItem; tick: HTMLInputElement; el: HTMLElement; out: HTMLElement; notes: HTMLElement; thing: InkThing | null; edit: HTMLButtonElement; /** Changed by hand: what it was made into. */ made?: Contents; /** Counts each check, so a late one is ignored. */ gen: number; busy: boolean; /** Marked for a closer look. */ doubt?: boolean; /** Deselect All was pressed while it was being checked. */ off?: boolean }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = Object.assign(document.createElement(tag), props);
@@ -137,9 +137,13 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     const cannot = thing ? h.cannot?.(item) ?? null : null;
     if (cannot) { problems.push(cannot); thing = null; }
     if (rows!.some((r) => r !== row && r.item.kind === 'structure' && item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another structure: choose one.');
+    if (item.kind === 'text' && rows!.some((r) => r !== row && r.item.kind === 'text' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Read from the same ink as another text: check that they are not the same words twice.');
     if (thing && item.kind === 'text' && !made && rows!.some((r) => r.item.kind === 'structure' && r.item.marks.some((n) => item.marks.includes(n)))) problems.push('Written against a structure, so it may be drawn over it: check where it goes.');
     if (!item.sure && item.kind !== 'other' && !made) problems.push(item.note ? `The AI model is unsure: ${item.note}` : 'The AI model is unsure of this one.');
     else if (item.note && !made) problems.push('The AI model says: ' + item.note);
+    const charges = made ? '' : unsureCharges(item);
+    if (charges) problems.push(charges);
+    row.doubt = problems.length > 0 && (item.kind !== 'other' || !!made);
     row.busy = false;
     row.thing = thing;
     const pic = thing ? picture(thing, h.style) : null;
@@ -150,10 +154,11 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     row.edit.setAttribute('aria-label', `${row.edit.textContent} item ${rows!.indexOf(row) + 1}`);
     row.edit.title = cannot ?? h.noEdit ?? (pic ? 'Change it with the drawing tools, beside your ink (or double-click it)' : 'Draw it yourself, beside your ink');
     row.notes.replaceChildren(...problems.map((p) => el('div', { className: 'import-problem', textContent: '⚠ ' + p })));
-    row.el.classList.toggle('doubtful', problems.length > 0 && (item.kind !== 'other' || !!made));
+    row.el.classList.toggle('doubtful', row.doubt);
     row.tick.disabled = !thing;
     row.tick.checked = !!thing && !row.off && (!!made || (item.sure && !problems.length));
     counted();
+    say();
   }
 
   /** Opens a row's result in the drawing tools; the window waits, out of the way, until that is applied or canceled. */
@@ -200,7 +205,7 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
     list.replaceChildren(...rows.map((r) => r.el));
     all.hidden = none.hidden = false;
     const read = `${who} read ${count(items.filter((i) => i.kind !== 'other').length, 'item')}.`, left = `${stray ? ` ${count(stray, 'more item')} matched none of the ink and ${stray === 1 ? 'was' : 'were'} left out.` : ''}${cut ? ' The answer was cut off, so more may be missing.' : ''}`;
-    say = () => { const n = rows!.filter((r) => r.item.kind !== 'other' && !r.item.sure && !r.made).length; status.textContent = `${read}${n ? ` ${n} marked ⚠ ${n === 1 ? 'needs' : 'need'} a closer look.` : ''}${left}`; };
+    say = () => { const n = rows!.filter((r) => r.item.kind !== 'other' && r.doubt).length; status.textContent = `${read}${n ? ` ${n} marked ⚠ ${n === 1 ? 'needs' : 'need'} a closer look.` : ''}${left}`; };
     say();
     // (Send, which had the focus, waits for the checks)
     list.tabIndex = -1;
@@ -215,8 +220,9 @@ export function openInkReview(h: InkReviewHost): Promise<void> {
   go.addEventListener('click', () => {
     if (!rows) { void send(); return; }
     const chosen = rows.filter((r) => r.tick.checked && r.thing);
-    d.close();
-    h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
+    // (the window stays open with what was read when it can't go in)
+    const why = h.convert(chosen.map((r) => r.thing!), replacedInk(chosen.map((r) => r.item), rows.map((r) => r.item), marks));
+    if (why) status.textContent = why; else d.close();
   });
   before();
   document.body.append(d);

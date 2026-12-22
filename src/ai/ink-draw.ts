@@ -9,18 +9,33 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits } from '../text/charge-digits';
+import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
+import { drawnFormulas } from '../text/chemtext';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
 export interface InkThing { item: InkItem; box: Rect; molblock?: string | null; line?: { tail: Vec; head: Vec; sweep: number }; contents?: Contents }
 
-/** A text's runs as it is written in a drawing, its formulas set as formulas. */
+/** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
+export function unsureCharges(item: InkItem): string {
+  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => { chargeDigitEdits(t, () => false); return chargeNote.text; }).filter(Boolean).join(' ');
+}
+
+/** A text's runs as it is written in a drawing: its formulas set as formulas, and nothing else (80-90 °C, 2-3 h and 10/22/2026 have no charges or counts). */
 const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   // (a charge written on the line, as in Fe3+, is raised with its digits)
   const up = new Set(chargeDigitEdits(text, () => false).flatMap((e) => Array.from({ length: e.end - e.start }, (_, i) => e.start + i)));
+  const how: (Partial<TextRun> | undefined)[] = Array.from({ length: text.length }), formula = { formula: true }, sup = { sup: true };
+  for (const f of drawnFormulas(text)) {
+    how.fill(formula, f.start, f.end);
+    // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated)
+    if (/^[+\-−](?![A-Za-z0-9])/.test(text.slice(f.end))) how[f.end] = sup;
+  }
+  // (an ion of one element or a group with no count, Na+, Cl- and TfO-)
+  for (const m of text.matchAll(/(^|[\s(,·])((?:[A-Z][a-z]?)+)([+\-−])(?![A-Za-z0-9+\-−])/g)) if (m[2].length <= 6) how[m.index! + m[0].length - 1] = sup;
+  for (const i of up) how[i] = sup;
   const out: TextRun[] = [];
-  for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || up.has(i + 1) !== up.has(i)) { out.push({ text: text.slice(from, i + 1), ...(up.has(i) ? { sup: true } : { formula: true }), ...look }); from = i + 1; }
+  for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || how[i + 1] !== how[i]) { out.push({ text: text.slice(from, i + 1), ...how[i], ...look }); from = i + 1; }
   return out;
 };
 
@@ -97,7 +112,8 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
         tail: { x: -way.x, y: -way.y }, head: way, headStyle: item.arrow === 'equilibrium' || (item.arrow === 'fishhook' && line.sweep > 0) ? 'halfLeft' : item.arrow === 'fishhook' ? 'halfRight' : 'full',
         tailStyle: item.arrow === 'equilibrium' ? 'halfLeft' : both ? 'full' : 'none',
         headType: retro ? 'angle' : 'solid', line: 'solid', noGo: false, equilibrium: item.arrow === 'equilibrium', sweep: line.sweep,
-        ...(retro ? { shaftSpacing: lw * 6, headLength: lw * 6, headWidth: lw * 1.5 } : { headLength: lw * 10, headWidth: lw * 2.5 }),
+        ...(retro ? { shaftSpacing: lw * 6, headLength: lw * 6, headWidth: lw * 1.5 } : { headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 }),
+        ...(doc.style.arrowWidth !== undefined ? { lineWidth: doc.style.arrowWidth } : {}),
       });
       sel.arrows.add(id);
       // (further off at a sloping arrow, so that no corner of the text is on it)

@@ -1256,15 +1256,16 @@ async function convertInk(): Promise<void> {
       return got;
     },
     convert: (things, ink) => {
-      if (gone()) return;
+      if (gone()) return null;
       if (page) {
-        if (sheet ? !sheetMode.convertInk(things, ink) : !docMode.convertInk(things, ink)) { flash(sheet ? 'There is no empty cell under the ink, so it was left as it was.' : 'Nothing could be drawn here, so the ink was left as it was.', 6000); return; }
+        if (sheet ? !sheetMode.convertInk(things, ink) : !docMode.convertInk(things, ink)) return sheet ? 'There is no empty cell under the ink, so it was left as it was.' : 'Nothing could be drawn here, so the ink was left as it was.';
       } else {
         const deck = deckNow(), p = doc.page;
         editor.convertInk(things, ink, deck ? { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h } : p ? { x1: 0, y1: 0, ...(p.grow ? {} : { x2: p.w * (p.across ?? 1), y2: p.h * (p.down ?? 1) }) } : {});
       }
       showInk();
       flash(`Converted ${things.length === 1 ? '1 item' : `${things.length} items`}. Check ${things.length === 1 ? 'it' : 'them'} against what you drew; Undo brings the ink back.`, 6000);
+      return null;
     },
   });
 }

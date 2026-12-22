@@ -47,6 +47,8 @@ function headInLine(pts: Vec[]): number | null {
     if (turn(i) < TURNS_BACK) continue;
     let tip = i;
     for (let j = i + 1; j <= i + w && j < pts.length - w; j++) if (turn(j) > turn(tip)) tip = j;
+    // (the hook a pen makes as it lands is no head)
+    if (tip < 6) { i = tip; continue; }
     // (a shaft long enough to be one, and a head that stays by its end)
     return tip >= 18 && pts.slice(tip).every((p) => dist(p, pts[tip]) <= tip * 0.45) ? tip : null;
   }
@@ -201,8 +203,8 @@ export function inkQuestion(plain: string, numbered: string): AiQuestion {
 const LONGEST = 2000, MOST_ITEMS = 200;
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, LONGEST) : typeof v === 'number' ? String(v) : '');
 
-/** A stereo bond's backslash not doubled ("C/C=C\C") would be JSON's escape: those in a SMILES are doubled. */
-const doubled = (s: string) => s.replace(/("smiles"\s*:\s*")([^"]*)"/g, (_, key: string, v: string) => `${key}${v.replace(/\\+(?!\/)/g, (b) => (b.length % 2 ? b + '\\' : b))}"`);
+/** A stereo bond's backslash not doubled ("C/C=C\C") would be JSON's escape: those in a SMILES are doubled, but for JSON's own \/ and \u0023. */
+const doubled = (s: string) => s.replace(/("smiles"\s*:\s*")([^"]*)"/g, (_, key: string, v: string) => `${key}${v.replace(/\\+(?![\\/]|u[0-9a-fA-F]{4})/g, (b) => (b.length % 2 ? b + '\\' : b))}"`);
 
 /** Every item object in an answer: the "items" of the JSON, or, where that was cut off or is damaged, those that are whole. */
 function rawItems(answer: string): { items: Record<string, unknown>[]; /** Not all of them: the answer was cut off, or has more than are taken. */ cut: boolean } {

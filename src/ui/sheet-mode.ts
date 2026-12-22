@@ -14,6 +14,7 @@ import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
+import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -404,9 +405,11 @@ export class SheetMode {
     if (!s0 || !this.canInk()) return false;
     const z = v.zoom / 0.75, style = this.book!.drawingStyle;
     for (const { box } of things) {
-      const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col), c = m?.c1 ?? col;
+      const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col);
+      let c = m?.c1 ?? col;
+      while (c < MAX_COLS - 1 && s0.hiddenCols.has(c)) c++; // bounded: MAX_COLS
       let r = m?.r1 ?? row;
-      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
+      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || s0.hiddenCols.has(c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
       while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
       if (taken()) return false;
       cells.push({ row: r, col: c });

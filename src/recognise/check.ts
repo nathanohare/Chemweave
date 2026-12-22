@@ -5,7 +5,7 @@
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
 import { toMolfile } from '../chem/molfile';
-import { cxLeftOutNote } from '../chem/reaction-io';
+import { afterSmiles, closedSmiles, cxLeftOutNote } from '../chem/reaction-io';
 import { addMolfile } from '../io/chem-formats';
 import { addRead, type Placed } from './to-drawing';
 import type { ReadResult } from './reader';
@@ -41,7 +41,7 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   const doc = new Doc();
   doc.style = { ...style };
   let placed: Placed = { ids: [], problems: [] };
-  const pending = r.kind === 'smiles' && r.smiles ? await chem.smilesToMol(r.smiles) : null;
+  const pending = r.kind === 'smiles' && r.smiles ? await chem.smilesToMol(closedSmiles(r.smiles)) : null;
   doc.edit('Read', () => {
     if (r.kind === 'graph') placed = addRead(doc, r.graph, r.w, r.h, 0, 0);
     else if (pending) placed = { ids: addMolfile(doc, pending, 0, 0), problems: [] };
@@ -50,8 +50,9 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   if (r.kind === 'smiles') {
     if (!r.smiles) problems.push('No structure was found in the picture.');
     else if (!pending) problems.push(`The AI model's answer (${r.smiles}) isn't SMILES the chemistry engine can read.`);
-    const left = pending ? cxLeftOutNote(r.smiles) : '';
+    const left = pending ? cxLeftOutNote(r.smiles) : '', after = pending ? afterSmiles(closedSmiles(r.smiles)) : '';
     if (left) problems.push(left);
+    if (after) problems.push(`The AI model's SMILES has a space in it, and what comes after it (${after.slice(0, 80)}) was not read.`);
     if (r.note) problems.push('The AI model says: ' + r.note);
   } else {
     if (!r.graph.symbols.length) problems.push('No structure was found in the picture.');
@@ -74,7 +75,7 @@ export async function checkRead(r: ReadResult, style: DocStyle, chem: Engine): P
   // answer included, nor again for the centres the picture reader already said were read without a
   // wedge: those are taken off the count, so another centre lost beside them is still reported)
   const centers = (s: string) => (s.trim().split(/\s/, 1)[0].match(/@@?/g) ?? []).length;
-  const source = r.kind === 'graph' ? r.graph.smiles : r.smiles;
+  const source = r.kind === 'graph' ? r.graph.smiles : closedSmiles(r.smiles);
   if (smiles && centers(source) - (placed.flat ?? 0) > centers(smiles)) {
     problems.push('Some stereocenters in the reading could not be confirmed in the drawing. Check the wedges.');
   }
