@@ -53,7 +53,7 @@ import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { cleanNoteRuns, cmtIds, cmtString, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, OWN_MARK, WORD_HIGHLIGHTS, DOCX_REL, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, fromWordDate, w14Look, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, TABLE_MARK, TABLE_NAME, W_NS, type DocxModel } from './docx-base';
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
-import { citationNumbers, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
+import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
 import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
@@ -1781,7 +1781,21 @@ class DocxReader {
   /** Kept citations and bibliographies stand while the document cites what it does now (every reference cited, in order). */
   private keptValidFor(t: DocText): void {
     if (!this.keptCites.length && !this.keptBibs.length) return;
-    const all = [...citationNumbers(t).keys()].join(' ');
+    let all = [...citationNumbers(t).keys()].join(' ');
+    // (a file saved in No Markup has the numbers its text has without what was deleted: they stand for those citations only)
+    const gone = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'del';
+    const fresh = { ...t, objects: Object.fromEntries(Object.entries(t.objects).map(([k, o]) => [k, o.kind === 'cite' ? { ...o, live: undefined } : o])) };
+    const accepted = [...citationNumbers(fresh, gone).keys()].join(' ');
+    if (accepted !== all) {
+      const nums = (s: string | undefined) => (s ?? '').match(/\d+/g)?.join(' ') ?? '';
+      const whole = citationTexts(fresh), left = citationTexts(fresh, gone);
+      const kept = this.keptCites.filter((id) => left.has(id));
+      const fits = (texts: Map<number, string>) => kept.every((id) => { const o = t.objects[id]; return o?.kind === 'cite' && nums(o.live?.text) === nums(texts.get(id)); });
+      // (or, where the citations' numbers fit both, its bibliography has an entry for each reference cited without what was deleted, and not for each cited with it)
+      const count = (s: string) => s.split(' ').filter(Boolean).length;
+      const listsLeft = this.keptBibs.length > 0 && this.keptBibs.every((id) => { const o = t.objects[id]; return o?.kind === 'bib' && o.live?.entries?.length === count(accepted); }) && count(accepted) !== count(all);
+      if (fits(left) && (listsLeft || (kept.length && !fits(whole)))) all = accepted;
+    }
     for (const id of this.keptCites) {
       const o = t.objects[id];
       if (o?.kind === 'cite' && o.live) t.objects[id] = { ...o, live: { ...o.live, all } };

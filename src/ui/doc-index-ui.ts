@@ -9,6 +9,7 @@ import { paraAt, paraRange } from '../text/paragraphs';
 import { wordEnd, wordStart } from '../text/editing';
 import { nextObjectId, objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, usedObjects, type DocObject, type DocText, type FormType } from '../document/document';
 import { sectionAt, sectionsOf } from '../document/sections';
+import { decideEverywhere, parseRev } from '../document/revisions';
 import { PROTECT_NAMES, PROTECT_REFUSED, passwordOpensAsync, protection, type ProtectKind } from '../document/protect';
 import { TOA_CATEGORIES, authorities, categoryName, indexItems, markAuthority, markIndex, setAuthority, toaItems, unmark } from '../document/index-toa';
 import { itemsFromText } from '../document/form-items';
@@ -75,8 +76,9 @@ export class DocIndexUI {
     if (!got || this.host.file() !== f) return;
     if (got.pw !== got.pw2) { this.host.flash('The passwords don\'t match. The document is not protected.', 6000); return; }
     const edit = got.edit as ProtectKind;
-    // (form fields in the text: one deleted is still in the objects until saved, and can't be filled in)
-    if (edit === 'forms' && ![...usedObjects(f.t)].some((id) => f.t.objects[id]?.kind === 'form')) {
+    // (form fields in the text: one deleted is still in the objects until saved, or in the text marked
+    // deleted while changes are tracked, and can't be filled in)
+    if (edit === 'forms' && ![...usedObjects(decideEverywhere(f.t, true))].some((id) => f.t.objects[id]?.kind === 'form')) {
       this.host.flash('There are no form fields to fill in yet: add them with Review ▸ Text Field, Check Box or Drop-Down first. The document is not protected.', 8000);
       return;
     }
@@ -165,7 +167,8 @@ export class DocIndexUI {
   nextField(back: boolean): boolean {
     const f = this.host.file();
     if (!f) return false;
-    const at = [...objectOffsets(f.t.runs)].filter(([id]) => f.t.objects[id]?.kind === 'form').map(([, o]) => o).sort((a, b) => a - b);
+    const deleted = new Set(f.t.runs.filter((r) => parseRev(r.rev)?.kind === 'del').map((r) => r.obj));
+    const at = [...objectOffsets(f.t.runs)].filter(([id]) => f.t.objects[id]?.kind === 'form' && !deleted.has(id)).map(([, o]) => o).sort((a, b) => a - b);
     if (!at.length) return false;
     const here = back ? f.ed.start : f.ed.end;
     const go = back ? [...at].reverse().find((o) => o < here) ?? at[at.length - 1] : at.find((o) => o >= here && !(f.ed.end - f.ed.start === 1 && o === f.ed.start)) ?? at[0];

@@ -14,6 +14,7 @@ import { addInfo, setInfo, withInfo } from './info-tip';
 import { addCloseX } from './window-x';
 import { parsePmids } from '../library/online';
 import type { DocText } from '../document/document';
+import type { TextRun } from '../model';
 import { CITE_PRESETS, changedOptions, knownStyle, citeFormat, preferredStyle, setPreferredStyle, type CiteFormat } from '../document/cite-styles';
 import {
   REF_TYPES, bibLabel, citeSuper, citeText, blankRef, citationNumbers, cleanRef, describe, fetchDoi, findDuplicate,
@@ -217,8 +218,9 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
 /**
  * References > Insert Citation: tick one or more references (they become one citation, such as
  * 3,5–7). `manage` opens the reference list (to add one) and gives the list as it is after.
+ * `gone`: text the markup view leaves out, so the numbers listed are the page's.
  */
-export function chooseReferences(t: DocText, chosen: string[], manage: () => Promise<DocText | null>): Promise<string[] | null> {
+export function chooseReferences(t: DocText, chosen: string[], manage: () => Promise<DocText | null>, gone?: (r: TextRun) => boolean): Promise<string[] | null> {
   return modal<string[]>('cite-pick', (d, done) => {
     let doc = t;
     const ticked: string[] = chosen.filter((id) => doc.references?.some((r) => r.id === id));
@@ -233,7 +235,7 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
     const howTo = addInfo(empty, 'Use Manage References… to add one.')!;
     const fillList = () => {
       const q = search.value.trim().toLowerCase();
-      const numbers = citationNumbers(doc);
+      const numbers = citationNumbers(doc, gone);
       const refs = (doc.references ?? []).filter((r) => !q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q));
       list.replaceChildren(...refs.map((r) => {
         const box = el('input', { type: 'checkbox', checked: ticked.includes(r.id) });

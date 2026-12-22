@@ -102,10 +102,11 @@ export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
 }
 
 /** Pictures of a document's drawings for Word files, and their ChemDraw objects. */
-export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'], pageCount?: DocxDeps['pageCount']): DocxDeps {
+export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'], pageCount?: DocxDeps['pageCount'], gone?: DocxDeps['gone']): DocxDeps {
   return {
     ...(pages ? { pages } : {}),
     ...(pageCount ? { pageCount } : {}),
+    ...(gone ? { gone } : {}),
     picture: async (contents, style, frame) => {
       const d = structureDoc(contents, style);
       await fxDrawingReady(d);

@@ -16,7 +16,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
-import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
+import { countChanges, decideEverywhere, decideFormatting, parseRev, revText, revisionDate, withFormatChange } from './revisions';
 import { forgetShownText, itemsById, joinReferences, sameWorks } from './references';
 
 export type CompareLevel = 'word' | 'char';
@@ -81,9 +81,9 @@ function objectKeys(t: DocText, refs: Map<string, string>): Map<number, string> 
     open.add(id);
     const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
     // (each object's keys in one order: a run whose changes were accepted is rebuilt, its keys in another order than the same run never changed)
-    // (a text's runs without their tracked changes and comments, joined again: a reviewer's deletion of part of a run splits it, and the object is still the same one)
+    // (a text's runs without their tracked changes and comments, joined again: a reviewer's deletion of part of a run splits it, a tracked formatting change gives it another look, and the object is still the same one)
     const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'fmt' || name === 'cmt' ? undefined
-      : name === 'runs' && Array.isArray(v) ? rt.normalizeRuns((v as TextRun[]).map(({ rev: _r, fmt: _f, cmt: _c, ...r }) => r as TextRun)) : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}`
+      : name === 'runs' && Array.isArray(v) ? rt.normalizeRuns(decideFormatting(v as TextRun[], false).map(({ rev: _r, fmt: _f, cmt: _c, ...r }) => r as TextRun)) : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}`
       : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
     open.delete(id);
     // (a long key, a table holding pictures with their data, is stood for by its hash: the keys are compared again and again)
@@ -218,14 +218,14 @@ function tidy(ops: Op[]): Op[] {
 const acceptedText = (t: DocText): DocText => (countChanges(t) ? decideEverywhere(t, true) : t);
 
 /**
- * The runs `base` with the tracked insertions and deletions of `other` put on the characters that
- * have none in `base` (the two hold the same characters: they matched but for their tracked changes).
+ * The runs `base` with the tracked insertions, deletions and formatting changes of `other` put on the
+ * characters that have none in `base` (the two hold the same characters: they matched but for their tracked changes).
  * The same array when nothing is taken, or when they don't line up.
  */
 function runsWithTracked(base: TextRun[], other: TextRun[]): TextRun[] {
-  if (!other.some((r) => r.rev)) return base;
-  const marks: (string | undefined)[] = [];
-  for (const r of other) for (let i = 0; i < r.text.length; i++) marks.push(r.rev);
+  if (!other.some((r) => r.rev || r.fmt)) return base;
+  const marks: TextRun[] = [];
+  for (const r of other) for (let i = 0; i < r.text.length; i++) marks.push(r);
   if (marks.length !== base.reduce((n, r) => n + r.text.length, 0)) return base;
   let at = 0, any = false;
   const out: TextRun[] = [];
@@ -233,9 +233,10 @@ function runsWithTracked(base: TextRun[], other: TextRun[]): TextRun[] {
     for (let i = 0; i < r.text.length; i++) {
       // step through the other's marks for every character, also those the base already marks
       const m = marks[at++];
-      const rev = r.rev ?? m;
-      if (rev !== r.rev) any = true;
-      out.push({ ...r, text: r.text[i], ...(rev ? { rev } : {}) });
+      const rev = r.rev ?? m.rev;
+      const looked = withFormatChange(r, m);
+      if (rev !== r.rev || looked !== r) any = true;
+      out.push({ ...looked, text: r.text[i], ...(rev ? { rev } : {}) });
     }
   }
   return any ? rt.normalizeRuns(out) : base;
@@ -261,6 +262,55 @@ function withTrackedFrom(base: DocObject, other: DocObject): DocObject {
   return base;
 }
 
+/**
+ * The matched cross-references (by their token in `ta`) whose caption is not matched but replaced or
+ * moved, so deleted in one place and inserted in another: one reference can't follow both, so it is
+ * replaced too, and accepting or rejecting everything leaves it with its caption. `inner`: those
+ * inside a matched table, note or text box, by their ids in the two documents.
+ */
+function refsApart(ops: Op[], a: { t: DocText; cells: Cell[]; tokens: Token[] }, b: { t: DocText; cells: Cell[]; tokens: Token[] }): { top: Set<number>; inner: [number, number][] } {
+  const top = new Set<number>();
+  const lost = new Set<number>(), made = new Set<number>();
+  const add = (set: Set<number>, t: DocText, id: number | undefined) => {
+    const stack = id === undefined ? [] : [id];
+    while (stack.length) {
+      const x = stack.pop()!;
+      if (set.has(x)) continue;
+      set.add(x);
+      if (t.objects[x]) stack.push(...innerObjects(t.objects[x]));
+    }
+  };
+  const idAt = (d: { cells: Cell[]; tokens: Token[] }, k: number) => d.cells[d.tokens[k].start].run.obj;
+  const refs: { k: number; ids: [number, number]; from: number; to: number }[] = [];
+  const seen = new Set<number>();
+  // (a matched pair of objects, and what each holds, in the same order; `k`: the token of one in the main text, -1 for one inside another)
+  const matched = (x0: number, y0: number, k0: number): void => {
+    const stack: [number, number, number][] = [[x0, y0, k0]];
+    while (stack.length) {
+      const [x, y, k] = stack.pop()!;
+      const p = a.t.objects[x], q = b.t.objects[y];
+      if (!p || !q || seen.has(x)) continue;
+      seen.add(x);
+      if (p.kind === 'ref' && q.kind === 'ref') { refs.push({ k, ids: [x, y], from: p.target, to: q.target }); continue; }
+      const ip = innerObjects(p), iq = innerObjects(q);
+      if (ip.length === iq.length) ip.forEach((id, n) => stack.push([id, iq[n], -1]));
+    }
+  };
+  let i = 0, j = 0;
+  for (const op of ops) {
+    if (op === 'del') add(lost, a.t, idAt(a, i++));
+    else if (op === 'ins') add(made, b.t, idAt(b, j++));
+    else {
+      const x = idAt(a, i), y = idAt(b, j);
+      if (x !== undefined && y !== undefined) matched(x, y, i);
+      i++; j++;
+    }
+  }
+  const inner: [number, number][] = [];
+  for (const r of refs) if (lost.has(r.from) && made.has(r.to)) { if (r.k >= 0) top.add(r.k); else inner.push(r.ids); }
+  return { top, inner };
+}
+
 /** Builds the result: characters from either document, objects from the other copied in with new ids. */
 class Builder {
   cells: Cell[] = [];
@@ -269,6 +319,8 @@ class Builder {
   private copied = new Map<number, number>();
   /** The other document's objects that matched one of the base's (the base's kept in their place). */
   private matched = new Map<number, number>();
+  /** The other document's cross-references inside matched objects that are replaced (see refsApart), and the marks for the base's and the other's. */
+  apart: { ids: Set<number>; base: string; other: string } | null = null;
 
   constructor(base: DocText, private other: DocText, private refMap: Map<string, string>, private baseDoc: 0 | 1) {
     this.objects = { ...base.objects };
@@ -304,7 +356,30 @@ class Builder {
     const merged = withTrackedFrom(b, a);
     if (merged !== b) this.objects[bid] = merged;
     const ia = innerObjects(a), ib = innerObjects(b);
-    if (ia.length === ib.length) ia.forEach((x, i) => this.pairIds(x, ib[i]));
+    if (ia.length === ib.length) ia.forEach((x, i) => { if (!this.replaceInside(bid, ib[i], x)) this.pairIds(x, ib[i]); });
+  }
+
+  /**
+   * The cross-reference `ref` inside the base's object `holder` replaced by the other's `oid`, when it is one of
+   * `apart`: one marked deleted, then one inserted. False when it is not, or already has a tracked change there.
+   */
+  private replaceInside(holder: number, ref: number, oid: number): boolean {
+    const mark = this.apart, o = this.objects[holder];
+    if (!mark?.ids.has(oid) || !o) return false;
+    let done = false;
+    const split = (runs: TextRun[]): TextRun[] => {
+      if (done || !runs.some((r) => r.obj === ref && !r.rev)) return runs;
+      done = true;
+      return runs.flatMap((r) => {
+        if (r.obj !== ref || r.rev) return [r];
+        const base = { ...r, rev: mark.base }, other = { ...r, obj: this.copy(oid), rev: mark.other };
+        return this.baseDoc === 0 ? [base, other] : [other, base];
+      });
+    };
+    const next: DocObject = o.kind === 'table' ? { ...o, table: { ...o.table, rows: o.table.rows.map((row) => row.map((cell) => { const runs = split(cell.runs); return runs === cell.runs ? cell : { ...cell, runs }; })) } }
+      : o.kind === 'note' || o.kind === 'textbox' ? { ...o, runs: split(o.runs) } : o;
+    if (done) this.objects[holder] = next;
+    return done;
   }
 
   /** The other document's object `id` as one of the result's (with what it holds). */
@@ -369,12 +444,15 @@ export function compareDocuments(original: DocText, revised: DocText, opts: Comp
   const works = sameWorks(refs);
   const ta = tokensOf(ca, objectKeys(A0, refWorks(A0, works, map)), level), tb = tokensOf(cb, objectKeys(B, refWorks(B, works)), level);
   const ops = tidy(tokenDiff(ta, tb));
+  const apart = refsApart(ops, { t: A0, cells: ca, tokens: ta }, { t: B, cells: cb, tokens: tb });
   const out = new Builder(B, A, map, 1);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
   const ins = revText({ kind: 'ins', ...who }), del = revText({ kind: 'del', ...who });
+  out.apart = { ids: new Set(apart.inner.map(([x]) => x)), base: ins, other: del };
   let i = 0, j = 0;
   for (const op of ops) {
-    if (op === 'eq') { const t = tb[j++], u = ta[i++]; for (let k = t.start; k < t.end; k++) { out.push(cb[k], undefined); if (ca[u.start + k - t.start]) out.pair(ca[u.start + k - t.start], cb[k]); } }
+    if (op === 'eq' && apart.top.has(i)) { out.push(ca[ta[i++].start], del); out.push(cb[tb[j++].start], ins); }
+    else if (op === 'eq') { const t = tb[j++], u = ta[i++]; for (let k = t.start; k < t.end; k++) { out.push(cb[k], undefined); if (ca[u.start + k - t.start]) out.pair(ca[u.start + k - t.start], cb[k]); } }
     else if (op === 'del') { const t = ta[i++]; for (let k = t.start; k < t.end; k++) out.push(ca[k], del); }
     else { const t = tb[j++]; for (let k = t.start; k < t.end; k++) out.push(cb[k], ins); }
   }
@@ -423,9 +501,11 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   const keys: [Map<number, string>, Map<number, string>] = [objectKeys(original, refWorks(original, works)), objectKeys(revised0, refWorks(revised0, works, map))];
   const ta = tokensOf(so.base, keys[0], level), tb = tokensOf(sr.base, keys[1], level);
   const ops = tidy(tokenDiff(ta, tb));
+  const apart = refsApart(ops, { t: original, cells: so.base, tokens: ta }, { t: revised0, cells: sr.base, tokens: tb });
   const out = new Builder(original, revised, map, 0);
   const who = { author: opts.author, date: opts.date ?? revisionDate() };
   const ins = revText({ kind: 'ins', ...who }), del = revText({ kind: 'del', ...who });
+  out.apart = { ids: new Set(apart.inner.map(([, y]) => y)), base: del, other: ins };
   const isDel = (c: Cell) => parseRev(c.run.rev)?.kind === 'del';
   // what each copy inserted before a base character: both, unless they inserted the same
   const gaps = (go: Cell[] | null, gr: Cell[] | null) => {
@@ -437,15 +517,18 @@ export function combineDocuments(original: DocText, revised0: DocText, opts: Com
   let i = 0, j = 0;
   for (const op of ops) {
     if (op === 'eq') {
+      const split = apart.top.has(i);
       const t = ta[i++], u = tb[j++];
       for (let k = 0; k < t.end - t.start; k++) {
         const co = so.base[t.start + k], cr = sr.base[u.start + k];
-        if (cr) out.pair(co, cr);
+        const replaced = split && !isDel(co) && !isDel(cr);
+        if (cr && !replaced) out.pair(co, cr);
         gaps(so.gaps[t.start + k], sr.gaps[u.start + k]);
+        if (replaced) { out.push(co, del); out.push(cr, ins); continue; }
+        // (formatted with changes tracked in the revised copy: its reviewer's change too)
+        const c = cr?.run.fmt ? { ...co, run: withFormatChange(co.run, cr.run) } : co;
         // deleted by either: the original's mark first
-        if (isDel(co)) out.push(co, null);
-        else if (isDel(cr)) out.push(co, cr.run.rev);
-        else out.push(co, null);
+        out.push(c, isDel(co) || !isDel(cr) ? null : cr.run.rev);
       }
     } else if (op === 'del') {
       // taken out of the revised copy without tracking: deleted by its reviewer
