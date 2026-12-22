@@ -223,6 +223,7 @@ The repository's [wiki](https://github.com/nathanohare/Chemweave/wiki) is made f
 | `src/deck/`, `src/io/pptx-read.ts`, `pptx-write.ts` | Presentation mode: slides, layouts, templates, animation and transitions, and PowerPoint files |
 | `src/sheet/`, `src/io/xlsx-*.ts` | Spreadsheet mode: the workbook, formulas and functions, chemistry functions, charts, templates, and Excel files |
 | `src/si/`, `src/ui/si-mode.ts`, `doc-si.ts` | SI Project: compounds, data, checks and the Supporting Information it builds |
+| `src/si/merge/` | Putting several people's changes to one SI project together, and its history: `items.ts` (the project as pieces), `values.ts` (how one piece merges), `engine.ts` (saves applied in order, conflicts, decisions), `history.ts` (what is kept in the project file), `id-changes.ts` (the printed compound IDs that changed). `tests/si-merge-people.test.ts` simulates two and three people, `tests/si-merge-cases.test.ts` holds particular sequences; `SI_MERGE_RUNS=300 SI_MERGE_FROM=1000` runs more of its generated cases |
 | `src/kb/` | The Knowledge Base tables and their data, each value with its source |
 | `src/library/` | Your own library of references and compounds, and **Find Structure in Files** |
 | `src/keep/` | AutoSave, recovery of unsaved work and version history |
