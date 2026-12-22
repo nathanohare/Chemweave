@@ -31,7 +31,7 @@ export const KNOWN: Record<string, number> = {
   'src/io/pptx-write.ts': 1,
   'src/io/xls.ts': 2,
   'src/io/xlsx-chart.ts': 1,
-  'src/io/xlsx.ts': 3,
+  'src/io/xlsx.ts': 2,
   'src/sheet/numfmt.ts': 1,
   'src/sheet/solver.ts': 1,
   'src/si/ms-reports.ts': 5,
