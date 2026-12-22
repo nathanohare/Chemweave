@@ -123,7 +123,7 @@ import { moveStructure } from './chem/move-structure';
 import { relaidWithBrackets, type Relaid } from './chem/bracket-refit';
 import { addChiralFlag, chiralPrefs, flagOwners, removeStructureFlags, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { PathMap, pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, cdxmlDrawing, pastedElementListNote, copySvg, copyTurnNow, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, unlabeledNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, nativeText, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxmlToCdx } from './io/cdx';
@@ -139,7 +139,7 @@ import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, ope
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
-import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
+import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
@@ -232,7 +232,7 @@ import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './desi
 import { fitWidth, fromMolecule, moleculeHeight, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
-import { dSplitChemWarning } from './design/dsplit';
+import { dSplitChemWarning, withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
@@ -283,7 +283,7 @@ import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
-import { hasWildcard, withoutCharge } from './chem/formula';
+import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -297,6 +297,7 @@ import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
+import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, fileKeyAction, historyKeyHandler, isTypingField, leaveTypedBox, type FieldKeyMode } from './editor/field-keys';
@@ -454,9 +455,9 @@ import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/cl
 import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
-import { libraryForms, libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
+import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
-import { parseIndex, indexText } from './library/file-index';
+import { engineSmiles, parseIndex, indexText } from './library/file-index';
 import { libraryHolder } from './ui/library-refs';
 import type { CompoundLibraryWindow, CompoundLibraryHost, StructureIn } from './ui/compound-library';
 import type { KnowledgeBaseHost, KnowledgeBaseWindow } from './ui/knowledge-base';
@@ -553,7 +554,9 @@ chem.onRestart = (message) => flash(message, 8000);
 const checks = new StructureChecks(doc);
 renderer.checks = checks;
 // R/S and E/Z for every structure, worked out in the background after each change
-const live = new LiveStereo(doc, (jobs) => chem.stereo(jobs));
+// and, when they are drawn, for the slides not showing, figures in documents and structures in sheets
+setStereoEngine((jobs) => chem.stereo(jobs));
+const live = new LiveStereo(doc, askStereo);
 doc.stereo = live;
 live.onChange = (atoms, bonds) => {
   checks.recheck(atoms);
@@ -570,6 +573,7 @@ live.onChange = (atoms, bonds) => {
     doc.dirtyRects.push({ x1: Math.min(p.x, q.x), y1: Math.min(p.y, q.y), x2: Math.max(p.x, q.x), y2: Math.max(p.y, q.y) });
   }
   editor.requestScene();
+  tellStereo();
   scheduleAnalysis();
   // the style panel shows R/S and E/Z of what is selected
   stylePanel.refresh();
@@ -2422,7 +2426,7 @@ function renameMo(frame: number, role: { level: number } | { title: number }): v
     if (!now) return;
     const r = toRich(now);
     if ('level' in role) editor.setMo(frame, withLevel(r, role.level, { label: text }), 'Rename Level');
-    else editor.setMo(frame, { ...r, titles: r.titles.map((t, i) => (i === role.title ? text : t)) as [string, string, string] }, 'Edit Title');
+    else editor.setMo(frame, withTitle(r, role.title, text), 'Edit Title');
   });
 }
 editor.onMoText = (frame, role) => renameMo(frame, role);
@@ -2808,8 +2812,11 @@ async function insertZoom(summary: boolean): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') { flash('Zooms go on slides: use File ▸ New ▸ Blank presentation, or open a PowerPoint file.'); return; }
   finishTyping();
-  refreshZooms(d);
   const here = sameDrawing(summary ? 'The Summary Zoom' : 'The zoom');
+  // (a zoom keeps the picture it is given: painted with its slide's R/S and E/Z labels)
+  await drawnLabelsReady(ws.active, undefined, 1500);
+  if (here.left()) return;
+  refreshZooms(d);
   const pick = await pickReuseSlides('', d, false, summary
     ? { title: 'Summary Zoom', note: 'Click the first slide of each part of your talk (Shift+click selects a range). A new slide goes in before the first of them, with a zoom for each part: in the show, a click on one plays its part and comes back.', verb: (n) => (n ? `Insert Summary Zoom (${n} part${n === 1 ? '' : 's'})` : 'Insert Summary Zoom') }
     : { title: 'Slide Zoom', note: 'Click the slides to zoom to (Shift+click selects a range). In the show, a click on a zoom zooms into its slide; turn on Return to Zoom in the panel to come back afterward.', verb: (n) => (n > 1 ? `Insert ${n} Zooms` : 'Insert Zoom') });
@@ -4092,7 +4099,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
     return { ...l, compounds: l.compounds.map((x) => (x.id === c.id ? { ...x, spectra: [...have, ...fresh], modified: now } : x)) };
   });
   if (!id) { flash('This structure could not be added to the Compound Library.'); return; }
-  const what = entries.length > 1 ? 'predicted and measured spectra' : 'predicted spectrum';
+  const what = entries.length > 1 ? 'predicted and measured spectra' : `${entries[0].kind} spectrum`;
   const told = added && notes.length ? notes : [];
   const unsaved = notSavedYet(lib.unsavedWhy);
   const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved;
@@ -6168,13 +6175,14 @@ async function copySvgOfSelection(): Promise<void> {
   // another tab can come to the front meanwhile. Only what the picture shows, picture-embed.ts; not with a cropped
   // picture, which the drawing keeps whole)
   const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
+  const turn = copyTurnNow();
   const got = await drawingSvgToShare(doc, sel);
   if (!got) { flash(NOTHING_TO_COPY); return; }
   if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
   let svg = got.svg;
   if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
-  const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-  return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+  const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
+  return copySvg(svg, undefined, turn).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
 }
 
 let lastTurn = { angle: '90', dir: 'cw' };
@@ -7452,7 +7460,7 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
       if (same.left()) { flash('The key views were not set: another slide came up while the 3-D shape was being built.', 6000); return null; }
       if (why) flash(`${why} It turns as a flat sheet.`, 6000);
     }
-    return { views: got.views, dur: got.dur };
+    return { views: got.views, from: got.from, dur: got.dur };
   },
 });
 
@@ -9420,7 +9428,7 @@ async function addToCompoundLibrary(): Promise<void> {
   lib.change((l) => (res = addStructures(l, got, from)).lib);
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
-  const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
+  const names = [...r.added, ...r.known].map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean).slice(0, 4).join(', ');
   const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
   const unsaved = notSavedYet(lib.unsavedWhy);
   const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
@@ -9547,7 +9555,7 @@ const INDEX_KEY = 'library/file-index.json';
 const folderReaders: FileReaders = {
   document: async (bytes, name) => (await (await import('./io/doc-files')).readDocumentFile(bytes, name, { ...docRead, convertChemDraw: true, keepBibliography: undefined })).doc,
   sheet: async (bytes, name, query) => (await (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles, query)).book,
-  slides: async (bytes) => (await import('./io/pptx-read')).readPptx(bytes).slides.map((s) => s.contents),
+  slides: async (bytes) => slideDrawings((await import('./io/pptx-read')).readPptx(bytes)),
 };
 
 const findHost = {
@@ -9576,7 +9584,7 @@ const findHost = {
   deps: {
     read: (path) => readPath(path),
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
-    smiles: async (mbs) => (await weighMolfiles(mbs)).map((r) => r?.smiles ?? null),
+    smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
   },
   index: {
@@ -10205,6 +10213,20 @@ onImageReady(() => {
   }, 60);
 });
 
+// and what was painted before its R/S and E/Z labels were known
+let labelsTimer = 0;
+onStereoWorkedOut(() => {
+  // (at once: a document being saved or printed is laid out next, with its figures at their size)
+  if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+  if (labelsTimer) return;
+  labelsTimer = window.setTimeout(() => {
+    labelsTimer = 0;
+    slideList.labelsCame();
+    if (sorterOn) sorterList.labelsCame();
+    if (ws.active.mode === 'sheet') sheetMode?.view.refresh();
+  }, 60);
+});
+
 // ---------------------------------------------------------------- slide master and the slide show
 
 // ---------------------------------------------------------------- File > Drawing Style
@@ -10687,10 +10709,13 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
   };
   editor.paused = true;
-  refreshZooms(d);
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
-  void loadShows().then((s) => (notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts)), (err: unknown) => {
+  // (briefly for the R/S and E/Z labels too, which the zooms' pictures are painted with)
+  void Promise.all([loadShows(), drawnLabelsReady(ws.active, undefined, 1500)]).then(([s]) => {
+    refreshZooms(d);
+    return notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts);
+  }, (err: unknown) => {
     editor.paused = editorPausedAfterShow({ view: slideViewNow(), mode: ws.active.mode, drawing: !!cellEdit || splitDrawing });
     void showError(`The slide show could not be loaded: ${String(err)}`);
   });
@@ -11046,6 +11071,10 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
   return out;
 }
 
+/** Wait for the R/S and E/Z labels of what is about to be exported, printed or shown (`slides`: these only, a canvas slide's as its pages have them). */
+const drawnLabelsReady = (tab: Tab, slides?: number[], atMost?: number): Promise<boolean> =>
+  (tab.deck ? masterLabelsReady(tab.deck, stereoReady((slides ?? tab.deck.slides.map((_s, i) => i)).flatMap((i) => slidePages(tab.deck!, i).map((p) => p.doc)), atMost), atMost) : ws.labelsReady(tab));
+
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
@@ -11055,6 +11084,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
+  const labels = await drawnLabelsReady(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined);
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
   if (focusTab() !== tab) return;
   let pages: PdfPage[];
@@ -11107,7 +11137,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}`, missed ? 8000 : undefined);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture could not be read or cut and was' : `${missed} cropped pictures could not be read or cut and were`} left out` : ''}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, missed || !labels ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -11130,10 +11160,10 @@ async function printNow(): Promise<void> {
   if (ws.active.mode === 'sheet') await loadSheetMode();
   // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
   const tab = focusTab();
-  if (!sheetActive()) {
-    await fxPicturesReady(tabPictures(tab));
-    if (focusTab() !== tab) return;
-  }
+  if (!sheetActive()) await fxPicturesReady(tabPictures(tab));
+  const labels = await drawnLabelsReady(tab);
+  if (focusTab() !== tab) return;
+  if (!labels) flash(STEREO_LEFT_OUT, 8000);
   const src = printSource(tab);
   if (!src) return;
   openPrintScreen(src, {
@@ -11377,6 +11407,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
+  const labels = await drawnLabelsReady(tab, deck ? [deck.index] : undefined);
   if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
@@ -11490,7 +11521,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${note}`);
+  flash(`Saved ${target.name}${note}${labels ? '' : `. ${STEREO_LEFT_OUT}`}`, labels ? undefined : 8000);
 }
 
 /** A picture's pixels for a PDF: JPEGs go in as they are; others are read through the browser. */
@@ -12112,13 +12143,14 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
+    const turn = copyTurnNow();
     const got = d ? await drawingSvgToShare(d, null) : null;
     if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
     const svg = got?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     // (a structure in a cell has no picture command to name)
-    const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+    const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
+    return copySvg(svg, null, turn).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -12335,9 +12367,11 @@ function loadSiMode(): Promise<SiMode> {
         // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
         // CDXML kept beside it to edit the drawing again keeps the whole drawing)
         if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => {
-          if (got?.missed) flash(missedPicturesNote(got.missed), 8000);
+          if (got?.missed) flash(missedPicturesNote(got.missed) + unlabeledNote(got), 8000);
+          else if (got?.unlabeled) flash(STEREO_LEFT_OUT, 8000);
           return files(got?.svg ?? null);
         });
+        if (drawing.stereo?.settled === false) return stereoReady([drawing]).then((ok) => { if (!ok) flash(STEREO_LEFT_OUT, 8000); return files(drawingSvg(drawing, null)); });
         return files(drawingSvg(drawing, null));
       },
       drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),
@@ -14083,13 +14117,14 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = pickedFigureDoc();
+    const turn = copyTurnNow();
     const got = d ? await drawingSvgToShare(d, null) : await pickedPictureSvg();
     if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
     const svg = got?.svg;
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
-    const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+    const left = (got.missed ? ` ${missedPicturesNote(got.missed)}` : '') + unlabeledNote(got);
+    return copySvg(svg, null, turn).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
   },
   'paste-smiles': async () => {
     const file = docMode?.file;
@@ -22028,9 +22063,9 @@ if (!renderer.page && !deckNow()) renderer.page = drawingBackdrop;
 const drawingShown = () => !deckNow() && !editor.paused;
 
 /** What the edge arrows point to: each structure, and (when set) text, arrows and shapes. Worked out again when the drawing changes, not while dragging. */
-let targetsCache: { version: number; to: OrientPrefs['arrowsTo']; list: Target[] } | null = null;
+let targetsCache: { version: string; to: OrientPrefs['arrowsTo']; list: Target[] } | null = null;
 function arrowTargets(): Target[] {
-  if (targetsCache && (targetsCache.version === doc.version || editor.dragging) && targetsCache.to === orientPrefs.arrowsTo) return targetsCache.list;
+  if (targetsCache && (targetsCache.version === doc.stamp || editor.dragging) && targetsCache.to === orientPrefs.arrowsTo) return targetsCache.list;
   const list: Target[] = [];
   const box = (pts: { x: number; y: number }[]) => {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -22044,7 +22079,7 @@ function arrowTargets(): Target[] {
     // (a turned shape by its box as it shows, turned with it; coordinators #1151)
     for (const sh of doc.shapes.values()) list.push({ what: 'shape', box: shapeRect(sh) });
   }
-  targetsCache = { version: doc.version, to: orientPrefs.arrowsTo, list };
+  targetsCache = { version: doc.stamp, to: orientPrefs.arrowsTo, list };
   return list;
 }
 
@@ -22102,9 +22137,9 @@ function gridPage(): PageSetup | null {
 }
 
 /** The pages with something on them, worked out again when the drawing changes. */
-let usedCache: { doc: Doc; version: number; w: number; h: number; set: Set<string> } | null = null;
+let usedCache: { doc: Doc; version: string; w: number; h: number; set: Set<string> } | null = null;
 function pagesInUse(p: PageSetup): Set<string> {
-  if (usedCache && usedCache.doc === doc && usedCache.version === doc.version && usedCache.w === p.w && usedCache.h === p.h) return usedCache.set;
+  if (usedCache && usedCache.doc === doc && usedCache.version === doc.stamp && usedCache.w === p.w && usedCache.h === p.h) return usedCache.set;
   const r = doc.style.labelSize * 0.5;
   const boxes: Rect[] = [];
   for (const a of doc.atoms.values()) boxes.push({ x1: a.x - r, y1: a.y - r, x2: a.x + r, y2: a.y + r });
@@ -22116,7 +22151,7 @@ function pagesInUse(p: PageSetup): Set<string> {
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
   if (!set.size) set.add(pageKey(0, 0));
-  usedCache = { doc, version: doc.version, w: p.w, h: p.h, set };
+  usedCache = { doc, version: doc.stamp, w: p.w, h: p.h, set };
   return usedCache.set;
 }
 
@@ -22893,6 +22928,7 @@ chem.onReady = () => {
   updatePanels();
   // (R/S and E/Z labels the engine failed on before it restarted are worked out again)
   void live.retry();
+  retryStereo();
   updateStereo();
   scheduleAnalysis(true);
   void refreshDescriptors();

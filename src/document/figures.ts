@@ -38,8 +38,11 @@ function picturesLoading(contents: Contents): boolean {
   return contents.shapes.some((s) => s.kind === 'picture' && !!s.src && !s.chart && !s.math && imageLoading(s.src));
 }
 
+/** Changes when more of a drawing's R/S and E/Z labels are known. */
+const labelsOf = (d: Doc): number => d.stereo?.version ?? 0;
+
 export class FigurePictures {
-  private recorded = new WeakMap<Contents, { style: DocStyle; r: Recorded }>();
+  private recorded = new WeakMap<Contents, { style: DocStyle; r: Recorded; labels: number }>();
   private bitmaps = new Map<string, HTMLCanvasElement>();
   /** Memory the bitmaps take. */
   private bytes = 0;
@@ -49,17 +52,23 @@ export class FigurePictures {
   /** The drawing as a document, and its recording (made once for each drawing and style). */
   record(contents: Contents, style: DocStyle): Recorded {
     const got = this.recorded.get(contents);
-    if (got && got.style === style) return got.r;
+    // (R/S and E/Z labels worked out since are drawn: chem/off-screen-stereo.ts)
+    if (got && got.style === style && got.labels === labelsOf(got.r.doc)) {
+      if (got.r.doc.stereo?.settled === false) this.loadingSeen = true;
+      return got.r;
+    }
     const doc = structureDoc(contents, style);
+    const labels = labelsOf(doc);
     const r = { doc, pic: recordPicture(doc, FIGURE_MARGIN) };
     // (one made while a picture in it is still loading is drawn without that picture: not kept, so
     // it is recorded again with the picture once it has loaded, for the screen, a PDF and print)
-    if (!picturesLoading(contents)) this.recorded.set(contents, { style, r });
+    if (!picturesLoading(contents)) this.recorded.set(contents, { style, r, labels });
     else this.loadingSeen = true;
+    if (doc.stereo?.settled === false) this.loadingSeen = true;
     return r;
   }
 
-  /** A drawing was recorded while a picture in it was loading (so laid out without it): */
+  /** A drawing was recorded while a picture in it was loading, or its R/S and E/Z labels being worked out (so laid out without them): */
   private loadingSeen = false;
 
   /**
@@ -101,7 +110,10 @@ export class FigurePictures {
     let id = this.ids.get(contents);
     if (!id) { id = this.nextId++; this.ids.set(contents, id); }
     const step = Math.pow(STEP, Math.ceil(Math.log(Math.max(0.05, scale)) / Math.log(STEP)));
-    const key = `${id}@${step.toFixed(3)}`;
+    // (recorded first: the bitmap is kept under the labels it is drawn with)
+    if (!make && !this.recorded.has(contents)) return null;
+    const r = this.record(contents, style);
+    const key = `${id}@${step.toFixed(3)}@${this.recorded.get(contents)?.labels ?? 0}`;
     const got = this.bitmaps.get(key);
     if (got) {
       this.bitmaps.delete(key);
@@ -109,7 +121,6 @@ export class FigurePictures {
       return got;
     }
     if (!make) return null;
-    const r = this.record(contents, style);
     if (!r.pic) return null;
     const { canvas } = pictureCanvas(r.doc, r.pic, step * 72);
     // a picture in it still loading (a crystal structure, a photo): drawn without it for now, and

@@ -3,16 +3,16 @@
 // Answer Report.
 
 import type { Sheet, Workbook } from './workbook';
-import { Range, keyOf, rowOf, colOf, cellName, colName } from './refs';
+import { Range, keyOf, rowOf, colOf, cellName, colName, quoteSheet, splitAreas } from './refs';
 import { nameTarget } from './names';
 import { formatValue } from './numfmt';
-import { isError, type Value } from './values';
-import { isBlock } from './args';
+import { ERR, isError, type Value } from './values';
+import { isBlock, rowSize, type Arg } from './args';
 import { Problem, SolveResult, SolverModel, SolverRel, solve, STATUS_TEXT } from './solver';
 
 /** The blocks a reference list names, on the sheet ("=$B$1:$B$3,$D$2"). */
 export function refBlocks(text: string, s: Sheet): Range[] | string {
-  const parts = text.replace(/^=/, '').split(',').map((t) => t.trim()).filter(Boolean);
+  const parts = splitAreas(text.replace(/^=/, '')).map((t) => t.trim()).filter(Boolean);
   if (!parts.length) return 'Give the cells.';
   const out: Range[] = [];
   for (const p of parts) {
@@ -58,8 +58,12 @@ const constantOf = (t: string | undefined): number | null => {
 interface Row {
   lhs: number;
   rel: '<=' | '=' | '>=';
-  /** A constant, a cell, or a formula worked out at the left cell. */
-  rhs: { k: 'num'; v: number } | { k: 'cell'; key: number } | { k: 'formula'; f: string };
+  /**
+   * A constant, a cell, or a formula worked out at the left cell. A formula that gives a block (cells
+   * of another sheet, a name for a block, B1:B3*2) is worked out once, at the constraint's first
+   * cell (`home`), and each left cell held to its own value of the block, the `i`th.
+   */
+  rhs: { k: 'num'; v: number } | { k: 'cell'; key: number } | { k: 'formula'; f: string } | { k: 'block'; f: string; home: number; i: number };
   /** For the report: the constraint as written. */
   text: string;
 }
@@ -72,6 +76,28 @@ export interface Built {
   /** Which of the constraints became bounds on the variables (they are reported too). */
   bounds: Row[];
   sign: number;
+}
+
+/** A constraint's right side as it is now (`blocks`: those worked out already, so a block is worked out once for all its cells). */
+function rightSide(wb: Workbook, s: Sheet, r: Row, blocks: Map<string, Arg>): Value | undefined {
+  const at = (key: number, f: string) => wb.formulaArg(s, f, rowOf(key), colOf(key));
+  switch (r.rhs.k) {
+    case 'num': return r.rhs.v;
+    case 'cell': return s.values.get(r.rhs.key);
+    case 'formula': {
+      const a = at(r.lhs, r.rhs.f);
+      return isBlock(a) ? a.block[0]?.[0] ?? null : a;
+    }
+    case 'block': {
+      const id = `${r.rhs.home}:${r.rhs.f}`;
+      let a = blocks.get(id);
+      if (a === undefined) { a = at(r.rhs.home, r.rhs.f); blocks.set(id, a); }
+      if (!isBlock(a)) return a;
+      const { h, w } = rowSize(a);
+      // (a block that came out smaller this time has no limit for this cell)
+      return r.rhs.i < h * w ? a.block[Math.floor(r.rhs.i / w)]?.[r.rhs.i % w] ?? null : ERR.na();
+    }
+  }
 }
 
 /** Turn a model on a sheet into numbers for the engines (or say what's wrong with it). */
@@ -118,6 +144,9 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
     const rel = c.rel as '<=' | '=' | '>=';
     const num = constantOf(c.rhs);
     let rhsCells: number[] | null = null;
+    // the right side as a formula, and whether it gives a block with a value for each cell
+    const f = `=${(c.rhs ?? '').trim().replace(/^=/, '')}`;
+    let block = false;
     if (num === null) {
       const rb = refBlocks(c.rhs ?? '', s);
       if (typeof rb !== 'string') {
@@ -127,10 +156,16 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
         else if (rk.length === 1) rhsCells = lk.map(() => rk[0]);
         else return `Constraint ${c.lhs} ${c.rel} ${c.rhs}: the two sides must be the same size (or the right one cell).`;
       } else if (!c.rhs?.trim()) return `Constraint ${c.lhs}: give its limit.`;
+      else {
+        const a = wb.formulaArg(s, f, rowOf(lk[0]), colOf(lk[0]));
+        const { h, w } = rowSize(a);
+        block = h * w > 1;
+        if (block && h * w !== lk.length) return `Constraint ${c.lhs} ${c.rel} ${c.rhs}: the two sides must be the same size (or the right one cell).`;
+      }
     }
     const text = `${c.lhs.replace(/^=/, '')} ${c.rel} ${(c.rhs ?? '').replace(/^=/, '')}`;
     lk.forEach((k, i) => {
-      const row: Row = { lhs: k, rel, text, rhs: num !== null ? { k: 'num', v: num } : rhsCells ? { k: 'cell', key: rhsCells[i] } : { k: 'formula', f: c.rhs!.startsWith('=') ? c.rhs! : `=${c.rhs}` } };
+      const row: Row = { lhs: k, rel, text, rhs: num !== null ? { k: 'num', v: num } : rhsCells ? { k: 'cell', key: rhsCells[i] } : block ? { k: 'block', f, home: lk[0], i } : { k: 'formula', f } };
       // a variable held to a number is a bound on it
       const vi = varIndex.get(k);
       if (vi !== undefined && num !== null) {
@@ -149,17 +184,8 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
   const num = (v: Value | undefined): number => (typeof v === 'number' ? v : v === null || v === undefined ? 0 : typeof v === 'boolean' ? (v ? 1 : 0) : NaN);
   const evaluate = (x: number[]) => wb.whatIf(inputsFor(x), () => {
     const fv = num(s.values.get(objective));
-    const g = rows.map((r) => {
-      const left = num(s.values.get(r.lhs));
-      let right: number;
-      if (r.rhs.k === 'num') right = r.rhs.v;
-      else if (r.rhs.k === 'cell') right = num(s.values.get(r.rhs.key));
-      else {
-        const a = wb.formulaArg(s, r.rhs.f, rowOf(r.lhs), colOf(r.lhs));
-        right = num(isBlock(a) ? a.block[0]?.[0] : (a as Value));
-      }
-      return left - right;
-    });
+    const blocks = new Map<string, Arg>();
+    const g = rows.map((r) => num(s.values.get(r.lhs)) - num(rightSide(wb, s, r, blocks)));
     if (valueLimit) g.push(fv - (m.value ?? 0));
     return { f: valueLimit ? (Number.isFinite(fv) ? 0 : NaN) : sign * fv, g };
   });
@@ -198,7 +224,7 @@ export function runSolver(wb: Workbook, s: Sheet, m: SolverModel): SolverRun | s
   const started = Date.now();
   const result = solve(built.problem, m.engine);
   const ms = Date.now() - started;
-  const ok = result.status === 'optimal' || result.status === 'converged' || result.status === 'limit';
+  const ok = result.status === 'optimal' || result.status === 'converged' || (result.status === 'limit' && Number.isFinite(result.f));
   return { built, result, before, ok, message: result.message ?? STATUS_TEXT[result.status], ms };
 }
 
@@ -209,6 +235,14 @@ export function keepAnswer(s: Sheet, run: SolverRun): void {
     const c = s.cells.get(k);
     s.setCell(rowOf(k), colOf(k), { ...c, input: String(+v.toPrecision(15)) });
   });
+}
+
+/** A block limit's own cell, for the report (Limits!$B$2 of Limits!$B$1:$B$3); a name or a calculation as it is written. */
+function blockCell(f: string, i: number): string {
+  const t = nameTarget(f);
+  if (!t) return f.replace(/^=/, '');
+  const w = t.range.c2 - t.range.c1 + 1;
+  return `${t.sheet !== null ? `${quoteSheet(t.sheet)}!` : ''}$${colName(t.range.c1 + (i % w))}$${t.range.r1 + Math.floor(i / w) + 1}`;
 }
 
 /**
@@ -244,19 +278,14 @@ export function answerReport(s: Sheet, m: SolverModel, run: SolverRun, when: Dat
   out.push([]);
   out.push(['Constraints']);
   out.push([null, 'Cell', 'Name', 'Cell Value', 'Formula', 'Status', 'Slack']);
+  const blocks = new Map<string, Arg>();
   for (const r of [...run.built.rows, ...run.built.bounds]) {
     const left = s.values.get(r.lhs);
     // a formula on the right is worked out for the report, as the solve worked it out
-    let right: Value | undefined;
-    if (r.rhs.k === 'num') right = r.rhs.v;
-    else if (r.rhs.k === 'cell') right = s.values.get(r.rhs.key);
-    else {
-      const a = s.wb.formulaArg(s, r.rhs.f, rowOf(r.lhs), colOf(r.lhs));
-      right = isBlock(a) ? a.block[0]?.[0] ?? null : a;
-    }
+    const right = rightSide(s.wb, s, r, blocks);
     const slack = typeof left === 'number' && typeof right === 'number' ? Math.abs(left - right) : null;
     const binding = slack !== null && slack <= Math.max(1e-6, (run.built.problem.precision) * Math.max(1, Math.abs(typeof right === 'number' ? right : 0)));
-    const formula = `${addr(r.lhs)}${r.rel}${r.rhs.k === 'num' ? r.rhs.v : r.rhs.k === 'cell' ? addr(r.rhs.key) : r.rhs.f.replace(/^=/, '')}`;
+    const formula = `${addr(r.lhs)}${r.rel}${r.rhs.k === 'num' ? r.rhs.v : r.rhs.k === 'cell' ? addr(r.rhs.key) : r.rhs.k === 'block' ? blockCell(r.rhs.f, r.rhs.i) : r.rhs.f.replace(/^=/, '')}`;
     out.push([null, addr(r.lhs), name(r.lhs), show(left), formula, binding ? 'Binding' : 'Not Binding', slack]);
   }
   for (const c of m.constraints) if (c.rel === 'int' || c.rel === 'bin' || c.rel === 'dif') out.push([null, `${c.lhs.replace(/^=/, '')}=${c.rel === 'int' ? 'Integer' : c.rel === 'bin' ? 'Binary' : 'AllDifferent'}`]);

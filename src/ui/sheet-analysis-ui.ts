@@ -5,6 +5,7 @@
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow, absText, ONE_CELL } from './tool-window';
+import { pickedCells } from './picked-cells';
 import { ask } from './ask';
 import type { Sheet, Workbook, CellStyle } from '../sheet/workbook';
 import { mergeStyle, valueInput } from '../sheet/workbook';
@@ -66,7 +67,7 @@ export class SheetAnalysis {
     const w = ToolWindow.open;
     const s = this.view.sheet;
     if (!w || !s) return;
-    w.picked(this.view.sel.range, s.name !== w.home ? s.name : null);
+    w.picked(pickedCells(s, this.view.sel.range), s.name !== w.home ? s.name : null);
   }
 
   /** The selection as a range box shows it (empty when it's one empty cell). */
@@ -598,6 +599,8 @@ export class SheetAnalysis {
       }
     }, v.place());
     if ('newSheet' in target || sheet! !== v.sheet) v.goSheet(wb.sheets.indexOf(sheet!));
+    // (typing that broke its cell's rule keeps its sheet showing until its alert is answered)
+    if (v.sheet !== sheet!) return;
     v.select({ r1: at!.row, c1: at!.col, r2: at!.row + r.cells.length - 1, c2: at!.col + Math.max(0, (r.cells[0]?.length ?? 1) - 1) });
     v.refresh();
   }
@@ -608,8 +611,9 @@ export class SheetAnalysis {
     if (chart === 'histogram') {
       if (!r.chart) return null;
       const rows = { r1: at.row + r.chart.r1, r2: at.row + r.chart.r2 };
-      const series: Chart['series'] = [{ name: 'Frequency', x: refText(sheet.name, { ...rows, c1: at.col, c2: at.col }), y: refText(sheet.name, { ...rows, c1: at.col + 1, c2: at.col + 1 }) }];
-      if (r.chart.cumulative) series.push({ name: 'Cumulative %', x: series[0].x, y: refText(sheet.name, { ...rows, c1: at.col + 2, c2: at.col + 2 }), as: 'line', secondary: true });
+      const column = (n: number) => refText(sheet.name, { ...rows, c1: at.col + r.chart!.c + n, c2: at.col + r.chart!.c + n });
+      const series: Chart['series'] = [{ name: 'Frequency', x: column(0), y: column(1) }];
+      if (r.chart.cumulative) series.push({ name: 'Cumulative %', x: series[0].x, y: column(2), as: 'line', secondary: true });
       return {
         id: newChartId(), kind: r.chart.cumulative ? 'combo' : 'column', title: 'Histogram', series, x: { title: 'Bin', grid: false }, y: { title: 'Frequency', grid: true },
         ...(r.chart.cumulative ? { y2: { numFmt: '0%', min: 0, max: 1 } } : {}), legend: r.chart.cumulative ? 'bottom' : 'none',
@@ -792,7 +796,10 @@ export class SheetAnalysis {
     const og = w.group('Options');
     const precision = w.num('Constraint Precision:', m.precision ?? 0.000001, og);
     const intTol = w.num('Integer Optimality (%):', (m.intTolerance ?? 0.01) * 100, og);
-    const maxTime = w.num('Max Time (seconds):', m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30, og);
+    // a Max Time of 0 or less read from a file is shown as it is, with the window's message, not quietly made 30
+    // (Excel's own "no limit" of 2147483647, and any time of a million seconds or more, still shows as 30)
+    const badFileTime = m.maxTime !== undefined && Number.isFinite(m.maxTime) && m.maxTime <= 0;
+    const maxTime = w.num('Max Time (seconds):', badFileTime ? m.maxTime! : m.maxTime && m.maxTime < 1e6 ? m.maxTime : 30, og);
     const seed = w.num('Random Seed (Evolutionary):', m.seed ?? 0, og);
     const ignoreInt = w.check('Ignore Integer Constraints', !!m.ignoreInt, og);
     const model = (): SolverModel => ({
@@ -841,6 +848,7 @@ export class SheetAnalysis {
         if (go) go.disabled = false;
       }
     }, [['Close (Keep Model)', () => { const bad = precisionProblem(); if (bad) { w.error(bad); return; } this.saveSolverModel(s, model()); w.close(); }]]);
+    if (badFileTime) w.error(`Max Time: the saved model has ${m.maxTime} seconds; enter a number of seconds above 0 and below 1,000,000 (such as 30).`);
     w.show();
   }
 

@@ -6,13 +6,14 @@
 // an animation on a layer of its own. A frame of the show is then those pictures put together
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
-import { Doc, applyBase, captionBase, flipsFreely, pictureRadius, type Caption, type Media, type Shape } from '../model';
+import { Doc, applyBase, captionBase, flipsFreely, frozenStereo, pictureRadius, type Caption, type Media, type Shape } from '../model';
 import { shapeDef } from '../render/picture-fx';
 import { flatten, insideOutline, isPenId, moveSteps } from '../design/geo';
 import { playableUrl, playWindow, volumeAt } from './media';
 import { layoutText, PPT_SINGLE } from '../text/layout';
 import { measureText } from '../render/renderer';
 import { linkAtPoint } from '../links';
+import { keptHash } from '../long-hash';
 import { turnAbout } from '../geom';
 import type { Deck } from './deck';
 import { paintSlide, drawDrawing, drawCanvasUnder, drawScreen, drawKeyTitle, pageBase, type SlidePage } from './slide-view';
@@ -31,7 +32,7 @@ import { Turner } from './turn-render';
 import { isSameView } from './turn3d';
 import {
   buildSteps, partStates, slideParts, partOf, hostOf, mainAnims, triggerSeqs, splitParas, expandParas, moved, wholeOnParas,
-  type Anim, type Part, type PartState, type Step, type Transition, type Side,
+  type Anim, type Emph, type Part, type PartState, type Step, type Transition, type Side,
 } from './animation';
 
 const ease = (p: number) => 1 - (1 - p) ** 3;
@@ -59,6 +60,7 @@ function subDoc(doc: Doc, keep: (kind: 'atom' | 'caption' | 'arrow' | 'shape', i
   d.style = doc.style;
   d.background = doc.background;
   d.textStyles = doc.textStyles;
+  d.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys(), true);
   const atoms = c.atoms.filter((a) => keep('atom', a.id)).map((a) => (strip?.atoms.has(a.id) ? { ...a, highlight: undefined, hl: undefined } : a));
   const ids = new Set(atoms.map((a) => a.id));
   d.restoreContents({
@@ -94,7 +96,7 @@ export function captionGroups(doc: Doc, id: number): number[][] | null {
 }
 
 /** The band of the slide (points) each paragraph of a text box takes, top to bottom. */
-function paraBands(doc: Doc, id: number): Rect[] {
+export function paraBands(doc: Doc, id: number): Rect[] {
   const c = doc.captions.get(id);
   if (!c) return [];
   const base = c.ph ? doc.textStyles?.[c.ph] : captionBase(doc.style);
@@ -452,6 +454,14 @@ export class SlideFrames {
   triggerAt(px: number, py: number, fired: Map<string, { done: number }>, done = 0, idle?: Map<string, { done: number; t: number }>): string | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
+    // (the one drawn in front, of several there; none where a picture, table or filled shape is drawn over it)
+    const over = this.covering(p, done, idle);
+    let top: { key: string; rank: number } | null = null;
+    const hit = (key: string, part: Part) => {
+      const rank = this.partRank(part);
+      if (over && over.rank > rank && !part.sel.shapes.has(over.id)) return;
+      if (!top || rank > top.rank) top = { key, rank };
+    };
     for (const [key, t] of this.triggers) {
       if ((fired.get(key)?.done ?? 0) >= t.steps.length) continue;
       // (a trigger hidden in Layers/Selection Pane, not yet in, or gone out, can't be clicked)
@@ -464,21 +474,38 @@ export class SlideFrames {
       // (a text box played a paragraph at a time: each paragraph where its own animations put it)
       const cap = t.part.kind === 'text' && t.part.sel.captions.size === 1 && !t.part.sel.shapes.size ? this.doc.captions.get([...t.part.sel.captions][0]) : undefined;
       if (cap && this.layers.some((l) => l.part.para !== undefined && l.part.sel.captions.has(cap.id))) {
-        if (this.onParas(cap, this.layoutOf(cap), p, done, idle, (_q, at) => inside(at) || null)) return key;
+        if (this.onParas(cap, this.layoutOf(cap), p, done, idle, (_q, at) => inside(at) || null)) hit(key, t.part);
         continue;
       }
       const q = this.unmovedIn((part) => part === t.part || !!this.sharing.get(t.part)?.some((l) => l.part === part), p, done, idle);
-      if (inside(q)) return key;
+      if (inside(q)) hit(key, t.part);
     }
-    return null;
+    return (top as { key: string } | null)?.key ?? null;
+  }
+
+  /** The picture, table or filled shape in front at a point on the slide, and its place in the drawing order, if there is one. */
+  private covering(p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): { id: number; rank: number } | null {
+    const over = this.shapesAt(p, done, fired).filter(({ s, q }) => covers(s, q));
+    if (!over.length) return null;
+    const rank = this.stackRank();
+    return over.map(({ s }) => ({ id: s.id, rank: rank.get(`shape:${s.id}`) ?? 0 })).reduce((a, b) => (b.rank > a.rank ? b : a));
+  }
+
+  /** A part's place in the drawing order: its frontmost object's. */
+  private partRank(part: Part): number {
+    const rank = this.stackRank(), { shapes, captions, atoms, arrows } = part.sel;
+    return Math.max(0, ...[...shapes].map((id) => rank.get(`shape:${id}`) ?? 0), ...[...captions].map((id) => rank.get(`caption:${id}`) ?? 0),
+      ...[...atoms].map((id) => rank.get(`atom:${id}`) ?? 0), ...[...arrows].map((id) => rank.get(`arrow:${id}`) ?? 0));
   }
 
   /**
    * Videos and sounds on the slide, showing with `done` steps played: where they go, in CSS
-   * pixels on the canvas (a hidden sound's icon still has its place, to be clicked).
+   * pixels on the canvas (a hidden sound's icon still has its place, to be clicked). `t`: seconds
+   * into the next step, while it plays (`fired`: as far as the triggers' sequences are, as draw() takes it).
    */
-  videoSpots(done: number, fired?: Map<string, { done: number; t: number }>): MediaSpot[] {
-    const states = this.statesAt(done, fired);
+  videoSpots(done: number, fired?: Map<string, { done: number; t: number }>, t = -1): MediaSpot[] {
+    const running = t >= 0 || [...(fired?.values() ?? [])].some((f) => f.t >= 0);
+    const states = !running ? this.statesAt(done, fired) : this.layers.length ? partStates(this.parts, this.anims, done, t, fired, this.page.size) : null;
     const { x, y, k } = this.at;
     const out: MediaSpot[] = [];
     for (const sh of this.doc.shapes.values()) {
@@ -486,15 +513,41 @@ export class SlideFrames {
       if (sh.kind !== 'picture' || !sh.video || sh.hidden) continue;
       const L = states && this.layers.find((l) => l.part.sel.shapes.has(sh.id));
       if (L && !(states!.get(L.part)?.visible ?? true)) continue;
-      // (a turned one is turned about its middle, where the still picture under it is drawn)
-      const rot = shapeTurn(sh);
+      // (a turned one is turned about its middle, where the still picture under it is drawn; moved, grown
+      // and turned by its own animations so far as draw() shows it: its middle taken there, its size grown
+      // and the animation's turn added to its own. A video is never mirrored, flipsFreely, nor its still picture)
+      const w = Math.abs(sh.x2 - sh.x1), h = Math.abs(sh.y2 - sh.y1);
+      let mid = { x: Math.min(sh.x1, sh.x2) + w / 2, y: Math.min(sh.y1, sh.y2) + h / 2 }, g = 1, rot = shapeTurn(sh);
+      const mv = this.motionIn((part) => part.sel.shapes.has(sh.id), done, fired, states);
+      if (mv) {
+        const q = turnAbout({ x: mv.c.x + (mid.x - mv.c.x) * mv.k, y: mv.c.y + (mid.y - mv.c.y) * mv.k }, mv.c, mv.rot);
+        mid = { x: q.x + mv.m.x, y: q.y + mv.m.y };
+        g = mv.k;
+        rot += mv.rot;
+      }
       out.push({
         id: sh.id, media: sh.video,
-        x: x + Math.min(sh.x1, sh.x2) * k, y: y + Math.min(sh.y1, sh.y2) * k, w: Math.abs(sh.x2 - sh.x1) * k, h: Math.abs(sh.y2 - sh.y1) * k,
+        x: x + (mid.x - (w * g) / 2) * k, y: y + (mid.y - (h * g) / 2) * k, w: w * g * k, h: h * g * k,
         ...(rot ? { rot } : {}),
       });
     }
     return out;
+  }
+
+  /**
+   * The video or sound a click at a point on the canvas (CSS pixels) is on, of those `has` takes: a
+   * video first, which plays over everything on the slide, else the sound's icon in front, when no
+   * picture, table or filled shape is drawn over it there.
+   */
+  mediaSpotAt(px: number, py: number, done: number, fired?: Map<string, { done: number; t: number }>, has: (s: MediaSpot) => boolean = () => true): MediaSpot | null {
+    const on = this.videoSpots(done, fired).filter((s) => onSpot(s, px, py) && has(s));
+    const videos = on.filter((s) => !s.media.audio);
+    if (videos.length || !on.length) return videos[videos.length - 1] ?? null;
+    const { x, y, k } = this.at, rank = this.stackRank();
+    const over = this.covering({ x: (px - x) / k, y: (py - y) / k }, done, fired)?.rank ?? -1;
+    const of = (s: MediaSpot) => rank.get(`shape:${s.id}`) ?? 0;
+    const top = on.reduce((a, b) => (of(b) >= of(a) ? b : a));
+    return of(top) >= over ? top : null;
   }
 
   /** Sounds whose icons are hidden in the show (they play all the same). */
@@ -525,6 +578,9 @@ export class SlideFrames {
     const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
     const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();
     if (!top?.link) return null;
+    // (a link in text drawn in front of the shape is what a click there opens)
+    const text = this.textLinkAt(px, py, done, fired);
+    if (text && text.rank > (this.stackRank().get(`shape:${top.id}`) ?? 0)) return null;
     // (the box it shows in: a turned shape's turned one, moved, grown or turned by its animations, which a zoom grows from)
     const b = this.movedBox('shapes', top.id, shapeBox(top), done, fired);
     const r = { x1: x + b.x1 * k, y1: y + b.y1 * k, x2: x + b.x2 * k, y2: y + b.y2 * k };
@@ -575,10 +631,10 @@ export class SlideFrames {
     if (states) {
       for (const L of this.layers) {
         if (!L.part.sel.captions.has(id)) continue;
-        const e = states.get(L.part)?.emph;
-        if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) { out.push({ q: p, para: L.part.para }); continue; }
-        const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 }, k = e.scale || 1;
-        const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -e.rot);
+        const at = this.placed(L, states.get(L.part)?.emph);
+        if (!at) { out.push({ q: p, para: L.part.para }); continue; }
+        const { m, c, rot, k } = at;
+        const back = turnAbout({ x: p.x - m.x, y: p.y - m.y }, c, -rot);
         out.push({ q: { x: c.x + (back.x - c.x) / k, y: c.y + (back.y - c.y) / k }, para: L.part.para });
       }
     }
@@ -586,16 +642,35 @@ export class SlideFrames {
   }
 
   /** What the animations played so far did to the first part `mine` takes that they moved, grown or turned: moved by `m`, grown by `k` and turned by `rot` about `c`. */
-  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>): { m: Vec; c: Vec; rot: number; k: number } | null {
-    const states = this.statesAt(done, fired);
+  private motionIn(mine: (part: Part) => boolean, done: number, fired?: Map<string, { done: number; t: number }>, states = this.statesAt(done, fired)): { m: Vec; c: Vec; rot: number; k: number } | null {
     if (!states) return null;
     for (const L of this.layers) {
       if (!mine(L.part)) continue;
-      const e = states.get(L.part)?.emph;
-      if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1)) continue;
-      return { m: moved(e, this.page.size), c: { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 }, rot: e.rot, k: e.scale || 1 };
+      const at = this.placed(L, states.get(L.part)?.emph);
+      if (at) return at;
     }
     return null;
+  }
+
+  /**
+   * Where emphasis has put a layer: grown by `k` and turned by `rot` about its own middle `c`, then moved
+   * by `m` (its motion paths, and for a paragraph of a text box grown or turned as a whole, Emph.whole,
+   * what that moves the paragraph's middle by). Null: where it was. The one place for draw() and every hit test.
+   */
+  private placed(L: { part: Part; box: Rect }, e: Emph | undefined): { m: Vec; c: Vec; rot: number; k: number } | null {
+    if (!e || (!e.dx && !e.dy && !e.rot && e.scale === 1 && !e.whole)) return null;
+    const m = moved(e, this.page.size), c = { x: (L.box.x1 + L.box.x2) / 2, y: (L.box.y1 + L.box.y2) / 2 };
+    if (!e.whole) return { m, c, rot: e.rot, k: e.scale || 1 };
+    // (the whole box: all its paragraphs)
+    const id = Math.min(...L.part.sel.captions), g = e.whole.scale || 1;
+    let b = L.box;
+    for (const o of this.layers) {
+      if (o.part.para === undefined || !o.part.sel.captions.has(id)) continue;
+      b = { x1: Math.min(b.x1, o.box.x1), y1: Math.min(b.y1, o.box.y1), x2: Math.max(b.x2, o.box.x2), y2: Math.max(b.y2, o.box.y2) };
+    }
+    const w = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    const to = turnAbout({ x: w.x + (c.x - w.x) * g, y: w.y + (c.y - w.y) * g }, w, e.whole.rot);
+    return { m: { x: m.x + to.x - c.x, y: m.y + to.y - c.y }, c, rot: e.rot + e.whole.rot, k: (e.scale || 1) * g };
   }
 
   /** A box on the slide (points) as the animations played so far show the shape's part: the box around its corners moved, grown and turned as draw() does. */
@@ -611,21 +686,27 @@ export class SlideFrames {
     return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
   }
 
-  /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>` (worked out once for each version of the slide). */
+  /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>`, with each atom's and arrow's, `atom:<id>` and `arrow:<id>` (worked out once for each version of the slide). */
   private stackRank(): Map<string, number> {
-    if (this.ranks?.version === this.doc.version) return this.ranks.rank;
+    if (this.ranks?.version === this.doc.stamp) return this.ranks.rank;
     const out = new Map<string, number>();
-    stackItems(this.doc).forEach((it, i) => { if (it.kind === 'shape' || it.kind === 'caption') out.set(`${it.kind}:${it.ids[0]}`, i); });
-    this.ranks = { version: this.doc.version, rank: out };
+    stackItems(this.doc).forEach((it, i) => { for (const id of it.ids) out.set(`${it.kind === 'structure' ? 'atom' : it.kind}:${id}`, i); });
+    this.ranks = { version: this.doc.stamp, rank: out };
     return out;
   }
-  private ranks?: { version: number; rank: Map<string, number> };
+  private ranks?: { version: string; rank: Map<string, number> };
 
   /** The link in the slide's text at a point on the canvas (CSS pixels), if any. */
   linkAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): string | null {
+    return this.textLinkAt(px, py, done, fired)?.link ?? null;
+  }
+
+  /** linkAt(), with its text box's place in the drawing order: the one in front, of several there. */
+  private textLinkAt(px: number, py: number, done: number, fired?: Map<string, { done: number; t: number }>): { link: string; rank: number } | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
+    let top: { link: string; rank: number } | null = null;
     const held = figureHeld(doc).hidden.captions;
     for (const c of doc.captions.values()) {
       if (c.hidden || held.has(c.id) || !c.runs.some((r) => r.link) || !this.showing(done, 'captions', c.id, fired)) continue;
@@ -634,15 +715,12 @@ export class SlideFrames {
       // each paragraph by its own when it is played a paragraph at a time)
       const span = this.onParas(c, lay, p, done, fired, (q) => linkAtPoint(lay, c.runs, q.x - c.x, q.y - c.y));
       if (!span) continue;
+      const rank = this.stackRank().get(`caption:${c.id}`) ?? 0;
       // (not when a picture, table or filled shape is drawn over the text there)
-      const over = this.shapesAt(p, done, fired).filter(({ s, q }) => covers(s, q)).map(({ s }) => s);
-      if (over.length) {
-        const rank = this.stackRank(), mine = rank.get(`caption:${c.id}`) ?? 0;
-        if (over.some((s) => (rank.get(`shape:${s.id}`) ?? 0) > mine)) continue;
-      }
-      return span.link;
+      if ((this.covering(p, done, fired)?.rank ?? -1) > rank || (top && top.rank >= rank)) continue;
+      top = { link: span.link, rank };
     }
-    return null;
+    return top;
   }
 
   /** The text at a point on the canvas (CSS pixels from its corner) that `want`s, the last one if several. */
@@ -650,7 +728,7 @@ export class SlideFrames {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
     const doc = this.doc;
-    let top: Caption | null = null;
+    let top: Caption | null = null, best = -1;
     const held = figureHeld(doc).hidden.captions;
     for (const c of doc.captions.values()) {
       if (c.hidden || held.has(c.id) || !want(c) || !this.showing(done, 'captions', c.id, fired)) continue;
@@ -658,7 +736,13 @@ export class SlideFrames {
       // (where the point is on the text as drawn: moved, grown or turned by its animations so far,
       // each paragraph by its own when it is played a paragraph at a time)
       const b = lay.box, m = 2;
-      if (this.onParas(c, lay, p, done, fired, (q) => q.x - c.x >= b.x1 - m && q.x - c.x <= b.x2 + m && q.y - c.y >= b.y1 - m && q.y - c.y <= b.y2 + m || null)) top = c;
+      if (this.onParas(c, lay, p, done, fired, (q) => q.x - c.x >= b.x1 - m && q.x - c.x <= b.x2 + m && q.y - c.y >= b.y1 - m && q.y - c.y <= b.y2 + m || null)) {
+        // (the one in front, and not where a picture, table or filled shape is drawn over it)
+        const rank = this.stackRank().get(`caption:${c.id}`) ?? 0;
+        if (rank < best || (this.covering(p, done, fired)?.rank ?? -1) > rank) continue;
+        top = c;
+        best = rank;
+      }
     }
     return top;
   }
@@ -685,20 +769,16 @@ export class SlideFrames {
       const run = st.running;
       const e = st.emph;
       ctx.save();
-      if (e && (e.dx || e.dy)) {
-        // along its motion paths so far
-        const m = moved(e, size);
-        ctx.translate(m.x * s, m.y * s);
-      }
-      if (e) {
-        // grown, turned and see-through about the middle of the part
-        const cx = px((L.box.x1 + L.box.x2) / 2, x), cy = px((L.box.y1 + L.box.y2) / 2, y);
-        ctx.translate(cx, cy);
-        if (e.rot) ctx.rotate((e.rot * Math.PI) / 180);
-        if (e.scale !== 1) ctx.scale(e.scale, e.scale);
+      const at = this.placed(L, e);
+      if (at) {
+        // along its motion paths so far, grown and turned about the middle of the part (with the whole text box, for an effect on all of it)
+        const cx = px(at.c.x, x), cy = px(at.c.y, y);
+        ctx.translate(at.m.x * s + cx, at.m.y * s + cy);
+        if (at.rot) ctx.rotate((at.rot * Math.PI) / 180);
+        if (at.k !== 1) ctx.scale(at.k, at.k);
         ctx.translate(-cx, -cy);
-        ctx.globalAlpha *= Math.max(0, Math.min(1, e.alpha));
       }
+      if (e) ctx.globalAlpha *= Math.max(0, Math.min(1, e.alpha));
       const paint = () => {
         // turned in 3-D: drawn turned (again only when the view has changed)
         const view = L.turner && e?.view && !isSameView(e.view) ? e.view : null;
@@ -863,7 +943,7 @@ export function morphKey(doc: Doc, part: Part): { kind: string; key: string; rol
     }
     case 'picture': {
       const sh = doc.shapes.get(Math.min(...s.shapes));
-      return { kind: 'picture', key: (sh?.src ?? '').slice(-64), role: '' };
+      return { kind: 'picture', key: sh?.src ? keptHash(sh, 'src', sh.src) : '', role: '' };
     }
     case 'shape': {
       const sh = doc.shapes.get(Math.min(...s.shapes));
@@ -1246,11 +1326,11 @@ export class Player {
    */
   zoom(i: number, rect: Rect, out = false): void {
     this.halt(true);
-    this.started = true;
     const from = document.createElement('canvas');
     from.width = this.canvas.width;
     from.height = this.canvas.height;
-    from.getContext('2d')?.drawImage(this.canvas, 0, 0);
+    this.snapshot(from);
+    this.started = true;
     this.wasDone = this.done;
     this.wasFired = this.idleFired();
     this.i = i;
@@ -1267,7 +1347,16 @@ export class Player {
     this.onChange();
   }
 
-  constructor(private canvas: HTMLCanvasElement, private deck: Deck, private fill = '#000') {}
+  /** The slide showing, copied onto `to` for a transition to go from: the slide itself while the screen is black or white (B or W) over it. */
+  private snapshot(to: HTMLCanvasElement): void {
+    const ctx = to.getContext('2d');
+    if (!ctx) return;
+    // (its pictures made again when they were let go meanwhile: the window's size changed, or a font or picture arrived)
+    if (this.coverWith && this.started) this.drawNow(ctx, -1, this.firedAt(performance.now()));
+    else ctx.drawImage(this.canvas, 0, 0);
+  }
+
+  constructor(private canvas: HTMLCanvasElement, readonly deck: Deck, private fill = '#000') {}
 
   resize(w: number, h: number, dpr: number): void {
     // the same size again (a resize event as the show starts): the slide's pictures still do
@@ -1296,6 +1385,23 @@ export class Player {
   forget(): void {
     this.framesBy.clear();
     this.mini = null;
+    if (this.free) { this.free.frames = null; this.free.sharp = null; }
+  }
+
+  /** The labels of the slide showing (its drawing's stereo.version) when its pictures were made. */
+  private labels = 0;
+  /** R/S and E/Z labels are known that weren't: the slide showing is made again if they are its own, what is moving going on from where it is. */
+  labelsCame(): void {
+    if (!this.started || !this.framesBy.size || this.labels === (this.deck.docOf(this.i).stereo?.version ?? 0)) return;
+    this.forget();
+    const m = this.moving;
+    // (a transition's pictures are painted before it starts: painted over, not made anew, which would start it again)
+    if (m?.kind === 'transition') {
+      const to = m.to?.getContext('2d');
+      if (to) this.drawNow(to, -1, this.firedAt(performance.now()));
+      if (m.morph && m.was !== undefined) m.morph = this.morphFrom(m.was);
+    }
+    this.paint();
   }
 
   private mediaHidden = false;
@@ -1463,10 +1569,10 @@ export class Player {
     }
   }
 
-  /** The videos put where the view has them now, those there are (while something plays as the canvas is looked round). */
-  private placeVideos(): void {
-    if (!this.vids.size) return;
-    for (const s of this.spots()) {
+  /** The videos already playing go along with their own animations while a step or a trigger's plays, `t` seconds into the step (where the view has them, as a canvas is looked round). */
+  private followVideos(t: number, fired: Map<string, { done: number; t: number }>): void {
+    if (![...this.vids.values()].some((v) => !v.media.audio)) return;
+    for (const s of this.current.videoSpots(this.done, fired, t).map((x) => this.fromFrame(x))) {
       const v = this.vids.get(s.id);
       if (v && !v.media.audio) this.place(v.el, s);
     }
@@ -1529,23 +1635,23 @@ export class Player {
   /** A click in the show on a video or a sound's icon starts or pauses it; false when there is none there. */
   clickMedia(px: number, py: number): boolean {
     if (this.moving) return false;
-    for (const s of this.spots()) {
-      if (!onSpot(s, px, py)) continue;
-      const v = this.vids.get(s.id);
-      if (!v) continue;
-      if (v.el.paused) {
-        const w = playWindow(v.media, Number.isFinite(v.el.duration) ? v.el.duration : v.media.length);
-        if (v.el.currentTime >= w.end - 0.05) v.el.currentTime = w.start;
-        this.play(v);
-      } else { v.el.pause(); this.fullScreen(v, false); }
-      return true;
-    }
-    return false;
+    const p = this.toFrame(px, py);
+    const s = this.current.mediaSpotAt(p.x, p.y, this.done, this.idleFired(), (x) => this.vids.has(x.id));
+    const v = s && this.vids.get(s.id);
+    if (!v) return false;
+    if (v.el.paused) {
+      const w = playWindow(v.media, Number.isFinite(v.el.duration) ? v.el.duration : v.media.length);
+      if (v.el.currentTime >= w.end - 0.05) v.el.currentTime = w.start;
+      this.play(v);
+    } else { v.el.pause(); this.fullScreen(v, false); }
+    return true;
   }
 
   /** Whether there is a video or sound to click at a point (for the pointer). */
   mediaAt(px: number, py: number): boolean {
-    return !this.moving && this.spots().some((s) => onSpot(s, px, py));
+    if (this.moving) return false;
+    const p = this.toFrame(px, py);
+    return !!this.current.mediaSpotAt(p.x, p.y, this.done, this.idleFired());
   }
 
   /** A morph from slide `was` (as it was left) to the slide now showing. */
@@ -1581,6 +1687,7 @@ export class Player {
   /** Frames made once and kept, a few at a time (each is the size of the screen, or bigger). */
   private keep(id: string, make: () => SlideFrames): SlideFrames {
     let f = this.framesBy.get(id);
+    if (!this.framesBy.size) this.labels = this.deck.docOf(this.i).stereo?.version ?? 0;
     if (f) this.framesBy.delete(id);
     else f = make();
     this.framesBy.set(id, f);
@@ -2144,15 +2251,15 @@ export class Player {
   /** Show slide `i`: with its transition (from what is on screen now), or straight away; at its start or with everything played. */
   show(i: number, how: { transition?: boolean; atEnd?: boolean; pos?: number; done?: number } = {}): void {
     this.halt(true);
-    this.started = true;
     let from: HTMLCanvasElement | null = null;
     const t = this.deck.slides[i].transition;
     if (how.transition && t && t.kind !== 'none') {
       from = document.createElement('canvas');
       from.width = this.canvas.width;
       from.height = this.canvas.height;
-      from.getContext('2d')?.drawImage(this.canvas, 0, 0);
+      this.snapshot(from);
     }
+    this.started = true;
     const was = this.framesBy.size && this.i !== i ? this.i : undefined;
     // a morph pairs things by where they are on two slides: not into or out of a canvas, where places are on the canvas
     const morph = t?.kind === 'morph' && was !== undefined && !this.deck.slides[was]?.canvas && !this.deck.slides[i].canvas;
@@ -2208,10 +2315,18 @@ export class Player {
   }
 
   /** Go to where the presenter's show has got to (slide `i`, `done` steps played), whatever this one was in the middle of. */
-  follow(i: number, done: number, transition = false): void {
+  follow(i: number, done: number, transition = false, pos?: number): void {
     // (a step being played counts as reached: an audience idle at the step before plays it, one still playing the step before is brought up to it)
-    if (this.i === i) for (let k = 0; k < 8 && this.done + (this.moving?.kind === 'step' ? 1 : 0) < done; k++) this.next();
-    else this.show(i, { transition, done });
+    if (this.i === i && (pos === undefined || this.position === pos)) for (let k = 0; k < 8 && this.done + (this.moving?.kind === 'step' ? 1 : 0) < done; k++) this.next();
+    else this.show(i, { transition, done, pos });
+  }
+
+  /**
+   * Finish what is moving: a transition, then the animations it starts by itself. A window opened now is
+   * shown the slide with them played (`reached`), so the next click does the same in both.
+   */
+  settle(): void {
+    for (let k = 0; k < 4 && this.moving; k++) this.finish();
   }
 
   /** A click: finish what is moving, else play the next animations, else go on to the next slide that isn't hidden. */
@@ -2371,7 +2486,7 @@ export class Player {
         return;
       }
       this.drawNow(ctx, -1, this.firedAt(now));
-      if (this.free) this.placeVideos();
+      this.followVideos(-1, this.firedAt(now));
       return;
     }
     if (m?.kind === 'back') {
@@ -2407,7 +2522,7 @@ export class Player {
       const c = this.free ? null : this.camera(this.done, t);
       this.veil(!!c && ('from' in c || c.at !== this.keyNow));
       this.drawNow(ctx, t, this.firedAt(now));
-      if (this.free) this.placeVideos();
+      this.followVideos(t, this.firedAt(now));
       return;
     }
     this.drawNow(ctx, -1, this.firedAt(now));
