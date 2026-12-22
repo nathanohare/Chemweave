@@ -215,7 +215,7 @@ function namesOf(changes: readonly Change[]): Pick<Unit, 'owners' | 'files' | 'i
 /** What an entry deleted, as units that are deleted or kept whole. */
 function unitsOf(e: Entry): Unit[] {
   const byTrash = new Map<string, Change[]>();
-  const trashOf = (path: string): string | null => new RegExp(`^:${TRASH_DIR}/([^/]+)/`).exec(path)?.[1] ?? null;
+  const trashOf = (path: string): string | null => { const [dir, entry, ...rest] = path.split('/'); return dir === `:${TRASH_DIR}` && entry && rest.length ? entry : null; };
   const add = (t: string, c: Change): void => { byTrash.set(t, [...(byTrash.get(t) ?? []), c]); };
   const gone = e.changes.filter((c) => c.after === null);
   const used = new Set<Change>();
