@@ -94,6 +94,8 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
+import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
+import { relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
@@ -105,6 +107,7 @@ import {
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
+import { alongStroke, onText, structureUnder, textsUnder, type InkPlace, type InkText } from '../design/ink-snap';
 import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
@@ -410,6 +413,8 @@ interface Drag {
   ctrl: boolean;
   /** Ctrl+drag: the atoms there were before the copy was made, which stay put (a table or diagram copied over them doesn't take them along). */
   stay?: ReadonlySet<number>;
+  /** A drag that moves the selection: the repeat brackets that go with its structures, as they were round them when it began. */
+  brackets?: readonly number[];
   mode: 'none' | 'pan' | 'move' | 'marquee' | 'draw' | 'handle' | 'rotate' | 'text' | 'route' | 'pen' | 'reshape' | 'turn3d' | 'guide' | 'spot' | 'ink' | 'ink-erase';
   last: Vec;
   /** Drawing ink: the pen it is drawn with (its points are in `path`). */
@@ -622,6 +627,8 @@ export class Editor {
     /** A stylus always draws ink, whatever tool is picked (Draw ▸ Pen Always Draws Ink); mouse and finger keep the tool. */
     penInk: false,
   };
+  /** The Highlighter colors the text, atoms and bonds it is drawn over (Snap to Text). */
+  inkSnap = false;
   /** How the Pen and the Highlighter draw (Draw tab), each with its own color, thickness and transparency. */
   inkLooks: InkLooks = defaultInkLooks();
   /** The one of the two picked last: what a stylus draws with while it always draws ink. */
@@ -1020,9 +1027,63 @@ export class Editor {
   private inkUp(d: Drag): void {
     if (d.mode === 'ink-erase') { this.doc.commit(); this.changed(); return; }
     const pen = d.inkPen ?? 'pen', look = this.inkLooks[pen];
+    if (pen === 'highlighter' && this.inkSnap && this.snapInk(d.path!, look)) { this.changed(); return; }
     const s = inkShape({ tool: pen, color: look.color, width: look.width, transparency: look.transparency, pts: thinLine(d.path!, this.tol(0.15)) });
     if (s) this.doc.edit(pen === 'highlighter' ? 'Highlighter' : 'Pen', () => { addInk(this.doc, s); });
     this.changed();
+  }
+
+  /** Snap to Text: a Highlighter stroke over text (of a text box, a shape or a table) or over atoms and bonds colors those, in one step; false where it is over neither. */
+  private snapInk(path: Vec[], look: InkLook): boolean {
+    const doc = this.doc, held = figureHeld(doc).locked, stroke = alongStroke(path, this.tol(1));
+    if (stroke.length < 2) return false;
+    type Place = InkPlace & { color: (t: InkText) => void };
+    const colored = (runs: TextRun[], t: InkText) => t.spans.reduce((r, [from, to]) => rt.applyStyle(r, from, to, { highlight: look.color }), runs);
+    // each text the stroke may be on, back to front, and which of its places a point is on
+    const texts: ((p: Vec) => Place | null | undefined)[] = [];
+    // (a picture, or a shape filled in, hides what is behind it: a line on it is a mark on it, not on what can't be seen)
+    const covers: { n: number; s: Shape }[] = [], layer = new Map<number, number>();
+    const hides = (s: Shape) => !isHidden(s) && !isInk(s) && !s.transparency && (s.kind === 'picture' || !!s.picture || !!s.chart || (!!s.filled && (s.kind === 'geo' || s.kind === 'rect' || s.kind === 'oval')));
+    const lines = (place: Place) => { const on = onText(place, stroke); texts.push((p) => (on(p) ? place : undefined)); };
+    for (const [n, { kind, ids }] of stackItems(doc).entries()) {
+      const [id] = ids;
+      if (kind === 'structure') { for (const a of ids) layer.set(a, n); continue; }
+      const c = kind === 'caption' ? doc.captions.get(id) : undefined, s = kind === 'shape' ? doc.shapes.get(id) : undefined;
+      // (its own words are on it)
+      if (s && hides(s)) { covers.push({ n, s }); texts.push((p) => (shapeHit(s, p, 0) ? null : undefined)); }
+      if (c && !isHidden(c) && !held.captions.has(id) && c.runs.some((r) => r.text)) {
+        lines({ lay: this.r.captionLayout(c), to: (p) => { const q = c.rot ? turnAbout(p, c, -c.rot) : p; return { x: q.x - c.x, y: q.y - c.y }; }, color: (t) => doc.updateCaption(id, { runs: colored(c.runs, t) }) });
+      } else if (s?.text && this.shapePickable(id)) {
+        // (a shape turned over top to bottom has its text a half turn round: render/renderer.ts)
+        const g = this.r.geoText(s.flipV ? { ...s, flipH: !s.flipH, flipV: false } : s), text = s.text, turn = shapeTurn(s) + (s.flipV ? 180 : 0), mid = shapeMid(s);
+        if (g) lines({ lay: g.lay, to: (p) => { const q = turn ? turnAbout(p, mid, -turn) : p; return { x: q.x - g.x, y: q.y - g.y }; }, color: (t) => doc.updateShape(id, { text: { ...text, runs: colored(text.runs, t) } }) });
+      } else if (s?.table && this.shapePickable(id)) {
+        const table = s.table, lay = this.r.tableLayout(table), cells = new Map<string, Place | null>();
+        texts.push((p) => {
+          const part = partAt(table, lay, { x: p.x - s.x1, y: p.y - s.y1 });
+          if (!part) return undefined;
+          const key = JSON.stringify(part);
+          if (!cells.has(key)) {
+            const text = part === 'title' ? lay.title : part === 'notes' ? lay.notes : lay.cells[part.r]?.[part.c];
+            cells.set(key, text ? { lay: text.lay, cell: true, to: (q) => ({ x: q.x - s.x1 - text.x, y: q.y - s.y1 - text.y }), color: (t) => {
+              const now = doc.shapes.get(id)!.table!, was = partRuns(now, part);
+              this.updateTable(id, setPart(now, part, { runs: colored(was.runs, t), paras: was.paras }));
+            } } : null);
+          }
+          return cells.get(key) ?? undefined;
+        });
+      }
+    }
+    texts.reverse();
+    const got = textsUnder(stroke, (p) => { for (const at of texts) { const place = at(p); if (place !== undefined) return place; } return null; });
+    if (got) { doc.edit('Highlight', () => { for (const { place, t } of got) place.color(t); }); return true; }
+    const hit = structureUnder(doc, stroke, look.width, doc.style.bondLength, (id) => this.pickableAtom(id) && !covers.some(({ n, s }) => n > (layer.get(id) ?? 0) && shapeHit(s, doc.atoms.get(id)!, 0)), (a) => this.r.atomInfo(doc, a).boxes);
+    if (!hit) return false;
+    doc.edit('Highlight', () => {
+      for (const id of hit.atoms) doc.updateAtom(id, { highlight: look.color });
+      for (const id of hit.bonds) doc.updateBond(id, { highlight: look.color });
+    });
+    return true;
   }
 
   /** Take the lines of ink under any of these points (not hidden or locked ones), inside the step already begun. */
@@ -2050,7 +2111,7 @@ export class Editor {
         if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
-      this.moveSelection(to.x - done.x, to.y - done.y, d.stay);
+      this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
       // arrows and lone pairs stuck to what moves go along with it as it goes
       if (hasPins(this.doc)) followPins(this.doc);
       d.applied = to;
@@ -5027,8 +5088,9 @@ export class Editor {
       const read = readSmart(this.doc, m, id);
       const sl = read?.slots[k];
       if (!sl) return false;
+      const take = structureRemover(this.doc);
       const sel = insertDrawing(this.doc, drawing, { x: (sl.box.x1 + sl.box.x2) / 2, y: (sl.box.y1 + sl.box.y2) / 2 }, 'Draw');
-      return setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions]);
+      return setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions], take);
     });
   }
   /** Place a drawn 2-D structure directly into step k's reagent slot (above or below) in one atomic step. */
@@ -5049,8 +5111,9 @@ export class Editor {
             x: (l.arrow.tail.x + l.arrow.head.x) / 2,
             y: (l.arrow.tail.y + l.arrow.head.y) / 2 + (part === 'above' ? -L : L),
           };
+      const take = structureRemover(this.doc);
       const sel = insertDrawing(this.doc, drawing, at, 'Draw');
-      return setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions]);
+      return setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions], take);
     });
   }
   smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts), true); }
@@ -6406,7 +6469,7 @@ export class Editor {
     return true;
   }
 
-  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>): void {
+  private moveSelection(dx: number, dy: number, stay?: ReadonlySet<number>, drag?: { brackets?: readonly number[] }): void {
     const doc = this.doc;
     // a frame that follows its contents takes them with it
     const sel: Selection = { atoms: new Set(this.sel.atoms), bonds: this.sel.bonds, captions: new Set(this.sel.captions), arrows: new Set(this.sel.arrows), shapes: new Set(this.sel.shapes) };
@@ -6426,6 +6489,10 @@ export class Editor {
       const m = frameMembers(doc, f);
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
+    // the structures' repeat brackets go with them, picked or not (in a drag, those round them where it began)
+    const brackets = drag?.brackets ?? this.bracketsMoving(sel.atoms);
+    if (drag) drag.brackets = brackets;
+    for (const id of brackets) sel.shapes.add(id);
     doc.moveAtoms(sel.atoms, dx, dy);
     // (what is stuck to atoms moved with it keeps where it was put in step, so it stays stuck however far off them it is)
     const d = { x: dx, y: dy };
@@ -6443,6 +6510,41 @@ export class Editor {
       const s = doc.shapes.get(id);
       if (s) doc.updateShape(id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, sel.atoms) } : {}) });
     }
+  }
+
+  private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
+
+  /**
+   * The repeat brackets that go with atoms being moved. A structure moved again (the arrow keys pressed one
+   * after another, or dragged on) keeps those it was first moved with, though it may now lie over another repeat
+   * group, whose brackets enclose some of its atoms and its own some of that one's: remembered as long as the same atoms
+   * are moved, bonded alike and sitting as they did from each other and from the brackets that went along, and every other atom
+   * and bracket is where it was: an ion deleted from inside a pair, or a pair moved by itself, changes whose brackets they are.
+   */
+  private bracketsMoving(atoms: ReadonlySet<number>): number[] {
+    const doc = this.doc;
+    const all = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
+    if (!all.some((s) => s.repeat)) return [];
+    const ids = [...atoms].filter((id) => doc.atoms.has(id)).sort((a, b) => a - b);
+    if (!ids.length) return [];
+    const o = doc.atoms.get(ids[0])!;
+    const others = [...doc.atoms.values()].filter((a) => !atoms.has(a.id));
+    // (numbers only: which atoms and brackets there are, and where they sit, those moved from the first atom, the rest on the page)
+    const sit = (brackets: number[]): number[] => [
+      ...ids.flatMap((id) => { const a = doc.atoms.get(id)!; return [id, a.x - o.x, a.y - o.y, doc.adj.get(id)?.length ?? 0]; }),
+      ...all.flatMap((s) => [s.id, s.repeat ? 1 : 0]),
+      ...brackets.flatMap((id) => { const s = doc.shapes.get(id); return s ? [s.x1 - o.x, s.y1 - o.y, s.x2 - o.x, s.y2 - o.y] : []; }),
+      ...others.flatMap((a) => [a.id, a.x, a.y]),
+      ...all.flatMap((s) => (brackets.includes(s.id) ? [] : [s.x1, s.y1, s.x2, s.y2])),
+    ];
+    const last = this.movedLast;
+    if (last?.doc === doc) {
+      const now = sit(last.brackets);
+      if (now.length === last.at.length && now.every((v, i) => Math.abs(v - last.at[i]) < 1e-3)) return last.brackets;
+    }
+    const brackets = repeatBracketsOf(doc)(atoms);
+    this.movedLast = { doc, at: sit(brackets), brackets };
+    return brackets;
   }
 
   /**
@@ -6465,6 +6567,8 @@ export class Editor {
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
     const kept = this.keptByNotes(picked, s);
+    // (the repeat brackets of groups that go whole go with them, worked out while all is still there)
+    const brackets = this.bracketsGoing(s, kept);
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -6473,9 +6577,28 @@ export class Editor {
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
+      for (const id of brackets) doc.removeShape(id);
     });
     this.sel = emptySel();
     this.changed();
+  }
+
+  /**
+   * The repeat brackets of groups that go whole when `s` is deleted, picked or not, locked or not: left
+   * behind, they would be empty and close round whatever is drawn there next. An atom goes when it is in `s` (not in
+   * `kept`), or is a bare carbon all of whose bonds go (removeBondAndOrphans).
+   */
+  private bracketsGoing(s: Selection, kept: ReadonlySet<number>): number[] {
+    const doc = this.doc;
+    const gone = new Set([...s.atoms].filter((id) => !kept.has(id)));
+    for (const bid of s.bonds) {
+      const b = doc.bonds.get(bid);
+      if (b) for (const id of [b.a1, b.a2]) {
+        const a = doc.atoms.get(id);
+        if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
+      }
+    }
+    return repeatBracketsOf(doc)(gone);
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -6570,8 +6693,10 @@ export class Editor {
       return { took: withTiedText(doc, took), smart: true };
     }
     // (text tied to a structure that keeps atoms Delete keeps, of a bond Shift+clicked out, stays with it)
-    const all = withCompoundParts(doc, this.sel);
-    return { took: withTiedText(doc, all, this.keptByNotes(this.sel, all)), smart: false };
+    const all = withCompoundParts(doc, this.sel), kept = this.keptByNotes(this.sel, all);
+    const took = withTiedText(doc, all, kept);
+    // (and the repeat brackets of groups that go whole, as Delete takes them)
+    return { took: { ...took, shapes: new Set([...took.shapes, ...this.bracketsGoing(all, kept)]) }, smart: false };
   }
 
   private erase(h: NonNullable<Hit>): void {
@@ -6584,7 +6709,9 @@ export class Editor {
       // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
       const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
       if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
+      const brackets = this.bracketsGoing(whole, new Set());
       for (const id of whole.shapes) removeShapeAndCharge(doc, id, whole.shapes);
+      for (const id of brackets) doc.removeShape(id);
       for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
       for (const id of whole.atoms) doc.removeAtom(id);
       for (const id of whole.captions) doc.removeCaption(id);
@@ -6997,11 +7124,12 @@ export class Editor {
    */
   autoArrange(): boolean {
     // (quick look first: three or more structures)
-    const frags = this.sel.atoms.size ? this.doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : this.wholeDrawingFragments();
+    const doc = this.doc;
+    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : this.wholeDrawingFragments();
     if (frags.length < 3) return false;
     const us = this.gridUnits();
-    // three or more structures and nothing else (a scheme is Clean Up Reaction's to tidy)
-    if (us.length < 3 || us.some((u) => !u.atoms.length || u.arrows.length || u.shapes.length)) return false;
+    // three or more structures (with their repeat brackets) and nothing else (a scheme is Clean Up Reaction's to tidy)
+    if (us.length < 3 || us.some((u) => !u.atoms.length || u.arrows.length || u.shapes.some((id) => doc.shapes.get(id)?.kind !== 'bracket'))) return false;
     const boxes = us.map((u) => u.box);
     const shape = inferGrid(boxes);
     if (!shape) return false;
@@ -7111,9 +7239,11 @@ export class Editor {
       if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
       return { m, atoms, bonds, turned };
     });
+    // (each as it is before any is turned, with its own repeat brackets round it)
+    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure()));
     doc.edit(name, () => {
-      for (const { m, atoms, bonds, turned } of plans) {
-        const snap = snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure());
+      for (const [k, { m, atoms, turned }] of plans.entries()) {
+        const snap = snaps[k];
         transform(doc, snap, m.f, m.mirror);
         if (m.mirror) {
           for (const [id, display] of turned) doc.updateBond(id, { display });
@@ -7191,9 +7321,10 @@ export class Editor {
    * structures. `seeds` are other starting places for atoms (the chemistry engine's layouts),
    * tried for ring systems that need untangling. Returns which way was used (and how many there
    * are), false when there was nothing to change (an already tidy structure is left as it is), or
-   * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond or a chiral axis.
+   * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond or a chiral axis,
+   * or 'brackets' because none keeps its repeat brackets round the same atoms.
    */
-  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | { k: number; of: number; label: string } {
+  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
@@ -7216,7 +7347,7 @@ export class Editor {
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return options[0].some((o) => o.held) ? 'kept' : false;
+      return this.bracketsHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -7236,11 +7367,14 @@ export class Editor {
   private nextCleanUp(c: { version: number; options: CleanUpOption[][]; k: number }): false | { k: number; of: number; label: string } {
     const of = c.options.length;
     if (of < 2) return false;
-    c.k = (c.k + 1) % of;
-    const pick = c.options[c.k];
-    this.applyCleanUp(pick);
+    // (a layout that can't keep the repeat brackets round the same atoms is passed over)
+    // (with every other one passed over, the one on the page stays the one the next turn starts from)
+    for (let n = 1; n < of; n++) {
+      const k = (c.k + n) % of;
+      if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
+    }
     c.version = this.doc.version;
-    return { k: c.k, of, label: pick[0].label };
+    return { k: c.k, of, label: c.options[c.k][0].label };
   }
 
   /**
@@ -7277,12 +7411,15 @@ export class Editor {
     return { frags, options: groupCleanUpOptions(frags.map((f) => cleanUpOptions(this.doc, f, seeds))) };
   }
 
-  /** Put structures as the options say, as one undoable step. False when nothing changes. */
+  /** A structure was left as drawn by the last applyCleanUp, since no place of its repeat brackets kept its repeat group in the new layout. */
+  bracketsHeld = false;
+
+  /** Put structures as the options say, their repeat brackets round the same atoms, as one undoable step. False when nothing changes. */
   applyCleanUp(options: CleanUpOption[]): boolean {
     const doc = this.doc;
-    const moves: [number, Partial<Atom>][] = [];
-    const looks: [number, Partial<Bond>][] = [];
-    for (const o of options) {
+    const laid = options.map((o): Relaid => {
+      const moves: [number, Partial<Atom>][] = [];
+      const looks: [number, Partial<Bond>][] = [];
       for (const [id, p] of o.pos) {
         const a = doc.atoms.get(id);
         if (!a) continue;
@@ -7300,11 +7437,16 @@ export class Editor {
         // (a look left as it is isn't set again, which would take a chair's wavy bond from it)
         if (b && (b.display !== d || (e && e[0] !== b.a1))) looks.push([id, { ...(b.display !== d ? { display: d } : {}), ...(e && e[0] !== b.a1 ? { a1: e[0], a2: e[1] } : {}) }]);
       }
-    }
+      return { atoms: moves, bonds: looks };
+    });
+    const fit = relaidWithBrackets(doc, laid);
+    this.bracketsHeld = fit.left > 0;
+    const moves = fit.layouts.flatMap((l) => l.atoms), looks = fit.layouts.flatMap((l) => l.bonds);
     if (!moves.length && !looks.length) return false;
     doc.edit('Clean Up Structure', () => {
       for (const [id, p] of moves) doc.updateAtom(id, p);
       for (const [id, d] of looks) doc.updateBond(id, d);
+      for (const [id, at] of fit.brackets) doc.updateShape(id, at);
       // crossing bonds stacked again where depths changed (a mirror image turns them over)
       const restack = moves.filter(([id, p]) => 'depth' in p && doc.atoms.get(id)?.depth !== undefined).map(([id]) => id);
       if (restack.length) layerByDepth(doc, restack);
@@ -7605,7 +7747,7 @@ export class Editor {
     const c = this.reactionCycle;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
     const tidied = this.cleanUp(seeds);
-    if (!tidied || tidied === 'kept') return this.cleanUpReaction();
+    if (!tidied || tidied === 'kept' || tidied === 'brackets') return this.cleanUpReaction();
     // (pressed again: the arrows fit their text, rather than stepping through other layouts)
     this.cleanCycle = null;
     this.reactionCycle = { version: this.doc.version, key, fitted: false };
@@ -8356,6 +8498,8 @@ export class Editor {
     const doc = this.doc, s = withFrameContents(this.doc, this.sel);
     const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     const at = (p: Vec): Vec => add(c, mul(sub(p, c), f));
+    // (with the structures' repeat brackets, picked or not)
+    const shapes = new Set([...s.shapes, ...repeatBracketsOf(doc)(s.atoms)]);
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -8380,7 +8524,7 @@ export class Editor {
         // (an end stuck to atoms resized with it stays stuck where it was put: see mapPin)
         doc.updateArrow(id, { tail: at(r.tail), head: at(r.head), headLength: r.headLength * f, headWidth: r.headWidth * f, ...own, ...(r.pin ? { pin: mapArrowPins(r.pin, at, s.atoms) } : {}) });
       }
-      for (const id of s.shapes) {
+      for (const id of shapes) {
         const sh = doc.shapes.get(id);
         if (!sh) continue;
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });

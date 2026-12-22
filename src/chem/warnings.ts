@@ -14,6 +14,7 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { atomCharge } from '../label-charge';
+import { labelMarksGoTo } from './label-own-marks';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -170,7 +171,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
     orders.push(b.order === 1.5 && (single?.has(bid) || !aromaticBondInRing(doc, bid)) ? 1 : b.order);
     if (isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1))) toMetal++;
   }
-  const isotope = a.isotope && !isotopeOk(a.z, a.isotope) ? `There is no isotope ${a.isotope}${SYMBOLS[a.z] ?? ''}.` : null;
+  // (a mass number above hydrogen's on a label typed hydrogen first, ¹³C on HC or HOCH2, is its heavy atom's)
+  const headZ = a.z === 1 && a.isotope > 3 && a.label && !a.group ? labelGraph(a.label)?.atoms[0]?.z : undefined;
+  const isoZ = headZ !== undefined && labelMarksGoTo(a.z, headZ, a.label, a.isotope) ? headZ : a.z;
+  const isotope = a.isotope && !isotopeOk(isoZ, a.isotope) ? `There is no isotope ${a.isotope}${SYMBOLS[isoZ] ?? ''}.` : null;
   // an atom in a transition state is part way between its valences
   if (a.attach || a.multi || partial) { if (isotope) out.push(isotope); return out; }
   // metals: no valence check (how many ligands a metal holds varies too much)

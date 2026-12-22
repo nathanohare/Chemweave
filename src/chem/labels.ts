@@ -6,6 +6,7 @@ import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
 import { BRACKETED_GROUP, SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, metalFormula, hypervalentAnionMax, lowestValence, maxValence, metalBondRoom, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
+import { labelMarksGoTo } from './label-own-marks';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
 import { notAfter } from '../regex-behind';
@@ -710,9 +711,9 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     // the structure is the atom's element and the label doesn't give a mass of its own, as the
     // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
     const head = isotope > 0 ? labelGraph(label)?.atoms[0] : undefined;
-    const own = !!head && !head.dummy && !head.iso && head.z === z;
+    const own = !!head && !head.dummy && !head.iso && labelMarksGoTo(z, head.z, label, isotope);
     const tokens = tokenize(label);
-    return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(tokens, z) } : {}) };
+    return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(label, tokens, head.z) } : {}) };
   }
   if (z === 6 && degree > 0 && isotope === 0 && !showCarbon) return null;
   const h = hasImplicitH(z) ? implicitHydrogens(z, bondOrderSum, charge) : 0;
@@ -731,10 +732,13 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
  * with no token for the element (Me, Ph on a ¹³C: the maintainer's choice) has its mass number
  * before the whole label, ¹³Me, as the molfile writer puts it on the group's first atom.
  */
-function isotopeToken(tokens: Token[], z: number): number {
+function isotopeToken(label: string, tokens: Token[], z: number): number {
   const sym = SYMBOLS[z];
   const at = tokens.map((t, i) => (t.kind === 'el' && t.text === sym ? i : -1)).filter((i) => i >= 0);
   if (!at.length) return 0;
+  // (with the element written more than once, H3CCO or CH3CO, the one read as the joining atom, where that can be told)
+  const joins = at.length > 1 ? at.find((i) => tokens[i].at !== undefined && labelAtomAt(label, 1, tokens[i].at!, 0) === 0) : undefined;
+  if (joins !== undefined) return joins;
   if (tokens.slice(0, at[0]).every((t) => t.kind === 'el' && t.text === 'H')) return at[0];
   return at[at.length - 1];
 }

@@ -117,7 +117,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (the mass number only when that atom is the drawn atom's element with none of its own, as
       // the molfile writer and Expand Label put it: not a deuterium's on the O of an OMe typed on it)
       // (on the Sn of H3SnCH2, not its CH2: labelIsotopeAtom)
-      const isoAt = a.group ? (labelMarksGoTo(a.z, own[0].z) ? 0 : -1) : labelIsotopeAtom(a.label, a.z, lg.atoms.map((m) => m.z));
+      const isoAt = a.group ? (labelMarksGoTo(a.z, own[0].z) ? 0 : -1) : labelIsotopeAtom(a.label, a.z, lg.atoms.map((m) => m.z), a.isotope);
       if (a.isotope && isoAt >= 0 && !own[isoAt].iso) own[isoAt].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.

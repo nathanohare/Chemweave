@@ -147,7 +147,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
   if (!a.group && a.isotope && !NICKNAMES[a.label]) {
     const g = labelGraph(a.label, deg);
-    const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z)) : -1;
+    const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z), a.isotope) : -1;
     if (g && k > 0 && !g.atoms[k].iso) smi = miniSmiles({ atoms: g.atoms.map((x, i) => (i === k ? { ...x, iso: a.isotope } : x)), bonds: g.bonds });
   }
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
@@ -596,8 +596,8 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
   const mine: Partial<Atom> = {
     // (only when that atom is the label's own element, as the molfile writer puts them: HN on a
     // deuterium doesn't give its N mass 2)
-    ...(from.isotope && target && !target.isotope && labelMarksGoTo(from.z, target.z) ? { isotope: from.isotope } : {}),
-    ...(from.radical && target && !target.radical && labelMarksGoTo(from.z, target.z) ? { radical: from.radical } : {}),
+    ...(from.isotope && target && !target.isotope && labelMarksGoTo(from.z, target.z, from.group ? null : from.label, from.isotope) ? { isotope: from.isotope } : {}),
+    ...(from.radical && target && !target.radical && labelMarksGoTo(from.z, target.z, from.group ? null : from.label, 'radical') ? { radical: from.radical } : {}),
     ...(from.mapNo ? { mapNo: from.mapNo } : {}),
     ...(from.atomNumber !== undefined ? { atomNumber: from.atomNumber } : {}),
     ...(from.showNumber !== undefined ? { showNumber: from.showNumber } : {}),
@@ -942,11 +942,12 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   // none and it is the drawn atom's element, as the molfile writer puts them; otherwise they go: HN
   // drawn out from a deuterium is no ²H-nitrogen. A contracted group's atom drops its isotope on any
   // change that doesn't name one, so it is always named here.)
-  const own = labelMarksGoTo(a.z, head);
+  // (or its heavy atom's, where the label was typed hydrogen first: HC on a ¹³C)
+  const text = a.group ? null : a.label;
   doc.updateAtom(a.id, {
     z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0),
-    isotope: o.iso ? o.iso : own && a.isotope ? a.isotope : 0,
-    ...(!own && a.radical ? { radical: undefined } : {}),
+    isotope: o.iso ? o.iso : a.isotope && labelMarksGoTo(a.z, head, text, a.isotope) ? a.isotope : 0,
+    ...(a.radical && !labelMarksGoTo(a.z, head, text, 'radical') ? { radical: undefined } : {}),
   });
   // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
   for (const bid of doc.adj.get(a.id) ?? []) {
