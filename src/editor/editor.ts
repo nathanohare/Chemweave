@@ -7476,13 +7476,13 @@ export class Editor {
    */
   cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string } {
     const doc = this.doc;
-    this.bracketsHeld = false;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
     // stepping through other ways is for picked structures, not a whole drawing's worth
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
+    this.bracketsHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
@@ -7520,10 +7520,12 @@ export class Editor {
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
     // (with every other one passed over, the one on the page stays the one the next turn starts from)
+    const was = this.bracketsHeld, from = c.k;
     for (let n = 1; n < of; n++) {
-      const k = (c.k + n) % of;
+      const k = (from + n) % of;
       if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
+    if (c.k === from) this.bracketsHeld = was;
     c.version = this.doc.version;
     return { k: c.k, of, label: c.options[c.k][0].label };
   }

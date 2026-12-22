@@ -40,7 +40,7 @@ function heavyOf(label: string): { z: number; one: boolean }[] {
  * of element `z`: when that is the same element, or the label was typed hydrogen first and the mark is not a hydrogen's (a
  * mass number, `mark`, above 3, or a radical, 'radical'). With several heavy atoms the mass must be one of the first atom's
  * element and of no other in the label: a 13 on H3CO, joined through its O, is not the oxygen's, and is left out. So is any
- * mark where the label has several atoms of the first one's element, the O of HNO2 (read as joined through an O) or of HOCH2O: which is not said.
+ * mark where the first atom is one of several written together, the O of HNO2 (read as joined through an O): which is not said.
  */
 export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined, label?: string | null, mark?: number | 'radical'): boolean {
   if (firstZ === undefined) return false;
@@ -50,8 +50,7 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
   if (!heavy.length || firstZ === 1) return false;
   if (mark !== 'radical' && !(typeof mark === 'number' && mark > 3)) return false;
   if (heavy.length === 1) return heavy[0].z === firstZ && heavy[0].one;
-  const like = heavy.filter((h) => h.z === firstZ);
-  if (like.length !== 1 || !like[0].one) return false;
+  if (!heavy.some((h) => h.z === firstZ && h.one)) return false;
   if (mark === 'radical') return true;
   return !!MASSES[firstZ]?.includes(mark) && !heavy.some((h) => h.z !== firstZ && (h.z === 0 || MASSES[h.z]?.includes(mark)));
 }

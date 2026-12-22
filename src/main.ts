@@ -5189,9 +5189,11 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left()) return;
   const r = editor.smartCleanScheme(seeds);
-  if (!r) flash(editor.bracketsHeld ? SOME_HELD : 'Nothing to clean up: the structures and the scheme are already tidy.', editor.bracketsHeld ? 6000 : undefined);
-  else if (r === 'tidied') flash(editor.bracketsHeld ? `Scheme tidied. ${SOME_HELD}` : 'Scheme tidied. Smart Clean again to fit each arrow to its own text.', editor.bracketsHeld ? 6000 : 4000);
-  else if (r === 'fitted') flash('Each arrow fitted to its own text. Smart Clean again to make them all the same length.', 4000);
+  const held = editor.bracketsHeld ? SOME_HELD : '';
+  if (!r) flash(held || 'Nothing to clean up: the structures and the scheme are already tidy.', held ? 6000 : undefined);
+  else if (r === 'tidied') flash(`Scheme tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
+  else if (r === 'fitted') flash(`Each arrow fitted to its own text. ${held || 'Smart Clean again to make them all the same length.'}`, held ? 6000 : 4000);
+  else if (held) flash(held, 6000);
 }
 
 /** Arrow Type: make the selected arrows reaction, mechanism or plain arrows. */

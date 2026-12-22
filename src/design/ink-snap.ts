@@ -3,7 +3,8 @@
 // structure. A stroke mostly over nothing stays a freehand line.
 
 import type { Rect, Vec } from '../geom';
-import type { Atom, Bond, Doc } from '../model';
+import type { Atom, Doc } from '../model';
+import { drawnLines } from '../objects';
 import { ASCENT, DESCENT, offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
 import { lineNear, thinLine } from './ink';
 
@@ -155,14 +156,6 @@ function alongBond(stroke: Vec[], p: Vec, q: Vec, r: number): number {
     to = Math.max(to, t);
   }
   return to - from;
-}
-
-/** The lines a bond is drawn as, end to end: one, or a hapto bond's from the metal to each atom (renderer.ts bondOrSpokes). */
-function drawnLines(doc: Doc, b: Bond, p: Atom, q: Atom): [Vec, Vec][] {
-  const c = b.spokes ? (q.multi ? q : p.multi ? p : null) : null;
-  if (!c) return [[p, q]];
-  const metal = c === q ? p : q;
-  return c.multi!.flatMap((id): [Vec, Vec][] => { const m = doc.atoms.get(id); return m ? [[metal, m]] : []; });
 }
 
 /**

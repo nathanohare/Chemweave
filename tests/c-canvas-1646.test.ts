@@ -30,7 +30,6 @@ import { LayersPanel } from '../src/ui/layers-panel';
 import { axialTags } from '../src/chem/axial';
 import { withAxes } from '../src/chem/axis-3d';
 import { flipMadeOtherMolecule, flipMolfile } from '../src/chem/flip-mirror';
-import { labelMarksGoTo } from '../src/chem/label-own-marks';
 import { NmrPanel, type NmrHost } from '../src/ui/nmr-panel';
 
 const L = 14.4;
@@ -132,6 +131,24 @@ describe('Clean Up that leaves some structures as drawn', () => {
     expect((await run(true, { k: 1, of: 3, label: 'Zigzag' }))[0]).toMatch(/^Zigzag \(2 of 3\)\. One or more structures were left as drawn/);
     expect(await run(false, { k: 0, of: 3, label: 'Zigzag' })).toEqual([]);
     expect((await run(false, { k: 1, of: 3, label: 'Zigzag' }))[0]).toContain('Clean Up again for the next');
+  });
+});
+
+describe('Clean Up of two structures, one of which has no layout that keeps its repeat group', () => {
+  it('lays out the other and keeps in mind that one was left, also when no other way can be used', () => {
+    const { doc, ed } = editor();
+    let a!: Drawn, b: number[] = [], far = 0;
+    doc.edit('build', () => { a = chain(doc, 0, 0); b = [0, L].map((x) => doc.addAtom(x, 90, 6).id); doc.addBond(b[0], b[1], 1); far = doc.addAtom(200, 200, 8).id; });
+    const way = (to: [number, Vec][]) => ({ pos: new Map(to), displays: new Map(), label: 'As Drawn' });
+    const inside = way([[b[0], { x: L, y: 1 }], [b[1], { x: L, y: 1 + L }]]), clear = way([[far, { x: 220, y: 200 }]]);
+    expect(ed.applyCleanUp([inside, clear])).toBe(true);
+    expect(ed.bracketsHeld).toBe(true);
+    expect([doc.atoms.get(b[0])!.y, doc.atoms.get(far)!.x]).toEqual([90, 220]);
+    // (a way that can't be used is passed over, and what was said of the one on the page still holds)
+    ed.bracketsHeld = false;
+    expect(ed.nextCleanUp({ version: doc.version, options: [[way([])], [inside]], k: 0 })).toMatchObject({ k: 0, of: 2 });
+    expect(ed.bracketsHeld).toBe(false);
+    expect(repeatGroups(doc)[0].inner).toEqual([a.atoms[1]]);
   });
 });
 
@@ -283,14 +300,15 @@ describe('a 3-D molfile of an allene whose groups are all acyl', () => {
     expect(tags.atoms.map(([i, l]) => [i, /^[RS]a$/.test(l)])).toEqual([[1, true]]);
     expect(tags.bonds).toEqual([]);
   });
-});
-
-describe('a mass number on a label with several atoms of the element it is joined through', () => {
-  it('is left out: HOCH2O has two oxygens', () => {
-    // ¹⁸O and ¹³C: natural isotopes (IUPAC, Isotopic compositions of the elements 2009, Pure Appl. Chem. 2011, 83, 397)
-    expect(labelMarksGoTo(1, 8, 'HOCH2O', 18)).toBe(false);
-    expect(labelMarksGoTo(1, 6, 'HOCH2O', 13)).toBe(true);
-    expect(labelMarksGoTo(1, 8, 'H3CO', 18)).toBe(true);
+  it('but a hindered aryl keeps its own beside a ketene or an allene that ends in CH2, which are no axis', () => {
+    // 2-chloro-6-methylphenyl–C(CH3)=C=X, the wedge to the CH3: only the aryl's bond can be the axis
+    for (const x of ['O', 'C']) {
+      const at: [string, number, number][] = [...hex(0).map(([, px, py]): [string, number, number] => ['C', px, py]), ['Cl', 1, 1.9], ['C', 1, -1.9], ['C', 2, 0], ['C', 2.5, 0.9], ['C', 2.5, -0.9], [x, 3, -1.8]];
+      const bonds = [...ring(0).map(([a, b, o]) => [a, b, o, 0]), [1, 6, 1, 0], [5, 7, 1, 0], [0, 8, 1, 0], [8, 9, 1, 1], [8, 10, 2, 0], [10, 11, 2, 0]];
+      const mol = ['x', '', '', `${n3(at.length)}${n3(bonds.length)}  0  0  0  0  0  0  0  0999 V2000`, ...at.map(([s, px, py]) => `${f(px)}${f(py)}${f(0)} ${s.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`),
+        ...bonds.map(([a, b, o, s]) => `${n3(a + 1)}${n3(b + 1)}${n3(o)}${n3(s)}`), 'M  END', ''].join('\n');
+      expect(axialTags(mol).bonds.map(([a, b]) => [a, b]), x).toEqual([[0, 8]]);
+    }
   });
 });
 
@@ -311,6 +329,10 @@ describe('the Highlighter over a hapto bond drawn as a line to each atom', () =>
     expect(got(carbons[0])).toEqual([bond]);
     expect(got(carbons[3])).toEqual([bond]);
     expect(got({ x: 100, y: 160 })).toEqual([]);
+    // (and the highlight is drawn along them too)
+    doc.edit('Highlight', () => doc.updateBond(bond, { highlight: '#ffeb3b' }));
+    const { ed } = editor(), groups = [...ed.r.highlightGroups(doc, [], doc.bonds.values()).values()] as { bonds: [Vec, Vec][] }[];
+    expect(groups[0].bonds.map(([, q]) => q.x)).toEqual([60, 85, 115, 140]);
   });
 });
 

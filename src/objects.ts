@@ -2,7 +2,7 @@
 // selected arrow or shape shows, and what dragging one of those handles does. Shared by the
 // editor and the renderer.
 
-import type { Arrow, Shape, Glue } from './model';
+import type { Arrow, Atom, Bond, Doc, Shape, Glue } from './model';
 import { PICTURE_SHADOWS, turnsFreely } from './model';
 import { Vec, Rect, add, sub, mul, perp, dist, dot, len, norm, angleOf, fromAngle, normAngle, snapAngle, distToSegment, arcCenter, DEG, turnAbout, turnedCorners } from './geom';
 import { inkLine, lineNear } from './design/ink';
@@ -908,4 +908,12 @@ export function padRect(r: Rect, d: number): Rect {
 export function unionRect(a: Rect | null, b: Rect): Rect {
   if (!a) return { ...b };
   return { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) };
+}
+
+/** The lines a bond is drawn as, end to end: one, or a hapto bond's from the metal to each atom (renderer.ts bondOrSpokes). */
+export function drawnLines(doc: Doc, b: Bond, p: Atom, q: Atom): [Atom, Atom][] {
+  const c = b.spokes ? (q.multi ? q : p.multi ? p : null) : null;
+  if (!c) return [[p, q]];
+  const metal = c === q ? p : q;
+  return c.multi!.flatMap((id): [Atom, Atom][] => { const m = doc.atoms.get(id); return m ? [[metal, m]] : []; });
 }

@@ -367,16 +367,21 @@ function ringBond(m: Mol, a: number, b: number, bond: number): boolean {
   return false;
 }
 
-/** Whether an atom is the end of an allene: double bonded to a carbon with two double bonds and nothing else. */
-const alleneEnd = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 && m.nbrs[n.to].length === 2 && m.nbrs[n.to].every((x) => x.order === 2));
+/** Whether an atom is the end of an allene that is a chiral axis itself, its two groups on each end unlike (not a ketene, nor one ending in CH2). */
+function chiralAlleneEnd(m: Mol, end: number): boolean {
+  return m.nbrs[end].some(({ to: mid, order }) => {
+    const far = order === 2 && m.nbrs[mid].length === 2 && m.nbrs[mid].every((n) => n.order === 2) ? m.nbrs[mid].find((n) => n.to !== end)?.to : undefined;
+    return far !== undefined && [end, far].every((e) => { const g = twoGroups(m, e, [mid]); return !!g && rankPair(m, e, g[0], g[1]) !== 0; });
+  });
+}
 
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
   if (g < 0) return 0;
   const sense = (b: MBond) => (b.stereo === 1 ? 1 : b.stereo === 6 ? -1 : 0);
   // (a wedge from the end of an allene shows the allene's axis, not that of a single bond beside it, to an acyl group)
-  if (!(viaGroup && alleneEnd(m, end))) for (const nb of m.nbrs[end]) {
+  for (const nb of m.nbrs[end]) {
     const b = m.bonds[nb.bond];
-    if (nb.to === g && b.a === end && sense(b)) return sense(b);
+    if (nb.to === g && b.a === end && sense(b) && !(viaGroup && chiralAlleneEnd(m, end))) return sense(b);
   }
   // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
   // a pyrrole-type N, furan O or thiophene S beside one): on a tetrahedral atom it is that atom's own stereocentre)
