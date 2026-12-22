@@ -6,12 +6,13 @@ import { countElectrons } from '../src/chem/electrons';
 import { bondHapto } from '../src/chem/hapto';
 import { placedOrders, type Template } from '../src/chem/templates';
 import { addNicknames, removeNickname } from '../src/chem/labels';
+import { toMolfile } from '../src/chem/molfile';
 import { addMolfile, molfileToSave } from '../src/io/chem-formats';
 import { bracketsAround } from '../src/objects';
 import { fragmentKey, refitNewman, structureKey } from '../src/design/newman';
 import { readFlashPoint, readTemperature } from '../src/chem/bench';
 import { ownFlash } from '../src/chem/source-values';
-import { constantsRow, registerRecords, tempCell, PHYSICAL_CONSTANTS, type CompoundRecord } from '../src/kb/compounds';
+import { constantsRow, tempCell, PHYSICAL_CONSTANTS, type CompoundRecord } from '../src/kb/compounds';
 import { EXTRA_RECORDS } from '../src/kb/compounds-extra';
 import { findRows } from '../src/kb/tables';
 
@@ -43,18 +44,34 @@ describe('the electron count', () => {
     expect(count(d, fe)).toEqual([2, 1, 12]);
   });
 
-  it('gives an η³ carbonate two X', () => {
+  /** PdCl with O–C(=O)–O held by its middle: its end oxygens as given, and what is bonded to the first. */
+  const carbonate = (end: { charge?: number } = {}, group?: number) => {
     const d = new Doc();
     let pd = 0;
     d.edit('Carbonate', () => {
-      const a = d.addAtom(-12, 0, 8).id, c = d.addAtom(0, 7, 6).id, b = d.addAtom(12, 0, 8).id;
+      const a = d.addAtom(-12, 0, 8, end).id, c = d.addAtom(0, 7, 6).id, b = d.addAtom(12, 0, 8, end).id;
+      if (group) d.addBond(a, d.addAtom(-24, 7, group).id);
       d.addBond(a, c); d.addBond(c, b); d.addBond(c, d.addAtom(0, 21, 8).id, 2);
       pd = d.addAtom(0, -25, 46).id;
       d.addBond(pd, d.addAtom(0, -40, 17).id);
       bondHapto(d, pd, [a, c, b]);
     });
-    // (CO3²⁻ and Cl⁻ on a neutral drawing: Pd(III); the file has Pd²⁺ beside [O−]C(=O)[O−] and a Cl bonded to it)
+    return { d, pd };
+  };
+  const metalOf = (d: Doc) => [...d.atoms.values()].find((a) => a.z === 46)!.id;
+
+  it('gives an η³ carbonate two X', () => {
+    // (carbonate is a dianion, CO3²⁻, so X₂; with Cl⁻ X₃: IUPAC Nomenclature of Inorganic Chemistry, 2005, Table IX, and
+    // the oxidation state as charge plus X, Green, J. Organomet. Chem. 1995, 500, 127)
+    const { d, pd } = carbonate();
     expect(countElectrons(d, pd)[0]).toMatchObject({ oxidation: 3, l: 0, x: 3 });
+    const back = reopened(saved(d));
+    expect(countElectrons(back, metalOf(back))[0]).toMatchObject({ oxidation: 3, l: 0, x: 3 });
+    // (drawn as O⁻ on a neutral Pd, the drawing is a dianion: Pd(I))
+    const ions = carbonate({ charge: -1 });
+    expect(countElectrons(ions.d, ions.pd)[0]).toMatchObject({ oxidation: 1, charge: -2, l: 0, x: 3 });
+    // (a methyl carbonate's or a hydrogencarbonate's is one anion: not read as a carbonate)
+    for (const z of [6, 1]) { const { d: e, pd: m } = carbonate({}, z); expect(countElectrons(e, m)[0].ligands.map((r) => r.name), String(z)).not.toContain('η³-carbonate'); }
   });
 
   it('reads the charge of a label with its metal last', () => {
@@ -98,6 +115,19 @@ describe('a whole-molecule label on a metal, saved as a MOL file twice', () => {
   });
 });
 
+describe('a whole-molecule label on aluminum by a drawn dative bond', () => {
+  it('gains no hydrogen in the structure that is analyzed', () => {
+    const d = new Doc();
+    d.edit('Adduct', () => {
+      const al = d.addAtom(0, 0, 13).id;
+      for (const [x, y] of [[0, 20], [0, -20], [20, 0]]) d.addBond(al, d.addAtom(x, y, 17).id);
+      d.addBond(d.addAtom(-20, 0, 6, { label: 'Me2CO' }).id, al, 1, 'dative');
+    });
+    // (acetone and aluminum chloride: no source needed, the formulas as drawn)
+    expect(canon(toMolfile(d, [...d.atoms.keys()]).molblock)).toBe(canon('CC(C)=O.Cl[Al](Cl)Cl'));
+  });
+});
+
 describe('a file’s abbreviation whose double bond is E or Z', () => {
   const nick = 'Xkd';
   afterEach(() => { removeNickname(nick); });
@@ -111,13 +141,16 @@ describe('a file’s abbreviation whose double bond is E or Z', () => {
   };
 
   it('is drawn out where the abbreviation here says neither', () => {
-    const { mol, back } = open('[C@@H](F)/C=C/C', '[C@@H](F)C=CC');
-    expect([...back.atoms.values()].some((a) => a.label === nick)).toBe(false);
-    expect(canon(saved(back))).toBe(canon(mol));
+    // (with a stereocenter in the abbreviation as well, and without)
+    for (const [theirs, mine] of [['[C@@H](F)/C=C/C', '[C@@H](F)C=CC'], ['C/C=C/C', 'CC=CC'], ['C/C=C\\C', 'CC=CC']]) {
+      const { mol, back } = open(theirs, mine);
+      expect([...back.atoms.values()].some((a) => a.label === nick), theirs).toBe(false);
+      expect(canon(saved(back)), theirs).toBe(canon(mol));
+    }
   });
 
   it('stays the label where the two are the same, E or Z said or not', () => {
-    for (const s of ['[C@@H](F)/C=C/C', '[C@@H](F)C=CC']) expect([...open(s, s).back.atoms.values()].some((a) => a.label === nick), s).toBe(true);
+    for (const s of ['[C@@H](F)/C=C/C', '[C@@H](F)C=CC', 'C/C=C/C', 'CC=CC']) expect([...open(s, s).back.atoms.values()].some((a) => a.label === nick), s).toBe(true);
   });
 });
 
@@ -135,14 +168,24 @@ describe('a Newman projection saved by an earlier version', () => {
     // (the old key: no stereocenters, radicals or repeat groups)
     const old = structureKey(d, ids, '');
     d.edit('Projection', () => { frame = d.addShape({ kind: 'rect', x1: 300, y1: 100, x2: 340, y2: 140, newman: { kind: 'newman', front: [], back: [], turn: 0, link: { atoms: ids, front: ids[2], back: ids[3], key: old } } } as never).id; });
-    let stale: number[] = [];
-    d.beforeCommit = (before) => { stale = refitNewman(d, before); };
-    d.edit('Number', () => d.updateShape(label, { repeat: '5' }));
-    d.beforeCommit = null;
+    const edit = (f: () => void) => {
+      let stale: number[] = [];
+      d.beforeCommit = (before) => { stale = refitNewman(d, before); };
+      d.edit('Edit', f);
+      d.beforeCommit = null;
+      return stale;
+    };
     const key = () => d.shapes.get(frame)!.newman!.link!.key;
-    expect(stale).toEqual([frame]);
-    // (what the recalculation compares first: the same, and it stops)
-    expect(fragmentKey(d, ids[2], key())).not.toBe(key());
+    // (a bracket moved a little, or one elsewhere: the structure is the same)
+    expect(edit(() => d.updateShape(label, { y1: d.shapes.get(label)!.y1 - 2 }))).toEqual([]);
+    expect(edit(() => { const [l, r] = bracketsAround({ x1: 610, y1: 380, x2: 630, y2: 420 }, 'square'); d.addShape(l); d.addShape({ ...r, repeat: '7' }); })).toEqual([]);
+    expect(key()).toBe(old);
+    for (const repeat of ['5', '1']) {
+      expect(edit(() => d.updateShape(label, { repeat })), repeat).toEqual([frame]);
+      // (what the recalculation compares first: the same, and it stops)
+      expect(fragmentKey(d, ids[2], key()), repeat).not.toBe(key());
+      if (repeat === '5') d.undo();
+    }
     d.undo();
     expect(fragmentKey(d, ids[2], key())).toBe(key());
   });
@@ -155,7 +198,8 @@ describe('a flash point in a source’s text', () => {
     for (const [t, c] of [
       ['Flash point 55 °C (closed cup), may contain trace impurities', 55], ['Ignition temperature 300 °C and flash point 45 °C', 45],
       ['Commercial grade, flash point 8 °C', null], ['Ignition temperature 300 °C, flash point 45 °C', 45], ['Flash point 66 °C; commercial grade is 8 °C', 66],
-      ['40 °C (95% purity)', 40],
+      ['40 °C (95% purity)', 40], ['40 °C (85% purity)', 40], ['110 °C (2% max water)', 110], ['75 °C (less than 20% water)', 75], ['60 °C. Combustible solution', 60],
+      ['Commercial product, may contain flammable solvent with flash point 27 °C', null],
     ] as const) expect([readFlashPoint([ownFlash(t)]), tempCell(t, 'flash')?.value ?? null], t).toEqual([c, c]);
   });
 
@@ -168,14 +212,15 @@ describe('a flash point in a source’s text', () => {
     }
   });
 
-  it('is not in kelvin for a product’s name that ends in a small k', () => {
-    expect(readFlashPoint([ownFlash('Grade 22k: 46 °C')])).toBe(46);
+  it('is not in kelvin for a product’s name that ends in a k', () => {
+    for (const t of ['Grade 22k: 46 °C', 'Grade 22K: 46 °C']) expect([readFlashPoint([ownFlash(t)]), tempCell(t, 'flash')!.value], t).toEqual([46, 46]);
+    expect(readTemperature(['300 k'])).toBeCloseTo(26.85, 9);
     expect(readTemperature(['300 K'])).toBeCloseTo(26.85, 9);
   });
 });
 
 describe('the compound tables', () => {
-  const links = (cid: number) => { const r = byCid(cid); registerRecords([r]); return PHYSICAL_CONSTANTS.links!({ cid }).find((l) => l.label === 'EROS')!.url; };
+  const links = (cid: number) => PHYSICAL_CONSTANTS.links!({ cid }).find((l) => l.label === 'EROS')!.url;
   it('search EROS for each oxide of a metal by its own formula', () => {
     const [cu2o, cuo, v2o3, v2o5] = [18346908, 164827, 518710, 14814].map(links);
     expect(new Set([cu2o, cuo, v2o3, v2o5]).size).toBe(4);
@@ -194,9 +239,9 @@ describe('the compound tables', () => {
   });
 
   it('have glyphosate isopropylammonium as its ions', () => {
-    // (glyphosate-isopropylammonium, 2-propanaminium N-(phosphonomethyl)glycinate: PubChem CID 38078)
+    // (isopropylammonium N-(phosphonomethyl)glycinate, its name in the Compendium of Pesticide Common Names: the carboxylate)
     const smiles = byCid(38078).smiles!;
-    expect(smiles).toBe(canon('CC(C)[NH3+].OC(=O)CNCP(O)([O-])=O'));
+    expect(smiles).toBe(canon('CC(C)[NH3+].[O-]C(=O)CNCP(O)(O)=O'));
   });
 
   it('give expanded perlite its own density', () => {

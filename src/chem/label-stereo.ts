@@ -24,6 +24,14 @@ function sideOfLine(p: Place, q: Place, r: Place): number {
   return Math.abs(s) < FLAT ? 0 : Math.sign(s);
 }
 
+/** Whether a file's double bond between atoms `a` and `b` is laid out cis or trans: written plain (3 is "either"), with an atom to one side at each end. */
+export function laidOutDouble(atoms: readonly Place[], bonds: readonly FlatBond[], a: number, b: number): boolean {
+  const bond = bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a));
+  if (!bond || bond.order !== 2 || bond.stereo === 3) return false;
+  const beside = (end: number, far: number) => bonds.some((x) => { const o = x.a === end ? x.b : x.b === end ? x.a : far; return o !== far && !!sideOfLine(atoms[a], atoms[b], atoms[o]); });
+  return beside(a, b) && beside(b, a);
+}
+
 /** Do three atoms round `c` run anticlockwise in the order given (+1) or clockwise (−1)? 0 when two lie one over the other. */
 function turnOf(c: Place, [p, q, r]: Place[]): number {
   const from = Math.atan2(p.y - c.y, p.x - c.x);
@@ -188,7 +196,7 @@ export function hasLabelStereo(g: MiniGraph, atoms: readonly Place[], bonds: rea
   const wedges = bonds.filter((b) => b.order === 1 && b.stereo && b.a < n && b.b < n);
   if (wedges.some((b) => (b.stereo !== 1 && b.stereo !== 6) || !g.atoms[b.a].chiral)) return false;
   const said = (a: number, b: number) => !!g.atoms[a].dbl?.some((d) => d.to === g.atoms[b].sid);
-  if (open.some(({ a, b }) => !said(a, b) && !said(b, a) && bonds.some((x) => ((x.a === a && x.b === b) || (x.a === b && x.b === a)) && x.order === 2 && x.stereo !== 3))) return false;
+  if (open.some(({ a, b }) => !said(a, b) && !said(b, a) && laidOutDouble(atoms, bonds, a, b))) return false;
   return g.atoms.every((atom, k) => {
     if (atom.chiral) {
       const refs = centreRefs(label, k, atom.chiral, nbrs);

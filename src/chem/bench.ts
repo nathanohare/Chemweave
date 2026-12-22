@@ -69,8 +69,8 @@ const GAS_BEFORE = /vapou?r|gas\s*(?:density|specific gravity|:)|relative gas|\b
 export const GAS_TAG = /\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]/i;
 const GAS_AFTER = /^[^(]{0,12}\(\s*(?:[a-z]+\s+)?(?:gas(?:eous)?|vapou?r)\s*[),]|\b(?:gas|vapou?r)\b\s*(?:density|phase)(?!\s*:?\s*[\d.])|air\s*=|vs\.?\s*air|relative to air|^\s*(?:gas(?:eous)?|vapou?r)\b/i;
 
-/** The temperatures in a text; a small k with no degree sign is no kelvin ("Grade 22k: 46 °C"). */
-const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => m[2] !== 'k' || /°|deg/i.test(m[0]));
+/** The temperatures in a text; a product's number, a small k right after it or a K with a colon ("Grade 22k 46 °C", "Grade 22K: 46 °C"), is no kelvin. */
+const temperatures = (t: string) => [...t.matchAll(TEMPERATURES)].filter((m) => !/\dk$/i.test(m[0]) || (m[2] === 'K' && t[m.index + m[0].length] !== ':'));
 
 /** A temperature in °C from text such as "115.2 °C", "239 °F (NTP, 1992)" or "388 K"; null if none is written. */
 export function readTemperature(texts: string[]): number | null {

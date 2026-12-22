@@ -195,6 +195,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     if (PRESSURE_AFTER.test(p.slice(at + m[1].length))) continue;
     const unitRaw = (m[3] ?? '').replace(/\s+/g, '');
     const unit = /F$/.test(unitRaw) ? 'F' : unitRaw === 'K' ? 'K' : unitRaw ? 'C' : '';
+    // (a product's number before a colon, "Grade 22K: 46 °C")
+    if (unit === 'K' && /\dK$/.test(m[0]) && p[end] === ':') continue;
     if (!unit && hits.length) continue;
     // a bare number counts only when the text starts with it ("173.5", "112.5-113.5 @ 8 mm Hg")
     if (!unit && !/^(?:[<>~≈≤≥=/]\s*)*$/.test(p.slice(0, at).replace(/^(?:mp|bp|fp|melting point|boiling point|flash point)\s*[:=]?\s*/i, ''))) continue;
@@ -305,12 +307,22 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
   return { value: null, note: noteText(t) };
 }
 
-/** A name for a search elsewhere: without the note in brackets at its end, unless that is its formula, which tells copper oxide (Cu2O) from (CuO). */
+const bareName = (name: string): string => name.replace(/ \([^()]*\)$/, '');
+/** A name for a search elsewhere: without the note in brackets at its end, unless another record has the same name without it (copper oxide, Cu2O and CuO). */
 function searchName(r: CompoundRecord): string {
-  const note = / \(([^()]*)\)$/.exec(r.name);
-  const parts = (f: string) => (f.match(/[A-Z][a-z]?\d*/g) ?? []).sort().join(' ');
-  return !note || (r.formula && /^(?:[A-Z][a-z]?\d*)+$/.test(note[1]) && parts(note[1]) === parts(r.formula)) ? r.name : r.name.slice(0, note.index);
+  if (sharedNames.size !== byCid.size) {
+    sharedNames.clear();
+    for (const x of byCid.values()) sharedNames.set(x.cid, bareName(x.name).toLowerCase());
+    const seen = new Map<string, number>();
+    for (const n of sharedNames.values()) seen.set(n, (seen.get(n) ?? 0) + 1);
+    shared = new Set([...seen].filter(([, n]) => n > 1).map(([n]) => n));
+  }
+  const bare = bareName(r.name);
+  return shared.has(bare.toLowerCase()) ? r.name : bare;
 }
+/** Each record's name without its note, and those that more than one record has (made again when more records are registered). */
+const sharedNames = new Map<number, string>();
+let shared: ReadonlySet<string> = new Set();
 
 function links(r: CompoundRecord): KbSource[] {
   return [

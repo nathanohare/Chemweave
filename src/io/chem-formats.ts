@@ -47,7 +47,7 @@ import { CARBONYL_AS_DRAWN, diatomicOrder, isCarbonylLabel, isGenericLabel, keku
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
-import { hasLabelStereo, hasStereoMarks } from '../chem/label-stereo';
+import { hasLabelStereo, laidOutDouble, hasStereoMarks } from '../chem/label-stereo';
 import { maxOf, minOf } from './min-max';
 import { clearOfUnits, KET_MAX_COUNT, MAX_REPEAT_UNITS, placeRepeatUnits, unitsFit, type RepeatUnit } from './repeat-units';
 import { bridgeOrder } from '../chem/diatomic-bridge';
@@ -1148,7 +1148,23 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   }
   const forms = getForms().map((f) => [...strip(f), ...coordAt]);
   return sameGroupGraph(label, { atoms, bonds }, head === undefined ? undefined : indices.get(head), forms)
-    && (!marked || sameStereo({ atoms: g.atoms.filter((_, k) => keep[k]), bonds: label.bonds }, bonds, mol, kept, head, near));
+    && (marked ? sameStereo({ atoms: g.atoms.filter((_, k) => keep[k]), bonds: label.bonds }, bonds, mol, kept, head, near) : !hasEZ({ atoms, bonds }, mol, kept, near));
+}
+
+/** The bonds of a molfile group from each of its atoms (`kept`) to the rest of the molecule. */
+const outerBonds = (kept: readonly number[], near: readonly FBond[]): number[] => {
+  const inside = new Set(kept), n = new Map<number, number>();
+  for (const b of near) for (const [k, o] of [[b.a, b.b], [b.b, b.a]]) if (inside.has(k) && !inside.has(o)) n.set(k, (n.get(k) ?? 0) + 1);
+  return kept.map((k) => n.get(k) ?? 0);
+};
+
+/** Whether a file's group (its atoms `kept`, as `g`) has a double bond laid out cis or trans, which a label with no stereo of its own would lose. */
+function hasEZ(g: Pick<MiniGraph, 'atoms' | 'bonds'>, mol: FMol, kept: readonly number[], near: readonly FBond[]): boolean {
+  if (!g.bonds.some((b) => b.order === 2)) return false;
+  const either = eitherDoubles(g, outerBonds(kept, near));
+  if (!either.includes(true)) return false;
+  const bonds = near.filter((b) => mol.atoms[b.a] && mol.atoms[b.b]).map((b) => ({ a: b.a, b: b.b, order: b.order, stereo: b.stereo === 'wavy' ? 3 : 0 }));
+  return g.bonds.some((b, i) => either[i] && laidOutDouble(mol.atoms, bonds, kept[b.a], kept[b.b]));
 }
 
 /**
@@ -1171,8 +1187,7 @@ function sameStereo(g: MiniGraph, bonds: MiniGraph['bonds'], mol: FMol, kept: nu
   const plainH = (k: number) => mol.atoms[k]?.sym === 'H' && !mol.atoms[k]?.iso && !index.has(k);
   if (near.some((b) => b.order === 1 && b.stereo && (index.has(b.a) || index.has(b.b)) && (plainH(b.a) || plainH(b.b)))) return false;
   // (the double bonds the label could have either way round: a cis or trans of the file's there is not the label's)
-  const outer = kept.map((k) => near.filter((b) => (b.a === k && !index.has(b.b)) || (b.b === k && !index.has(b.a))).length);
-  const either = eitherDoubles(g, outer), open = g.bonds.filter((_, i) => either[i]);
+  const either = eitherDoubles(g, outerBonds(kept, near)), open = g.bonds.filter((_, i) => either[i]);
   return hasLabelStereo(g, places, near.filter((b) => (index.has(b.a) || index.has(b.b)) && mol.atoms[b.a] && mol.atoms[b.b] && !plainH(b.a) && !plainH(b.b))
     .map((b) => ({ a: at(b.a), b: at(b.b), order: b.order, stereo: b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.stereo === 'wavy' ? (b.order === 2 ? 3 : 4) : 0 })), open);
 }

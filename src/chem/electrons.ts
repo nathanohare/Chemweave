@@ -22,7 +22,7 @@ import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValen
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
-import { hapticAllene, metalCarbonyl, plainAnionEnds } from './hapto';
+import { hapticAllene, metalCarbonyl } from './hapto';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -455,9 +455,20 @@ function bareLabelElement(a: Atom): number | null {
   return z === a.z && !(a.fileLabel && a.hByRule) ? z : null;
 }
 
-/** Whether a chain of three held by its middle is a carbonate's O–C(=O)–O, each plain O an anion (`ends`: plainAnionEnds). */
-const carbonateChain = (doc: Doc, chain: readonly number[], ends: ReadonlyMap<number, number>): boolean =>
-  chain.every((id) => { const x = doc.atoms.get(id)!; return ends.has(id) ? x.z === 8 && !x.label : x.z === 6 && doc.neighbors(id).filter((n) => n.z === 8 && !n.multi).length === 3; });
+/**
+ * Whether a chain of three held by its middle is a carbonate's, O–C(=O)–O, with two bare O ends: plain, or both
+ * drawn as O⁻. Not a carbonate ester's or a hydrogencarbonate's, with a group or an H on an end.
+ */
+function carbonateChain(doc: Doc, chain: readonly number[]): boolean {
+  const mid = chain.find((id) => doc.atoms.get(id)?.z === 6);
+  if (chain.length !== 3 || mid === undefined) return false;
+  const bonds = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+  const ends = chain.filter((id) => id !== mid), charge = doc.atoms.get(ends[0])!.charge;
+  const oxygen = (x: Atom | undefined) => !!x && x.z === 8 && (!x.label || bareLabelElement(x) === 8) && !x.radical;
+  if (!(charge === 0 || charge === -1) || !ends.every((id) => { const x = doc.atoms.get(id); return oxygen(x) && x!.charge === charge && bonds(id).length === 1 && bonds(id)[0].order < 2 && !!doc.bondBetween(id, mid); })) return false;
+  const away = bonds(mid).filter((b) => !ends.includes(b.a1) && !ends.includes(b.a2));
+  return away.length === 1 && away[0].order === 2 && oxygen(doc.atoms.get(away[0].a1 === mid ? away[0].a2 : away[0].a1));
+}
 
 /** Halogens, as a halide written in a metal label. */
 const HALOGENS = new Set([9, 17, 35, 53, 85]);
@@ -615,7 +626,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const a = doc.atoms.get(m)!;
     return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
   }));
-  // (and one typed on a labeled carbon of a ring or chain held by its middle, the CH− or CMe− of a Cp)
+  // (and one typed on a labeled carbon of a ring held by its middle, the CH− or CMe− of a Cp)
   const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : a.charge || (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : doc.centresOf.get(id)?.length ? ringCarbonCharge(a) : 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
@@ -691,7 +702,6 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
   // bonds to the metals, atom by atom (in order, so a bridging ligand's X goes to the metal with fewest so far)
   const donors = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b);
-  let anionEnds: Map<number, number> | undefined;
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
     const all = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
@@ -728,16 +738,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const n = a.multi.length;
       // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
       const allene = hapticAllene(doc, a.multi);
-      // (an η³ carbonate, O–C(=O)–O, has a negative charge on each end, X₂, as the molfile writer has it;
-      // not an allyl's LX)
-      if (n === 3 && carbonateChain(doc, a.multi, anionEnds ??= plainAnionEnds(doc))) {
+      // (an η³ carbonate, CO₃²⁻, is an anion at each end, X₂, not an allyl's LX; ends drawn as O⁻ pair
+      // with those X already)
+      if (carbonateChain(doc, a.multi)) {
         for (const b of toMetal) add(metalOf(b), { name: 'η³-carbonate', l: 0, x: 2, z: 0, hapto: n });
+        for (const r of a.multi) { if (chargeAt(r) < 0) credit(r, toMetal.length); ownCounted.add(r); }
         continue;
       }
       const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (a.multi.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
       for (const b of toMetal) add(metalOf(b), { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
       // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
-      const charged = a.multi.find((r) => (chargeAt(r)) < 0);
+      const charged = a.multi.find((r) => chargeAt(r) < 0);
       if (charged !== undefined && n % 2 && !allene) credit(charged, toMetal.length);
       // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
       // gives the metal nothing, as in ferrocenecarboxylate)

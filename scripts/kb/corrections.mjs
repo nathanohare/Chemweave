@@ -76,7 +76,7 @@ export const CORRECTIONS = {
   53393272: { name: 'Potassium osmate dihydrate', mw: 368.45 }, // K2OsO4·2H2O
   23689119: { name: 'Monosodium glutamate monohydrate', density: null }, // (the density is no density)
   73415808: { name: 'Antimony potassium tartrate trihydrate' },
-  38078: { name: 'Glyphosate isopropylammonium (Roundup)', smiles: 'CC(C)[NH3+].O=C(O)CNCP(=O)([O-])O' }, // the salt; Roundup is its solution
+  38078: { name: 'Glyphosate isopropylammonium (Roundup)', smiles: 'CC(C)[NH3+].O=C([O-])CNCP(=O)(O)O' }, // the salt; Roundup is its solution
   14817: { name: 'Phosphorus pentasulfide (P4S10)', mw: 444.50, also: 'P2S5' },
   8071: { name: '1,2-Dimethoxyethane (ethylene glycol dimethyl ether)' }, // in the table under both names before
   // another compound's formula
