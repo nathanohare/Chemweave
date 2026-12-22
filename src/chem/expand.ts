@@ -3,7 +3,7 @@
 // template (so a chelate's donors both bond to the metal); anything else is laid out by the
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
-import { labelMarksGoTo } from './label-own-marks';
+import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
@@ -13,6 +13,8 @@ import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement,
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { shownValence } from './molfile';
+import { labelWithoutCharge } from './hydrogen-count';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -128,15 +130,26 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
  * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: O on the
  * CH2 of CH3CH2, as the molfile writer joins it) is written from that atom, so the bond goes to it. A
  * label kept with its own group that is the label as written can't be turned round here, so null:
- * left as it is rather than drawn joined at the wrong atom.
+ * left as it is rather than drawn joined at the wrong atom. Null too for one atom that shows fewer
+ * hydrogens than an unlabeled one would have.
  */
 export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
-  const smi = labelSmiles(a, double ? 2 : deg, deg);
+  let smi = labelSmiles(a, double ? 2 : deg, deg);
   if (!smi || !b || !a.label || double) return smi;
+  // (an element with fewer hydrogens shown than the valence rule gives, an N or NH on a methyl, has those
+  // in the formula and in every file (shownValence): drawn out as a plain N it would become NH2, and
+  // the label is that atom already, so it is left as it is)
+  if (!a.group && shownValence(doc, a.id, labelWithoutCharge(a.label, a.z), a.z, a.charge) !== undefined) return null;
+  // (the mass number of a later atom of the label, the ¹¹⁹Sn of H3SnCH2, goes on that atom, as in a file)
+  if (!a.group && a.isotope && !NICKNAMES[a.label]) {
+    const g = labelGraph(a.label, deg);
+    const k = g ? labelIsotopeAtom(a.label, a.z, g.atoms.map((x) => x.z)) : -1;
+    if (g && k > 0 && !g.atoms[k].iso) smi = miniSmiles({ atoms: g.atoms.map((x, i) => (i === k ? { ...x, iso: a.isotope } : x)), bonds: g.bonds });
+  }
   const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
   // (the label read for the valence the bond really gives it, as the writer reads it: none for a
   // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
