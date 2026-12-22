@@ -15,10 +15,12 @@
 // CDX properties not known here (ChemDraw 25's ChemProp label templates, reaction numbering…)
 // are kept as they are (audit G1-08): read into an attribute of ours holding their bytes
 // (CDX_KEEP), and written back from it, so a CDX file opened and saved as CDX keeps them.
-// A CDXML file leaves these attributes out (withoutCdxOnly): they mean nothing to ChemDraw there.
+// An object of a kind not known here is kept the same way, in an element of ours (CDX_OBJECT).
+// A CDXML file leaves both out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
 import { withoutDoctype, MAX_NESTING } from './xml';
 import { pushAll } from './min-max';
+import { addCount, CDX_OBJECT, skippedText } from './chemdraw-names';
 
 // ---------------------------------------------------------------- objects
 
@@ -26,9 +28,27 @@ import { pushAll } from './min-max';
 export const CDX_KEEP = 'ChemIllustratorCdx';
 const KEEP_RE = new RegExp(`^${CDX_KEEP}([0-9A-F]{4})$`);
 
-/** CDXML text without the CDX properties kept for CDX (see CDX_KEEP). */
-export function withoutCdxOnly(text: string): string {
-  return text.includes(CDX_KEEP) ? text.replace(new RegExp(` ${CDX_KEEP}[0-9A-F]{4}="[0-9A-F]*"`, 'g'), '') : text;
+const KEPT_ATTR = new RegExp(` ${CDX_KEEP}[0-9A-F]{4}="[0-9A-F]*"`, 'g');
+/** The tags of a kept object's element (CDX_OBJECT), not what is inside it. */
+const KEPT_OBJECT = /<\/?ChemIllustratorCdxObject(?=[\s/>])[^<>]*>/g;
+
+/** CDXML text without the CDX properties and objects kept for CDX (see CDX_KEEP and CDX_OBJECT); what such an object held stays. */
+export function withoutCdxOnly(text: string, notes?: string[]): string {
+  // (those with nothing to show, a document's own settings, are not spoken of)
+  let n = 0;
+  if (notes && text.includes(CDX_OBJECT)) {
+    // (one inside another goes with it, and is not counted again)
+    const open: boolean[] = [];
+    let inside = 0;
+    for (const [tag] of text.matchAll(KEPT_OBJECT)) {
+      if (tag.startsWith('</')) { if (open.pop()) inside--; continue; }
+      const shows = !/ CdxTag="803[01]"/.test(tag);
+      if (shows && !inside) n++;
+      if (!tag.endsWith('/>')) { open.push(shows); if (shows) inside++; }
+    }
+  }
+  if (n) notes!.push(`${n === 1 ? 'an object' : `${n} objects`} from the CDX file that Chemweave doesn't know ${n === 1 ? 'was' : 'were'} left out: a CDX file keeps ${n === 1 ? 'it' : 'them'}`);
+  return text.includes(CDX_KEEP) ? text.replace(KEPT_ATTR, '').replace(KEPT_OBJECT, '') : text;
 }
 
 const OBJECTS: Record<string, number> = {
@@ -738,6 +758,8 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
     let v = a.value;
     if (a.name === 'LineStarts') continue; // written with the text, in CDX's character offsets
     if (a.name === 'Charge' && !Number.isFinite(Number(v))) continue;
+    // (a whole number in CDX: never narrower than the text box, or a line that just fits would wrap; see wrapTag)
+    if (a.name === 'WordWrapWidth' && Number.isFinite(Number(v))) v = String(wholeWidth(Number(v)));
     // ChemDraw stores an object tag's name, and a chemical property's name, as plain text, without
     // the style-run count (CDXObjectTag.cpp and CDXChemicalProperty.cpp in Revvity's ChemDraw
     // library read them plain)
@@ -745,7 +767,50 @@ function writeAttributes(out: Bytes, e: Element, skip: Set<string> = new Set()):
     const plain = p.kind === 'str' && ((e.nodeName === 'objecttag' && a.name !== 'Value') || (e.nodeName === 'chemicalproperty' && a.name === 'Name'));
     const data = tagType === 'Double' || tagType === 'Long' ? encodeValue({ ...p, kind: tagType === 'Double' ? 'f64' : 'i32' }, v)
       : plain ? encode1252(v) : encodeValue(p, v);
+    // (a number whose tag shows the same text is read back from the tag: exactAgain)
+    if ((a.name === 'AtomNumber' && numberText(e) !== v) || a.name === 'SRULabel') { if (loses(v)) lostText++; }
     if (data) writeProp(out, a.name === 'Formula' && e.nodeName === 'fragment' ? TAG_MOLE_FORMULA : p.tag, data);
+  }
+}
+
+/** How many atom numbers and bracket labels of the CDX being written lost characters (see cdxmlToCdx). */
+let lostText = 0;
+/** Whether a text has characters a CDX property can't hold (they are written as ?). */
+const loses = (v: string): boolean => decode1252(encode1252(v)) !== v.replace(/\r/g, '\n');
+
+/** The text of an atom's number as its number tag shows it (as UTF-8 in CDX, where AtomNumber holds Windows-1252 only). */
+function numberText(n: Element): string {
+  const tag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === 'number');
+  const t = tag && kids(tag).find((k) => k.nodeName === 't');
+  return t ? kids(t).filter((k) => k.nodeName === 's').map((k) => k.textContent ?? '').join('') : '';
+}
+
+/** A text box's exact width, in a CDX file: its WordWrapWidth is a whole number there. */
+const WRAP_TAG = 'ChemIllustratorWrapWidth';
+/** A text box's width as CDX holds it: whole points, never narrower, up to the most its 16 bits hold. */
+const wholeWidth = (w: number): number => Math.min(32767, Math.ceil(w - 1e-6));
+function wrapTag(t: Element): Element | null {
+  const w = t.nodeName === 't' ? Number(t.getAttribute('WordWrapWidth')) : 0;
+  if (!(w > 0) || !Number.isFinite(w) || wholeWidth(w) === w) return null;
+  const tag = t.ownerDocument.createElement('objecttag');
+  for (const [k, v] of Object.entries({ TagType: 'String', Name: WRAP_TAG, Value: String(w), Visible: 'no' })) tag.setAttribute(k, v);
+  return tag;
+}
+
+/** Puts back what CDX's own properties could not hold, from the tags beside them, while the two still agree. */
+function exactAgain(node: Node): void {
+  const get = (n: Node, k: string) => n.attrs.find(([name]) => name === k)?.[1];
+  const put = (k: string, v: string) => { node.attrs[node.attrs.findIndex(([name]) => name === k)] = [k, v]; };
+  if (node.name === 't') {
+    const i = node.children.findIndex((c) => c.name === 'objecttag' && get(c, 'Name') === WRAP_TAG);
+    if (i < 0) return;
+    const w = Number(get(node.children[i], 'Value'));
+    node.children.splice(i, 1);
+    if (w > 0 && get(node, 'WordWrapWidth') === String(wholeWidth(w))) put('WordWrapWidth', String(w));
+  } else if (node.name === 'n' && get(node, 'AtomNumber') !== undefined) {
+    const tag = node.children.find((c) => c.name === 'objecttag' && get(c, 'Name') === 'number');
+    const text = (tag?.children.find((c) => c.name === 't')?.children ?? []).filter((c) => c.name === 's').map((c) => c.text ?? '').join('');
+    if (text && loses(text) && decode1252(encode1252(text)) === get(node, 'AtomNumber')) put('AtomNumber', text);
   }
 }
 
@@ -783,13 +848,54 @@ function writeText(out: Bytes, t: Element): void {
   }
 }
 
+/** Elements that are no object of their own in CDX: written with the object they belong to, or as its properties. */
+const NOT_OBJECTS = new Set(['colortable', 'fonttable', 'color', 'font', 's', 'represent']);
+/** The objects of the CDX being written that this program can't write, by their CDXML names (see cdxmlToCdx). */
+let unwritten: Record<string, number> = {};
+
+/** Whether these bytes are CDX properties, each whole: a tag, a length and that many bytes. */
+function wholeProperties(d: Uint8Array): boolean {
+  const v = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  let at = 0;
+  while (at < d.length) { // bounded: each step is at least 4 bytes on
+    if (at + 4 > d.length) return false;
+    const tag = v.getUint16(at, true);
+    let len = v.getUint16(at + 2, true);
+    at += 4;
+    if (len === 0xffff) {
+      if (at + 4 > d.length) return false;
+      len = v.getUint32(at, true);
+      at += 4;
+    }
+    if (tag === 0 || tag & 0x8000) return false;
+    at += len;
+  }
+  return at === d.length;
+}
+
 function writeObject(out: Bytes, e: Element, depth: number): void {
-  const tag = OBJECTS[e.nodeName];
-  if (tag === undefined) return; // not part of the drawing's objects (or unknown to CDX)
+  // (its tag one of the objects known here, in a file changed by hand, would be read as that object with whatever it holds)
+  const ownTag = e.nodeName === CDX_OBJECT && /^[89A-F][0-9A-F]{3}$/.test(e.getAttribute('CdxTag') ?? '') ? parseInt(e.getAttribute('CdxTag')!, 16) : 0;
+  const own = ownTag && !OBJECT_NAMES.has(ownTag) ? hexBytes(e.getAttribute('CdxData') ?? '') : null;
+  // (one whose properties don't add up, from a file changed by hand, would make the whole CDX unreadable)
+  const kept = own && wholeProperties(own) ? own : null;
+  const tag = kept ? ownTag : OBJECTS[e.nodeName];
+  if (tag === undefined) { // not part of the drawing's objects (or unknown to CDX)
+    if (!NOT_OBJECTS.has(e.nodeName)) addCount(unwritten, e.nodeName, 1);
+    // (what a kept object held is written without it)
+    if (e.nodeName === CDX_OBJECT) for (const c of kids(e)) writeObject(out, c, depth);
+    return;
+  }
   // (objects inside objects are written by calling this again: a drawing nested thousands deep would overflow the stack)
   if (depth > MAX_CDX_DEPTH) throw new Error('The drawing has objects nested too deeply to save as a ChemDraw file.');
   out.u16(tag);
   out.u32(Number(e.getAttribute('id')) || 0);
+  if (kept) {
+    out.bytes(kept);
+    for (const c of kids(e)) writeObject(out, c, depth + 1);
+    out.u16(0);
+    return;
+  }
   writeAttributes(out, e);
   // an atom's, bond's or text's own label style, and a text's, graphic's or arrow's own caption style
   // (ChemDraw keeps these on the object, as CDXML does)
@@ -817,6 +923,8 @@ function writeObject(out: Bytes, e: Element, depth: number): void {
       writeProp(out, TAG_REPRESENT, b.done());
     } else writeObject(out, c, depth + 1);
   }
+  const wrap = wrapTag(e);
+  if (wrap && depth < MAX_CDX_DEPTH) writeObject(out, wrap, depth + 1);
   out.u16(0);
 }
 
@@ -826,6 +934,8 @@ export const MAX_CDX_DEPTH = MAX_NESTING;
 /** A CDXML document as CDX. With `notes`, what had to be changed to fit CDX is said in it. */
 export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   clamped = 0;
+  unwritten = {};
+  lostText = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
   const out = new Bytes(1 << 16);
@@ -862,12 +972,15 @@ export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
   for (const c of kids(root)) writeObject(out, c, 1);
   out.u16(0);
   if (clamped) notes?.push(`${clamped === 1 ? 'a position' : `${clamped} positions`} more than 32,767 points from the page's origin ${clamped === 1 ? 'was' : 'were'} stopped at that distance (a ChemDraw file cannot hold more): move the drawing nearer the origin`);
+  if (lostText) notes?.push(`${lostText === 1 ? 'an atom number or bracket label has' : `${lostText} atom numbers or bracket labels have`} characters a CDX file can't hold, saved as ? (a CDXML file keeps them)`);
+  const left = skippedText(unwritten);
+  if (left) notes?.push(`${left} left out, as Chemweave can't write ${/^1 [^,]*$/.test(left) ? 'it' : 'them'} in a CDX file (a CDXML file keeps ${/^1 [^,]*$/.test(left) ? 'it' : 'them'})`);
   return out.done();
 }
 
 // ---------------------------------------------------------------- CDX → CDXML
 
-interface Node { name: string; attrs: [string, string][]; children: Node[]; text?: string }
+interface Node { name: string; attrs: [string, string][]; children: Node[]; text?: string; /** The properties of an object of a kind not known here, as they are, in hex. */ raw?: string }
 
 class Reader {
   private v: DataView;
@@ -1000,6 +1113,9 @@ function decodeIn(bytes: Uint8Array, charset: number | undefined): string {
   return decode1252(bytes);
 }
 
+/** The objects whose children the CDXML reader takes whatever they are in (its walk). */
+const HOLDERS = new Set(['CDXML', 'page', 'group', 'altgroup', CDX_OBJECT]);
+
 function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { charsets: new Map() }, depth = 0): Node {
   // (an object inside an object is read by calling this again: about 10,000 nested group headers would overflow the stack)
   if (depth > MAX_CDX_DEPTH) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
@@ -1008,6 +1124,8 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
   const set = (k: string, v: string) => { const i = node.attrs.findIndex(([n]) => n === k); if (i >= 0) node.attrs[i] = [k, v]; else node.attrs.push([k, v]); };
   // an object tag's value is read once its type is known, whichever order the two come in
   let tagValue: { prop: Prop; d: Uint8Array } | null = null;
+  // an object of a kind not known here: its properties as they are
+  const raw = name === CDX_OBJECT ? new Bytes() : null;
   let lineStarts: number[] | null = null;
   let single: Uint8Array | null = null, wide: Uint8Array | null = null;
   for (;;) {
@@ -1015,15 +1133,20 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     if (tag === 0) break;
     if (tag & 0x8000) {
       const childId = r.u32();
-      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx, depth + 1);
-      // an object of a kind not known here: what it holds is kept, in its place
-      if (child.name) node.children.push(child);
-      else pushAll(node.children, child.children.filter((c) => c.name !== 'represent'));
+      const child = readObject(r, OBJECT_NAMES.get(tag) ?? CDX_OBJECT, childId, ctx, depth + 1);
+      node.children.push(child);
+      // an object of a kind not known here is kept as it is, with what it holds (on a page or in a group;
+      // in a structure or a text, what it holds is put beside it, where the reader looks for it)
+      if (child.name === CDX_OBJECT) {
+        child.attrs.push(['CdxTag', tag.toString(16).toUpperCase()], ['CdxData', child.raw ?? '']);
+        if (!HOLDERS.has(name)) pushAll(node.children, child.children.splice(0));
+      }
       continue;
     }
     let len = r.u16();
     if (len === 0xffff) len = r.u32();
     const d = r.take(len);
+    if (raw) { writeProp(raw, tag, d); continue; }
     if (tag === TAG_TEXT && len >= 2) { single = d; continue; }
     if (tag === TAG_UTF8_TEXT && len >= 2) { wide = d; continue; }
     if (tag === P.LineStarts.tag) {
@@ -1099,6 +1222,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     const value = decodeValue(prop, d);
     if (value !== null) set(known[0], value);
   }
+  if (raw) node.raw = hexText(raw.done());
   if (tagValue) {
     const type = node.attrs.find(([k]) => k === 'TagType')?.[1];
     const prop = type === 'Double' || type === 'Long' ? { ...tagValue.prop, kind: type === 'Double' ? 'f64' as const : 'i32' as const } : tagValue.prop;
@@ -1131,6 +1255,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     // LineStarts count UTF-8 bytes in CDXML; older CDX without the UTF-8 copy counts characters
     if (lineStarts) set('LineStarts', (wide ? lineStarts : charsToUtf8(text, lineStarts)).join(' '));
   }
+  exactAgain(node);
   return node;
 }
 
