@@ -64,7 +64,7 @@ describe('Canvas ribbon', () => {
       }
     }
     const mech = CANVAS_TABS[1].groups.find((g) => g.name === 'Mechanism')!;
-    expect(buttonsOf(mech).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['animate-reaction', 'check-arrows', 'draw-from-arrows', 'homolysis-arrows', 'ts-brackets', 'orbital', 'model-3d']);
+    expect(buttonsOf(mech).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['animate-reaction', 'check-arrows', 'draw-from-arrows', 'homolysis-arrows', 'resonance-structures', 'ts-brackets', 'orbital', 'model-3d']);
     // Predict NMR's list: the two nuclei, Show on Drawing and the spectrum window; nothing else of NMR on the ribbon
     const nmr = CANVAS_TABS[2].groups.find((g) => g.name === 'NMR')!;
     expect(buttonsOf(nmr).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['nmr-1h', 'nmr-13c', 'nmr-marks', 'nmr-window']);

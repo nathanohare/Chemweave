@@ -300,7 +300,7 @@ import { ask, askChoice, type Field } from './ui/ask';
 import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, measureOf, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
@@ -373,6 +373,9 @@ import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
 import { StructurePictures } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
+import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, showResonanceCard } from './ui/resonance-card';
+import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
+import { drawHint, drawResonance, placePracticeCopy } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
 import { labelTipBonds, labelTipJoins, starAtoms } from './chem/label-tip';
@@ -14859,6 +14862,9 @@ const COMMANDS: Record<string, () => unknown> = {
     else flash(warnings.length ? `Drawn. ${warnings[0].text}` : 'Next intermediate drawn from the arrows.', warnings.length ? 7000 : 3000);
   },
   'check-arrows': () => checkArrows(),
+  'resonance-structures': () => { if (resonanceCardOpen()) closeResonanceCard(); else previewResonance(); },
+  'draw-resonance': () => { const r = pickedResonance(); if (r) placeResonance(r); },
+  'practice-resonance': () => { const r = pickedResonance(); if (r) practiceResonance(r); },
   'attach-arrow': () => {
     const n = editor.attachArrows();
     flash(n ? `${n === 1 ? 'Attached to' : `${n} objects attached to`} the structure.` : WHY.attach);
@@ -16850,6 +16856,8 @@ async function drawingPreferences(): Promise<void> {
       help: 'Check Arrows validates curved arrows as electron movement; Draw Next Intermediate draws the resulting structure (Chemistry ▸ Mechanism Arrows).' },
     { name: 'fromMinus', label: 'Allow arrows to start from a minus charge', type: 'checkbox', value: String(arrowRules.fromMinus),
       help: 'Off: a curved arrow started at an atom with no lone pair drawn adds the lone pair and starts from it. On: it starts from the minus charge. A lone pair that is already drawn is always used.' },
+    { name: 'resonanceTips', label: 'Show resonance structures when pointing at a structure', type: 'checkbox', value: String(resonanceTips.enabled),
+      help: 'Rest the pointer on a structure to see its resonance structures in a tooltip. Chemistry ▸ Resonance Structures shows them at any time.' },
     { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX, step: 0.2 },
     { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX, step: 0.2,
       help: 'Measured from the atom label, bare carbon corner or lone pair dots. Leave blank to scale automatically with bond length.' },
@@ -16902,6 +16910,7 @@ async function drawingPreferences(): Promise<void> {
   editor.options.arrowProducts = r.arrowProducts === 'true';
   showArrowProducts();
   arrowRules.fromMinus = r.fromMinus === 'true';
+  resonanceTips.enabled = r.resonanceTips === 'true';
   arrowGaps.start = arrowGap(r.startGap);
   arrowGaps.end = arrowGap(r.endGap);
   editor.requestOverlay();
@@ -17492,6 +17501,7 @@ function currentSettings(): Settings {
     rerouteArrows: editor.options.rerouteArrows,
     arrowProducts: editor.options.arrowProducts,
     arrowFromMinus: arrowRules.fromMinus,
+    resonanceTips: resonanceTips.enabled,
     arrowStartGap: arrowGaps.start,
     arrowEndGap: arrowGaps.end,
     cursorAids: { ...editor.aids },
@@ -17791,6 +17801,7 @@ function applySettings(s: Settings): void {
   editor.options.arrowProducts = s.arrowProducts;
   showArrowProducts();
   arrowRules.fromMinus = s.arrowFromMinus;
+  resonanceTips.enabled = s.resonanceTips;
   arrowGaps.start = s.arrowStartGap;
   arrowGaps.end = s.arrowEndGap;
   editor.aids = { ...s.cursorAids };
@@ -19331,6 +19342,77 @@ function showArrowProducts(): void {
   for (const el of document.querySelectorAll<HTMLElement>('[data-cmd="draw-from-arrows"], [data-cmd="check-arrows"], #arrow-products-rule')) el.hidden = !editor.options.arrowProducts;
 }
 
+/** Why there is nothing to show, for each kind of structure without resonance structures. */
+const NO_RESONANCE: Record<NoResonance, string> = {
+  none: 'This structure has no other reasonable resonance structures: it has no lone pair, charge or empty orbital next to a π bond.',
+  aromatic: 'Draw the ring with alternating single and double bonds first (Chemistry ▸ Aromatic Rings: Circle or Kekulé).',
+  metal: 'Resonance structures are found for main-group structures, not through a metal.',
+  valence: 'An atom here has more than eight electrons. Fix it first (Chemistry ▸ Check Structure).',
+};
+
+/** The resonance structures of the picked structure (or the only one drawn), or null with the reason said. */
+function pickedResonance(): Resonance | null {
+  const atoms = new Set(editor.sel.atoms);
+  for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) atoms.add(b.a1).add(b.a2); }
+  if (!atoms.size) { const all = doc.fragments(); if (all.length === 1) for (const id of all[0]) atoms.add(id); }
+  if (!atoms.size) { flash(WHY.structure); return null; }
+  const first = [...atoms][0], own = doc.fragmentOf(first);
+  if ([...atoms].some((id) => !own.has(id))) { flash('Select one structure at a time to see its resonance structures.'); return null; }
+  const r = resonanceOf(doc, atoms);
+  if (typeof r === 'string') { flash(NO_RESONANCE[r], 6000); return null; }
+  return r;
+}
+
+/** Where the drawing is on screen. */
+const canvasRoom = (): Rect => { const b = renderer.overlay.getBoundingClientRect(); return { x1: b.left, y1: b.top, x2: b.right, y2: b.bottom }; };
+
+function placeResonance(r: Resonance, picks = r.list, o: { hybrid?: boolean; labels?: boolean } = {}): void {
+  editor.selectThese(drawResonance(doc, r, picks, o, measureOf));
+  editor.changed();
+}
+
+/** The resonance card beside the structure. It goes when the drawing changes. */
+function previewResonance(given?: Resonance): void {
+  const r = given ?? pickedResonance();
+  if (!r) return;
+  const room = canvasRoom(), box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+  for (const a of r.base.atoms.values()) {
+    const p = renderer.toScreen(a);
+    box.x1 = Math.min(box.x1, p.x + room.x1); box.x2 = Math.max(box.x2, p.x + room.x1);
+    box.y1 = Math.min(box.y1, p.y + room.y1); box.y2 = Math.max(box.y2, p.y + room.y1);
+  }
+  const at = doc, version = doc.version;
+  resonanceWatch = () => { if (editor.doc !== at || at.version !== version) closeResonanceCard(); };
+  resonanceTips.hide();
+  showResonanceCard(r, { measure: measureOf, paint: drawDrawing, beside: box, room }, {
+    draw: (picks, o) => placeResonance(r, picks, o),
+    practice: () => practiceResonance(r),
+    closed: () => { resonanceWatch = null; renderer.overlay.focus?.(); },
+  });
+}
+/** Closes the card once what it shows is no longer what is drawn. */
+let resonanceWatch: (() => void) | null = null;
+
+/** Practice: a copy of the structure to change, and the card that checks it. */
+function practiceResonance(r: Resonance): void {
+  const at = doc;
+  const room = canvasRoom();
+  showPracticeCard(r, {
+    room, doc: () => at,
+    addCopy: () => {
+      const c = placePracticeCopy(at, r, measureOf);
+      editor.selectThese({ atoms: new Set(c.map.values()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+      editor.changed();
+      return c.map;
+    },
+    hint: (flows) => { drawHint(at, flows, measureOf); editor.changed(); },
+    point: (atoms) => { editor.selectThese({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }); },
+    answers: () => previewResonance(r),
+    closed: () => { resonanceWatch = null; },
+  });
+  resonanceWatch = () => { if (editor.doc !== at) closeResonanceCard(); };
+}
+
 /** Check Arrows: each problem with the mechanism arrows in turn, selected and said (like Check Structure). */
 let arrowIssue = 0;
 function checkArrows(): void {
@@ -19836,6 +19918,7 @@ function drawingMenu(): MenuItem[] {
         { cmd: 'clean-up-options' }, null,
         { cmd: 'stereo-labels' }, { cmd: 'aromatic-circles' }, { cmd: 'explicit-h' }, null,
         { cmd: 'contract-label' }, { cmd: 'expand-label' }, { cmd: 'expand-label-full' }, { cmd: 'join' }, null,
+        { cmd: 'resonance-structures' }, { cmd: 'draw-resonance' }, { cmd: 'practice-resonance' }, null,
         { cmd: 'hapto-bond' }, { cmd: 'split-hapto' }, { cmd: 'hapto-kekule' }, null,
         { cmd: 'enhanced-stereo' }, { cmd: 'chiral-flag' }, { cmd: 'repeat-group' }, { cmd: 'rgroup-table' }, { cmd: 'expand-generic' }, null,
         { cmd: 'check-structure' }, { cmd: 'save-template' }, { cmd: 'define-nickname' }, null,
@@ -20021,13 +20104,24 @@ function groupTipTarget(e: PointerEvent) {
   const joins = labelTipJoins(d, a);
   return { label: a.label, ext: labelTipBonds(d, a), ...(a.group ? { group: a.group } : {}), ...(joins.some((j) => j > 0) ? { joins } : {}), x: e.clientX, y: e.clientY };
 }
+// resonance structures on hover (Settings ▸ Structure Drawing; off at first)
+const resonanceTips = new ResonanceTip((atom) => { const r = resonanceOf(doc, [atom]); return typeof r === 'string' ? null : r; }, { measure: measureOf, paint: drawDrawing });
+function resonanceTipTarget(e: PointerEvent) {
+  if (!resonanceTips.enabled || e.buttons || editor.tool.kind !== 'select') return null;
+  const rect = renderer.overlay.getBoundingClientRect();
+  const h = editor.hitTest(renderer.toDoc(e.clientX - rect.left, e.clientY - rect.top));
+  const atom = h?.kind === 'atom' ? h.id : h?.kind === 'bond' ? editor.doc.bonds.get(h.id)?.a1 : undefined;
+  if (atom === undefined) return null;
+  return { atom, key: `${Math.min(...editor.doc.fragmentOf(atom))}|${editor.doc.version}`, x: e.clientX, y: e.clientY };
+}
+renderer.overlay.addEventListener('pointermove', (e) => resonanceTips.over(groupTipTarget(e) && labelTips.enabled ? null : resonanceTipTarget(e)));
 // the editor reads the pointer first (its listeners were added first), so its hover is up to date
 renderer.overlay.addEventListener('pointermove', (e) => labelTips.over(groupTipTarget(e)));
-for (const ev of ['pointerdown', 'pointerleave', 'wheel'] as const) renderer.overlay.addEventListener(ev, () => labelTips.hide());
-window.addEventListener('keydown', () => labelTips.hide());
+for (const ev of ['pointerdown', 'pointerleave', 'wheel'] as const) renderer.overlay.addEventListener(ev, () => { labelTips.hide(); resonanceTips.hide(); });
+window.addEventListener('keydown', () => { labelTips.hide(); resonanceTips.hide(); });
 // anywhere off the drawing (a panel, a menu, another window) the tooltip goes too
-window.addEventListener('pointermove', (e) => { if (e.target !== renderer.overlay) labelTips.hide(); }, true);
-window.addEventListener('blur', () => labelTips.hide());
+window.addEventListener('pointermove', (e) => { if (e.target !== renderer.overlay) { labelTips.hide(); resonanceTips.hide(); } }, true);
+window.addEventListener('blur', () => { labelTips.hide(); resonanceTips.hide(); });
 document.addEventListener('visibilitychange', () => labelTips.hide());
 
 /** Show the page dark (screen only) or as it is, and tick the menu and the eye button. */
@@ -21442,9 +21536,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows',
+    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows curved reroute gap tail head minus charge lone pair intermediate check arrows resonance structures hover',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowFromMinus', 'resonanceTips', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
@@ -22438,7 +22532,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); resonanceWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

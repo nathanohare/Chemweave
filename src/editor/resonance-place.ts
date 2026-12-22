@@ -1,0 +1,83 @@
+// Putting resonance structures on the canvas: the set Draw makes, and the copy practice mode gives
+// a student to change. Each is one undo step.
+
+import type { Doc } from '../model';
+import type { Rect } from '../geom';
+import type { Measure, Selection } from './arrange';
+
+import { freeSpace } from './free-space';
+import { addFlows, extent, layOutResonance, occupied, pour, shiftAll, type LayoutOptions } from '../chem/resonance-draw';
+import { structureCopy, type Contributor, type Flow, type Resonance } from '../chem/resonance';
+
+type MeasureOf = (doc: Doc) => Measure;
+
+/** The drawn structure's circled rings written with alternating bonds, as the curved arrows need them. */
+function writeKekule(doc: Doc, r: Resonance): void {
+  for (const b of r.base.bonds.values()) { const now = doc.bonds.get(b.id); if (now && now.order !== b.order) doc.updateBond(b.id, { order: b.order, circle: undefined, plain: undefined }); }
+}
+
+/**
+ * Draw these structures beside the drawn one, joined by double-headed arrows, in brackets. Where
+ * something is in the way, the whole set (the drawn structure again, first) goes in the nearest
+ * free space. Gives what was added, to select.
+ */
+export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributor[], o: LayoutOptions, measure: MeasureOf): Selection {
+  const sel: Selection = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+  const own = new Set(r.base.atoms.keys());
+  let set = layOutResonance(r, picks, o, measure);
+  const apart = set.needs.some((b) => occupied(doc, b, own));
+  if (apart) {
+    set = layOutResonance(r, picks, { ...o, first: true }, measure);
+    const w = set.box.x2 - set.box.x1, h = set.box.y2 - set.box.y1, x = (set.box.x1 + set.box.x2) / 2, y = (set.box.y1 + set.box.y2) / 2;
+    const at = freeSpace(doc, w, h, { x, y }, 0.5 * doc.style.bondLength);
+    set.add.bulk(() => shiftAll(set.add, at.x - x, at.y - y));
+  }
+  doc.edit('Draw Resonance Structures', () => {
+    if (!apart) {
+      writeKekule(doc, r);
+      for (const id of addFlows(doc, set.onDrawn, measure)) sel.arrows.add(id);
+      for (const id of own) sel.atoms.add(id);
+    }
+    const made = pour(doc, set.add);
+    for (const id of made.atoms.values()) sel.atoms.add(id);
+    for (const k of ['bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of made[k]) sel[k].add(id);
+  });
+  return sel;
+}
+
+/** A copy of the drawn structure for a student to change, after a double-headed arrow. */
+export interface PracticeCopy { map: Map<number, number>; arrow: number }
+
+/** Place a copy beside the structure (or the copies already there), in the first place of its rows of four that is free. */
+export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): PracticeCopy {
+  const L = doc.style.bondLength;
+  const own = new Set(r.base.atoms.keys());
+  const d = structureCopy(r.base, own);
+  const cell = extent(d, measure(d));
+  const gap = 0.7 * L, len = 1.6 * L;
+  const w = cell.x2 - cell.x1 + 2 * gap + len, h = cell.y2 - cell.y1 + 1.5 * L, mid = (cell.y1 + cell.y2) / 2;
+  let dx = w, dy = 0;
+  for (let k = 1; k < 200; k++) {
+    dx = (k % 4) * w; dy = Math.floor(k / 4) * h;
+    const spot: Rect = { x1: cell.x1 + dx - (k % 4 ? 2 * gap + len : 0) + 0.2 * L, y1: cell.y1 + dy, x2: cell.x2 + dx, y2: cell.y2 + dy };
+    if (!occupied(doc, spot, own)) break;
+  }
+  let out: PracticeCopy = { map: new Map(), arrow: 0 };
+  doc.edit('Practice Resonance Structures', () => {
+    writeKekule(doc, r);
+    d.bulk(() => shiftAll(d, dx, dy));
+    const made = pour(doc, d);
+    const lw = doc.style.arrowWidth ?? doc.style.lineWidth, x = cell.x1 + dx - gap, y = mid + dy;
+    // (a copy at the start of a row has its arrow to its left, as the rest have)
+    const arrow = doc.addArrow({ tail: { x: x - len, y }, head: { x, y }, headStyle: 'full', tailStyle: 'full', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: doc.style.arrowHeadLength ?? lw * 10, headWidth: doc.style.arrowHeadWidth ?? lw * 2.5 });
+    out = { map: made.atoms, arrow: arrow.id };
+  });
+  return out;
+}
+
+/** Draw a hint's curved arrows on the starting structure. */
+export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf): number[] {
+  let made: number[] = [];
+  doc.edit('Show Hint', () => { made = addFlows(doc, flows, measure); });
+  return made;
+}
