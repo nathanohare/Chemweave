@@ -29,8 +29,9 @@ import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlace
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
+import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from '../chem/axis-keep';
 import { cleanUpOptions, groupCleanUpOptions, type CleanUpOption } from '../chem/cleanup';
-import { mirrorRule, turnedHDot } from '../chem/stereo';
+import { mirrorRule, turnedHDot, possibleStereocentres } from '../chem/stereo';
 import { haworthGroupAtoms, haworthOwnBonds, haworthRings, turnHaworthRings } from '../chem/haworth';
 import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
@@ -556,6 +557,8 @@ export class Editor {
   sel: Selection = emptySel();
   /** How many Haworth rings the last flip turned round (flip, Preserve Stereochemistry; haworth.ts). */
   lastFlipHaworths = 0;
+  /** Whether the last Flip, Preserve Stereochemistry left a chiral axis reversed that no wedge could show as it was (part of a structure flipped). */
+  lastFlipAxisLost = false;
   hover: Hit = null;
   /** Where the pointer is, in document coordinates. */
   pointer: Vec = { x: 0, y: 0 };
@@ -7208,6 +7211,7 @@ export class Editor {
    */
   flip(axis: 'h' | 'v', keep = false, haworth = true): boolean | 'stereo' {
     this.lastFlipHaworths = 0;
+    this.lastFlipAxisLost = false;
     const b = this.selBox();
     if (!b || !this.hasSelection()) return false;
     const doc = this.doc;
@@ -7236,20 +7240,30 @@ export class Editor {
     // atoms drawn in perspective (a chair) show their configuration by their depth too
     const ids = snap.atoms.map((x) => x.id);
     const deep = ids.filter((id) => doc.atoms.get(id)?.depth);
+    // the chiral axes (a biaryl's) of the structures flipped: one ring of BINOL flipped on its own is
+    // the other atropisomer, whether or not the wedge is on that ring
+    const whole = new Set<number>();
+    for (const id of ids) if (!whole.has(id)) for (const x of doc.fragmentOf(id)) whole.add(x);
+    const axes = drawnAxes(doc, whole);
+    let axisTurned = false;
     doc.edit(name, () => {
       transform(doc, snap, f, true);
       if (keep) {
         for (const [id, display] of wedged) doc.updateBond(id, { display });
         turnDepthsOver(doc, ids.filter((id) => !turnedGroups.has(id)));
         turnHaworthRings(doc, haworths);
-      }
+        const turns = axisTurns(doc, whole, axes);
+        for (const [id, display] of turns ?? []) doc.updateBond(id, { display });
+        this.lastFlipAxisLost = !turns || !agreeInDepth(doc, whole, new Set(ids), axes);
+      // (only of a chiral one: a plain biphenyl's wedge shows no configuration to turn over)
+      } else axisTurned = axisTurns(doc, whole, axes.filter((x) => x.ranked))?.length !== 0;
     });
     this.lastFlipHaworths = haworths.length;
     this.changed();
     // (a plain flip makes the mirror image only where there is a configuration: depth on a plain
     // cyclohexane chair shows none)
     // (an H-Dot or H-Dash shows a configuration too)
-    if (!keep && (wedged.length || ids.some((id) => doc.atoms.get(id)?.hDot) || (deep.length && depthShowsStereo(doc, deep)))) return 'stereo';
+    if (!keep && (wedged.length || axisTurned || ids.some((id) => doc.atoms.get(id)?.hDot) || (deep.length && depthShowsStereo(doc, deep)))) return 'stereo';
     return true;
   }
 
@@ -7348,7 +7362,7 @@ export class Editor {
    * structures. `seeds` are other starting places for atoms (the chemistry engine's layouts),
    * tried for ring systems that need untangling. Returns which way was used (and how many there
    * are), false when there was nothing to change (an already tidy structure is left as it is), or
-   * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond.
+   * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond or a chiral axis.
    */
   cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | { k: number; of: number; label: string } {
     const doc = this.doc;
@@ -11873,6 +11887,29 @@ export function ringsFilledMessage(n: number): string {
 /** Fill Rings' message says rings were filled (not that there was nothing to fill), so the Style panel should show. */
 export function ringsWereFilled(msg: string): boolean {
   return /^\d+ rings? filled:/.test(msg);
+}
+
+/**
+ * After part of a structure drawn with depths is flipped, its chiral axes kept on the page by their
+ * wedges (axisTurns): the depths put in step, or the next turn in 3-D, which reads the axes from
+ * them, would draw the other atropisomer. The depths of all, of the part left alone or of the part
+ * flipped are turned over, whichever puts the axes right without turning over a stereocentre;
+ * where none does and no depth shows a configuration, the structure is made flat. False when an
+ * axis is still the other way round in space. Call inside an edit.
+ */
+function agreeInDepth(doc: Doc, whole: Set<number>, flipped: Set<number>, axes: readonly DrawnAxis[]): boolean {
+  const off = () => axesDiffer(axes, drawnAxes(doc, whole, undefined, undefined, true));
+  if (!axes.length || ![...whole].some((id) => doc.atoms.get(id)?.depth) || !off()) return true;
+  const centres = possibleStereocentres(doc, whole);
+  for (const part of [[...whole], [...whole].filter((id) => !flipped.has(id)), [...flipped].filter((id) => whole.has(id))]) {
+    if (!part.length || part.some((id) => centres.has(id) || doc.atoms.get(id)?.hDot)) continue;
+    turnDepthsOver(doc, part);
+    if (!off()) return true;
+    turnDepthsOver(doc, part);
+  }
+  if (depthCentres(doc, whole).size) return false;
+  for (const id of whole) doc.updateAtom(id, { depth: undefined, xyz: undefined });
+  return true;
 }
 
 /**

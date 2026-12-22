@@ -116,7 +116,7 @@ describe('Panels and windows', () => {
     hasNot('src/ui/dashboard-ui.ts', "button('Clear all filters'", "button('Clear this slicer'", "button('Delete tile'", "out.push(note('Click a tile");
   });
   it('F682 Charts pane', () => {
-    has('src/ui/chart-gallery.ts', "addInfo(this.box.el.querySelector('.fb-title')", "'Using example numbers.'");
+    has('src/ui/chart-gallery.ts', "addInfo(this.box.el.querySelector('.fb-title')", 'These charts use example numbers');
     hasNot('src/ui/chart-gallery.ts', "'Each chart is drawn from the cells selected. Click one to insert it.' :");
   });
   it('F756, F757 Picture Format', () => {

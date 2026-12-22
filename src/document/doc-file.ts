@@ -3,12 +3,12 @@
 // Undo history and place.
 
 import type { Measure, TextFrame } from '../text/layout';
-import { TextEditing, type ChangeKind } from '../text/editing';
+import { TextEditing, type ChangeKind, type EditMark, type RichText } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { isInkObject } from './ink-objects';
 import { cellMargins } from './table-styles';
 import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
-import { reviewAuthor, revisionDate, type ReviewView } from './revisions';
+import { goneInView, hasChangesAnywhere, reviewAuthor, revisionDate, type ReviewView } from './revisions';
 import { setPart } from '../table';
 import { FigurePictures } from './figures';
 import { BOX_PAD, newDocument, nextObjectId, noteStyle, runStyleOf, styleOf, type DocObject, type DocText, type HfKey } from './document';
@@ -40,6 +40,16 @@ const INDENT = 36;
 export const paragraphPages = new WeakMap<DocText, string[]>();
 /** How many pages each document was last laid out in (for the number of pages a Word file's fields show). */
 export const pageTotals = new WeakMap<DocText, number>();
+/** The markup view each document was last laid out in. */
+const reviewViews = new WeakMap<DocText, ReviewView>();
+/**
+ * Which text the markup view a document was last laid out in leaves out, so a saved file's numbers are those shown: deleted text only.
+ * None when nothing is tracked, and none in Original: the file holds the insertions that view hides as live text, which needs numbers of its own.
+ */
+export function goneAsShown(t: DocText): ((r: TextRun) => boolean) | undefined {
+  const v = reviewViews.get(t);
+  return v && v.mode !== 'original' && hasChangesAnywhere(t) ? (r) => goneInView(r, v) : undefined;
+}
 /** Each endnote's page number as last laid out, by document (for the pages of the index entries and citations in it). */
 export const endnotePages = new WeakMap<DocText, Map<number, string>>();
 
@@ -57,8 +67,14 @@ interface Box {
   /** The document with the box's text as `x` (null when the box has gone). */
   made: (x: { runs: TextRun[]; paras: ParaStyle[] }) => DocText | null;
   /** The box's text as the session started. */
-  start: unknown;
+  start: RichText;
+  /** The step of the document's Undo the last change went into, and the session's first one. */
   step?: object;
+  first?: object;
+  /** The box's text after the last change recorded. */
+  last?: RichText;
+  /** The next change goes in the step just made, whatever it is (joinBox). */
+  joining?: boolean;
   /** A header or footer: the document before it was typed into. */
   before?: DocText;
 }
@@ -119,6 +135,12 @@ export class DocFile {
     if (this.printer) { this.printer.layouter.review = v; this.printer.memo = null; }
     this.memo = null;
     this.ed.relayout();
+  }
+
+  /** Which text the markup view shown leaves out, for numbers given to people as the page shows them (none when nothing is tracked). */
+  get gone(): ((r: TextRun) => boolean) | undefined {
+    const v = this.review;
+    return hasChangesAnywhere(this.t) ? (r) => goneInView(r, v) : undefined;
   }
 
   /** Where typing and the text buttons go: the text box being typed into, or the document. */
@@ -250,6 +272,18 @@ export class DocFile {
     return ed;
   }
 
+  /** The document's text, steps of Undo and Redo and count of changes as they are now, for goBack. */
+  mark(): { ed: EditMark; edits: number } {
+    return { ed: this.ed.mark(), edits: this.edits };
+  }
+
+  /** Back to `m`, as if nothing had been done since: Redo and the unsaved mark too. */
+  goBack(m: { ed: EditMark; edits: number }): void {
+    // (going back is told as a change, which counts one)
+    this.edits = m.edits - 1;
+    this.ed.goBack(m.ed);
+  }
+
   /** Make a change the protection would turn away (stopping it, once its password is given). */
   unprotected(f: () => void): void {
     const g = this.ed.guard;
@@ -275,13 +309,39 @@ export class DocFile {
     ed.refused = () => this.onRefused();
   }
 
-  /** A change typed into a text box, note, cell or header goes back into the document: the session's first as a step of Undo, the rest added to it. */
+  /**
+   * A change typed into a text box, note, cell or header goes back into the document: the session's
+   * first as a step of Undo, the rest added to it. After another step of the document (a figure
+   * resized, a chart changed) it is a step of its own again, so each is taken back by itself.
+   */
   private record(box: Box, t: DocText, label: string): void {
-    const was = this.t;
-    this.ed.update(t, box.recorded ? null : label);
-    if (box.recorded || this.t === was) return;
+    const was = this.t, before = this.ed.lastStep;
+    const joins = box.recorded && (!!box.joining || before === box.step);
+    this.ed.update(t, joins ? null : label);
+    if (this.t === was) return;
+    const last = box.last ?? box.start;
+    box.last = box.ed.t;
+    // (nothing changed after all: no step was made, and the one before is another command's)
+    if (!joins && this.ed.lastStep === before) return;
+    // the box's own Undo stops where this step starts: the one in between is the document's to take back
+    if (!joins && box.step && !box.hf) { box.ed.undoOnlyTo(last); box.start = last; }
     box.recorded = true;
     box.step = this.ed.lastStep;
+    box.first ??= box.step;
+  }
+
+  /** Change the box's text as part of the document's step just made (a figure put in the document, then its place in the box). */
+  joinBox(change: () => void): void {
+    const b = this.box;
+    if (!b) { change(); return; }
+    b.recorded = b.joining = true;
+    try { change(); } finally { b.joining = false; }
+  }
+
+  /** Another step of the document was made since the box's last change: Undo takes that one back first. */
+  get stepOverBox(): boolean {
+    const b = this.box;
+    return !!b?.step && !b.hf && (!b.recorded || this.ed.lastStep !== b.step);
   }
 
   /**
@@ -328,7 +388,7 @@ export class DocFile {
       return changeSection(this.t, section, { hf: { ...cur, bodies: { ...cur.bodies, [key]: { runs: rt.normalizeRuns(x.runs), paras: storedParas(x.paras) } } } });
     };
     this.guardBox(ed, made);
-    const box: Box = { id: -1, hf: { page, kind, key, section }, ed, recorded: plain, made, start: ed.t, before, ...(plain ? { step: this.ed.lastStep } : {}) };
+    const box: Box = { id: -1, hf: { page, kind, key, section }, ed, recorded: plain, made, start: ed.t, before, ...(plain ? { step: this.ed.lastStep, first: this.ed.lastStep } : {}) };
     ed.onChange = (k) => {
       if (k === 'text') {
         const t = made(ed.t);
@@ -366,7 +426,7 @@ export class DocFile {
    * one never typed into is left to Redo as it was opened, so Redo opens it again.
    */
   private endHf(b: Box, at: HfPlace, forUndo = false): void {
-    if (b.recorded && b.before && b.ed.t === b.start && this.ed.lastStep === b.step) {
+    if (b.recorded && b.before && b.ed.t === b.start && this.ed.lastStep === b.first) {
       // (what was typed and undone there can still be brought back by Redo, as in Word)
       const ahead = b.ed.redoneText;
       const t = ahead ? b.made(ahead as { runs: TextRun[]; paras: ParaStyle[] }) : forUndo ? this.t : null;
@@ -429,6 +489,7 @@ export class DocFile {
     this.printer ??= { layouter: new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) }), memo: null };
     this.printer.layouter.review = this.layouter.review;
     const t = this.t;
+    reviewViews.set(t, this.layouter.review);
     if (this.printer.memo?.t !== t) {
       const lay = this.printer.layouter.layout(t);
       this.printer.memo = { t, lay };
@@ -450,6 +511,7 @@ export class DocFile {
     const v = this.shown;
     if (this.memo?.frame !== frame || this.memo.view !== v) {
       const t = frame as DocText;
+      reviewViews.set(t, this.layouter.review);
       let lay: DocLayout;
       if (!continuous(v.kind)) {
         lay = this.layouter.layout(t);
