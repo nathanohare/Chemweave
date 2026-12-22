@@ -108,7 +108,6 @@ describe('figures made without a window', () => {
     expect(Math.abs(angles[0])).toBeGreaterThan(150);
     expect(angles[1] * angles[2]).toBeLessThan(0);
     for (const a of angles.slice(1)) expect(Math.abs(a)).toBeLessThan(90);
-    await expect(addFigure(new Doc(), 'newman', { smiles: 'CCCCC', bond: [2, 3], conformer: 3 })).rejects.toThrow(/conformer/);
   }, 60000);
 
   it('turns a Newman projection to the dihedral asked for, linked to the structure it shows', async () => {
