@@ -86,7 +86,7 @@ import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
-import { applyStyle, sliceRuns } from '../richtext';
+import { applyStyle, fromSymbolFont, isSymbolFont, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf, pushAll } from './min-max';
 import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
@@ -153,6 +153,11 @@ const fillClear = (spPr: Element | null): number => clearOf(clrOf(kid(spPr, 'sol
 const gradClear = (spPr: Element | null): number => {
   const stops = kids(kid(spPr, 'gradFill', 'gsLst'), 'gs');
   return stops.length ? stops.reduce((least, g) => Math.min(least, clearOf(clrOf(g))), 1) : 0;
+};
+/** Whether a gradient fill fades (its stops are not all as see-through as one another), which a fill here can't. */
+const gradFades = (spPr: Element | null): boolean => {
+  const least = gradClear(spPr);
+  return kids(kid(spPr, 'gradFill', 'gsLst'), 'gs').some((g) => clearOf(clrOf(g)) - least > 0.005);
 };
 
 /** A part's extension, in lower case: what follows the last dot of its file name, "" for a name with none (not the whole path, "media/image1"). */
@@ -237,6 +242,7 @@ function deepGroupShapes(group: Element): DeepShape[] {
   }
   return out;
 }
+const FADE_WARNING = 'Gradients that fade out came in with one transparency, that of their most solid color.';
 const ACTION_WARNING = 'Some items\' actions on a click or on mouse over (Action Settings in PowerPoint) were left out.';
 const PROGRAM_WARNING = 'Links that run programs or macros were left out.';
 /** Whether an error is one of the reader's own refusals: the file is refused, never read in part. */
@@ -367,10 +373,20 @@ export function unwrapAlt(list: Element[], depth = 0): Element[] {
   return out;
 }
 
-/** A run's text (its a:t) as PowerPoint shows it (runTextOf). */
+/**
+ * A run's text (its a:t) as PowerPoint shows it (runTextOf), with the signs of the Symbol font as the characters they are: all
+ * its characters where it is set in Symbol (a:latin), those of the private use area where Symbol is its font for signs (a:sym,
+ * ECMA-376 Part 1, 21.1.2.3.10: Insert ▸ Symbol).
+ */
 function runText(r: Element | null): string {
-  return runTextOf(kid(r, 't')?.textContent ?? '');
+  const text = runTextOf(kid(r, 't')?.textContent ?? '');
+  const rPr = kid(r, 'rPr'), all = inSymbolFont(rPr);
+  if (!all && !isSymbolFont(kid(rPr, 'sym')?.getAttribute('typeface') ?? undefined)) return text;
+  const signs = (t: string) => fromSymbolFont(t.replace(/[\uf020-\uf0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000)));
+  return all ? signs(text) : text.replace(/[\uf020-\uf0ff]+/g, signs);
 }
+/** Whether a run is set in the Symbol font itself (its text is then read as the characters it shows, in the font around it). */
+const inSymbolFont = (rPr: Element | null): boolean => isSymbolFont(kid(rPr, 'latin')?.getAttribute('typeface') ?? undefined);
 
 /**
  * A run's size in points from its sz (hundredths of a point): 1 to 4000 points (ECMA-376 Part 1, 21.1.2.3.9 sz);
@@ -3757,6 +3773,7 @@ class Reader {
     const grad = kid(spPr, 'gradFill');
     const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0)) : [];
     if (!grad || stops.length < 2) return null;
+    if (gradFades(spPr)) this.warnings.add(FADE_WARNING);
     const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
     const first = this.color(stops[0]);
     if (first) out.fillColor = first;
@@ -4386,7 +4403,7 @@ class Reader {
     }
     const c: Omit<Caption, 'id'> & { id?: number } = { ...saved.c };
     delete c.id;
-    const high = c.boxH;
+    const high = c.boxH, wide = c.wrap;
     // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
     paneNow(c, sp);
     this.savedCaptions.add(c);
@@ -4404,8 +4421,8 @@ class Reader {
       // (a kept frame's text is narrower than the frame by its insets: widened by as much as the frame)
       if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? c.wrap + nw - w : nw;
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = (c.pbox || c.inBox) && c.boxH !== undefined ? c.boxH + nh - h : nh;
-      // (text in the middle or at the bottom of a box made taller or shorter there)
-      if (c.inBox && c.boxH !== high) return this.reAnchored(c, ph);
+      // (text in the middle or at the bottom of a box made taller or shorter there, or narrower or wider, whose lines are then others)
+      if (c.inBox && (c.boxH !== high || c.wrap !== wide)) return this.reAnchored(c, ph);
     } else if (saved.at?.length === 4) {
       const [x, y, w, h] = saved.at;
       c.x += box.x1 - x;
@@ -4708,7 +4725,7 @@ class Reader {
           if (kid(rPr, 'effectLst')?.querySelector('outerShdw')) r.shadow = true;
         }
         const styleFont = fontRef?.getAttribute('idx') === 'major' ? '+mj-lt' : fontRef?.getAttribute('idx') === 'minor' ? '+mn-lt' : null;
-        r.font = this.font(inheritEl(rPr, ownChain, lvl, ['latin'], true)?.getAttribute('typeface') ?? styleFont ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
+        r.font = this.font(inheritEl(mathTex === null && inSymbolFont(rPr) ? null : rPr, ownChain, lvl, ['latin'], true)?.getAttribute('typeface') ?? styleFont ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
         const link = this.hlinkOf(kid(rPr, 'hlinkClick'));
         if (link) {
           r.link = link;

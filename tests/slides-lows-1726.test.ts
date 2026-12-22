@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Doc, type Arrow, type Contents, type Shape } from '../src/model';
+import { Doc, putInBox, type Arrow, type Contents, type Shape } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { ACS_1996, type DocStyle } from '../src/style';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
@@ -124,6 +124,39 @@ describe('PowerPoint shapes', () => {
     expect(art(ph)).not.toContain('<a:t>Click to edit');
     // (a shape that is no placeholder is)
     expect(art(ph.replace('<p:ph type="body" idx="13"/>', ''))).toContain('<a:t>Click to edit');
+  });
+});
+
+describe('Text and fills from PowerPoint', () => {
+  const box = (y: number, runs: string, fill = '<a:noFill/>') => `<p:sp><p:nvSpPr><p:cNvPr id="${y}" name="Text ${y}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(100, y, 200, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${runs}</a:p></p:txBody></p:sp>`;
+  const run = (text: string, inside = '') => `<a:r><a:rPr lang="en-US" sz="1800">${inside}</a:rPr><a:t>${text}</a:t></a:r>`;
+  // (the characters of the Symbol font: Adobe's Symbol Encoding, 61 alpha, 62 beta, AE an arrow to the right)
+  it('in the Symbol font come in as the signs they show, in the font of the text around them', () => {
+    const latin = '<a:latin typeface="Symbol"/>', sym = '<a:sym typeface="Symbol"/>';
+    const d = docsOf(readPptx(powerPointDeck(() => box(100, run('a', latin) + run(' and ') + run('A\uf062\uf0ae', sym) + run('a \uf062')))))[0];
+    const [c] = d.captions.values();
+    // (a letter in an ordinary font stays one, and so does a private character of a font that isn't named)
+    expect(c.runs.map((r) => r.text).join('')).toBe('α and Aβ→a \uf062');
+    expect(c.runs.some((r) => /symbol/i.test(r.font ?? ''))).toBe(false);
+  });
+  it('whose gradient fades out are said to have one transparency here', () => {
+    const grad = (a: string, b: string) => `<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="4472C4">${a}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF">${b}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill>`;
+    const shape = (fill: string) => box(100, '', fill).replace(' txBox="1"', '').replace('prst="rect"', 'prst="triangle"');
+    const said = (fill: string) => readPptx(powerPointDeck(() => shape(fill))).warnings.some((w) => /Gradients that fade/.test(w));
+    expect(said(grad('', '<a:alpha val="0"/>'))).toBe(true);
+    expect(said(grad('', ''))).toBe(false);
+    expect(said(grad('<a:alpha val="40000"/>', '<a:alpha val="40000"/>'))).toBe(false);
+  });
+  it('in the middle of a box saved here stays in its middle when the box is made narrower in PowerPoint', async () => {
+    const doc = new Doc();
+    doc.bulk(() => doc.addCaption(putInBox({ x: 110, y: 200, wrap: 380, boxH: 200, fit: 'fixed', justify: 'left', runs: [{ text: 'one two three four five six seven eight nine ten', size: 18 }], inBox: { l: 10, r: 10, t: 5, b: 5, anchor: 'ctr', dy: 0 } }, undefined, 18)));
+    const files = unzipSync(await save(doc)), xml = strFromU8(files[S1]);
+    const ext = /<a:ext cx="(\d+)" cy="(\d+)"\/>(?=<\/a:xfrm><a:prstGeom)/.exec(xml)!;
+    const thin = xml.replace(ext[0], `<a:ext cx="${Math.round(Number(ext[1]) / 3)}" cy="${ext[2]}"/>`);
+    const was = docsOf(readPptx(zipSync(files)))[0], now = docsOf(readPptx(zipSync({ ...files, [S1]: strToU8(thin) })))[0];
+    expect([...now.captions.values()][0].wrap!).toBeLessThan([...was.captions.values()][0].wrap! / 2);
+    // (on more lines, its first is higher up: half of the lines added, 1.2 sizes each, two or more here)
+    expect([...now.captions.values()][0].y).toBeLessThan([...was.captions.values()][0].y - 18 * 1.2 * 0.9);
   });
 });
 
