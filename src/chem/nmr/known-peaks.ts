@@ -4,7 +4,7 @@
 
 import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
-import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutReference } from './frequency';
+import { bracketOfReference, headerParts, preambleEnd, preambleParts, reportHeaders, withoutLiteratureBrackets, withoutReference } from './frequency';
 import { plainDigits } from './peak-details';
 import { columnNames, headerOnlyNames, impurityPlainNames, preferredSolvent } from './solvents';
 import { subscriptFormula } from '../lab-calc';
@@ -218,7 +218,8 @@ export function reportSolvent(text: string): HeaderSolvent | null {
   const protiated = !!label && label[1] === '2H';
   const fromEarly = early ? headerSolventOf(early.before, early.after, true, protiated) : null;
   if (fromEarly) return fromEarly;
-  let pre = text.slice(0, preambleEnd(text));
+  // (a literature comparison's bracket in the preamble names no solvent of this sample: "1H NMR; cf. lit. (300 MHz, acetone); δ")
+  let pre = withoutLiteratureBrackets(text.slice(0, preambleEnd(text)));
   // (the header was read above and names no solvent: what is inside it is not read again, "(400 MHz, (acetone))")
   if (early && early.index < pre.length) pre = pre.slice(0, early.index) + ',' + pre.slice(early.index + early.length);
   let start = 0;

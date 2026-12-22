@@ -410,7 +410,9 @@ const AMOUNT_TO_MMOL: Record<string, number> = { mmol: 1, mol: 1000, 'µmol': 0.
 /** A unit as the tables above spell it: the Greek mu typed (μ, U+03BC) as the micro sign (µ, U+00B5), as Import SI reads it. */
 const unitKey = (u: string): string => u.trim().replace(/\u03bc/g, '\u00b5');
 
-const reportText = (r: Json): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
+/** A report's text, its paragraphs joined by `between`: spaces for a warning's fingerprint (as it always was, so a dismissed
+ *  warning stays dismissed), line breaks for the readers, which read a solvent on the line after the frequency. */
+const reportText = (r: Json, between: ' ' | '\n'): string => parseMarkup(partText(r.text)).map((p) => p.runs.map((x) => x.text).join('')).join(between);
 
 /** One NMR report (or spectrum entry) as the checks read it: odd values read as text, a missing id as its position. */
 function cleanReport(r: unknown, i = 0): Json {
@@ -623,8 +625,10 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     return k;
   });
   const idOf = (_r: Json, i: number): string => reportKeys[i];
-  const texts = reports.map((r) => reportText(r));
+  const texts = reports.map((r) => reportText(r, ' '));
+  const lines = reports.map((r) => reportText(r, '\n'));
   const textOf = (_r: Json, i: number): string => texts[i] ?? '';
+  const linesOf = (_r: Json, i: number): string => lines[i] ?? '';
 
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
@@ -634,7 +638,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const label = r.label ? ` (${r.label})` : '';
       // (the leading isotope of the nucleus field, so 13C{1H} is 13C)
       if (leadingIsotope(String(r.nucleus ?? '')) === '13C') {
-        const n = nmr.carbonSignalCount(text);
+        const n = nmr.carbonSignalCount(linesOf(r, i));
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
@@ -644,7 +648,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         }
       }
       if (leadingIsotope(String(r.nucleus ?? '')) === '1H') {
-        const total = nmr.protonCount(text);
+        const total = nmr.protonCount(linesOf(r, i));
         if (total && Math.abs(total - facts.hTotal) > 0.05) {
           let note = '';
           if (facts.hExch && Math.abs(facts.hTotal - total - facts.hExch) <= 0.05) note = ` The difference matches the ${facts.hExch} NH/OH hydrogen${facts.hExch !== 1 ? 's' : ''}, which often exchange and are not seen.`;
@@ -661,17 +665,17 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
     const rid = idOf(r, i), text = textOf(r, i);
-    const solvent = nmr.solventOf(text);
+    const solvent = nmr.solventOf(linesOf(r, i));
     const nucleus = String(r.nucleus ?? '');
     // (the note about an assumed solvent, for a report of any nucleus; kept under the impurity check, which turns off with the solvent peaks)
     // (not for a nucleus run in a protiated solvent, 2H, where no deuteration is assumed; and with no nucleus, or one that is
     // none ("2D NMR"), the note stands without a label)
-    const assumed = isProtiatedReport(nucleus, text) ? null : nmr.solventAssumption(text);
+    const assumed = isProtiatedReport(nucleus, text) ? null : nmr.solventAssumption(linesOf(r, i));
     const isNuc = (NUCLEI as readonly string[]).includes(nucleus) || /^\d+[A-Z][a-z]?(?=$|[^A-Za-z\s])/.test(plainDigits(nucleus));
     if (assumed) out.push(w('impurity', 'nmr', isNuc ? `${nucleusLabel(nucleus)} NMR: ${assumed}` : assumed, `solvent:${rid}`, later(text)));
     const iso = leadingIsotope(nucleus);
     if (!solvent || (iso !== '1H' && iso !== '13C')) return;
-    for (const p of nmr.peaks(text)) {
+    for (const p of nmr.peaks(linesOf(r, i))) {
       if (p.end !== null) continue;
       const mult = nmr.multiplicity(p), singlet = mult === 's' || mult === 'br s';
       const what = nmr.impurityMatch(solvent, iso, p.shift, singlet, table, tolH, tolC);
@@ -683,7 +687,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   const fpAtoms = info ? (['F', 'P'] as const).filter((a) => hasNucleus(info, a, a === 'F' ? 19 : 31)) : [];
   reports.forEach((r, i) => {
     if (leadingIsotope(String(r.nucleus ?? '')) !== '1H') return;
-    const large = nmr.couplings(textOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
+    const large = nmr.couplings(linesOf(r, i)).filter((x) => x.value > LARGE_J_HZ);
     if (large.length) out.push(w('coupling', 'nmr', largeJMessage(r, large, fpAtoms), `coupling:${idOf(r, i)}`, later(large.map((x) => x.written))));
   });
 
@@ -723,11 +727,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
   }
 
   // 7. NMR frequencies (¹³C ≈ ¹H × 0.2515: 400 → 101 MHz)
-  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmr.frequency(textOf(r, i))] : [])).filter((x): x is number => !!x);
+  const hFreqs = reports.flatMap((r, i) => (leadingIsotope(String(r.nucleus ?? '')) === '1H' ? [nmr.frequency(linesOf(r, i))] : [])).filter((x): x is number => !!x);
   if (hFreqs.length) {
     reports.forEach((r, i) => {
       const n = String(r.nucleus ?? ''), text = textOf(r, i);
-      const f = nmr.frequency(text);
+      const f = nmr.frequency(linesOf(r, i));
       // (the leading isotope: 13C{1H} is 13C)
       const iso = leadingIsotope(n) in NMR_RATIOS ? leadingIsotope(n) : n;
       if (!(iso in NMR_RATIOS) || !f) return;
