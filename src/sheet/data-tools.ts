@@ -121,14 +121,14 @@ export interface FindMatcher {
   replace(text: string, by: string): string;
 }
 
-const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−', PLAIN_FOR = '0123456789+--';
+const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−\u2010\u2011', PLAIN_FOR = '0123456789+----';
 /**
  * A cell's text, or the words looked for, with subscript digits and signs as plain ones, so H2O
  * finds H₂O and H₂O finds H2O, as the app's other searches do (text/plain-scripts.ts, charPattern;
- * a minus sign counts as a hyphen there too). A superscript stays itself: a search for 2 must not
+ * a minus sign, the Unicode hyphen and a non-breaking hyphen count as a hyphen there too). A superscript stays itself: a search for 2 must not
  * find m². Each character stays one character, so a place in the result is the same place in the text.
  */
-const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
+const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−\u2010\u2011]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
 
 /** The words looked for as a FindMatcher, its patterns built once. `asIs`: subscripts are told from plain characters (they were folded already). */
 export function findMatcher(asked: FindOptions, asIs = false): FindMatcher {
