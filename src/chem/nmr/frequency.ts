@@ -79,15 +79,33 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
   return out + text.slice(from);
 }
 
+/** The two numbers of a solvent ratio written with decimals, "9.5/0.5", "95.0:5.0"; read by withoutDecimalRatios. */
+const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?![\d.]|\s{0,3}\()/g;
+/** A mixture of two solvents at the end of a text, "CDCl3/CD3OD ", "CDCl3–CD3OD (", and at the start of one, " CDCl3/CD3OD". */
+const MIXTURE_BEFORE = /[A-Za-z\d)\]]\s{0,3}(?:[/:+‐-―−-]|and)\s{0,3}[A-Za-z([][\w()[\]-]{1,24}[\s,(]{0,4}$/;
+const MIXTURE_AFTER = /^\s{0,3}(?:v\/v\s{1,3})?(?:(?:in|of)\s{1,3})?[A-Za-z([][\w()[\]-]{1,24}\s{0,3}(?:[/:+‐-―−-]|and)\s{0,3}[A-Za-z([]/;
+/** The text with the decimal ratios of its solvents, "CDCl3/CD3OD 9.5/0.5", blanked, its length kept: their numbers are no shifts. Only
+ *  a pair that makes 1, 10 or 100 beside a mixture with an NMR solvent in it. One reader for Check NMR Data and the SI Project checks. */
+export function withoutDecimalRatios(text: string): string {
+  return text.replace(DECIMAL_RATIO, (w: string, a: string, b: string, at: number) => {
+    const sum = Number(a) + Number(b);
+    if (!/\./.test(a + b) || ![1, 10, 100].some((x) => Math.abs(sum - x) < 0.005) || /[\w.]/.test(text[at - 1] ?? '')) return w;
+    const before = text.slice(Math.max(0, at - 60), at), after = text.slice(at + w.length, at + w.length + 60);
+    return (MIXTURE_BEFORE.test(before) && findSolvent(before)) || (MIXTURE_AFTER.test(after) && findSolvent(after)) ? ' '.repeat(w.length) : w;
+  });
+}
+
 /** A decimal that is a shift, not a temperature, concentration, amount, time or frequency ("7.26", not "25.0 °C" or "0.1 M"). */
 export const SHIFT_DECIMAL = /\d+\.\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
-/** The start of a peak's details in brackets (after its "("): a count with its letter, a multiplicity or a J, "1H", "s, 3H", "br d", "J = 8". */
-export const PEAK_DETAILS_START = /^\s{0,3}(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))/;
+/** The start of a peak's details in brackets (after its "("): a count with its nucleus, a multiplicity (also
+ *  spelled out, "quint", "doublet of doublets") or a J, "1H", "s, 3H", "br d", "J = 8"; never a solvent, a temperature or a name, "d6-DMSO",
+ *  "298 K", "p-tolyl". */
+export const PEAK_DETAILS_START = /^\s{0,3}(?:\d{1,3}\s{0,3}[HCFPB](?![a-z])|(?:(?:br|app)\.?\s{0,3}|(?:broad|apparent)\s{1,3})?(?:[sdtqpmh]{1,6}|quin|pent|(?:quint|sext|sept|hept|oct|non)(?:et)?|(?:singl|doubl|tripl|quart|pent|hext|multipl)ets?)(?=\s{0,3}(?:[,;)(/+&.]|$|J(?![a-z])|\d{1,3}J|\d{1,3}\s{0,3}[HC]\b)|\s{1,3}(?:of|and|or|br|over|[A-Z]))|br\.?(?=\s{0,3}[,;)])|J(?![a-z]))/;
 /** Where a heading ends: a δ, or a decimal that is no frequency, temperature, concentration, amount or time. */
 const HEADING_END = /δ|\d[.,]\d+(?!\d)(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))/;
 
 /**
- * The text with a note on which compound a report is of, "of 3 (major isomer)", "for compound 3 (major)", taken out,
+ * The text with a note on which compound a report is of, "of 3 (major isomer)", "for compound 3 (major)", "compound 3 (major)", taken out,
  * where it stands before the first δ or decimal shift (a note of letters in its brackets only, so a peak's details
  * are never one), its place left as a space: the number in it is no shift. Every part is bounded, so a long text is
  * read in one pass. One reader for Check NMR Data and the SI Project checks. Outside review of PR #1244.
@@ -98,7 +116,7 @@ export function withoutHeadingNote(text: string): string {
   const head = end < 0 ? text : text.slice(0, end);
   // (its note is letters, "(major isomer)", or anything that is no peak's details: "(R = 4-MeOC6H4)", "(CDCl3)", "(2 rotamers)", "(major
   // isomer, 60%)"; not "7 (s, 1H)", a peak of a list with no δ)
-  return head.replace(/\b(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\(([^()]{1,60})\)/gi,
+  return head.replace(/\b(?:(?:of|for)\s{1,3}(?:(?:compound|product|spectrum|sample|isomer|mixture)\s{1,3}){0,2}|(?:compound|cmpd|product|sample|isomer|entry)\s{1,3})[A-Za-z]{0,2}\d{1,3}[a-z]?\s{0,3}\(([^()]{1,60})\)/gi,
     (g: string, note: string) => (/^[A-Za-z][A-Za-z ,;+/=-]*$/.test(note) || !PEAK_DETAILS_START.test(note) ? ' ' : g)) + (end < 0 ? '' : text.slice(end));
 }
 
@@ -114,7 +132,16 @@ const HEADER_ALL = /\(((?:(?:[^()]|\([^()]{0,300}\)){0,300}?(?:[^()\d.]|\([^()]{
  *  (2C)", "7 (d, J = 8 Hz)"; not a compound's number, "3 (major isomer)", and never a bracket that holds a frequency,
  *  "3 (400 MHz, CDCl3)"; nor a name's locants, "1,2-dioxane", "1,2,3-trichloropropane", primed or long ones too, "2,2'-bipyridine",
  *  "1,4,7,10,13,16-hexaoxacyclooctadecane"; outside review of PR #1315). Every gap is bounded. */
-const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?![\d,'′]{0,40}[-‐][A-Za-z])(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z])))|\d{1,5}(?=\s{0,3}\(\s{0,3}(?!\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])(?:\d{1,3}\s{0,3}[A-Z](?![a-z])|(?:br\.?\s{0,3}|app\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z])|J(?![A-Za-z]))))/y;
+const SHIFT_TOKEN = /[-−]?(?:\d{1,5}[.,]\d{1,6}(?!\d)(?![\d,'′]{0,40}[-‐][A-Za-z])(?!\s{0,3}-?\s{0,3}(?:[Mm]?[Hh][Zz]|°|K(?![A-Za-z])|m?M(?![A-Za-z])|m?g(?![A-Za-z])|mL(?![A-Za-z])|%|h(?![A-Za-z])|min(?![A-Za-z]))))/y;
+/** A whole number and its bracket's "(", but for one that holds a frequency (sticky): a shift where a peak's details follow. */
+const WHOLE_BRACKET = /[-−]?\d{1,5}\s{0,3}\((?!\s{0,3}\d{2,4}(?:[.,]\d{1,6})?\s{0,3}[Mm][Hh][Zz])/y;
+/** Whether a shift that ends the preamble starts at the place: SHIFT_TOKEN, or a whole number with a peak's details (PEAK_DETAILS_START). */
+function shiftAt(text: string, at: number): boolean {
+  SHIFT_TOKEN.lastIndex = at;
+  if (SHIFT_TOKEN.test(text)) return true;
+  WHOLE_BRACKET.lastIndex = at;
+  return WHOLE_BRACKET.test(text) && PEAK_DETAILS_START.test(text.slice(WHOLE_BRACKET.lastIndex, WHOLE_BRACKET.lastIndex + 40));
+}
 /** A frequency at the place (sticky): "400 MHz", "100,6 MHz". */
 const FREQUENCY_AT = /\d{1,5}(?:[.,]\d{1,6})?\s{0,3}(?!mHz)[Mm][Hh][Zz]/y;
 /** Two bare numbers with a comma or semicolon between: the start of a peak list with no δ, "170, 128, 21"; not a name's locants, "1,2-dioxane", "2,2,2-trifluoroethanol", "2,2'-bipyridine". */
@@ -704,8 +731,7 @@ function scanOnce(text: string): Scanned {
         BARE_RUN.lastIndex = i;
         if (out.end < 0 && BARE_RUN.test(text)) out.end = i;
       }
-      SHIFT_TOKEN.lastIndex = i;
-      if (SHIFT_TOKEN.test(text)) { if (out.shift < 0) out.shift = i; if (out.end < 0) out.end = i; }
+      if (shiftAt(text, i)) { if (out.shift < 0) out.shift = i; if (out.end < 0) out.end = i; }
     }
   }
   const n = text.length;

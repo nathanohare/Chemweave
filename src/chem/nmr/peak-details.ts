@@ -224,29 +224,52 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
  *  stop and a space, or a space alone, "…, 1.2 (s, 3H)", "2H. 1.2 (s, 3H)", "2H 1.2 (s, 3H)": a number or range with brackets. */
 export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{0,3}[-‒–—−]\s{0,3}-?\d+(?:\.\d+)?)?\s{0,3}\(/y;
 
-/** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon), once its Hz has been read:
- *  not a J value of its own ("J = 245.0, 21.0 Hz") nor a count ("0.5 H"). */
-export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!\s{0,3}(?:[Hh][Zz]|[HC]\b))/y;
+/** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon): not a J value of its own,
+ *  whose Hz may come only after the values that follow it ("J = 245.0 Hz, 21.0, 8.5 Hz"), nor a count ("0.5 H") or a number with
+ *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"). */
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}(?:,\s{0,3}\d{1,3}\s{0,3})?[HC]\b)/y;
+
+/** A whole peak's details after their "(", both a multiplicity and a count of H: "s, 3H)", "d, J = 8.0 Hz, 2H)", "2H, d". */
+const WHOLE_DETAILS = /\s{0,3}(?:(?:(?:br|app)\.?\s{0,3})?[sdtqpmh]{1,6}\s{0,3}[,;][^()]{0,60}(?:\([^()]{0,30}\)[^()]{0,60})?[^()\w.]\d{1,3}\s{0,3}H\b|\d{1,3}\s{0,3}H\s{0,3}[,;]\s{0,3}(?:(?:br|app)\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z\d-]))/y;
+
+/** The place of the ")" that closes the "(" at a place of the text, -1 for one never closed: every bracket paired in one pass, so
+ *  a long list of brackets never closed is read in linear time. */
+export function bracketCloses(text: string): (open: number) => number {
+  const close = new Map<number, number>();
+  const open: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') open.push(i);
+    else if (text[i] === ')' && open.length) close.set(open.pop()!, i);
+  }
+  return (at) => close.get(at) ?? -1;
+}
 
 /**
  * Where a peak's bracket, from `from` to `to` in `text`, stops short of what follows it (-1 for none): at the
  * next peak, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)", at any depth of brackets inside it, or, with `unclosed`, at a bare
- * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2". One reader for Check NMR Data and the SI Project checks.
+ * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2", or with no J in it, "162.3 (2C, 128.5, 77.2". A bracket
+ * that is closed holds what is written in it, "J = 8.0(2) Hz", "3 (minor)": it stops only at a peak with its own multiplicity and
+ * count, the list being in a bracket itself, "(δ 7.26 (d, 2H, 1.25 (s, 3H))". One reader for Check NMR Data and the SI Project checks.
  */
 export function bracketStop(text: string, from: number, to: number, unclosed: boolean): number {
-  let bare = -1;
-  const hz = text.slice(from, to).search(/[Hh][Zz]/);
-  const afterHz = hz < 0 ? to : from + hz;
+  let hz = false, coupling = false;
   for (let i = from; i < to; i++) {
     const ch = text[i];
-    if (ch === ',' || ch === ';' || ch === '.' || /\s/.test(ch)) {
+    if (ch === 'J') coupling ||= !/[A-Za-z]/.test(text[i - 1] ?? '');
+    else if ((ch === 'z' || ch === 'Z') && i > from && /[Hh]/.test(text[i - 1])) hz = true;
+    const comma = ch === ',' || ch === ';';
+    if (comma || ch === '.' || /\s/.test(ch)) {
       NEXT_PEAK.lastIndex = i;
-      if (NEXT_PEAK.test(text)) return unclosed && bare >= 0 ? bare : i;
+      if (NEXT_PEAK.test(text)) {
+        if (unclosed) return i;
+        WHOLE_DETAILS.lastIndex = NEXT_PEAK.lastIndex;
+        if (WHOLE_DETAILS.test(text)) return i;
+      }
     }
-    if (unclosed && bare < 0 && (ch === ',' || ch === ';') && i > afterHz) {
+    if (unclosed && comma && (hz || !coupling)) {
       NEXT_BARE_SHIFT.lastIndex = i;
-      if (NEXT_BARE_SHIFT.test(text)) bare = i;
+      if (NEXT_BARE_SHIFT.test(text)) return i;
     }
   }
-  return unclosed ? bare : -1;
+  return -1;
 }

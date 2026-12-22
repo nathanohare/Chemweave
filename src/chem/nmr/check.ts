@@ -5,16 +5,21 @@
 
 import { charBefore, guarded } from '../../regex-behind';
 import { LIST_END, decimalCommas } from './decimal-comma';
-import { bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
+import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
 
-/** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
+/** A bracket that holds only the label of the atom a shift is of: "C=O)", "CH3)", "Cq)", "C-2)", "ArH)", "OCH3)". */
+const ATOM_LABEL = /^\s{0,3}(?:(?:Ar-?|[ONS])?C(?:=[ONSC]|H[23]?|q|O|N|F3|-?\d{1,2}['′]?)?|Ar-?H|[ON]H2?)\s{0,3}\)/;
+/** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
 function wholeNumberPeak(t: string): boolean {
-  for (const m of t.matchAll(/(?:^|[^A-Za-z\d.])\d+\s*\(/g)) if (PEAK_DETAILS_START.test(t.slice(m.index! + m[0].length))) return true;
+  for (const m of t.matchAll(/(?:^|[^A-Za-z\d.])\d+\s*\(/g)) {
+    const details = t.slice(m.index! + m[0].length, m.index! + m[0].length + 40);
+    if (PEAK_DETAILS_START.test(details) || ATOM_LABEL.test(details)) return true;
+  }
   return false;
 }
 
@@ -153,7 +158,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
   // (and an italic 𝛿 from a PDF is a δ)
-  const t = plainDigits(plainMinus(plainSpaces(plainDelta(text))))
+  // (and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", are no shifts)
+  const t = withoutDecimalRatios(plainDigits(plainMinus(plainSpaces(plainDelta(text)))))
     // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
     // instead, as Import SI reads it, so every pattern below knows it)
     // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
@@ -208,12 +214,13 @@ export function parsePeakLists(text: string): MeasuredList[] {
     const dec = (x: string) => {
       // (the heading's own numbers are none: a frequency, a temperature, "of 3 (major isomer)")
       const t = withoutHeadingNote(withoutFrequencies(withoutFrequencyBrackets(x)));
-      const d = t.search(/δ/), colon = t.indexOf(':');
+      // (a ratio's colon, "dr 3:1", starts no list)
+      const d = t.search(/δ/), colon = t.search(/:(?!\d)|(?:^|\D):/);
       // (after a δ or a colon the list has started: a number with any bracket is a peak, "170 (C=O)"; with neither, a heading may still be
       // all there is, so only a bracket that looks like a peak's details counts: "7 (s, 1H)", not "of 3 (R = 4-MeOC6H4)",
       // "3 (major isomer, 60%)" or "5 (crude)"; outside review of PR #1269)
       const from = d >= 0 ? d : colon >= 0 ? colon + 1 : -1;
-      return SHIFT_DECIMAL.test(t) || (from >= 0 ? /(?:^|[^A-Za-z\d.])\d+\s*\(/.test(t.slice(from)) : wholeNumberPeak(t));
+      return SHIFT_DECIMAL.test(t) || (from >= 0 ? /(?:^|[^A-Za-z\d.]|δ\s?[HC])\d+\s*\(/.test(t.slice(from)) : wholeNumberPeak(t));
     };
     if (last) last.dec ??= dec(last.text);
     if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
@@ -302,6 +309,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
+  const closes = bracketCloses(body);
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*(\\()`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
@@ -310,7 +318,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a > 20 || b > 20) continue;
-      const whole = peakBracket(body, m.index + m[0].length);
+      const whole = peakBracket(body, m.index + m[0].length, closes);
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: body.slice(m.index, whole.end), ...readParen(whole.details, nuc) };
       re.lastIndex = whole.end;
       out.peaks.push(p);
@@ -358,8 +366,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       }
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
-      if (a < -50 || a > 260) continue;
-      const whole = m[3] ? peakBracket(body, m.index + m[0].length) : null;
+      const whole = m[3] ? peakBracket(body, m.index + m[0].length, closes) : null;
+      // (a number no carbon's shift can be, "1234" in "170, 1234, 128, 21", is passed over with its bracket, and the run goes on after it)
+      if (a < -50 || a > 260) { if (whole) re.lastIndex = whole.end; if (run) runEnd = re.lastIndex; continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
       else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;
@@ -380,15 +389,11 @@ const RUN_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?(?![A-Za-z\d{=≡(‐‑‒�
  * A peak's brackets, `from` being the place just after its "(": their details and where they end. Brackets inside them, a J label
  * "J(C,P)", are counted. A bracket never closed, "(2H, J(H,P) = 12.0 Hz, s (broad" or "(d, J = 8 Hz, 2H, 1.25 (s, 3H)", has all
  * the text after its "(" as its details, up to the next peak ("…, 1.2 (s, 3H)", "…. 1.2 (s, 3H)", "… 1.2 (s, 3H)": the reader goes
- * on there) or a bare decimal after its Hz ("J(C,P) = 245.0 Hz, 128.5, 77.2") or the end of the text, so the multiplicity after
+ * on there) or a bare decimal after its Hz ("J(C,P) = 245.0 Hz, 128.5, 77.2"), or with no J ("(2C, 128.5, 77.2"), or the end of the text, so the multiplicity after
  * a label is read, the label's P is not, and the peaks after it are not lost (outside review of PRs #1244 and #1269).
  */
-function peakBracket(body: string, from: number): { details: string; end: number } {
-  let depth = 1, close = -1;
-  for (let i = from; i < body.length; i++) {
-    if (body[i] === '(') depth++;
-    else if (body[i] === ')' && --depth === 0) { close = i; break; }
-  }
+function peakBracket(body: string, from: number, closes: (open: number) => number): { details: string; end: number } {
+  const close = closes(from - 1);
   const limit = close >= 0 ? close : body.length;
   const stop = bracketStop(body, from, limit, close < 0);
   // (a ")" just before the stop is the peak's own, whose label was left open: "(d, J(H,H = 8.5 Hz, 2H), 6.85 (…" keeps its 2H)
