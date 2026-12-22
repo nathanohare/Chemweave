@@ -91,6 +91,17 @@ describe('a 3-D model of circled rings and Ph labels', () => {
     expect(count(zinc, 1)).toBe(4);
     const chromium = built(ringMolfile(C6, (d, ids) => { const cr = d.addAtom(3, 2, 24).id; for (const a of ids) d.addBond(a, cr); }));
     expect(count(chromium, 1)).toBe(6);
+    // lead(II) on benzene, its valence stated by the file: no hydrogens of its own (no source needed: it is drawn with none)
+    const lead = built(ringMolfile(C6, (d, ids) => { const pb = d.addAtom(3, 2, 82).id; for (const a of ids.slice(0, 4)) d.addBond(a, pb); }));
+    expect(count(lead, 1)).toBe(6);
+    // o-phenylene: two carbons with their own bonds to the metal have no hydrogen (C6H4, IUPAC Recommendations 2013, P-29.3.3)
+    const phenylene = built(ringMolfile(C6, (d, ids) => { const zr = d.addAtom(50, 28, 40).id; d.addBond(ids[0], zr); d.addBond(ids[1], zr); }));
+    expect(count(phenylene, 1)).toBe(4);
+  });
+  it('is right for a boron anion in the ring', () => {
+    // 1-H-boratabenzene, C5H6B− (Ashe and Shu, J. Am. Chem. Soc. 1971, 93, 1804, for the phenyl compound)
+    const m = built(ringMolfile([5, 6, 6, 6, 6, 6], (d, ids) => d.updateAtom(ids[0], { label: 'BH', charge: -1 })));
+    expect([count(m, 6), count(m, 1)]).toEqual([5, 6]);
   });
   it('is right for rings with Si, As, B and an N whose hydrogen the file leaves out', async () => {
     const { withDoubleBonds } = await import('../src/chem/model3d-rings');

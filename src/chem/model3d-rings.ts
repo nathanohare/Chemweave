@@ -7,7 +7,7 @@ import { maximumMatching } from './aromatic';
 import { isMetal, maxValence } from './elements';
 
 const NO_PATTERN = 'an aromatic ring has no pattern of alternating single and double bonds. Check its charges and hydrogens, or draw its double bonds.';
-/** How many ways of leaving atoms without a double bond are tried, and how many atoms at once (a porphyrin's two NH, a ring of three B–H). */
+/** How many ways of leaving atoms without a double bond are tried, and how many atoms at once (a borazine's three N). */
 const MAX_TRIES = 500, MAX_LEFT_OUT = 4;
 
 /** Whether an atom of a delocalized ring takes a double bond there: always, never, or unless the ring needs it not to (an N that can be N–H). */
@@ -22,7 +22,7 @@ function roleOf(z: number, charge: number, sigma: number): Role {
       if (charge === 1) return sigma < 4 ? 'always' : 'never';
       if (charge) return 'never';
       return sigma < 3 ? 'maybe' : sigma === 4 && z !== 7 ? 'always' : 'never';
-    case 5: return !charge && sigma < 3 ? 'maybe' : 'never';
+    case 5: return charge === -1 ? (sigma < 4 ? 'always' : 'never') : !charge && sigma < 3 ? 'maybe' : 'never';
     case 8: case 16: case 34: case 52: return charge === 1 && sigma < 3 ? 'always' : 'never';
     default: return 'never';
   }
@@ -54,11 +54,20 @@ export function withDoubleBonds(mol: Molecule): Molecule {
     sigma.set(a, sigma.get(a)! + mol.getBondOrder(b));
     if (isMetal(mol.getAtomicNo(to))) { const l = toMetal.get(a); if (l) l.push({ metal: to, b }); else toMetal.set(a, [{ metal: to, b }]); }
   }
-  // (a metal bonded to neighboring carbons of the ring holds its π electrons, not a carbon in place of its H: a coordination bond)
+  // (a metal bonded to three or more carbons side by side holds the ring's π electrons, not carbons in place
+  // of their H: coordination bonds. Two can be a benzyne's or an o-phenylene's own bonds. Aluminum with
+  // nothing but coordination bonds would be given hydrogens)
+  const onMetal = (a: number, metal: number) => mol.getAtomicNo(a) === 6 && toMetal.get(a)?.some((o) => o.metal === metal && mol.getBondOrder(o.b) === 1);
+  const held: { a: number; b: number; metal: number }[] = [];
   for (const [a, l] of toMetal) for (const { metal, b } of l) {
-    if (mol.getAtomicNo(a) !== 6 || mol.getBondOrder(b) !== 1 || !ring.get(a)!.some(({ to }) => toMetal.get(to)?.some((o) => o.metal === metal))) continue;
+    if (mol.getAtomicNo(metal) === 13 || !onMetal(a, metal)) continue;
+    const beside = (x: number) => ring.get(x)!.filter(({ to }) => onMetal(to, metal));
+    if (beside(a).length > 1 || beside(a).some(({ to }) => beside(to).length > 1)) held.push({ a, b, metal });
+  }
+  for (const { a, b, metal } of held) {
     mol.setBondType(b, Molecule.cBondTypeMetalLigand);
     sigma.set(a, sigma.get(a)! - 1);
+    stateValence(metal, -1);
   }
   const role = new Map([...sigma].map(([a, s]) => [a, roleOf(mol.getAtomicNo(a), mol.getAtomCharge(a), s)]));
   const doubles = new Set<number>(), seen = new Set<number>();
@@ -70,26 +79,31 @@ export function withDoubleBonds(mol: Molecule): Molecule {
     for (let h = 0; h < part.length; h++) for (const { to } of ring.get(part[h])!) if (!seen.has(to)) { seen.add(to); part.push(to); }
     const open = part.filter((a) => role.get(a) !== 'never');
     // (a B takes one only where the ring has no pattern without it: borabenzene, not borole, borazine or azaborine)
-    const pattern = doublesOf(open.filter((a) => mol.getAtomicNo(a) !== 5)) ?? doublesOf(open);
+    const pattern = doublesOf(open.filter((a) => mol.getAtomicNo(a) !== 5 || role.get(a) === 'always')) ?? doublesOf(open);
     if (!pattern) throw new Error(NO_PATTERN);
     for (const b of pattern.doubles) doubles.add(b);
     // (an N with no double bond is bonded to its metal in place of a hydrogen, as in pyrrolylzinc)
     for (const a of pattern.leftOut) {
-      const held = mol.getAtomicNo(a) === 6 ? undefined : toMetal.get(a)?.find(({ b }) => !mol.getBondOrder(b));
-      if (!held) continue;
-      mol.setBondType(held.b, Molecule.cBondTypeSingle);
-      // (the valence the file gives the metal doesn't count the coordination bond)
-      const valence = mol.getAtomAbnormalValence(held.metal);
-      if (valence >= 0) mol.setAtomAbnormalValence(held.metal, valence + 1);
+      const m = mol.getAtomicNo(a) === 7 ? toMetal.get(a)?.find(({ b }) => !mol.getBondOrder(b)) : undefined;
+      if (!m) continue;
+      mol.setBondType(m.b, Molecule.cBondTypeSingle);
+      stateValence(m.metal, 1);
     }
   }
   for (const b of delocalized) mol.setBondType(b, doubles.has(b) ? Molecule.cBondTypeDouble : Molecule.cBondTypeSingle);
   return mol;
 
+  /** A metal's valence as the file gives it, if it does, which counts its ordinary bonds and not its coordination bonds. */
+  function stateValence(metal: number, change: number): void {
+    const valence = mol.getAtomAbnormalValence(metal);
+    if (valence >= 0) mol.setAtomAbnormalValence(metal, Math.max(0, valence + change));
+  }
+
   /** The bonds to make double so that every atom has one, but for as few of those that can go without as it takes. */
   function doublesOf(atoms: number[]): { doubles: number[]; leftOut: number[] } | null {
-    // (left out first: one on a metal, then any N, B or charged C)
-    const maybe = atoms.filter((a) => role.get(a) === 'maybe').sort((a, b) => Number(toMetal.has(b)) - Number(toMetal.has(a)));
+    // (left out first: one on a metal, then any N or B, then a charged C)
+    const rank = (a: number) => (toMetal.has(a) ? 0 : mol.getAtomicNo(a) === 6 ? 2 : 1);
+    const maybe = atoms.filter((a) => role.get(a) === 'maybe').sort((a, b) => rank(a) - rank(b));
     let tries = 0;
     for (let k = atoms.length % 2; k <= Math.min(maybe.length, MAX_LEFT_OUT); k += 2) {
       for (const leftOut of choices(maybe, k)) {
