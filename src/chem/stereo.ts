@@ -8,6 +8,7 @@
 
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
+import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
 import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
@@ -69,12 +70,16 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map(() => []);
+  // (a 1½ bond that can only be single, in no aromatic ring, is one here, as in a saved file: stereoSense;
+  // not those of a Cp ring on a metal, whose carbons are flat)
+  const single = drawnAsSingle(doc, ids.flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
+  const valence = (id: number) => doc.valenceSum(id) - 0.5 * (doc.adj.get(id) ?? []).filter((bid) => single.has(bid) && !outsideValence(doc.bonds.get(bid)!)).length;
   ids.forEach((id, i) => {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
       if (outsideValence(b)) continue;
       const j = index.get(b.a1 === id ? b.a2 : b.a1);
-      if (j !== undefined) nb[i].push([j, b.order]);
+      if (j !== undefined) nb[i].push([j, single.has(bid) ? 1 : b.order]);
     }
   });
   // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH,
@@ -85,7 +90,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const a = doc.atoms.get(id)!;
     // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H; a
     // damaged file's fractional or huge charge rounded and bounded, not a RangeError on save, #321 on #1148)
-    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, valence(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
     const g = atomLabelGraph(a, nb[i].length);
     const head = g?.atoms[0];
     const hydrogens = g ? g.atoms.slice(1) : [];
@@ -97,12 +102,12 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     const charge = (head!.charge ?? 0) + (labelCharge(a.label) ? 0 : a.charge ?? 0);
     const text = a.group ? null : a.label;
     const isoGoes = labelMarksGoTo(a.z, head!.z, text, a.isotope), radGoes = labelMarksGoTo(a.z, head!.z, text, 'radical');
-    const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
+    const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, valence(id) + hydrogens.length, charge));
     // (a typed count no atom can hold, CH4294967296: read as the label it is, not as that many hydrogens)
     if (!Number.isSafeInteger(own) || own > 8) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, rad: radicalElectrons(a), hIso: null, label: a.label };
     // (fewer hydrogens typed than the valence rule gives, CH2 at a chain's end, are unpaired electrons, as
     // the molfile writer says with the atom's valence, so it is like the radical drawn out)
-    const missing = head!.hCount === undefined ? 0 : Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge) - own);
+    const missing = head!.hCount === undefined ? 0 : Math.max(0, implicitHydrogens(head!.z, valence(id) + hydrogens.length, charge) - own);
     return { z: head!.z, charge, iso: head!.iso || (isoGoes && a.isotope) || 0, rad: (radGoes ? radicalElectrons(a) : 0) + missing, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)
@@ -126,7 +131,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // (the label's own charge, mass number and unpaired electrons on the atoms the molfile writer
     // and Expand Label give them to; the hydrogens counted with that charge)
     const own = g.atoms.map((m) => ({ ...m }));
-    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0, labelChargeOnRing(doc, a));
+    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0, labelChargeOnRing(doc, a) ? 0 : undefined);
     // (a charged first atom's hydrogens, NHMe with a +, are the valence rule's, as Expand Label
     // draws them, not the text's; an abbreviation's SMILES fixes its own)
     const fixed = !!(a.group || NICKNAMES[a.label!]);

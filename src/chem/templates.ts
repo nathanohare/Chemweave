@@ -7,13 +7,13 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { enhancedGroupsFor, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
+import { enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dist, angleOf, DEG } from '../geom';
-import { elementNumber, implicitHydrogens, SYMBOLS } from './elements';
+import { elementNumber, implicitHydrogens, isMetal, SYMBOLS } from './elements';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
-import { circleRing, ringsAmong, takesBonds } from './aromatic';
+import { circledRingsThroughBond, circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
 import { inRing } from './engine-guard';
 
@@ -78,6 +78,8 @@ export interface Template {
   xyz?: [number, number, number][];
   /** Rings (atom indexes in order) drawn aromatic with a circle. */
   circle?: number[][];
+  /** Aromatic bonds (by index, of those outside a circled ring) drawn as one line (Bond.plain). */
+  plain?: number[];
   /** Lines and circles that go with it (a Newman projection's circle and back bonds): kind, then x1, y1, x2, y2. */
   shapes?: TemplateShape[];
   /** Hapto (η) bonds: the metal, the atoms it is bonded to the middle of (a Cp ring, a C=C), and how the bond is drawn when not plain. */
@@ -165,11 +167,6 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     // (a variable attachment: its group's atom, outside the ring; the atoms it may be on, each once and
     // all in the ring; the ring, each atom once; and a bond display the drawing knows, or none)
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
-    const circle = Array.isArray(t.circle) ? t.circle.filter((r) => Array.isArray(r) && r.length >= 3 && r.length <= 8
-      && r.every(idx) && distinct(r) && r.every((a, i) => {
-        const b = r[(i + 1) % r.length];
-        return t.bonds!.some(([x, y, o]) => o === 1.5 && ((x === a && y === b) || (x === b && y === a)));
-      })) : [];
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
       && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
       && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || BOND_ORDERS.has(v[5]))) : [];
@@ -184,8 +181,11 @@ export function parseOwnTemplates(raw: unknown): Template[] {
       if (!f) firstOf.set(n, v);
       else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3] ?? 'solid'] : [v[0], v[1], v[2], v[3] ?? 'solid', null, v[5]];
     }
-    out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
-    if (circle.length) out[out.length - 1].circle = circle;
+    // (a circled ring: three atoms or more, each once, bonded round it by aromatic bonds)
+    const aromatic = (p: number, q: number) => t.bonds!.some((b) => b[2] === 1.5 && ((b[0] === p && b[1] === q) || (b[0] === q && b[1] === p)));
+    const circle = Array.isArray(t.circle) ? t.circle.filter((r) => Array.isArray(r) && r.length >= 3 && r.every(idx) && distinct(r) && r.every((i, k) => aromatic(i, r[(k + 1) % r.length]))) : [];
+    const plain = Array.isArray(t.plain) ? t.plain.filter((k) => Number.isInteger(k) && t.bonds![k]?.[2] === 1.5) : [];
+    out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}), ...(circle.length ? { circle } : {}), ...(plain.length ? { plain } : {}) });
   }
   return out;
 }
@@ -264,13 +264,17 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   }
   const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
-  const circled = bonds.filter((b) => b.circle && b.order === 1.5).map((b) => b.id);
-  if (circled.length) {
-    const rings = ringsAmong(doc, circled, 8, (b) => !!b.circle && b.order === 1.5 && index.has(b.a1) && index.has(b.a2));
-    if (rings.length) out.circle = rings.map((ring) => ring.map((k) => index.get(k)!));
-  }
   if (hapto.length) out.hapto = hapto;
   if (variable.length) out.variable = variable;
+  // the rings drawn with a circle, where the template has the whole ring, and the aromatic bonds
+  // drawn as one line, so it is placed drawn as it was saved
+  const circle = new Map<string, number[]>();
+  for (const b of bonds) if (b.circle) for (const r of circledRingsThroughBond(doc, b.id)) {
+    if (r.every((i) => index.has(i))) circle.set([...r].sort((x, y) => x - y).join(), r.map((i) => index.get(i)!));
+  }
+  if (circle.size) out.circle = [...circle.values()];
+  const plain = bonds.flatMap((b, k) => (b.plain && b.order === 1.5 ? [k] : []));
+  if (plain.length) out.plain = plain;
   if (ringBond) out.fuse = [index.get(ringBond.a1)!, index.get(ringBond.a2)!];
   else out.join = 'bond';
   return out;
@@ -448,6 +452,66 @@ function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined
 }
 
 /**
+ * The order each of the template's bonds has once it is put down: `at` is the drawn atom each
+ * template atom lands on, `skip` the bond ends left out. A bond that is drawn already has its own
+ * order, or on the bond the template is fused by the template's double or aromatic one where that is to
+ * go on it (never on a bond to a metal). Shared with moleculeSignature
+ * (template-choices.ts), so Tab's choices are told apart by what is really drawn.
+ */
+export function placedOrders(doc: Doc, t: Template, at: readonly (number | null | undefined)[], skip: ReadonlySet<number> = new Set()): number[] {
+  // A shared atom that already has a double bond keeps it, and the template's double bonds are
+  // moved round so none lands next to it (benzene + pyridine gives quinoline, not a dihydro one).
+  // So too a shared atom with no room for a double bond, with the template's bonds to it counted as
+  // single: a typed NMe or NH, or an N with three bonds (aromatic.ts takesBonds, as ringDoubles has it).
+  const drawn = t.bonds.map(([i, j]) => {
+    const a = at[i] ?? undefined, b = at[j] ?? undefined;
+    return a === undefined || b === undefined || a === b ? undefined : doc.bondBetween(a, b);
+  });
+  // (a drawn metal takes none of a ring's double bonds: pyrrole on a Pd–C bond makes no Pd=C)
+  const full = t.atoms.map((m, i) => {
+    const a = doc.atoms.get(at[i] ?? -1);
+    return !!a && ((isMetalAtom(a) && !isMetal(elementNumber(m[2]) ?? 6)) || noRoomForDouble(doc, t, at, i, skip));
+  });
+  const taken = t.atoms.map((_, i) => full[i] || (doc.adj.get(at[i] ?? -1) ?? []).some((bid) => doc.bonds.get(bid)!.order >= 2));
+  const satisfied = (i: number): boolean => taken[i];
+  // Only a ring's double bonds move round it, a ring the template closes through the drawing too. One
+  // outside a ring (a carbonyl's, a vinyl's) can't: it stays, also beside a drawn double bond (C=O put
+  // on the carbon of a C=O gives O=C=O), and is single only on an atom with no room for it.
+  const ring = ringBonds(t, taken.some(Boolean) ? drawnLinks(doc, t, at) : []);
+  // A double bond of the template's that comes on a bond drawn single (pyrrole's C2=C3 fused onto a
+  // cyclohexane bond) is moved off it where the ring allows (benzene, pyridine); where it doesn't, the
+  // drawn bond becomes the double one, when it is a plain line, so the ring keeps its double bonds
+  // (4,5,6,7-tetrahydroindole, not a dihydropyrrole).
+  const single = (k: number) => drawn[k]?.order === 1;
+  let doubles = taken.some(Boolean) ? rematch(t, satisfied, ring) : null;
+  // (not moved in a template with two double bonds on one atom, an SO2 or an N3, which rematch would lose)
+  const one = t.atoms.every((_, i) => t.bonds.filter(([p, q, o]) => o === 2 && (p === i || q === i)).length <= 1);
+  if (one && t.bonds.some(([i, j, o, d], k) => ring[k] && single(k) && !d && !satisfied(i) && !satisfied(j) && (doubles ? doubles.has(k) : o === 2))) doubles = rematch(t, satisfied, ring, single) ?? doubles;
+  // (only the bond it is fused by, not each bond of a drawn ring it is put down over)
+  const down = t.bonds.flatMap(([i, j], k) => (drawn[k] ? [[i, j, k]] : []));
+  const fused = (i: number, j: number, own: number): boolean => {
+    if (down.length === 1) return true;
+    if (!t.fuse?.includes(i) || !t.fuse.includes(j)) return false;
+    // (a ring of the template's drawn already, from one end round to the other)
+    const reach = new Set([i]);
+    for (let n = -1; n !== reach.size;) { n = reach.size; for (const [p, q, k] of down) if (k !== own && (reach.has(p) || reach.has(q))) { reach.add(p); reach.add(q); } }
+    return !reach.has(j);
+  };
+  return t.bonds.map(([i, j, order, display], k) => {
+    let o = order;
+    if (!ring[k]) { if (o === 2 && (full[i] || full[j])) o = 1; }
+    else if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
+    else if (o === 2 && (satisfied(i) || satisfied(j))) o = 1;
+    const b = drawn[k];
+    if (!b) return o;
+    // (an aromatic bond, of a ring saved with aromatic bonds and no circle, as a double one: tetralin, not
+    // decalin; and onto a double bond too, whose atoms have no other)
+    if (o === 1.5 && b.order === 2 && b.display === 'solid' && fused(i, j, k) && [b.a1, b.a2].every((id) => (doc.adj.get(id) ?? []).every((x) => x === b.id || doc.bonds.get(x)!.order < 1.5))) return 1.5;
+    return (o === 2 || o === 1.5) && fused(i, j, k) && b.order === 1 && b.display === 'solid' && !display && !satisfied(i) && !satisfied(j) ? o : b.order;
+  });
+}
+
+/**
  * Add a template to the drawing. Atoms that land on atoms already there are shared. Returns
  * the drawing's atom for each template atom (for a bond end left out, the atom it hangs from, so
  * the list stays one per template atom). Call inside an edit.
@@ -498,21 +562,20 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     used.add(id);
     ids.push(id);
   });
-  // A shared atom that already has a double bond keeps it, and the template's double bonds are
-  // moved round so none lands next to it (benzene + pyridine gives quinoline, not a dihydro one).
-  // So too a shared atom with no room for a double bond, with the template's bonds to it counted as
-  // single: a typed NMe or NH, or an N with three bonds (aromatic.ts takesBonds, as ringDoubles has it).
-  const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
   // (worked out before the template's bonds are made)
-  const full = new Set(t.atoms.flatMap((_, i) => (shared.has(ids[i]) && noRoomForDouble(doc, t, ids, i, skip) ? [i] : [])));
-  const orders = placedOrders(t, (i) => shared.has(ids[i]) && (hasDouble(ids[i]) || full.has(i)), (i) => full.has(i), () => drawnLinks(doc, t, ids.map((id) => (shared.has(id) ? id : null))));
+  const orders = placedOrders(doc, t, at, skip);
   const added: number[] = [];
   t.bonds.forEach(([i, j, , display], k) => {
-    const a = ids[i], b = ids[j], o = orders[k];
-    if (skip.has(i) || skip.has(j) || a === b || doc.bondBetween(a, b)) return;
+    const a = ids[i], b = ids[j];
+    if (skip.has(i) || skip.has(j) || a === b) return;
+    const o = orders[k], drawn = doc.bondBetween(a, b);
+    if (drawn) {
+      if (o !== drawn.order) doc.updateBond(drawn.id, { order: o, ...(o === 1.5 && t.plain?.includes(k) ? { plain: true } : {}) });
+      return;
+    }
     // (a mirror image needs its stereo bonds turned over to keep the same molecule: below, once
     // every bond is there, as which atom a plain bold bond is read for depends on them all)
-    added.push(doc.addBond(a, b, o, display ?? 'solid', extra).id);
+    added.push(doc.addBond(a, b, o, display ?? 'solid', o === 1.5 && t.plain?.includes(k) ? { ...extra, plain: true } : extra).id);
   });
   if (pl.mirror) {
     const rule = mirrorRule(doc);
@@ -581,13 +644,13 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
  * bond of the template's (or for all of them, when it has two outside a ring, as a sulfone's S), with the
  * template's other bonds to it counted as single.
  */
-export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | string)[], i: number, skip?: ReadonlySet<number>): boolean {
+export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | null | undefined)[], i: number, skip?: ReadonlySet<number>): boolean {
   const id = at[i];
   const a = typeof id === 'number' ? doc.atoms.get(id) : undefined;
   if (!a) return false;
   let used = radicalElectrons(a);
   for (const bid of doc.adj.get(a.id) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
-  const drawn = (p: number | string, q: number | string) => typeof p === 'number' && typeof q === 'number' && !!doc.bondBetween(p, q);
+  const drawn = (p: number | null | undefined, q: number | null | undefined) => typeof p === 'number' && typeof q === 'number' && !!doc.bondBetween(p, q);
   const doubles: number[] = [];
   t.bonds.forEach(([p, q, o], k) => {
     if ((p !== i && q !== i) || skip?.has(p) || skip?.has(q) || at[p] === at[q] || drawn(at[p], at[q])) return;
@@ -602,8 +665,8 @@ export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | st
 const ringBonds = (t: Template, links: [number, number][] = []): boolean[] => inRing(t.atoms.length, [...t.bonds.map(([a, b]): [number, number] => [a, b]), ...links]).slice(0, t.bonds.length);
 
 /** The pairs of template atoms that the drawing joins without a bond of the template's (`at`: the drawn atom each lands on). */
-export function drawnLinks(doc: Doc, t: Template, at: readonly (number | null)[]): [number, number][] {
-  const on = at.flatMap((id, i) => (id === null ? [] : [[i, id] as const]));
+export function drawnLinks(doc: Doc, t: Template, at: readonly (number | null | undefined)[]): [number, number][] {
+  const on = at.flatMap((id, i) => (id === null || id === undefined ? [] : [[i, id] as const]));
   const out: [number, number][] = [];
   on.forEach(([i, a], k) => {
     if (k + 1 === on.length) return;
@@ -614,33 +677,16 @@ export function drawnLinks(doc: Doc, t: Template, at: readonly (number | null)[]
 }
 
 /**
- * The order each of the template's bonds is drawn with. A ring's double bonds move round it, off the
- * atoms with no place for one (`satisfied`: a shared atom with a double bond already, or full). One
- * outside a ring (a carbonyl's, a vinyl's) can't move: it stays, also beside a drawn double bond
- * (C=O put on the carbon of a C=O gives O=C=O), and is single only on an atom with no room for it (`full`).
- */
-export function placedOrders(t: Template, satisfied: (i: number) => boolean, full: (i: number) => boolean, links: () => [number, number][]): number[] {
-  if (!t.atoms.some((_, i) => satisfied(i))) return t.bonds.map((b) => b[2]);
-  const ring = ringBonds(t, links());
-  const doubles = rematch(t, satisfied, ring);
-  return t.bonds.map(([i, j, o, display], k) => {
-    if (!ring[k]) return o === 2 && (full(i) || full(j)) ? 1 : o;
-    if (doubles && (o === 1 || o === 2) && !display) return doubles.has(k) ? 2 : 1;
-    return o === 2 && (satisfied(i) || satisfied(j)) ? 1 : o;
-  });
-}
-
-/**
  * Places for the template's ring double bonds when some of its atoms already have one in the
  * drawing: every other ring atom that had a double bond gets exactly one again. Returns the indexes
- * of the bonds to make double, or null when no arrangement works.
+ * of the bonds to make double (none that `not` rules out), or null when no arrangement works.
  */
-export function rematch(t: Template, satisfied: (i: number) => boolean, ring = ringBonds(t)): Set<number> | null {
+export function rematch(t: Template, satisfied: (i: number) => boolean, ring = ringBonds(t), not?: (k: number) => boolean): Set<number> | null {
   const conj = new Set<number>();
   t.bonds.forEach(([a, b, o], k) => { if (o === 2 && ring[k]) { conj.add(a); conj.add(b); } });
   const need = [...conj].filter((i) => !satisfied(i));
   const needs = new Set(need);
-  const cand = t.bonds.map(([a, b, o, d], k) => ({ a, b, o, d, k })).filter((c) => ring[c.k] && (c.o === 1 || c.o === 2) && !c.d && needs.has(c.a) && needs.has(c.b));
+  const cand = t.bonds.map(([a, b, o, d], k) => ({ a, b, o, d, k })).filter((c) => ring[c.k] && (c.o === 1 || c.o === 2) && !c.d && !not?.(c.k) && needs.has(c.a) && needs.has(c.b));
   const mate = new Map<number, number>();
   const solve = (): boolean => {
     // the atom with fewest choices first

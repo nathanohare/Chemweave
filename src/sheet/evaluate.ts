@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
@@ -226,6 +226,7 @@ function binary(op: string, a: Value, b: Value): Value {
     case '/': return y === 0 ? ERR.div0() : tidyValue(x / y);
     case '^': {
       if (x === 0 && y === 0) return ERR.num('0 to the power 0');
+      if (x === 0 && y < 0) return ERR.div0('0 to a negative power');
       return tidyValue(Math.pow(x, y));
     }
   }
@@ -237,6 +238,13 @@ function binary(op: string, a: Value, b: Value): Value {
 const agg = (f: (xs: number[]) => Value): Fn => (args) => {
   const xs = numbers(args);
   return isError(xs) ? xs : f(xs);
+};
+
+/** SUM and the others that needn't have the numbers in a list: `f` takes each into what is made so far (null at the start) with how many times it comes, `end` gives the answer. */
+const tally = (f: (so: number, x: number, n: number) => number, start: number, end: (so: number, count: number) => Value): Fn => (args) => {
+  let so = start, count = 0;
+  const bad = eachNumber(args, (x, n) => { so = f(so, x, n); count += n; });
+  return bad ?? end(so, count);
 };
 
 const num1 = (f: (x: number) => Value): Fn => (args) => {
@@ -300,32 +308,21 @@ const text1 = (f: (s: string) => Value): Fn => (args) => {
 
 const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
-/** Pairs of numbers from two blocks the same size (known y's, known x's), skipping pairs where either isn't a number, as Excel does. */
-function pairs(ya: Arg, xa: Arg): { xs: number[]; ys: number[] } | CellError {
-  // (by each range's full size, not the part of it in use, #382)
-  const out = { xs: [] as number[], ys: [] as number[] };
-  let bad: CellError | null = null;
-  const same = pairedValues(ya, xa, (y, x) => {
-    if (isError(y) || isError(x)) { bad = (isError(y) ? y : x) as CellError; return false; }
-    if (typeof y === 'number' && typeof x === 'number') { out.ys.push(y); out.xs.push(x); }
-    return true;
-  });
-  if (!same) return ERR.na('The two ranges are different sizes');
-  return bad ?? out;
-}
-
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
-const lineStat = (f: (p: { xs: number[]; ys: number[]; slope: number; intercept: number; sxx: number; syy: number; sxy: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
+const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
   const p = pairs(args[yArg], args[xArg]);
   if (isError(p)) return p;
-  const n = p.xs.length;
+  const { xs: ys, ys: xs, ns, n } = p;
   if (n < 2) return ERR.div0('Needs at least two pairs of numbers');
-  const mx = p.xs.reduce((s, x) => s + x, 0) / n, my = p.ys.reduce((s, y) => s + y, 0) / n;
+  const mx = meanOf(xs, ns), my = meanOf(ys, ns);
   let sxx = 0, syy = 0, sxy = 0;
-  for (let i = 0; i < n; i++) { sxx += (p.xs[i] - mx) ** 2; syy += (p.ys[i] - my) ** 2; sxy += (p.xs[i] - mx) * (p.ys[i] - my); }
+  for (let i = 0; i < ns.length; i++) {
+    const k = ns[i], x = xs[i] - mx, y = ys[i] - my;
+    sxx += k * x ** 2; syy += k * y ** 2; sxy += k * x * y;
+  }
   if (sxx === 0) return ERR.div0('The x values are all the same');
   const slope = sxy / sxx;
-  return f({ ...p, slope, intercept: my - slope * mx, sxx, syy, sxy });
+  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy });
 };
 
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
@@ -335,7 +332,7 @@ function allOrAny(args: Arg[], any: boolean): Value {
     // an empty slot, AND(TRUE,), is FALSE: no Microsoft page covers an empty argument to AND or OR,
     // so this follows the engine's existing rule for empty slots, an omitted argument read as 0 or
     // FALSE (as optBool reads one). A written "" is not TRUE or FALSE (#VALUE!), as toBool says.
-    const vals = omitted(args, i) ? [false] : isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a];
+    const vals = omitted(args, i) ? [false] : isBlock(a) ? [...a.block.flat(), ...pastHeld(a).map((p) => at(a, p.i, p.j))].filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a];
     for (const v of vals) {
       const b = toBool(v);
       if (isError(b)) return b;
@@ -352,7 +349,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   INTERCEPT: { min: 2, max: 2, fn: lineStat((p) => p.intercept) },
   RSQ: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : (p.sxy * p.sxy) / (p.sxx * p.syy))) },
   CORREL: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : p.sxy / Math.sqrt(p.sxx * p.syy))) },
-  STEYX: { min: 2, max: 2, fn: lineStat((p) => (p.xs.length < 3 ? ERR.div0() : Math.sqrt(Math.max(0, p.syy - (p.sxy * p.sxy) / p.sxx) / (p.xs.length - 2)))) },
+  STEYX: { min: 2, max: 2, fn: lineStat((p) => (p.n < 3 ? ERR.div0() : Math.sqrt(Math.max(0, p.syy - (p.sxy * p.sxy) / p.sxx) / (p.n - 2)))) },
   // FORECAST(x, known y's, known x's): the line's value at x
   FORECAST: {
     min: 3, max: 3,
@@ -362,11 +359,11 @@ const FUNCTIONS: Record<string, FnDef> = {
       return lineStat((p) => p.intercept + p.slope * x)([args[1], args[2]], host);
     },
   },
-  SUM: { min: 1, max: 255, fn: agg((xs) => xs.reduce((s, x) => s + x, 0)) },
-  PRODUCT: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((s, x) => s * x, 1) : 0)) },
-  AVERAGE: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : ERR.div0())) },
-  MIN: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((a, b) => (b < a ? b : a)) : 0)) },
-  MAX: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((a, b) => (b > a ? b : a)) : 0)) },
+  SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
+  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s === 0 ? 0 : s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
+  AVERAGE: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s, count) => (count ? s / count : ERR.div0())) },
+  MIN: { min: 1, max: 255, fn: tally((a, x) => (x < a ? x : a), Infinity, (a, count) => (count ? a : 0)) },
+  MAX: { min: 1, max: 255, fn: tally((a, x) => (x > a ? x : a), -Infinity, (a, count) => (count ? a : 0)) },
   MEDIAN: { min: 1, max: 255, fn: agg(median) },
   STDEV: STATS_FUNCTIONS['STDEV.S'],
   COUNT: {
@@ -374,7 +371,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       let n = 0;
       for (const a of args) {
-        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (typeof v === 'number') n++; }
+        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (typeof v === 'number') n++; for (const p of pastHeld(a)) if (typeof at(a, p.i, p.j) === 'number') n += p.n; }
         else if (typeof a === 'number' || typeof a === 'boolean' || (typeof a === 'string' && !isError(toNumber(a)) && a.trim() !== '')) n++;
       }
       return n;
@@ -386,7 +383,7 @@ const FUNCTIONS: Record<string, FnDef> = {
       let n = 0;
       for (const a of args) {
         // (a formula's "" counts, as in Excel: the cell isn't empty)
-        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (v !== null) n++; }
+        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (v !== null) n++; for (const p of pastHeld(a)) if (at(a, p.i, p.j) !== null) n += p.n; }
         else if (a !== null) n++;
       }
       return n;
@@ -403,6 +400,7 @@ const FUNCTIONS: Record<string, FnDef> = {
         const row = a.block[i];
         for (let j = 0; j < Math.min(a.w, row.length); j++) if (row[j] !== null && row[j] !== '') filled++;
       }
+      for (const { i, j, n } of pastHeld(a)) { const v = at(a, i, j); if (v !== null && v !== '') filled += n; }
       return a.h * a.w - filled;
     },
   },
@@ -625,19 +623,39 @@ function byLine(args: Arg[], byRow: boolean): Arg {
   return array([Array.from({ length: w }, (_, j) => lambdaValue(f, [array(rows.map((r) => [r[j]]))]))]);
 }
 
-/** How many leading arguments of a function take one value each (0 for those that take blocks). */
-export const liftedArgs = (name: string): number => LIFTED[name] ?? 0;
+/** Does argument k (from 0) of a function take one value (rather than a block of cells)? */
+export function takesOneValue(name: string, k: number): boolean {
+  const which = Object.hasOwn(LIFTED, name) ? LIFTED[name] : 0;
+  return typeof which === 'number' ? k < which : which(k);
+}
+
+/** The second argument only: a condition, a rank, an index into the numbers of the first. */
+const second = (k: number): boolean => k === 1;
+/** Every other argument from the one numbered `from` on: the conditions of the *IFS functions. */
+const everyOther = (from: number) => (k: number): boolean => k >= from && (k - from) % 2 === 0;
 
 /**
- * Functions that take one value in their first few arguments: given an array there, they are
- * worked out for each of its values and give an array (=LEN(A2:A9), =YEAR(B2:B20)), as in Excel.
- * The number says how many leading arguments.
+ * Functions that take one value in some of their arguments: given an array there, they are
+ * worked out for each of its values and give an array (=LEN(A2:A9), =YEAR(B2:B20),
+ * =LARGE(A2:A9,{1,2,3})), as in Excel. The number says how many leading arguments; a function
+ * says which ones, by their place from 0.
  */
-const LIFTED: Record<string, number> = {
+const LIFTED: Record<string, number | ((k: number) => boolean)> = {
   ROUND: 2, ROUNDUP: 2, ROUNDDOWN: 2, INT: 1, ABS: 1, SQRT: 1, EXP: 1, LN: 1, LOG10: 1, LOG: 2, POWER: 2, MOD: 2, NOT: 1,
   LEN: 1, UPPER: 1, LOWER: 1, TRIM: 1, LEFT: 2, RIGHT: 2, MID: 3, FIND: 3, SEARCH: 3, SUBSTITUTE: 4, REPLACE: 4, TEXT: 2, VALUE: 1,
   CONCATENATE: 255, ISBLANK: 1, ISNUMBER: 1, ISTEXT: 1, ISERROR: 1, ISNA: 1,
-  VLOOKUP: 1, HLOOKUP: 1, LOOKUP: 1, MATCH: 1, XMATCH: 1, XLOOKUP: 1,
+  VLOOKUP: (k) => k === 0 || k === 2, HLOOKUP: (k) => k === 0 || k === 2, INDEX: (k) => k === 1 || k === 2, LOOKUP: 1, MATCH: 1, XMATCH: 1, XLOOKUP: 1,
+  CEILING: 2, FLOOR: 2, FACT: 1, COMBIN: 2,
+  COUNTIF: second, SUMIF: second, AVERAGEIF: second,
+  COUNTIFS: everyOther(1), SUMIFS: everyOther(2), AVERAGEIFS: everyOther(2), MAXIFS: everyOther(2), MINIFS: everyOther(2),
+  LARGE: second, SMALL: second, PERCENTILE: second, 'PERCENTILE.INC': second, 'PERCENTILE.EXC': second,
+  QUARTILE: second, 'QUARTILE.INC': second, 'QUARTILE.EXC': second,
+  RANK: 1, 'RANK.EQ': 1, 'RANK.AVG': 1, PERCENTRANK: second, 'PERCENTRANK.INC': second, 'PERCENTRANK.EXC': second, FORECAST: 1,
+  // the numbers of the distributions, and a loan's
+  'NORM.DIST': 4, NORMDIST: 4, 'NORM.S.DIST': 2, NORMSDIST: 1, 'NORM.INV': 3, NORMINV: 3, 'NORM.S.INV': 1, NORMSINV: 1,
+  'T.DIST': 3, 'T.DIST.2T': 2, 'T.DIST.RT': 2, TDIST: 3, 'T.INV': 2, 'T.INV.2T': 2, TINV: 2,
+  'F.DIST': 4, 'F.DIST.RT': 3, FDIST: 3, 'F.INV': 3, 'F.INV.RT': 3, FINV: 3,
+  CONFIDENCE: 3, 'CONFIDENCE.NORM': 3, 'CONFIDENCE.T': 3, PMT: 5, SIGMA: 2,
   ...DATE_LIFTED,
 };
 
@@ -707,8 +725,19 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   // IFS(test1, value1, test2, value2, …): the value of the first test that is TRUE
   IFS: (argNodes, host) => {
     if (argNodes.length < 2 || argNodes.length % 2) return ERR.value('IFS needs pairs: IFS(test1, value1, test2, value2, …)');
+    const pick = (vals: readonly Value[]): Value => {
+      for (let i = 0; i < vals.length; i += 2) {
+        const c = toBool(vals[i]);
+        if (isError(c)) return c;
+        if (c) return vals[i + 1];
+      }
+      return ERR.na('None of the tests is TRUE');
+    };
     for (let i = 0; i < argNodes.length; i += 2) {
-      const c = toBool(scalar(evalNode(argNodes[i], host)));
+      const test = evalNode(argNodes[i], host);
+      // a test for each value of an array: every answer from here on may be needed
+      if (isMulti(test)) return lift([test, ...argNodes.slice(i + 1).map((a, k) => (k % 2 ? evalNode(a, host) : slotValue(a, host)))], pick);
+      const c = toBool(scalar(test));
       if (isError(c)) return c;
       if (c) return slotValue(argNodes[i + 1], host);
     }
@@ -717,19 +746,45 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   // SWITCH(value, match1, result1, …, [otherwise])
   SWITCH: (argNodes, host) => {
     if (argNodes.length < 3) return ERR.value('SWITCH needs a value, then pairs of match and result: SWITCH(A1, 1, "one", 2, "two", "other")');
-    const v = scalar(evalNode(argNodes[0], host));
+    const none = () => ERR.na('No match, and no value for otherwise');
+    const hit = (m: Value, v: Value) => typeof m === typeof v && compareValues(m, v) === 0;
+    /** The answer for one value, from the value, then the matches with their results, and what to give otherwise. */
+    const pick = ([v, ...rest]: readonly Value[]): Value => {
+      if (isError(v)) return v;
+      let i = 0;
+      for (; i + 1 < rest.length; i += 2) {
+        if (isError(rest[i])) return rest[i];
+        if (hit(rest[i], v)) return rest[i + 1];
+      }
+      return i < rest.length ? rest[i] : none();
+    };
+    const given = evalNode(argNodes[0], host);
+    /** The arguments from i on, for a value or a match that is an array (every one may be needed). */
+    const from = (i: number): Arg[] => argNodes.slice(i).map((a, k) => (k % 2 === 0 && i + k + 1 < argNodes.length ? evalNode(a, host) : slotValue(a, host)));
+    if (isMulti(given)) return lift([given, ...from(1)], pick);
+    const v = scalar(given);
     if (isError(v)) return v;
     let i = 1;
     for (; i + 1 < argNodes.length; i += 2) {
-      const m = scalar(evalNode(argNodes[i], host));
+      const match = evalNode(argNodes[i], host);
+      if (isMulti(match)) return lift([v, match, slotValue(argNodes[i + 1], host), ...from(i + 2)], pick);
+      const m = scalar(match);
       if (isError(m)) return m;
-      if (typeof m === typeof v && compareValues(m, v) === 0) return slotValue(argNodes[i + 1], host);
+      if (hit(m, v)) return slotValue(argNodes[i + 1], host);
     }
-    return i < argNodes.length ? slotValue(argNodes[i], host) : ERR.na('No match, and no value for otherwise');
+    return i < argNodes.length ? slotValue(argNodes[i], host) : none();
   },
   CHOOSE: (argNodes, host) => {
     if (argNodes.length < 2) return ERR.value('CHOOSE needs a number and the values to choose from');
-    const i = chooseIndex(scalar(evalNode(argNodes[0], host)), argNodes.length - 1);
+    const index = evalNode(argNodes[0], host);
+    if (isMulti(index)) {
+      // a choice for each index of an array: CHOOSE({1,2},B2:B9,A2:A9) puts two columns side by side
+      return lift([index, ...argNodes.slice(1).map((a) => slotValue(a, host))], ([x, ...choices]) => {
+        const i = chooseIndex(x, choices.length);
+        return isError(i) ? i : choices[i - 1];
+      });
+    }
+    const i = chooseIndex(scalar(index), argNodes.length - 1);
     return isError(i) ? i : slotValue(argNodes[i], host);
   },
   OFFSET: (argNodes, host) => {
@@ -860,6 +915,9 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (a1) {
     let toks;
     try { toks = tokenize(text).filter((x) => x.t !== 'ws'); } catch { return bad(); }
+    // the text of a defined name stands for the cells it names (a dependent list's =INDIRECT(A2));
+    // a name for a constant or a formula is not a reference
+    if (toks.length === 1 && toks[0].t === 'name') return host.nameRef?.(toks[0].v) ?? bad();
     if (toks.length !== 1 || toks[0].t !== 'ref') return bad();
     const ref = toks[0].v;
     // a single address written with a sheet but checked here, so a missing sheet is #REF!
@@ -878,8 +936,8 @@ function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
   return blockRef(sheet, Math.min(r1, r2), Math.min(c1, c2), Math.max(r1, r2), Math.max(c1, c2));
 }
 
-/** The functions that add up, average, rank or spread the numbers they are given. */
-const BY_REFERENCE = new Set(['SUM', 'PRODUCT', 'NPV', 'AVERAGE', 'MIN', 'MAX', 'MEDIAN', 'SKEW', 'KURT', 'MODE', 'STDEV', 'STDEVP', 'VAR', 'VARP', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'COUNT']);
+/** The functions that leave out text and empty cells in what they are pointed at: they add up, average, rank or spread numbers, or join tests (AND, OR). */
+const BY_REFERENCE = new Set(['AND', 'OR', 'SUM', 'PRODUCT', 'NPV', 'AVERAGE', 'MIN', 'MAX', 'MEDIAN', 'SKEW', 'KURT', 'MODE', 'STDEV', 'STDEVP', 'VAR', 'VARP', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P', 'COUNT']);
 
 /** The functions whose first argument is a range even when it is one cell: COUNTIF(A1,"Pd"). */
 const RANGE_FIRST = new Set(['COUNTIF', 'SUMIF', 'AVERAGEIF']);
@@ -896,9 +954,18 @@ export function sumRangeSized(range: RefToken, sum: RefToken): RefToken | null {
   return isError(sized) ? null : sized;
 }
 
+/** Is an argument a reference to one cell: written (A1), a name for one, or worked out by INDIRECT or OFFSET? */
+function pointsAtCell(a: Node, host: EvalHost): boolean {
+  if (a.t === 'ref') return a.v.kind === 'cell';
+  if (a.t === 'fn') return a.name === 'INDIRECT' || a.name === 'OFFSET';
+  if (a.t !== 'name') return false;
+  const key = a.v.toUpperCase();
+  return (host.vars?.has(key) ? host.varRefs?.get(key) : host.nameRef?.(a.v))?.kind === 'cell';
+}
+
 function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // a LAMBDA named by LET
-  const local = host.vars?.get(name);
+  const local = host.vars?.get(name.toUpperCase());
   if (local instanceof LambdaValue) return applyLambda(local, argNodes.map((a) => evalNode(a, host)));
   const lazy = LAZY[name];
   if (lazy) return lazy(argNodes, host);
@@ -930,8 +997,8 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   }
   const args = argNodes.map((a, i) => {
     const v = evalNode(a, host);
-    // text in a single cell that is named is left out of a sum, as in a range (only typed text is read as a number)
-    if (BY_REFERENCE.has(name) && a.t === 'ref' && a.v.kind === 'cell' && !isBlock(v) && !isError(v)) return { block: [[v]], h: 1, w: 1 } as Block;
+    // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
+    if (BY_REFERENCE.has(name) && !isBlock(v) && !isError(v) && pointsAtCell(a, host)) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
@@ -945,11 +1012,12 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   const slots = new Set<number>();
   argNodes.forEach((a, i) => { if (isEmptySlot(a)) slots.add(i); });
   markEmptySlots(args, slots);
-  const k = Math.min(LIFTED[name] ?? 0, args.length);
-  if (k && args.slice(0, k).some(isMulti)) {
-    const rest = args.slice(k);
-    return lift(args.slice(0, k), (vals) => {
-      const r = def.fn(markEmptySlots([...vals, ...rest], slots), host);
+  if (args.some((a, i) => isMulti(a) && takesOneValue(name, i))) {
+    const places = args.flatMap((_, i) => (takesOneValue(name, i) ? [i] : []));
+    return lift(places.map((i) => args[i]), (vals) => {
+      const one = [...args];
+      places.forEach((i, j) => { one[i] = vals[j]; });
+      const r = def.fn(markEmptySlots(one, slots), host);
       return isMulti(r) ? ERR.calc('Expected a single value, not an array') : tidyValue(scalar(r));
     });
   }

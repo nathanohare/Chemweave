@@ -21,6 +21,8 @@ export interface Block {
   at?: { r: number; c: number };
   /** Read from cells on another sheet: its name (unset: the formula's own sheet). */
   sheet?: string;
+  /** Worked out from whole columns or rows: the value of a cell past the ones `block` holds (unset: empty). */
+  beyond?: (i: number, j: number) => Value;
 }
 export type Arg = Value | Block;
 
@@ -86,28 +88,49 @@ export const MAX_ARRAY = 4_000_000;
  * Work `f` out for each value of the arrays among `args`, as Excel does when an array is given
  * where one value is wanted (=A1:A5*2, =LEN(B2:B9)): an array of one row or column stretches
  * to fit the others, and past the end of a smaller one the answer is #N/A.
+ *
+ * Whole columns (or rows) are worked out over the rows in use, but the answer keeps their full
+ * size, so A:A="Pd" still matches B:B in SUMPRODUCT and XLOOKUP; a value past those rows is
+ * worked out only when it is asked for (beside a longer column of another sheet, say).
  */
 export function lift(args: Arg[], f: (vals: Value[]) => Value): Arg {
   const ext = args.map((a) => (isBlock(a) ? extent(a) : null));
   let H = 1, W = 1;
   ext.forEach((e) => { if (e) { H = Math.max(H, e.h); W = Math.max(W, e.w); } });
   if (H * W > MAX_ARRAY) return ERR.num('The array would be too large');
+  // each block's own full size
+  const full = args.map((a) => (isBlock(a) ? { h: a.h, w: a.w } : null));
   const rows: Value[][] = [];
   const vals = new Array<Value>(args.length);
+  const one = (i: number, j: number): Value => {
+    for (let k = 0; k < args.length; k++) {
+      const a = args[k], e = full[k];
+      if (!e) { vals[k] = a as Value; continue; }
+      const ii = e.h === 1 ? 0 : i, jj = e.w === 1 ? 0 : j;
+      vals[k] = ii < e.h && jj < e.w ? at(a as Block, ii, jj) : ERR.na('Outside the smaller array');
+    }
+    return f(vals);
+  };
   for (let i = 0; i < H; i++) {
     const row: Value[] = new Array<Value>(W);
-    for (let j = 0; j < W; j++) {
-      for (let k = 0; k < args.length; k++) {
-        const a = args[k], e = ext[k];
-        if (!e) { vals[k] = a as Value; continue; }
-        const ii = e.h === 1 ? 0 : i, jj = e.w === 1 ? 0 : j;
-        vals[k] = ii < e.h && jj < e.w ? at(a as Block, ii, jj) : ERR.na('Outside the smaller array');
-      }
-      row[j] = f(vals);
-    }
+    for (let j = 0; j < W; j++) row[j] = one(i, j);
     rows.push(row);
   }
-  return array(rows);
+  const tall = full.some((e) => e && e.h >= MAX_ROWS), wide = full.some((e) => e && e.w >= MAX_COLS);
+  if (!tall && !wide) return array(rows);
+  // (each kept once worked out: one array built on another twice over, again and again, would ask twice as often at every step)
+  const known = new Map<number, Value>();
+  const beyond = (i: number, j: number): Value => {
+    const k = i * MAX_COLS + j;
+    let v = known.get(k);
+    if (v === undefined) {
+      v = one(i, j);
+      if (known.size >= 4096) known.clear();
+      known.set(k, v);
+    }
+    return v;
+  };
+  return { block: rows, h: tall ? MAX_ROWS : H, w: wide ? MAX_COLS : W, array: true, beyond };
 }
 
 /** An array worked out by a function, from its rows. */
@@ -117,7 +140,26 @@ export const array = (rows: Value[][]): Block => ({ block: rows, h: rows.length,
 export const asBlock = (a: Arg): Block => (isBlock(a) ? a : { block: [[a]], h: 1, w: 1 });
 
 /** The value at row i, column j of a block (empty past the cells it holds). */
-export const at = (b: Block, i: number, j: number): Value => b.block[i]?.[j] ?? null;
+export function at(b: Block, i: number, j: number): Value {
+  const row = b.block[i];
+  if (b.beyond && (!row || j >= row.length)) return b.beyond(i, j);
+  return row?.[j] ?? null;
+}
+
+/**
+ * The values past the ones a block holds, with how many of each, for an array worked out from whole
+ * columns or rows (--(A:A="") is 1 for every empty row to the foot of the sheet): down each column
+ * (and along each row) they are all worked out from empty cells, so one stands for the rest.
+ * `rows` and `cols`: from there on (the block's own held size when not given).
+ */
+export function pastHeld(b: Block, rows = b.block.length, cols = maxOf(b.block.map((r) => r.length), 0)): { i: number; j: number; n: number }[] {
+  if (!b.beyond) return [];
+  const down = b.h - rows, across = b.w - cols, out: { i: number; j: number; n: number }[] = [];
+  if (down > 0) for (let j = 0; j < cols; j++) out.push({ i: rows, j, n: down });
+  if (across > 0) for (let i = 0; i < rows; i++) out.push({ i, j: cols, n: across });
+  if (down > 0 && across > 0) out.push({ i: rows, j: cols, n: down * across });
+  return out;
+}
 
 /** A block used where one value is wanted: a single cell gives its value, a worked-out array its first, a larger block of cells #VALUE!. */
 export function scalar(a: Arg): Value {
@@ -127,11 +169,26 @@ export function scalar(a: Arg): Value {
 }
 
 /** One row or column of values: its length, how many of them are held, and each value. Null for a block of more than one row and column. */
-export interface Vec { n: number; held: number; get: (i: number) => Value }
+export interface Vec {
+  n: number;
+  held: number;
+  /** Past the ones held, for an array worked out from whole columns: the one value they all have. */
+  rest?: Value;
+  get: (i: number) => Value;
+  /** The rows it is read from, and which column (or row) of them it is. */
+  from: { block: Value[][]; line: number; byRow: boolean };
+}
+/** Row `i` (`byRow`) or column `i` of a block. */
+export const lineOf = (b: Block, line: number, byRow: boolean): Vec => {
+  const n = byRow ? b.w : b.h;
+  const held = byRow ? Math.min(b.w, b.block[line]?.length ?? 0) : Math.min(b.h, b.block.length);
+  const get = byRow ? (j: number) => at(b, line, j) : (i: number) => at(b, i, line);
+  return { n, held, get, from: { block: b.block, line, byRow }, ...(b.beyond && held < n ? { rest: get(held) } : {}) };
+};
 export function vector(a: Arg): Vec | null {
   const b = asBlock(a);
-  if (b.h === 1) return { n: b.w, held: Math.min(b.w, b.block[0]?.length ?? 0), get: (i) => at(b, 0, i) };
-  if (b.w === 1) return { n: b.h, held: Math.min(b.h, b.block.length), get: (i) => at(b, i, 0) };
+  if (b.h === 1) return lineOf(b, 0, true);
+  if (b.w === 1) return lineOf(b, 0, false);
   return null;
 }
 
@@ -139,10 +196,10 @@ export function vector(a: Arg): Vec | null {
  * Two arguments' values side by side, cell for cell in reading order over each one's full size
  * (empty past the cells a block holds, so a range cut to the rows in use still lines up with one
  * that isn't), as SLOPE, CORREL and paired T.TEST read them: `each` is called with each pair
- * (returning false stops). False when the two hold a different number of cells. Only the stretch
+ * and how many cells hold it (returning false stops). False when the two hold a different number of cells. Only the stretch
  * where either holds a cell is gone through.
  */
-export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value) => boolean): boolean {
+export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value, n: number) => boolean): boolean {
   const size = (x: Arg) => (isBlock(x) ? x.h * x.w : 1);
   if (size(a) !== size(b)) return false;
   const nth = (x: Arg, k: number): Value => (isBlock(x) ? at(x, Math.floor(k / x.w), k % x.w) : k === 0 ? x : null);
@@ -151,13 +208,46 @@ export function pairedValues(a: Arg, b: Arg, each: (x: Value, y: Value) => boole
   if (isBlock(a) && isBlock(b) && a.h === b.h && a.w === b.w) {
     const rows = Math.min(a.h, Math.max(a.block.length, b.block.length));
     const cols = Math.min(a.w, Math.max(maxOf(a.block.map((r) => r.length), 0), maxOf(b.block.map((r) => r.length), 0)));
-    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (each(at(a, i, j), at(b, i, j)) === false) return true;
+    for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (each(at(a, i, j), at(b, i, j), 1) === false) return true;
+    // (past them, where one is worked out from whole columns)
+    for (const { i, j, n } of pastHeld(a.beyond ? a : b, rows, cols)) {
+      if (each(at(a, i, j), at(b, i, j), n) === false) return true;
+    }
     return true;
   }
   const held = (x: Arg) => (isBlock(x) ? Math.min(x.h, x.block.length) * x.w : 1);
   const n = Math.min(size(a), Math.max(held(a), held(b)));
-  for (let k = 0; k < n; k++) if (each(nth(a, k), nth(b, k)) === false) return true;
+  for (let k = 0; k < n; k++) if (each(nth(a, k), nth(b, k), 1) === false) return true;
   return true;
+}
+
+/** Matching pairs of numbers from two blocks the same size, skipping pairs where either isn't a number, as Excel does. */
+export interface Pairs {
+  xs: number[];
+  ys: number[];
+  /** How many cells hold each pair (1, but for the empty rows an array of whole columns works out alike). */
+  ns: number[];
+  /** All of them. */
+  n: number;
+}
+export function pairs(a: Arg, b: Arg, apart = 'The two ranges are different sizes'): Pairs | CellError {
+  // (by each range's full size, not the part of it in use, #382)
+  const out: Pairs = { xs: [], ys: [], ns: [], n: 0 };
+  let bad: CellError | null = null;
+  const same = pairedValues(a, b, (x, y, n) => {
+    if (isError(x) || isError(y)) { bad = (isError(x) ? x : y) as CellError; return false; }
+    if (typeof x === 'number' && typeof y === 'number') { out.xs.push(x); out.ys.push(y); out.ns.push(n); out.n += n; }
+    return true;
+  });
+  if (!same) return ERR.na(apart);
+  return bad ?? out;
+}
+
+/** The mean of numbers, `ns` of each. */
+export function meanOf(xs: number[], ns: number[]): number {
+  let s = 0, n = 0;
+  for (let i = 0; i < xs.length; i++) { s += xs[i] * ns[i]; n += ns[i]; }
+  return s / n;
 }
 
 /** Every value of an argument, row by row (only the cells a block holds). */
@@ -168,22 +258,40 @@ export function flat(a: Arg): Value[] {
 /** The numbers among the arguments, as SUM sees them: in blocks only numbers count; typed arguments are read as numbers. */
 export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   const out: number[] = [];
+  let over = false;
+  const bad = eachNumber(args, (x, n) => {
+    if (n > 1 && out.length + n > MAX_ARRAY) { over = true; return; }
+    for (let k = 0; k < n; k++) out.push(x);
+  }, skipErrors);
+  return bad ?? (over ? ERR.num('The array would be too large') : out);
+}
+
+/**
+ * The same numbers one after another, each with how many times it comes there: once, but for what the
+ * empty rows of a whole column worked out give, a million of them at a time (SUM needn't list them).
+ */
+export function eachNumber(args: Arg[], each: (x: number, n: number) => void, skipErrors = false): CellError | null {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (isBlock(a)) {
       for (const row of a.block) for (const v of row) {
-        if (typeof v === 'number') out.push(v);
+        if (typeof v === 'number') each(v, 1);
         else if (isError(v) && !skipErrors) return v;
+      }
+      for (const { i: r, j, n } of pastHeld(a)) {
+        const v = at(a, r, j);
+        if (isError(v) && !skipErrors) return v;
+        if (typeof v === 'number') each(v, n);
       }
     } else {
       if (a === null) continue;
-      if (omitted(args, i)) { out.push(0); continue; }
+      if (omitted(args, i)) { each(0, 1); continue; }
       const x = toNumber(a);
       if (isError(x)) { if (!skipErrors) return x; continue; }
-      out.push(x);
+      each(x, 1);
     }
   }
-  return out;
+  return null;
 }
 
 /** The empty slots (as in ROUND(A1,)) of the arguments a function is given, by position. */

@@ -184,6 +184,8 @@ Notes and comments move with their cells when you sort, insert or delete rows, a
 - **Input Message:** a title and message shown beside the cell while it is selected.
 - **Error Alert:** what happens when something else is typed. **Stop** asks you to type again, **Warning** asks whether to keep it, and **Information** says so and keeps it.
 
+**Applies to** lists the cells the rule goes on: the selected ones and, when they have a rule already, the rest of its cells. A formula is written for the first cell in that box and moves along for the others. **Clear All** takes the rules off the selected cells only, or off the cells typed in the box.
+
 A cell with a list shows a drop-down button beside it while selected; click it or press **Alt+Down** to pick. In any cell, **Pick From Drop-down List…** on the right-click menu (or Alt+Down) lists the entries already above and below it in its column. **Circle Invalid** rings the cells that break their rules in red (pasted values and formulas aren't checked as they go in, as in Excel). The rules are saved as Excel's own, so the drop-downs and alerts work in Excel too.
 
 ## Get Data and the Query Editor
@@ -256,7 +258,7 @@ Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **C
 The Insert tab also has **Combo**, **Histogram**, **Box**, **Bubble** and **Radar**:
 
 - **Combo** draws columns and lines together. The first series is columns and the rest are lines on a second axis on the right (yield beside turnover number, say). In the panel, each series has **Drawn as** and **Second axis**, and the second axis has its own title, limits and number format.
-- **Histogram** counts the numbers of one column in bins of equal width. Set **Bin width** or the number of bins in the panel, plus an **Overflow** and **Underflow** bin if you want the tails lumped together. Left on automatic, the width follows Scott's rule, as Excel's does.
+- **Histogram** counts the numbers of one column in bins of equal width. Set **Bin width** or the number of bins in the panel, plus an **Overflow** and **Underflow** bin if you want the tails lumped together (the number of bins counts them, as Excel's does). Left on automatic, the width follows Scott's rule, as Excel's does.
 - **Box** (box and whisker) shows the median, quartiles and spread of repeat runs. Put a label in the first column (the catalyst, say) and each different label gets its own box. Whiskers reach the furthest points within 1.5 × the box's height, and points beyond that are drawn as outliers. In the panel you can show or hide the mean (×), a line joining the means, the outliers and all the other points, and choose exclusive or inclusive quartiles (QUARTILE.EXC, Excel's default, or QUARTILE.INC).
 - **Bubble** takes x, y and then a column of bubble sizes. Each bubble's area goes with its number.
 - **Radar** draws one spoke for each row label and one shape for each column of numbers. Check **Filled** in the panel for filled shapes.
@@ -313,6 +315,8 @@ Each new tile asks which table or block of cells to read. For a gallery, the str
 - **Move and resize:** drag a tile, or drag its bottom-right corner. Tiles snap to a grid. With a tile selected, the arrow keys move it, Shift+arrows resize it and Delete removes it.
 - **Settings:** click a tile for its settings in the right-hand panel; click an empty spot, or **Dashboard Settings**, for the dashboard's columns, row height, gap and background.
 - **Slicers:** click more buttons to pick several, and click a selected one again to drop it. Several slicers apply together. The ✕ on a slicer, or **Clear Filters**, shows everything again.
+- **Rows hidden in the table:** rows its filter hides, or hidden by hand, are left out of every tile. A slicer or a click on a chart filters only the tiles that read the same table, even with another table beside it on the sheet.
+- **Dates and other formatted cells** show on slicer buttons and chart labels as their cells show them. **Numbers** in a chart's panel sets another format for its labels.
 - **Clicking a chart:** click a bar, a pie slice, a Sankey node or band, or a treemap box, and every other tile fed by the same table shows only the rows it stands for, just as a slicer would. A band stands for the rows that run between its two nodes. The chart you clicked keeps what you selected and fades the rest. To show everything again, click the same part again or click the chart where it has no bars; **Clear Chart Filter** on the right-click menu and **Clear Filters** work too. The panel lists what each chart is filtering by. A chart made with **Horizontal axis** set to **(1, 2, 3…)** has no label column, so clicking it can't filter the other tiles (a message says so): add the chart again with a column chosen for **Horizontal axis**, or set its **Labels** in the tile's settings.
 - **Treemaps and decomposition trees:** click a treemap box that has categories inside it to drill into it, and click a step of the trail above it to go back up. Click a decomposition tree node to expand it, and click it again to close it. Either way, the other tiles are filtered by the category you opened, as in Power BI.
 

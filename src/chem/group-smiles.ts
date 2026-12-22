@@ -2,13 +2,16 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds } from './elements';
-import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
+import { SYMBOLS, implicitHydrogens, maxValence, valenceOfBonds, hasImplicitH } from './elements';
+import { labelIsotopeAtom, labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { atomLabelGraph, freshSids, kekulize, labelAtomAt, labelGraph, labelJoinAt, parseSmiles, readAsWritten, sidOf, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { diatomicBridge } from './diatomic-bridge';
+import { chargedMetal, joinsLater, laterJoinValence } from './later-joins';
+import { shownValence } from './molfile';
+import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
+import { inCisRing } from './stereo-ring';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
-import { laterJoinValence } from './later-joins';
-import { inCisRing } from './stereo-ring';
 import { givenPairs, headDonations } from './given-pairs';
 import { groupFormula } from './group-formula';
 import { chiralMark, doubleBondMarks } from './smiles-stereo';
@@ -33,7 +36,10 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
   // characters (ChemDraw's BeginAttach and EndAttach) joins that atom, as the molfile writer joins
   // it (F–CH2CH2–Cl has F and Cl on different carbons); otherwise the label's first atom.
   const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
+  // (an N2 or O2 label between two atoms: the bond that meets its second atom, diatomicBridge)
+  const bridgeEnd = new Map<number, number>();
   const endOf = (id: number, b: Bond): number => {
+    if (bridgeEnd.get(id) === b.id) return index.get(id)! + 1;
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b), otherIsMetal(doc, b, id)) : null;
@@ -56,13 +62,16 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       // (a contracted label by its own group, whatever nicknames this session has)
       // (less a bond at a later atom of it, which is that atom's, as the molfile writer reads it)
       const read = a.group ? inner : inner - laterJoinValence(doc, id, a.label, inner, (b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1));
-      const asRead = atomLabelGraph(a, read);
+      const inGroup = (b: Bond) => ids.has(b.a1 === id ? b.a2 : b.a1);
+      const bridge = id === start || (doc.adj.get(id) ?? []).every((bid) => inGroup(doc.bonds.get(bid)!)) ? diatomicBridge(doc, a, id === start ? inGroup : undefined) : null;
+      if (bridge) bridgeEnd.set(id, bridge.second);
+      const asRead = bridge?.graph ?? atomLabelGraph(a, read, doc.degree(id));
       if (!asRead) return null;
       const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
-      const asWritten = readAsWritten(labelGraph(a.label, read), asRead);
+      const asWritten = readAsWritten(labelGraph(a.label, read, doc.degree(id)), asRead);
       if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
@@ -89,15 +98,30 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
         g.atoms[base].hCount = implicitHydrogens(6, inner + lg.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? b.order : 0), 0), ionCharge);
       }
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
+      // (an element's bare symbol that shows fewer hydrogens than the valence rule gives, an N on a
+      // methyl, has none, as the molfile writer writes it: [N], not the NH2 a plain N in SMILES means)
+      if (!a.group && lg.atoms.length === 1 && lg.atoms[0].hCount === undefined && !lg.atoms[0].dummy
+        && shownValence(doc, id, labelWithoutCharge(a.label, a.z), a.z, a.charge + lg.atoms[0].charge) !== undefined) g.atoms[base].hCount = 0;
+      // (nor does a radical's bare symbol, the O of CH3O•, gain one for its unpaired electron, which a SMILES can't say)
+      else if (!a.group && a.radical && lg.atoms.length === 1 && lg.atoms[0].hCount === undefined && !lg.atoms[0].dummy
+        && labelHydrogens(labelWithoutCharge(a.label, a.z), a.z) === 0) g.atoms[base].hCount = 0;
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
       // go where Expand Label puts them: the charge on its first atom, or a negative one on the
       // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
       // first atom
       // (not when the label writes its charge too, NMe3+: the label's own atoms carry it already)
-      const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
+      // (a bond at a later atom of the label is that atom's, not the first's, as the molfile writer counts it)
+      const used = lg.atoms.map((_, i) => (i === 0 ? read : 0));
+      for (const bid of read < inner && labelAt.has(id) ? doc.adj.get(id) ?? [] : []) {
+        const b = doc.bonds.get(bid)!;
+        if (!(id === start || ids.has(b.a1 === id ? b.a2 : b.a1)) || !joinsLater(doc, id, a.label, inner, b)) continue;
+        used[endOf(id, b) - base] += joinValence(b);
+      }
       for (const b of lg.bonds) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
       const own = g.atoms.slice(base);
-      const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a));
+      // (a label written ligand first and bonded by a later atom, ClPtCH2: the metal's charge, not the Cl's)
+      const metalAt = a.charge && labelAt.has(id) ? chargedMetal(a.label, lg, new Set((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => id === start || ids.has(b.a1 === id ? b.a2 : b.a1)).map((b) => endOf(id, b) - base))) : undefined;
+      const at = placeLabelCharge(a.label, own, used, a.charge, labelChargeOnRing(doc, a) ? 0 : metalAt);
       if (at >= 0) {
         // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
         const max = maxValence(own[at].z, own[at].charge);
@@ -105,11 +129,15 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       }
       // (the mass number only when that atom is the drawn atom's element with none of its own, as
       // the molfile writer and Expand Label put it: not a deuterium's on the O of an OMe typed on it)
-      if (a.isotope && !own[0].iso && labelMarksGoTo(a.z, own[0].z, a.group ? null : a.label, a.isotope)) own[0].iso = a.isotope;
+      // (on the Sn of H3SnCH2, not its CH2: labelIsotopeAtom)
+      const isoAt = a.group ? (labelMarksGoTo(a.z, own[0].z) ? 0 : -1) : labelIsotopeAtom(a.label, a.z, lg.atoms.map((m) => m.z), a.isotope);
+      if (a.isotope && isoAt >= 0 && !own[isoAt].iso) own[isoAt].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
       const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)
-        ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : undefined;
+        ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge)
+        // (a radical has fewer than a plain C, N or O in SMILES means; valenceSum counts its unpaired electrons)
+        : a.radical && hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : undefined;
       g.atoms.push({ z: a.z, charge: a.charge, aromatic: false, dummy: a.z === 0, iso: a.isotope || undefined, hCount });
     }
   }
@@ -267,6 +295,24 @@ function oneGraphPiece(g: MiniGraph): boolean {
 }
 
 /**
+ * Does a drawn-out atom of the group give its lone pair to a metal in the group by an ordinary line that
+ * the group's SMILES would count as one more bond, giving it a hydrogen (the P of PMe3, the S of SMe2, the
+ * carbene C of an NHC)? Not an N with three bonds of its own (pyridine, NMe3): it has room for no
+ * hydrogen, and its line to the metal is read back as the lone pair it is.
+ */
+function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
+  const a = doc.atoms.get(id)!;
+  if (a.label) return false;
+  const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+  if (!bonds.some((b) => otherIsMetal(doc, b, id) && ids.has(b.a1 === id ? b.a2 : b.a1))) return false;
+  // (a carbene carbon between two N, one line to the metal and no other bond: as the molfile writer tells it)
+  const off = bonds.filter((b) => !otherIsMetal(doc, b, id));
+  if (a.z === 6 && !a.charge && !a.radical && bonds.length === 3 && off.length === 2 && off.every((b) => b.order === 1 && doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z === 7)) return true;
+  const used = valenceOfBonds(bonds.map((b) => b.order), a.z, a.charge);
+  return implicitHydrogens(a.z, doc.valenceSum(id), a.charge) !== implicitHydrogens(a.z, used, a.charge);
+}
+
+/**
  * The selected atoms as a group: the atom joined to the rest of the drawing (by exactly one bond)
  * and the group's SMILES from there; null with the reason when the selection isn't one group.
  */
@@ -302,6 +348,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
+  if ([...set].some((id) => givesMetalPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   const why: { join?: 'later' | 'gives' } = {};
   let g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)

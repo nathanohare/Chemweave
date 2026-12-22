@@ -3,6 +3,13 @@ import { isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, type B
 import { NICKNAMES, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, valenceOfBonds } from './elements';
 
+/** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
+export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
+  if (outsideValence(b) || otherIsMetal(doc, b, id)) return false;
+  const at = b.a1 === id ? b.beginAttach : b.a2 === id ? b.endAttach : undefined;
+  return !!at && !!labelJoinAt(label, own, at, joinValence(b), false).k;
+}
+
 /**
  * The valence that bonds drawn to a later atom of a label take (the =O at the P of C(O)P(CH3)2,
  * labelAtomAt): it is that atom's, so the label is read with only the rest on its first atom, or the
@@ -111,3 +118,23 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   out.set(lines[1 - pick].id, { k: 0, gives: false });
   return out;
 }
+
+/**
+ * The metal of a label written ligand first and bonded by a later atom, ClPtCH2 or NH3PtCH2 by its
+ * CH2: it takes the label's charge, not the ligand written before it, which is a whole group already,
+ * nor the CH2. Undefined for any other label, with its charge placed as before: one with no metal or
+ * two, one that starts with the metal or a carbon, or with a bare O or S on the metal (a stannolate's O⁻
+ * has room for the charge). `joined`: the label's atoms (of `g`) that the drawn bonds join.
+ */
+export function chargedMetal(label: string, g: Pick<MiniGraph, 'atoms' | 'bonds'>, joined: ReadonlySet<number>): number | undefined {
+  const metals = g.atoms.flatMap((a, i) => (!a.dummy && isMetal(a.z) ? [i] : []));
+  if (metals.length !== 1 || metals[0] === 0 || g.atoms.some((a) => a.charge)) return undefined;
+  // (a halogen written first is read last, the label's graph starting at the CH2 of ClPtCH2)
+  if (/^(F|Cl|Br|I)(?![a-z])/.test(label.trim())) return metals[0];
+  if (!joined.size || joined.has(0) || !LIGAND_HEADS.has(g.atoms[0].z)) return undefined;
+  const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
+  const bare = [8, 16, 34, 52].includes(g.atoms[0].z) && !g.atoms[0].hCount && own.length === 1 && own[0].order !== 9;
+  return bare ? undefined : metals[0];
+}
+/** N, P, As, Sb, O, S, Se and Te. */
+const LIGAND_HEADS = new Set([7, 15, 33, 51, 8, 16, 34, 52]);

@@ -67,21 +67,35 @@ export interface GoalSeekResult {
 }
 
 /**
+ * How near the target counts as reached: `most`, or a `part` of the target (for a target of 0, of what the
+ * formula's numbers are like, `scale`) when that is less. 0.001 alone would call 0 a solution for a
+ * target of 0.0002, such as a concentration in mol/L. Never finer than the target's own digits.
+ */
+function seekTolerance(target: number, scale: number, most: number, part: number): number {
+  const size = Math.abs(target) || scale;
+  return Math.max(size > 0 ? Math.min(most, size * part) : most, Math.abs(target) * 1e-15);
+}
+
+/**
  * Find x where f(x) = target, starting from x0, as Goal Seek does: steps along the slope (a
  * secant), and when a sign change brackets the answer, a safe mix of secant and bisection within
- * it. Stops when the formula is within `tolerance` of the target (Excel's default 0.001), or
- * after `maxSteps` tries (Excel's 100).
+ * it. Stops when the formula is within `most` of the target (Excel's default 0.001, and less
+ * where the numbers themselves are small: see seekTolerance), or after `maxSteps` tries (Excel's 100).
  */
-export function goalSeek(f: (x: number) => number, target: number, x0: number, tolerance = 0.001, maxSteps = 100): GoalSeekResult {
+export function goalSeek(f: (x: number) => number, target: number, x0: number, most = 0.001, maxSteps = 100): GoalSeekResult {
   const g = (x: number) => f(x) - target;
   let best = { x: x0, y: f(x0) };
   let steps = 1;
   const better = (x: number, y: number) => { if (Number.isFinite(y) && (!Number.isFinite(best.y) || Math.abs(y - target) < Math.abs(best.y - target))) best = { x, y }; };
-  if (Math.abs(best.y - target) <= tolerance) return { ...best, found: true, steps };
   let a = x0, ga = best.y - target;
   // a first step a little way off the start, to read the slope
-  let b = x0 === 0 ? 0.01 : x0 * 1.01, gb = g(b);
-  steps++;
+  let b = x0 === 0 ? 0.01 : x0 * 1.01, gb = NaN;
+  // (for a target of 0 what the formula's numbers are like shows in that step: a start that is 0 but for rounding is an answer)
+  if (target === 0 && ga !== 0) { gb = g(b); steps++; }
+  const scale = Math.max(...[ga, 100 * (gb - ga)].map((v) => (Number.isFinite(v) ? Math.abs(v) : 0)));
+  const tolerance = seekTolerance(target, scale, most, 1e-3), near = seekTolerance(target, scale, most, 1e-2);
+  if (Math.abs(ga) <= tolerance) return { ...best, found: true, steps };
+  if (steps === 1) { gb = g(b); steps++; }
   better(b, gb + target);
   let lo: number | null = null, hi: number | null = null, glo = 0;
   const bracket = (x1: number, g1: number, x2: number, g2: number) => {
@@ -115,5 +129,7 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, t
     a = b; ga = gb; b = next; gb = gn;
     if (lo !== null && hi !== null && Math.abs(hi - lo) <= 1e-15 * Math.max(1, Math.abs(hi))) break;
   }
-  return { ...best, found: Math.abs(best.y - target) <= tolerance, steps };
+  // (between two sides of the target and nothing nearer to be had, a formula that goes in steps say: within `most`, and a hundredth)
+  const off = Math.abs(best.y - target);
+  return { ...best, found: off <= tolerance || (lo !== null && off <= near), steps };
 }

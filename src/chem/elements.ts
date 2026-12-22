@@ -380,7 +380,9 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number 
   const u = Math.ceil(used[head] - 1e-6);
   const most = maxValence(atoms[head].z, q);
   // (only when the charge would break that atom's valence: B of B(OH)3 − takes it with its four bonds)
-  if (implicitHydrogens(atoms[head].z, u, 0) > 0 || most === undefined || u <= most) return head;
+  // (nor S or Se with an oxo and an OH, a sulfinic acid's: its O takes the charge)
+  const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && u === 4;
+  if (implicitHydrogens(atoms[head].z, u, 0) > 0 || most === undefined || (u <= most && !oxoS)) return head;
   const k = atoms.findIndex((x, i) => i !== head && (x.z === 8 || x.z === 16 || x.z === 7) && !x.charge && hasH(i));
   return k >= 0 ? k : head;
 }

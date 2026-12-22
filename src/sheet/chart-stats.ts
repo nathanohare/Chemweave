@@ -30,7 +30,9 @@ export function histogram(values: number[], bins: Bins = {}): Histogram {
   const over = past !== undefined && past < max ? past : undefined;
   const lo = under ?? min, hi = over ?? max;
   let width = bins.width && bins.width > 0 ? bins.width : 0;
-  if (!width && bins.count && bins.count > 0) width = (hi - lo) / Math.round(bins.count);
+  // (Excel's number of bins counts the overflow and underflow bins too: Microsoft Support, "Create a histogram", Number of bins)
+  const ends = (under !== undefined ? 1 : 0) + (over !== undefined ? 1 : 0);
+  if (!width && bins.count && bins.count > 0) width = (hi - lo) / Math.max(1, Math.round(bins.count) - ends);
   if (!width) {
     const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
     const sd = xs.length > 1 ? Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (xs.length - 1)) : 0;

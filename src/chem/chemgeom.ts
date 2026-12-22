@@ -423,11 +423,11 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
   };
   const hasDouble = (id: number | undefined, skip: Bond | undefined) =>
     id !== undefined && ((doc.adj.get(id) ?? []).some((bid) => { const bb = doc.bonds.get(bid)!; return bb !== skip && bb.order >= 1.5; }) || full(id));
-  const tryPhase = (ph: number) => {
+  const tryDoubles = (wanted: (edge: number) => boolean) => {
     let bad = 0;
     const d = new Array<boolean>(n).fill(false);
     for (let i = 0; i < n; i++) {
-      const want = i % 2 === ph && !(n % 2 === 1 && i === n - 1);
+      const want = wanted(i);
       d[i] = want;
       if (!want) continue;
       const a1 = ids[i], a2 = ids[(i + 1) % n];
@@ -437,9 +437,17 @@ export function ringDoubles(doc: Doc, ids: (number | undefined)[], opts: Pick<Pl
     }
     return { bad, d };
   };
+  const tryPhase = (ph: number) => tryDoubles((i) => i % 2 === ph && !(n % 2 === 1 && i === n - 1));
   const first = opts.shiftPhase ? 1 : 0;
   const p0 = tryPhase(first), p1 = tryPhase(1 - first);
-  const pick = p1.bad < p0.bad ? p1 : p0;
+  let pick = p1.bad < p0.bad ? p1 : p0;
+  // An odd ring has a place for the atom with no double bond at each of its atoms, not only the two
+  // tried: a C=O already on another atom takes that place (cyclopentadienone from Cyclopentadiene
+  // drawn on it), so neither double bond is dropped.
+  for (let lone = 0; n % 2 === 1 && pick.bad && lone < n; lone++) {
+    const at = tryDoubles((i) => (i - lone + n) % n % 2 === 1);
+    if (at.bad < pick.bad) pick = at;
+  }
   // Drop doubles that would still give an atom two double bonds.
   for (let i = 0; i < n; i++) {
     if (!pick.d[i]) continue;

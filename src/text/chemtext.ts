@@ -146,13 +146,22 @@ export function formulaMatches(text: string, leave: ReadonlySet<string> = new Se
 /**
  * The formulas in chemistry written at an arrow or on its own (K2CO3, 80-90 °C, H2), rather than in a
  * paragraph: a word that is only H2, O2 or N2 is the gas, and a number before a formula (2 H2O, 2H2O,
- * CuSO4·5H2O) counts it.
+ * CuSO4·5H2O) counts it. One group counted in brackets, (COCl)2, and the d6 of DMSO-d6 are formulas too.
  */
 export function drawnFormulas(text: string): Found[] {
   const t = text.replace(/(^|[\s(·⋅•])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
   const gases = [...t.matchAll(/(^|[\s(,/])([HDNOF]2)(?![^\s),;/])/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
-  const found = formulaMatches(t);
-  return [...found, ...gases.filter((g) => !found.some((f) => f.start === g.start))].sort((a, b) => a.start - b.start);
+  // (a formula of its own: "(2)" and "(R)2" are none, and the 2 of (SO4)2- may be its charge)
+  const counted = [...t.matchAll(/(^|[\s,/·(["“).:\-–])(\((?:[A-Z][a-z]?\d*){2,}\)\d+)(?![A-Za-z0-9(]|[+\-−–](?![A-Za-z0-9]))/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  const labels = [...t.matchAll(DEUTERATED), ...t.matchAll(DEUTERATED_PREFIX)].flatMap((m) => {
+    const d = /d\d+/.exec(m[0]);
+    return d ? [{ start: m.index! + d.index, end: m.index! + d.index + d[0].length, text: d[0] }] : [];
+  });
+  const apart = (all: Found[]) => (g: Found) => !all.some((f) => f.start < g.end && g.start < f.end);
+  // (the longer of two at one place: (COCl)2 rather than its COCl, (NH4)2[PtCl6] rather than its (NH4)2)
+  const words = formulaMatches(t), groups = counted.filter((g) => !words.some((f) => f.start <= g.start && f.end >= g.end));
+  const found = [...groups, ...words.filter(apart(groups))];
+  return [...found, ...[...gases, ...labels].filter(apart(found))].sort((a, b) => a.start - b.start);
 }
 
 /** Is this word on its own a formula whose digits should be subscripts? */
