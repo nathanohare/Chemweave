@@ -126,8 +126,7 @@ export function splitDois(text: string): string[] {
 
 /** The group an author in braces names, without them ("{Example Chemicals, Inc.}", as BibTeX has it), or null for a name not in braces. */
 export function groupName(author: string): string | null {
-  const a = author.trim();
-  return a.length > 2 && a[0] === '{' && a[a.length - 1] === '}' ? a.slice(1, -1).trim() : null;
+  return /^\{([^{}]+)\}$/.exec(author.trim())?.[1].trim() || null;
 }
 
 /** A group's name as an author: in braces where it has a comma, which would otherwise part a person's family name from the given one. */
@@ -140,20 +139,28 @@ export function groupAuthor(name: string): string {
 export const authorShown = (author: string): string => groupName(author) ?? author;
 
 /** Typed authors, one per entry: parted at semicolons, line breaks and each "and", but not inside braces ({Bell and Howell} is one name). */
-function splitAuthors(text: string): string[] {
+export function splitAuthors(text: string): string[] {
+  const part = /;|\sand(?=\s)/iy;
   const out: string[] = [];
-  const part = /;|\n|\s(?:and)(?=\s)/y;
-  let depth = 0, from = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '{') depth++;
-    else if (text[i] === '}' && depth) depth--;
-    else if (!depth) {
-      part.lastIndex = i;
-      const m = part.exec(text);
-      if (m) { out.push(text.slice(from, i)); from = i + m[0].length; i = from - 1; }
+  for (const line of text.split('\n')) {
+    let depth = 0, from = 0;
+    // (braces that don't pair up are characters like any other)
+    for (const c of line) if (c === '{') depth++; else if (c === '}' && --depth < 0) break;
+    const paired = depth === 0;
+    depth = 0;
+    for (let i = 0; i < line.length; i++) {
+      if (paired && line[i] === '{') depth++;
+      else if (paired && line[i] === '}') depth--;
+      else if (!depth) {
+        part.lastIndex = i;
+        const m = part.exec(line);
+        if (m) { out.push(line.slice(from, i)); from = i + m[0].length; i = from - 1; }
+      }
     }
+    out.push(line.slice(from));
   }
-  return [...out, text.slice(from)];
+  // (one after a line break or semicolon may still start with its "and")
+  return out.map((a) => a.trim().replace(/^and\s+/, '')).filter(Boolean);
 }
 
 /** What stands for the authors a list leaves out, as its last author. */
@@ -500,6 +507,11 @@ function stripTags(text: string): string {
     .replace(/\s+/g, ' ').trim();
 }
 
+/** Any tag, by its form (a name, then attributes with values), and comments: publishers send Crossref titles with tags of their own (<inline-formula>, <named-content content-type="…">). */
+const ANY_TAG = /<!--[\s\S]*?-->|<\/?[a-z][\w:.-]*(?:\s+[a-z][\w:.-]*\s*=\s*(?:"[^"<>]*"|'[^'<>]*'))*\s*\/?>/gi;
+/** A text from Crossref without its tags, whatever they are. What only looks like one ("n < 5 and m > 3") stays. */
+const untagged = (text: string): string => plainTitle(text).replace(ANY_TAG, '').replace(/\s+/g, ' ').trim();
+
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
  * its abbreviation (short-container-title) when Crossref has one, else its full name; an article
@@ -519,12 +531,12 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: plainTitle(str(arr(m.title)[0])),
-    journal: plainTitle(short[0] ?? full[0] ?? ''),
+    title: untagged(str(arr(m.title)[0])),
+    journal: untagged(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
     volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
     doi: str(m.DOI),
-    publisher: type === 'book' || type === 'chapter' ? plainTitle(str(m.publisher)) : '',
+    publisher: type === 'book' || type === 'chapter' ? untagged(str(m.publisher)) : '',
   });
 }
 
@@ -591,7 +603,7 @@ const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}])
  */
 export function delatex(text: string): string {
   // (~ is a space where a line doesn't break, 100~°C, but not in a web address, nor in \~n and \~{}, a letter's mark and the sign itself)
-  let t = text.replace(/\\url\s*\{[^{}]*\}|https?:\/\/[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
+  let t = text.replace(/\\url\s*\{[^{}]*\}|(?:https?:\/\/|www\.|\b10\.\d{4,9}\/)[^\s{}]+|\\[^A-Za-z]|~/g, (m) => (m === '~' ? ' ' : m));
   // (mhchem's formulas: \ce{SO4^2-}, whose superscript goes on through its number and sign)
   t = t.replace(/\\ce\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (_m, f: string) => f.replace(/\^\s*(?:\{([^{}]*)\}|(\d*[-+]|\d+))/g, (_s, group?: string, bare?: string) => superText(group ?? bare ?? '', '\ue007')).replace(/_(?=[\d{])/g, ''));
   t = t.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');

@@ -171,8 +171,8 @@ export function cslFromRef(r: Reference): Json {
   const set = (k: string, v: string) => { if (v) out[k] = v; else delete out[k]; };
   if (changed('type')) out.type = TO_CSL[r.type];
   // (names kept without their suffixes, or a group's name with a comma but not its braces, by a file saved when those were not read, are the manager's own too)
-  const asKept = (names: string[]) => JSON.stringify(names.map(authorShown));
-  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes)) === asKept(r.authors)))) out.author = namedAuthors(r.authors).named.map(cslName);
+  const asKept = (names: string[]) => [names, names.map(authorShown)].some((x) => JSON.stringify(x) === JSON.stringify(r.authors));
+  if (changed('authors') && !(stored && [true, false].some((suffixes) => asKept(cslAuthors(stored, suffixes))))) out.author = namedAuthors(r.authors).named.map(cslName);
   if (changed('title')) set('title', r.title);
   if (changed('journal')) {
     set('container-title', r.journal);
@@ -234,8 +234,8 @@ const text = (e: Element | null): string => (e?.textContent ?? '').replace(/\s+/
 export function refFromEndNote(rec: Element, id = newRefId()): Reference {
   const type = EN_TYPES[(el(rec, 'ref-type')?.getAttribute('name') ?? '').toLowerCase()] ?? 'misc';
   const authors = Array.from(el(rec, 'contributors', 'authors')?.children ?? []).filter((c) => c.localName === 'author').map(text).filter(Boolean)
-    // (two commas for a group's first one)
-    .map((a) => (a.includes(',,') ? groupAuthor(a.replace(',,', ',')) : a));
+    // (a comma at its end, or two for its first: a group's name)
+    .map((a) => (a.includes(',,') ? groupAuthor(a.replace(',,', ',')) : /^[^,]+,$/.test(a) ? groupAuthor(a.slice(0, -1)) : a));
   const titles = el(rec, 'titles');
   const journal = text(el(rec, 'periodical', 'abbr-1')) || text(el(titles, 'alt-title')) || text(el(titles, 'secondary-title')) || text(el(rec, 'periodical', 'full-title'));
   const url = Array.from(el(rec, 'urls', 'related-urls')?.children ?? []).map(text).find(Boolean) ?? '';
@@ -287,9 +287,9 @@ export function endNoteRecord(r: Reference): string {
     const rec = parseNoDoctype(link.record).documentElement;
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
-    // (and so is a group's name with two commas, by a file saved when they were not read)
-    const unmarked = (names: string[]) => names.map((a) => authorShown(a).replace(',,', ','));
-    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: JSON.stringify(unmarked(was.authors)) === JSON.stringify(unmarked(r.authors)) ? was.authors : r.authors };
+    // (and so is a group's name with EndNote's own commas, by a file saved when they were not read)
+    const bare = (names: string[]) => JSON.stringify(names.map((a) => a.replace(',,', ',').replace(/^([^,]+),$/, '$1')));
+    const now = { ...r, title: plainTitle(r.title), journal: plainTitle(r.journal), authors: bare(was.authors.map(authorShown)) === bare(r.authors) ? was.authors : r.authors };
     const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(now[k]));
     if (same) return link.record;
   }

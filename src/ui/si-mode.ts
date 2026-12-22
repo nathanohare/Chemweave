@@ -90,7 +90,7 @@ import { addDictionaryWord, dictionaryWords } from '../si/dictionary';
 import { typingPrefs } from '../text/typing';
 import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
-import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
+import { authorShown, blankRef, cleanRef, fetchDoi, groupName, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable, tableFileName } from '../si/tables';
 import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
@@ -3206,7 +3206,7 @@ export class SiMode {
       row.setAttribute('role', 'option');
       row.tabIndex = 0;
       row.dataset.ref = id;
-      const authors = Array.isArray(r.authors) ? (r.authors as string[]).join('; ') : '';
+      const authors = Array.isArray(r.authors) ? (r.authors as string[]).map((a) => authorShown(String(a))).join('; ') : '';
       const text = el('div', 'si-ref-text', [authors, r.title, [r.journal, r.year, r.volume, r.pages].filter(Boolean).join(', '), r.doi ? `DOI: ${r.doi}` : ''].map((x) => String(x ?? '').trim().replace(/\.$/, '')).filter(Boolean).join('. '));
       const uses = el('div', 'si-ref-uses muted', '');
       row.append(el('span', 'si-ref-n', String(i + 1)), text, uses);
@@ -8205,7 +8205,7 @@ export class SiMode {
   private async citeFromLibrary(c: SiCompound | null): Promise<void> {
     const p = this.project!;
     const lib = await this.host.library();
-    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [r.authors[0], r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
+    const picked = await pickFromList<LibReference>('Cite from My Library', lib.now.references, (r) => r.title || r.doi || 'Untitled', (r) => [authorShown(r.authors[0] ?? ''), r.journal, r.year].filter(Boolean).join(', '), lib.problem || 'My Library has no references yet: add them in References ▸ My Library.');
     if (!picked.length) return;
     let done = false;
     await this.act(async () => {
@@ -8270,7 +8270,7 @@ function notAdded(failed: string[]): string {
 }
 
 function shortRef(r: Json): string {
-  const a = Array.isArray(r.authors) && r.authors.length ? String(r.authors[0]).split(',')[0] : '';
+  const a = Array.isArray(r.authors) && r.authors.length ? groupName(String(r.authors[0])) ?? String(r.authors[0]).split(',')[0] : '';
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
 }
 

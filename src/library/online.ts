@@ -29,8 +29,8 @@ function idsFrom(line: string, at: number): { ids: string[]; whole: boolean } {
   const next = /(?:[\s,;&]|\band\b)*(?!\d{1,4}\.\s*[\p{L}\p{N}])(\d{1,9})(?![\p{L}\p{N}_])/iuy;
   next.lastIndex = at;
   for (let m = next.exec(line); m; m = next.exec(line)) {
-    // (and so is one with a bracket closed after it that none opened, only spaces before it: "31234567 2) J Am Chem Soc")
-    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^\s+\d+$/.test(m[0]) && !line.slice(0, at).includes('(')) break;
+    // (and so is one with a bracket closed after it that none opened, nothing but a space or mark before it: "31234567 2) J Am Chem Soc")
+    if (ids.length && m[1].length <= 4 && line[next.lastIndex] === ')' && /^[\s,;]+\d+$/.test(m[0]) && line.lastIndexOf('(', at - 1) <= line.lastIndexOf(')', at - 1)) break;
     ids.push(m[1]);
     at = next.lastIndex;
   }

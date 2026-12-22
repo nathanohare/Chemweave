@@ -40,6 +40,8 @@ describe('a group author with a comma in its name', () => {
     expect(printed(['Doe, Jane', `{${NAME}}`])).toBe(`Doe, J.; ${NAME} 2020.`);
     // (typed authors are parted at each "and" and semicolon, but not inside braces)
     expect(cleanRef({ authors: `Doe, Jane and {Bell and Howell}; {${NAME}}\nRoe, R.` }).authors).toEqual(['Doe, Jane', '{Bell and Howell}', `{${NAME}}`, 'Roe, R.']);
+    // (each line is its own, also where braces don't pair up, and may start with "and")
+    expect(cleanRef({ authors: 'Doe, {Jane\nand Roe, R. AND Poe, E.' }).authors).toEqual(['Doe, {Jane', 'Roe, R.', 'Poe, E.']);
     expect(cleanRef({ authors: 'Doe, Jane  and  Roe, R.; Anderson, A.' }).authors).toEqual(['Doe, Jane', 'Roe, R.', 'Anderson, A.']);
   });
   it('goes back to a reference manager as a group, and as it came when nothing changed', () => {
@@ -52,12 +54,18 @@ describe('a group author with a comma in its name', () => {
     // (a file saved before the braces has the bare name)
     expect(live.cslFromRef({ ...got, authors: [NAME] }).author).toEqual(item.author);
     expect(live.cslFromRef({ ...got, authors: ['Doe, Jane'] }).author).toEqual([{ family: 'Doe', given: 'Jane' }]);
+    // (a person made a group by hand is changed)
+    const person = live.refFromCsl({ title: 'T', author: [{ family: 'Example Chemicals', given: 'Inc.' }] });
+    person.live = { app: 'zotero', id: '1', item: { title: 'T', author: [{ family: 'Example Chemicals', given: 'Inc.' }] } };
+    expect(live.cslFromRef({ ...person, authors: [`{${NAME}}`] }).author).toEqual([{ literal: NAME }]);
     // (EndNote has two commas for a group's first one)
     const record = live.endNoteRecord(r);
     expect(record).toContain('<author>Example Chemicals,, Inc.</author>');
     const back = live.fromEndNote(`<EndNote><Cite>${record}</Cite></EndNote>`)!.items[0].ref;
     expect(back.authors).toEqual([`{${NAME}}`]);
     expect(live.endNoteRecord({ ...back, authors: ['Example Chemicals,, Inc.'] })).toBe(back.live!.record);
+    const whole = live.endNoteRecord({ ...r, authors: ['{Bell and Howell}'] });
+    expect(live.fromEndNote(`<EndNote><Cite>${whole}</Cite></EndNote>`)!.items[0].ref.authors).toEqual(['Bell and Howell']);
   });
   it('is the same work as one kept with the name as it was before', () => {
     const r = (authors: string[]) => ({ ...blankRef('article', refs.newRefId()), title: 'T', year: '2020', authors });
@@ -82,6 +90,7 @@ describe('BibTeX: spaces that don\'t break, AND, tags and \\ce', () => {
     expect(one('author = {J.~Doe}').authors).toEqual(['Doe, J.']);
     expect(delatex('Ca\\~non \\~{}5')).toBe('Cañon ~5');
     expect(delatex('See \\url{https://example.org/~jdoe} or https://example.org/~jdoe')).toBe('See https://example.org/~jdoe or https://example.org/~jdoe');
+    expect(delatex('www.example.org/~jdoe, doi:10.1000/a~b')).toBe('www.example.org/~jdoe, doi:10.1000/a~b');
     expect(delatex('\\textasciitilde 5')).toContain('~');
   });
   it('parts authors at AND in capitals', () => {
@@ -108,6 +117,8 @@ describe('a title from Crossref', () => {
   it('is without tags written as entities, and keeps text between < and >', () => {
     const r = fromCrossref({ type: 'journal-article', title: ['&lt;i&gt;N&lt;/i&gt;-Oxides of rings with n < 5 and m > 3'], 'container-title': ['J. &lt;i&gt;Test&lt;/i&gt; &amp; Trial'] });
     expect([r.title, r.journal]).toEqual(['N-Oxides of rings with n < 5 and m > 3', 'J. Test & Trial']);
+    // (tags of a publisher's own, as JATS has them)
+    expect(fromCrossref({ title: ['Bounds on <inline-formula><tex-math notation="LaTeX">x</tex-math></inline-formula> in <named-content content-type="genus-species">E. coli</named-content><!-- note -->'] }).title).toBe('Bounds on x in E. coli');
   });
 });
 
@@ -124,6 +135,7 @@ describe('where a Zotero item appeared', () => {
 describe('PubMed IDs in a numbered list on one line', () => {
   it('do not include the next record\'s number', () => {
     expect(parsePmids('1) J Test. PMID: 31234567 2) J Test. PMID: 31234568')).toEqual(['31234567', '31234568']);
+    expect(parsePmids('1) Doe J. J Test. 2020;12(3):45. PMID: 31234567; 2) Roe R. J Test. PMID: 31234568')).toEqual(['31234567', '31234568']);
     expect(parsePmids('(PMID: 1234) shows')).toEqual(['1234']);
     expect(parsePmids('(PMIDs 31234567 1234) show')).toEqual(['31234567', '1234']);
   });
@@ -135,6 +147,8 @@ describe('a heading in the Navigation Pane', () => {
       paras: [{ style: 'Heading1' }, {}], objects: { 1: { kind: 'cite', refs: ['a'] }, 2: { kind: 'note', runs: [{ text: 'A note' }] } as unknown as DocObject }, references: [{ ...blankRef('article', 'a'), title: 'T' }], citeStyle: 'rsc', citeOptions: { cite: 'square' },
     });
     expect(headingsOf(cited).map((h) => h.text)).toEqual(['As in [1] and on']);
+    // (kept collapsed by its words, as the numbers change)
+    expect(headingsOf(cited)[0].words).toBe('As in and on');
   });
 });
 

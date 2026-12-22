@@ -18,7 +18,7 @@ import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
 import { xrayTableRows } from './xray';
-import { surname } from '../document/references';
+import { splitAuthors, surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 
 export interface ProjectWarning {
@@ -322,7 +322,7 @@ async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
 /** A reference's authors as SI Assistant reads them (a line of text split at ";" and "and"; empty ones dropped). */
 function authorsOf(r: Json): string[] {
   const v = r.authors;
-  if (typeof v === 'string') return v.split(/\s*;\s*|\s+and\s+/).map((a) => a.trim()).filter(Boolean);
+  if (typeof v === 'string') return splitAuthors(v);
   return (Array.isArray(v) ? v : []).filter((a) => a !== null && a !== undefined).map((a) => String(a).trim()).filter(Boolean);
 }
 

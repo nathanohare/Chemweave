@@ -20,6 +20,8 @@ export interface NavHeading {
   /** 1 for Heading 1, and so on. */
   level: number;
   text: string;
+  /** Its text without its fields, when it has some: what they show changes as numbers do. */
+  words?: string;
 }
 
 function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
@@ -36,8 +38,10 @@ export function headingsOf(t: DocText): NavHeading[] {
     if (!level) return;
     const lines = [...(parts[p] ?? [])];
     for (let q = p + 1; q < paras.length && continuesLine(paras[q - 1], paras[q]); q++) lines.push({ text: ' ' }, ...(parts[q] ?? []));
-    const text = lines.filter((r) => !r.rev?.startsWith('del')).map((r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t)))).join('').replace(/\s+/g, ' ').trim();
-    out.push({ para: p, level, text });
+    const kept = lines.filter((r) => !r.rev?.startsWith('del'));
+    const said = (field: (r: TextRun) => string) => kept.map((r) => (r.obj === undefined ? r.text : field(r))).join('').replace(/\s+/g, ' ').trim();
+    const text = said((r) => fieldsShown(t, r, shown ??= fieldTexts(t))), words = said(() => '');
+    out.push({ para: p, level, text, ...(words !== text ? { words } : {}) });
   });
   return out;
 }

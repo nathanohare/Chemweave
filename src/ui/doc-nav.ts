@@ -123,11 +123,11 @@ export class DocNav {
     for (const row of this.list.querySelectorAll<HTMLElement>('.nav-item')) row.classList.toggle('nav-here', row.dataset.para === String(here));
   }
 
-  /** A heading's key for folding: its level, its words and which of those it is (the second "Methods" is not the first). */
+  /** A heading's key for folding: its level, its words (not what its fields show, which changes as numbers do) and which of those it is (the second "Methods" is not the first). */
   private foldKeys(heads: NavHeading[]): string[] {
     const seen = new Map<string, number>();
     return heads.map((h) => {
-      const base = `${h.level}|${h.text}`;
+      const base = `${h.level}|${h.words ?? h.text}`;
       const n = seen.get(base) ?? 0;
       seen.set(base, n + 1);
       return `${base}|${n}`;

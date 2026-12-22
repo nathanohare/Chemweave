@@ -927,7 +927,7 @@ export class ReferencesDialog {
     this.folded.delete(h.key);
     if (dup) {
       this.selected = new Set([rowKey(h.key, dup.id)]);
-      this.fill();
+      this.fill(true);
       this.host.flash(`This reference is already in ${h.name} (${shortLabel(dup)}).`, 5000);
       return;
     }

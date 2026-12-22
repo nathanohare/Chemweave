@@ -10,4 +10,4 @@ Fixed: Document: equations draw \lfloor, \langle and other brackets without \lef
 Fixed: Document: the line breaks added round a bibliography Zotero puts in no longer copy the tracked change, comment or link of the text beside it.
 Fixed: Slides: another citation style also changes a References slide whose list came from Zotero.
 Fixed: References: the References window no longer scrolls back to the first selected reference after an edit or a tag change.
-Changed: Document: Review ▸ Compare of a very long document is about twice as fast.
+Changed: Document: Review ▸ Compare of a very long document is faster.
