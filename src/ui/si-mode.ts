@@ -5044,6 +5044,9 @@ export class SiMode {
 
   private preview: SiPreview | null = null;
 
+  /** Pictures in drawings finished loading: the Live Preview is laid out again with them. */
+  picturesLoaded(): void { this.preview?.picturesLoaded(); }
+
   /**
    * A table's column border dragged in the Live Preview (every column's new width, points), or
    * double-clicked (that column fits its text again): the table's file changed, as one step of

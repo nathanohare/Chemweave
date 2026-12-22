@@ -1457,7 +1457,7 @@ export class SiPreview {
         flash: (m, ms) => this.api.flash(m, ms),
         redraw: () => { this.placeInput(); this.view.redraw(); },
         found: () => this.foundShown(),
-      }, { replace: (ranges, with_) => this.replaceAt(ranges, with_), ready: () => this.ready() });
+      }, { replace: (ranges, with_, also) => this.replaceAt(ranges, with_, also), ready: () => this.ready() });
     }
     this.finder.show(replace);
   }
@@ -1542,6 +1542,14 @@ export class SiPreview {
     const t = text.replace(/\uFFFC/g, '');
     if (t) { this.offAnchor(); ed.pastePlain(t); }
     return true;
+  }
+
+  /** A drawing's picture finished loading after the preview was laid out: laid out again, with the picture measured. */
+  picturesLoaded(): void {
+    if (!this.file) return;
+    this.file.relayout();
+    this.view.sizeSpace();
+    this.view.redraw();
   }
 
   /** Show/Hide ¶ in the preview. */
@@ -1641,11 +1649,11 @@ export class SiPreview {
 
   /**
    * Replace (Home ▸ Editing): the found places [a, b) of the preview's text become `with_` in the
-   * fields they print from, all in one step of Undo; places in words the program writes (an ID, a
+   * fields they print from, all in one step of Undo (`also`: what to say of others left out before, when some are left here); places in words the program writes (an ID, a
    * heading, a label) are left, and said so.
    */
-  replaceAt(ranges: readonly [number, number][], with_: string): Promise<number> {
-    return this.replaceEach(ranges.map(([a, b]) => ({ a, b, with: with_ })), 'Replace');
+  replaceAt(ranges: readonly [number, number][], with_: string, also = ''): Promise<number> {
+    return this.replaceEach(ranges.map(([a, b]) => ({ a, b, with: with_ })), 'Replace', also);
   }
 
   /**
@@ -1683,7 +1691,7 @@ export class SiPreview {
   }
 
   /** Replace or Change Case: each place [a, b) of the preview's text becomes its own `with` in the field it prints from (one step of Undo). */
-  private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case'): Promise<number> {
+  private async replaceEach(items: readonly { a: number; b: number; with: string }[], what: 'Replace' | 'Change Case', also = ''): Promise<number> {
     if (!this.file || !items.length) return 0;
     if (!this.editable) { this.api.flash(this.why); return 0; }
     // (the places were found in the text shown: it must still be the stored text)
@@ -1747,8 +1755,8 @@ export class SiPreview {
     }
     const placesSaid = (n: number) => (n === 1 ? 'one place' : `${n} places`);
     const why = 'in a general procedure, typed in the Live Preview, or written by Chemweave (an ID, a heading)';
-    if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.`, 9000);
-    else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.`, 9000);
+    if (!done && left) this.api.flash(`Nothing replaced: ${left === 1 ? 'the place is' : 'the places are'} ${why}. Change ${left === 1 ? 'it' : 'them'} where ${left === 1 ? 'it comes' : 'they come'} from.${also && ` ${also}`}`, 9000);
+    else if (left) this.api.flash(`Replaced ${placesSaid(done)}. ${left === 1 ? 'One place was' : `${left} places were`} left: ${why}.${also && ` ${also}`}`, 9000);
     else if (done > 1) this.api.flash(`Replaced ${placesSaid(done)}. Ctrl+Z restores them.`, 4000);
     return done;
   }
