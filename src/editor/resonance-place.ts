@@ -7,6 +7,7 @@ import type { Measure, Selection } from './arrange';
 
 import { freeSpace } from './free-space';
 import { addFlows, extent, layOutResonance, occupied, pour, shiftAll, type LayoutOptions } from '../chem/resonance-draw';
+import { chargesByAtoms } from '../chem/charge-signs';
 import { structureCopy, type Contributor, type Flow, type Resonance } from '../chem/resonance';
 
 type MeasureOf = (doc: Doc) => Measure;
@@ -37,6 +38,7 @@ export function drawResonance(doc: Doc, r: Resonance, picks: readonly Contributo
       writeKekule(doc, r);
       for (const id of addFlows(doc, set.onDrawn, measure)) sel.arrows.add(id);
       for (const id of own) sel.atoms.add(id);
+      for (const id of chargesByAtoms(doc, measure(doc), own)) sel.shapes.add(id);
     }
     const made = pour(doc, set.add);
     for (const id of made.atoms.values()) sel.atoms.add(id);
@@ -78,6 +80,10 @@ export function placePracticeCopy(doc: Doc, r: Resonance, measure: MeasureOf): P
 /** Draw a hint's curved arrows on the starting structure. */
 export function drawHint(doc: Doc, flows: readonly Flow[], measure: MeasureOf): number[] {
   let made: number[] = [];
-  doc.edit('Show Hint', () => { made = addFlows(doc, flows, measure); });
+  doc.edit('Show Hint', () => { made = addFlows(doc, flows, measure); 
+    // (a charge an arrow now runs over moves to a clear corner)
+    const on = new Set(flows.flatMap((f) => [f.from, f.to]).flatMap((e) => e.kind === 'atom' ? [e.id] : e.kind === 'bond' ? [doc.bonds.get(e.id)!.a1, doc.bonds.get(e.id)!.a2] : []));
+    chargesByAtoms(doc, measure(doc), on);
+  });
   return made;
 }

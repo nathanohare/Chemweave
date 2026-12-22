@@ -202,6 +202,17 @@ describe('drawing the set', () => {
     expect([...doc.captions.values()].map((c) => c.runs.map((x) => x.text).join('')).filter((t) => /Major|Minor|Hybrid/.test(t)).sort()).toEqual(['Hybrid', 'Major', 'Minor']);
   });
 
+  it('moves a charge off the double bond it sits on (an azide, drawn level)', () => {
+    const { doc, ids } = build([[0, 0, 7, { charge: -1 }], [1, 0, 7, { charge: 1 }], [2, 0, 7], [2.5, C30]], [[0, 1, 2], [1, 2, 2], [2, 3]]), r = res(doc);
+    drawResonance(doc, r, r.list, {}, plainMeasure);
+    const n = doc.atoms.get(ids[1])!;
+    expect(n).toMatchObject({ charge: 1, hideCharge: true });
+    const plus = [...doc.shapes.values()].find((s) => s.symbol === 'Plus' && s.pin?.ref[0] === n.id)!;
+    expect(Math.abs((plus.y1 + plus.y2) / 2 - n.y)).toBeGreaterThan(0.25 * L);
+    doc.undo();
+    expect(doc.atoms.get(ids[1])!.hideCharge).toBeUndefined();
+  });
+
   it('goes to a free place, whole, where something is in the way', () => {
     const { doc, ids } = acetate();
     doc.edit('wall', () => { for (let k = 0; k < 6; k++) doc.addAtom(200 + (4 + k) * L, 200, 7); });

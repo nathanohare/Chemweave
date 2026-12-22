@@ -63,8 +63,9 @@ function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
   if (middle(charge).y > a.y) return charge;
   const own = boxes.find((b) => b.x1 <= a.x && b.x2 >= a.x && b.y1 <= a.y && b.y2 >= a.y);
   if (boxes.length < 2 || !own || own === charge) return null;
-  // (a bond on its way out under the sign)
-  const under = doc.neighbors(id).some((n) => Array.from({ length: 12 }, (_, i) => 0.2 + 0.05 * i).some((k) => apart(charge, at({ x: a.x + (n.x - a.x) * k, y: a.y + (n.y - a.y) * k })) < 0.05 * L));
+  // (a bond on its way out under the sign, a double bond's lines out to either side)
+  const room = (n: number) => ((doc.bondBetween(id, n)?.order ?? 1) > 1 ? doubleBondGap(doc.style) + 0.02 * L : 0.05 * L);
+  const under = doc.neighbors(id).some((n) => Array.from({ length: 12 }, (_, i) => 0.2 + 0.05 * i).some((k) => apart(charge, at({ x: a.x + (n.x - a.x) * k, y: a.y + (n.y - a.y) * k })) < room(n.id)));
   return under || apart(own, charge) > 0.05 * L ? charge : null;
 }
 

@@ -122,6 +122,7 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       const now = d.atoms.get(x.id)!;
       if (x.hydrogens !== null && now.z !== 6 && hasImplicitH(now.z) && implicitHydrogens(now.z, d.valenceSum(x.id), now.charge) !== x.hydrogens) d.updateAtom(x.id, { label: hLabel(now.z, x.hydrogens), fileLabel: false });
     });
+    chargesByAtoms(d, measure(d), f.sites.filter((x) => d.atoms.get(x.id)?.charge).map((x) => x.id));
     for (const s of signs) deltaBy(d, measure(d), s.id, s.text);
   });
   return d;
