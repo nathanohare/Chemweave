@@ -8,7 +8,7 @@ Fixed: Canvas: Expand Label on a ligand on a metal keeps the bond as it was draw
 Fixed: Canvas: Expand Text keeps the drawn structure in the text's reaction step, figure and group.
 Fixed: Canvas: Contract Label no longer deletes the bond from a metal to the middle of a ring when only the ring is selected. It says why it can't make the label instead.
 Fixed: Canvas: Number Compounds on some of the structures no longer gives an ID that another structure already has.
-Fixed: Canvas: Number Compounds gives a cation and the counterion grouped with it one number.
+Fixed: Canvas: Number Compounds gives a cation and the counterion grouped with it one number, also when each had its own before.
 Fixed: Canvas: Number Compounds leaves a yield, a time or a condition typed under a structure (95%, 95, 2h) as it is and puts the number below it.
 Fixed: Canvas: Joining the bonds of two rings keeps the double bonds right, so cyclohexane on benzene gives tetralin, two benzenes give naphthalene, and furan on benzene gives isobenzofuran.
 Fixed: Energy diagrams: Structures drawn from a calculation show nitro groups, nitrates, azides and diazo groups with their double bonds and charges.
@@ -23,3 +23,4 @@ Fixed: Canvas: Dragging a species in a cycle Smart Scheme takes the drawn reagen
 Fixed: Canvas: Text dragged together with a species of a cycle Smart Scheme goes only as far as it was dragged.
 Fixed: Canvas: Species and conditions added to a resized Smart Scheme come in at its new text size.
 Fixed: Canvas: Convert to Smart Scheme remembers how many steps each row of a wrapped scheme had.
+Fixed: Canvas: a ring drawn with a circle keeps its circle when it is joined to another ring, and joining gives the same structure whichever ring is selected first.

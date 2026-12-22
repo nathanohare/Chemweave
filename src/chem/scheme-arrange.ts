@@ -18,6 +18,7 @@ import { isHidden } from '../live/visible';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
 import { structureMover } from './move-structure';
+import { maxOf } from '../io/min-max';
 
 /**
  * `fan`: a scheme that branches, its branches fanning out in columns (a Smart Scheme's Tree layout).
@@ -491,8 +492,10 @@ class Layout {
       }
     };
     // the first row starts with the first node
-    let { up, dn } = extent(rowsOf[0], true);
-    let axis = this.origin.y + up;
+    let { dn } = extent(rowsOf[0], true);
+    // (the scheme's top is its highest box, as `origin` is: a number over it, or text over an arrow, that reaches
+    // higher would else move the scheme down each time)
+    let axis = this.origin.y + maxOf([path[0], ...rowsOf[0].map((k) => path[k + 1])].map((i) => upOf(i) - (nodes[i].over ?? 0)));
     const w0 = width(nodes[path[0]].box);
     this.placeNode(path[0], { x: this.origin.x + w0 / 2, y: axis }, true);
     lay(rowsOf[0], this.origin.x + w0 + g, axis, 1);

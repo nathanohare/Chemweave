@@ -278,10 +278,10 @@ export function joinBonds(doc: Doc, b1: number, b2: number): boolean {
   moveRigid(doc, moveF, mMid, turn, sub(kMid, mMid));
   // either ring with its double bonds the other way round, for where they would not fit
   const shifted = shiftDoubles(doc, moveB.id), keepShifted = shiftDoubles(doc, keepB.id);
-  const order = moveB.order;
+  const order = moveB.order, circle = !!moveB.circle;
   for (const [keep, drop] of pairs) mergeAtom(doc, keep, drop);
   const kept = new Map(pairs.map(([keep, drop]) => [drop, keep]));
-  fitDoubles(doc, keepB.id, order, shifted?.map(([u, v, o]) => [kept.get(u) ?? u, kept.get(v) ?? v, o]), keepShifted);
+  fitDoubles(doc, keepB.id, { order, circle }, shifted?.map(([u, v, o]) => [kept.get(u) ?? u, kept.get(v) ?? v, o]), keepShifted);
   return true;
 }
 
@@ -327,15 +327,16 @@ function shiftDoubles(doc: Doc, at: number): Orders | undefined {
 }
 
 /**
- * After two bonds became one (`bid`; the moved one had `order`), its double bonds put where both
+ * After two bonds became one (`bid`; the moved one had `order`, and `circle` in a ring drawn with one), its double bonds put where both
  * atoms have room: the moved bond's own is kept when the one it lies on is single (benzene on a
  * cyclohexane bond gives tetralin), and where an atom would have too many bonds the moved ring takes
  * its other pattern (`shifted`; two benzenes give naphthalene, whichever bonds are joined). Where that
  * does not do either, each shared atom having a double bond of the moved ring already (furan's C3–C4
  * on benzene), the bond between them is single: isobenzofuran, the kept ring in the pattern
- * (`keepShifted`) that allows it.
+ * (`keepShifted`) that allows it. A moved aromatic bond stays one, with its circle, whichever ring was
+ * selected first: benzene with a circle on benzene with double bonds is naphthalene, on cyclohexane tetralin.
  */
-function fitDoubles(doc: Doc, bid: number, order: number, shifted: Orders | undefined, keepShifted: Orders | undefined): void {
+function fitDoubles(doc: Doc, bid: number, { order, circle }: { order: number; circle: boolean }, shifted: Orders | undefined, keepShifted: Orders | undefined): void {
   const bond = doc.bonds.get(bid);
   if (!bond || outsideValence(bond)) return;
   const now = bond.order;
@@ -357,14 +358,16 @@ function fitDoubles(doc: Doc, bid: number, order: number, shifted: Orders | unde
   const none = new Map<number, number>();
   const ways = (keep: boolean) => (moved.size ? [false, true] : [false]).map((turn) => ({ turn, keep, changed: new Map([...(turn ? moved : none), ...(keep ? stayed : none)]) }));
   const apply = (shared: number, changed: Map<number, number>) => {
-    if (shared !== now) doc.updateBond(bid, { order: shared, ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
+    if (shared !== now) doc.updateBond(bid, { order: shared, ...(shared === 1.5 && circle ? { circle: true } : {}), ...(bond.display !== 'solid' ? { display: 'solid' as const } : {}) });
     for (const [id, x] of changed) doc.updateBond(id, { order: x });
   };
   for (const { turn, changed } of ways(false)) {
     const own = turn ? 3 - order : order;
     for (const o of now === 1 && own > 1 ? [own, now] : [now]) if (fits(o, changed)) return apply(o, changed);
   }
-  for (const keep of stayed.size ? [false, true] : [false]) for (const { changed } of ways(keep)) {
+  const keeps = stayed.size ? [false, true] : [false];
+  if (order === 1.5 && now !== 1.5) for (const keep of keeps) for (const { changed } of ways(keep)) if (fits(1.5, changed)) return apply(1.5, changed);
+  for (const keep of keeps) for (const { changed } of ways(keep)) {
     if ([bond.a1, bond.a2].every((id) => at(id, changed).some((o) => o === 2)) && fits(1, changed)) return apply(1, changed);
   }
 }

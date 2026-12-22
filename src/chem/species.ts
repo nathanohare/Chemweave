@@ -15,7 +15,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -253,6 +253,14 @@ function readFormula(body: string, written: number): Species | null {
   // a group's own abbreviation (CO2H, CF3, NO2) is part of a molecule, not one: read on its own
   // it would take hydrogens that aren't written, which the count of H below finds; one that is a
   // whole molecule (C2H4, OEt2, PBu3) is read
+  const alone = parts.length === 1 && parts[0].kind === 'el';
+  if (alone && written) {
+    // (superoxide, O2 with its 2 a subscript: put together with its sign it would be oxide, O2−. The atoms
+    // counted are the ion's, their charge the one written; one this can't draw, Cl2−, is not read)
+    const ion = chargedDiatomic(original, 0, written);
+    if (ion) return { body: original, written, charge: netCharge(ion), graph: ion, kind: 'formula' };
+    if (!digitsCountAtoms(parts[0].text, `${parts[0].count}${written > 0 ? '+' : '-'}`)) return null;
+  }
   if (Math.abs(written) > 1) return null;
   const label = body + (written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);

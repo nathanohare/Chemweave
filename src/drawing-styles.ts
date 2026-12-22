@@ -200,24 +200,33 @@ function keptArrowLook(r: Arrow, old: DocStyle, next: DocStyle): Partial<Arrow> 
   return { lineWidth: old.lineWidth, ...(r.line === 'bold' && r.boldWidth === undefined ? { boldWidth: 2.5 * old.lineWidth } : {}) };
 }
 
-/** The line widths of the drawing styles, which Keep Their Formatting may have given an arrow or shape (keptArrowLook, keptShapeLook). */
-const styleWidths = (old: DocStyle, more: readonly DocStyle[]) => [old, ...STYLE_PRESETS.map((p) => p.style), ...more].map((s) => s.lineWidth);
+/** The drawing styles whose sizes Keep Their Formatting may have given an arrow or shape (keptArrowLook, keptShapeLook). */
+const keptStyles = (old: DocStyle, more: readonly DocStyle[]) => [old, ...STYLE_PRESETS.map((p) => p.style), ...more];
 
 /**
  * What an arrow or shape kept from an earlier style, taken off again so it follows the drawing's style: a line width that is
- * a style's, and the bold shaft, dashes, corners and shadow that go with it. A width typed by hand that is no style's stays.
+ * a style's, and the bold shaft, dashes, corners and shadow that go with it; a table's text size, a repeat group's label
+ * size and a ring's shadow. A width typed by hand that is no style's stays.
  */
-function withoutKeptArrowLook(r: Arrow, widths: readonly number[]): Partial<Arrow> {
+function withoutKeptArrowLook(r: Arrow, styles: readonly DocStyle[]): Partial<Arrow> {
   const lw = r.lineWidth;
-  if (lw === undefined || !widths.some((w) => same(w, lw))) return {};
+  if (lw === undefined || !styles.some((x) => same(x.lineWidth, lw))) return {};
   return { lineWidth: undefined, ...(same(r.boldWidth, 2.5 * lw) ? { boldWidth: undefined } : {}) };
 }
-function withoutKeptShapeLook(s: Shape, widths: readonly number[]): Partial<Shape> {
-  if (s.kind === 'table' && s.table) return s.table.lineW !== undefined && widths.some((w) => same(w, s.table!.lineW)) ? { table: { ...s.table, lineW: undefined } } : {};
-  if (s.kind === 'picture' || s.kind === 'ring' || s.lineWidth === undefined) return {};
-  const lw = widths.find((w) => same(s.lineWidth, s.bold ? 2.5 * w : w));
-  if (lw === undefined) return {};
-  return { lineWidth: undefined, ...(same(s.hashSpacing, 3 * lw) ? { hashSpacing: undefined } : {}), ...(s.kind === 'rect' && same(s.radius, 6 * lw) ? { radius: undefined } : {}), ...(same(s.shadowSize, 4 * lw) ? { shadowSize: undefined } : {}) };
+function withoutKeptShapeLook(s: Shape, styles: readonly DocStyle[]): Partial<Shape> {
+  if (s.kind === 'table' && s.table) {
+    const t = s.table, plain = { ...t, size: undefined };
+    const lineW = styles.some((x) => same(x.lineWidth, t.lineW)), size = styles.some((x) => same(tableSize(plain, x.captionSize), t.size));
+    return lineW || size ? { table: { ...t, ...(lineW ? { lineW: undefined } : {}), ...(size ? { size: undefined } : {}) } } : {};
+  }
+  if (s.kind === 'ring') return styles.some((x) => same(ringShadowSize({ ...s, shadowSize: undefined }, x.bondLength), s.shadowSize)) ? { shadowSize: undefined } : {};
+  if (s.kind === 'picture') return {};
+  const label = s.kind === 'bracket' && styles.some((x) => same(0.75 * x.labelSize, s.repeatLook?.size));
+  const { size: _, ...look } = s.repeatLook ?? {};
+  const patch: Partial<Shape> = label ? { repeatLook: Object.keys(look).length ? look : undefined } : {};
+  const lw = s.lineWidth === undefined ? undefined : styles.map((x) => x.lineWidth).find((w) => same(s.lineWidth, s.bold ? 2.5 * w : w));
+  if (lw === undefined) return patch;
+  return { ...patch, lineWidth: undefined, ...(same(s.hashSpacing, 3 * lw) ? { hashSpacing: undefined } : {}), ...(s.kind === 'rect' && same(s.radius, 6 * lw) ? { radius: undefined } : {}), ...(same(s.shadowSize, 4 * lw) ? { shadowSize: undefined } : {}) };
 }
 
 function keptShapeLook(doc: Doc, s: Shape, old: DocStyle, next: DocStyle): Partial<Shape> {
@@ -343,9 +352,9 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow, own: reado
       if (changed) doc.updateCaption(c.id, { runs });
     }
     // and arrows and shapes that "new work only" left at an earlier style's line width follow the new one, as bonds do
-    const widths = styleWidths(old, own);
-    for (const r of [...doc.arrows.values()]) { const patch = withoutKeptArrowLook(r, widths); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
-    for (const s of [...doc.shapes.values()]) { const patch = withoutKeptShapeLook(s, widths); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
+    const styles = keptStyles(old, own);
+    for (const r of [...doc.arrows.values()]) { const patch = withoutKeptArrowLook(r, styles); if (Object.keys(patch).length) doc.updateArrow(r.id, patch); }
+    for (const s of [...doc.shapes.values()]) { const patch = withoutKeptShapeLook(s, styles); if (Object.keys(patch).length) doc.updateShape(s.id, patch); }
   } else {
     // keep today's look: sizes that came from the old style become each item's own
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;

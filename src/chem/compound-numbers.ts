@@ -131,8 +131,8 @@ function idStart(t: string, style: IdStyle): number | null {
 }
 
 export interface NumberPlan {
-  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), below any other text under it (`clear`: that text's lower edge). */
-  labels: { item: Item; text: string; caption?: number; at: Vec; clear?: number }[];
+  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), below any other text under it (`clear`: that text's lower edge). `drop`: the other numbers of a salt whose ions had one each. */
+  labels: { item: Item; text: string; caption?: number; at: Vec; clear?: number; drop?: number[] }[];
   /** The last number counted to (start, plus one for each new ID after the first). */
   last: number;
 }
@@ -285,6 +285,15 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     const n = numberOf(doc, textsOf(it), opts, [...texts].flatMap(([x, ts]) => (x === it ? [] : ts)), salts.size);
     if (n) numbers.set(it, n);
   }
+  // (ions numbered one by one before they were grouped: the salt keeps one of their numbers, the rest go)
+  const more = new Map<Item, Item[]>();
+  for (const [it, ions] of salts) {
+    const one = numbers.get(it);
+    if (!one || ions.length < 2) continue;
+    const others = [...texts].flatMap(([x, ts]) => (x === it ? [] : ts));
+    const rest = ions.map((x) => numberOf(doc, under.get(x) ?? [], opts, others, salts.size)).filter((l): l is Item => !!l && l !== one);
+    if (rest.length) more.set(it, rest);
+  }
   const out: NumberPlan['labels'] = [];
   const style: IdStyle = opts.style ?? (opts.letters ? 'letters' : 'numbers');
   // (a salt's key is all its ions': the chloride and the bromide of one cation are two compounds)
@@ -302,6 +311,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     if (!had) continue;
     const text = plainText(doc.captions.get(had.caption!)!.runs).trim();
     taken.add(text);
+    for (const l of more.get(it) ?? []) taken.add(plainText(doc.captions.get(l.caption!)!.runs).trim());
     const k = key(it);
     if (k && !given.has(k)) given.set(k, text);
   }
@@ -319,7 +329,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
     // (a yield or other text just under the structure stays, and a new number goes below it)
     const clear = had ? undefined : textsOf(it).reduce<number | undefined>((y, l) => Math.max(y ?? -Infinity, l.box.y2), undefined);
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (clear ?? it.box.y2) + 0.3 * bond }, ...(clear !== undefined ? { clear } : {}) });
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (clear ?? it.box.y2) + 0.3 * bond }, ...(clear !== undefined ? { clear } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }

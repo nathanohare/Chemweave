@@ -8223,6 +8223,7 @@ export class Editor {
         doc.setStyle({ ...doc.style, idLook: Object.keys(idLook).length ? idLook : undefined });
       }
       for (const l of plan.labels) {
+        for (const id of l.drop ?? []) { this.sel.captions.delete(id); doc.removeCaption(id); }
         if (l.caption !== undefined) {
           const c = doc.captions.get(l.caption)!;
           // changed in place, and tied to its structure from now on

@@ -11,7 +11,7 @@ Fixed: Canvas: on a bent equilibrium or retrosynthetic arrow, the cross of a rea
 Fixed: Canvas: a dashed arrow keeps its own dash spacing when it is curved, and after the drawing is saved and opened when it is S-shaped.
 Fixed: Copy and paste: a drawing scaled as it is pasted scales its character spacing, column gap, tab stops, indents and bracket labels along with its text.
 Fixed: Slides: a drawing sent to keyframe slides at another size scales its character spacing, column gaps, tab stops, indents and bracket labels too.
-Fixed: Copy and paste: a table pasted from Google Sheets keeps the bold, italic, underline and text color set on whole cells.
+Fixed: Copy and paste: a table pasted from Google Sheets keeps the bold, italic, underline and text color set on whole cells, but not white or pale text without the dark fill it was on.
 Fixed: Canvas: the electron count of a metal label reads a methylidene in brackets, as in Pd(CH2), as it reads PdCH2: two bonds to the metal.
 Fixed: Canvas: in text such as H₃+ or O₂− with a real subscript, the subscript is the number of atoms and not the size of the charge.
 Fixed: Files: a V2000 RXN file with more molecules than its counts line names no longer loses the extra ones without a word: they open as agents when the file gives no agent count, and otherwise the file is not read.
@@ -24,3 +24,4 @@ Fixed: Canvas: the Energy Diagram window's preview handles line up with the leve
 Fixed: Copy and paste: orbitals pasted from two groups are no longer taken for one orbital when they are grouped together.
 Fixed: Canvas: Animate Reaction refuses a slide of a bond onto itself, in a mapping file or typed in the window, and names the bond.
 Fixed: Canvas: the Largest Ring focal point finds rings of more than 8 atoms, so a macrocycle lines up by its own middle and not by a small ring on it, and such a ring can be made the focal point.
+Fixed: Canvas: superoxide typed with a real subscript (O₂⁻) is read as two oxygens with one negative charge, not as oxide, and an ion with no known structure, such as Cl₂⁻, is no longer read as one atom.

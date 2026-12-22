@@ -101,23 +101,39 @@ export function rowsLeftOutNote(rows: PastedRows): string {
 
 /**
  * What a cell holds, in the bold, italic, underline and color set on the cell itself (Google Sheets
- * puts them there). Pale text on a cell's own fill keeps the text's usual color: the fill is not
- * pasted, and the text would not show without it.
+ * puts them there).
  */
 function cellHtml(td: Element): string {
   const box = td.ownerDocument.createElement('span');
   for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color']) {
     const v = styleDecl(td, prop);
     if (!v) continue;
-    if (prop === 'color' && (td.hasAttribute('bgcolor') || styleDecl(td, 'background-color') || styleDecl(td, 'background'))) {
-      const hex = cssColor(v), [r, g, b] = [1, 3, 5].map((i) => parseInt((hex ?? '#000000').slice(i, i + 2), 16));
-      if (0.299 * r + 0.587 * g + 0.114 * b > 200) continue;
-    }
     box.style.setProperty(prop, v);
   }
   box.innerHTML = td.innerHTML;
   return box.outerHTML;
 }
+
+/** Is a cell filled, by itself, its row, its section or its table? */
+function filled(td: Element): boolean {
+  for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
+    if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background')) return true;
+  }
+  return false;
+}
+
+/** Text pale enough to be lost on white. */
+const paleColor = (c: string): boolean => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt((cssColor(c) ?? '#000000').slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 200;
+};
+
+/** A filled cell's text, the pale of it in the text's usual color: the fill is not pasted, and the text would not show without it. */
+const readable = (runs: TextRun[]): TextRun[] => runs.map((t) => {
+  if (!t.color || !paleColor(t.color)) return t;
+  const { color: _, ...rest } = t;
+  return rest;
+});
 
 /** The cells of the first table in some HTML, or null when there is none. */
 export function parseHtmlTable(html: string): PastedRows | null {
@@ -161,7 +177,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
       const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
-      const runs = plainRuns(rich.runs);
+      const runs = plainRuns(filled(td) ? readable(rich.runs) : rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
       for (let d = 1; d < down; d++) {
