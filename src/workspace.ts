@@ -1047,6 +1047,15 @@ export class Workspace {
     }
   }
 
+  /** Whether a file is another tab's own (not one of the windows of this tab's document). */
+  private async openElsewhere(tab: Tab, ref: FileRef): Promise<boolean> {
+    const other = (t: Tab) => this.mainOf(t) !== this.mainOf(tab);
+    if (ref.kind === 'path') return this.tabs.some((t) => other(t) && t.ref.kind === 'path' && samePath(t.ref.path, ref.path));
+    if (ref.kind !== 'handle') return false;
+    for (const t of this.tabs.filter(other)) if (t.ref.kind === 'handle' && await sameFile(t.ref.handle, ref.handle)) return true;
+    return false;
+  }
+
   /** The tab saving to a browser's file, if any. */
   private async tabOfHandle(handle: FileHandle): Promise<Tab | null> {
     for (const t of [...this.tabs]) {
@@ -1849,6 +1858,11 @@ export class Workspace {
     const first = (workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(tab.name, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return this.tellUnsaved(said);
+    // (two tabs on one file would each write over what the other saved, without a word)
+    if (await this.openElsewhere(tab, target.ref)) {
+      await showError(`${target.name} is open in another tab: close it first, or choose another name.`);
+      return this.tellUnsaved(said);
+    }
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
     return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more], asked);
   }
@@ -2119,7 +2133,11 @@ export class Workspace {
     const spare = this.spareShowing(), spareChanges = spare?.changes ?? 0;
     const first = this.active, added = new Set<Tab>();
     let last: Tab | null = null;
-    for (const e of list.tabs) {
+    // (one listed by another workspace brings nothing to the front: it says which tab it was showing, and what
+    // was beside it, for the one that lists it to show in its place)
+    const nested = this.workspacesOpening.length > 1;
+    const inner = new Map<number, { show: Tab; pair: SplitPair<Tab> | null }>();
+    for (const [i, e] of list.tabs.entries()) {
       const full = resolveIn(folder, e.file);
       if (!farOk && farSet.has(full)) { leftClosed.push(e.file); opened.push(null); continue; }
       let bytes: Uint8Array;
@@ -2136,6 +2154,8 @@ export class Workspace {
       const got: Tab[] = [];
       const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp, { behind: true, into: got });
       if (!ok) failed.push(e.file);
+      if (this.innerShown) inner.set(i, this.innerShown);
+      this.innerShown = null;
       const own = ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null;
       // (opened, but no tab is the file: a damaged drawing's "(Recovered)" copy. A workspace has no tab
       // of its own: the files it lists are counted as it is opened)
@@ -2157,13 +2177,35 @@ export class Workspace {
     opened.forEach((t, i) => { if (t && !this.tabs.includes(t)) opened[i] = null; });
     for (const t of added) if (!this.tabs.includes(t)) added.delete(t);
     if (last && !this.tabs.includes(last)) last = this.tabs.filter((t) => added.has(t)).at(-1) ?? null;
-    const show = opened[list.active] ?? opened.find((t) => t);
-    let pair: SplitPair<Tab> | null = null;
+    for (const [i, s] of inner) if (!this.tabs.includes(s.show)) inner.delete(i);
+    const from = opened[list.active] ? undefined : inner.get(list.active) ?? (opened.some((t) => t) ? undefined : [...inner.values()][0]);
+    const show = from?.show ?? opened[list.active] ?? opened.find((t) => t);
+    let pair: SplitPair<Tab> | null = from?.pair ?? null;
     list.tabs.forEach((e, i) => {
       const t = opened[i], p = e.beside !== undefined ? opened[e.beside] : null;
       // (the one with the tab that was showing, if there were several)
       if (t && p && t !== p && (!pair || ((t === show || p === show) && pair.left !== show && pair.right !== show))) pair = { left: t, right: p };
     });
+    if (nested) this.innerShown = show ? { show, pair } : null;
+    else this.showOpened(show, pair, last, first, added, spare && !opened.includes(spare) ? spare : null, spareChanges);
+    // (with files it lists not opened, here or in a workspace it lists, it is not the one Save Workspace
+    // writes back to: that would take them off its list. Save Workspace asks for a place instead)
+    if (leftClosed.length || missing.length || failed.length || copies.length) this.listedNotOpened = true;
+    this.workspacePath = this.listedNotOpened ? null : path;
+    this.partWorkspace = this.listedNotOpened ? path : null;
+    this.hooks.remember?.(path);
+    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : '') + (failed.length ? ` Could not be opened: ${failed.join(', ')}.` : '') + (copies.length ? ` Not opened as the file itself: ${copies.join(', ')}.` : '') + (this.listedNotOpened ? ` Save Workspace asks where to save and offers another name, so that ${baseName(path)} keeps its list.` : ''), this.listedNotOpened ? 15000 : 4000);
+  }
+
+  /** The tab a workspace listed by another was showing, for that one (openWorkspaceFiles). */
+  private innerShown: { show: Tab; pair: SplitPair<Tab> | null } | null = null;
+
+  /**
+   * Bring a workspace's tab to the front once its files are open: `show`, with `pair` side by side;
+   * else `last`, the last of the tabs `added`, when `first` still shows. `spare`: the untouched
+   * drawing (with `spareChanges` then) that gives its place to them.
+   */
+  private showOpened(show: Tab | null | undefined, pair: SplitPair<Tab> | null, last: Tab | null, first: Tab, added: ReadonlySet<Tab>, spare: Tab | null, spareChanges: number): void {
     const showing = this.active;
     if (pair) this.setSplit(pair);
     // (a drawing opened now starts on Select, as any opened file does; one of the split shows beside its tab)
@@ -2173,13 +2215,6 @@ export class Workspace {
     // (the tab showing already is not entered again by activate: the window still has to fit the drawing that came in beside it)
     if (pair && show && show === showing) this.hooks.enter(show, false);
     // (an untouched new drawing gives its place to the files opened: with every file open already, it stays)
-    if (spare && added.size && !opened.includes(spare)) this.dropUntouched(spare, spareChanges);
-    // (with files it lists not opened, here or in a workspace it lists, it is not the one Save Workspace
-    // writes back to: that would take them off its list. Save Workspace asks for a place instead)
-    if (leftClosed.length || missing.length || failed.length || copies.length) this.listedNotOpened = true;
-    this.workspacePath = this.listedNotOpened ? null : path;
-    this.partWorkspace = this.listedNotOpened ? path : null;
-    this.hooks.remember?.(path);
-    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : '') + (failed.length ? ` Could not be opened: ${failed.join(', ')}.` : '') + (copies.length ? ` Not opened as the file itself: ${copies.join(', ')}.` : '') + (this.listedNotOpened ? ` Save Workspace asks where to save and offers another name, so that ${baseName(path)} keeps its list.` : ''), this.listedNotOpened ? 15000 : 4000);
+    if (spare && added.size) this.dropUntouched(spare, spareChanges);
   }
 }

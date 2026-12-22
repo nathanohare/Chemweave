@@ -144,7 +144,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
   ],
   "Chemweave's own JSON file or setting, read with JSON.parse (not registered yet: needs a sample of each)": [
     'src/settings.ts#parseSettings', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
-    'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary',
+    'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary', 'src/library/online.ts#parseZoteroLink',
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
   'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer', 'src/ai/ink-read.ts#readInkAnswer'],

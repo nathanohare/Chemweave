@@ -13,6 +13,8 @@ const isStored = (path: string): boolean => {
   const parts = path.toLowerCase().split('/');
   return parts.length > 2 && parts[parts.length - 1] === PRIVATE_DIR && parts[parts.length - 3] === COMPOUNDS_DIR;
 };
+/** What a line ends with when its folder can't be listed, or its file read. */
+const UNREAD = '|unread';
 /** Folders listed at a time (each is a call to the app). */
 const AT_ONCE = 8;
 /** Folders inside folders looked into: far deeper than any project's. */
@@ -30,19 +32,19 @@ function markOf(b: Uint8Array): string {
  * snapshots and build folders apart). project.json isn't among them: it is written for things that
  * change no page, and what it holds is compared by itself. Nor is a link, which is never read
  * through. A folder that can't be listed has one line saying so, the same each time, so it alone
- * never makes the project look changed at every check.
+ * never makes the project look changed at every check (nor when it is listed again: knownMarks).
  */
 export async function folderMarks(folder: SiFolder): Promise<string[]> {
   const out: string[] = [];
   const read = async (rel: string): Promise<string[]> => {
     const inside: string[] = [];
     let entries;
-    try { entries = await folder.entries(rel); } catch { out.push(`${rel}/|unread`); return inside; }
+    try { entries = await folder.entries(rel); } catch { out.push(`${rel}/${UNREAD}`); return inside; }
     for (const e of entries) {
       if (e.link || (!rel && (APART.has(e.name.toLowerCase()) || e.name === PROJECT_FILE))) continue;
       const path = rel ? `${rel}/${e.name}` : e.name;
       if (e.folder) { if (!isStored(path)) inside.push(path); continue; }
-      const when = e.modified ?? await folder.readBytes(path).then((b) => (b ? markOf(b) : ''), () => 'unread');
+      const when = e.modified ?? await folder.readBytes(path).then((b) => (b ? markOf(b) : ''), () => UNREAD.slice(1));
       out.push(`${path}|${e.size ?? ''}|${when}`);
     }
     return inside;
@@ -56,4 +58,26 @@ export async function folderMarks(folder: SiFolder): Promise<string[]> {
     next = found;
   }
   return out.sort();
+}
+
+/**
+ * `now`, a project's marks read again, with what couldn't be read this time as it was before (`was`):
+ * a folder that can't be listed at one check, and can at the next, is not a change. What it held is
+ * kept in its place, so a change made in it meanwhile is still seen once it can be listed.
+ */
+export function knownMarks(was: string[], now: string[]): string[] {
+  const lost = now.filter((l) => l.endsWith(UNREAD));
+  if (!lost.length) return now;
+  const kept = new Set(now);
+  for (const line of lost) {
+    // (a folder's line begins with its path and a slash, a file's with its path and its size; the project's own folder's path is empty)
+    const start = line.slice(0, -UNREAD.length);
+    const folder = start.endsWith('/');
+    const before = was.filter((l) => (start === '/' ? true : folder ? l.startsWith(start) : l.startsWith(`${start}|`)));
+    // (nothing known of it from before: it stays as one that can't be read)
+    if (!before.length) continue;
+    kept.delete(line);
+    for (const l of before) kept.add(l);
+  }
+  return [...kept].sort();
 }

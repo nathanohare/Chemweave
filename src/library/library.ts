@@ -100,6 +100,9 @@ export interface LibCollection {
   zotero?: string;
 }
 
+/** What a library file's lists hold that can't be read as their items, by list. */
+export type UnreadItems = Partial<Record<'references' | 'compounds' | 'collections', unknown[]>>;
+
 export interface LibraryData {
   version: 1;
   references: LibReference[];
@@ -107,6 +110,8 @@ export interface LibraryData {
   collections: LibCollection[];
   /** What was deleted, and when (so a copy on another computer doesn't bring it back). */
   deleted: Record<string, number>;
+  /** Items of the file's lists that can't be read (a compound with no structure, say): written back in their lists as they were. */
+  unread?: UnreadItems;
   /** The file's other top-level parts, which this version doesn't know: written back as they were. */
   extra?: Record<string, unknown>;
 }
@@ -248,14 +253,24 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     const seen = new Set<string>();
     return xs.filter((x): x is T => !!x && !seen.has(x.id) && !!seen.add(x.id));
   };
+  const unread: UnreadItems = {};
+  /** A list's items; what can't be read as one is set apart (unread), never dropped: the next save would take it out of the file. */
+  const items = <T extends { id: string }>(name: keyof UnreadItems, read: (x: unknown) => T | null): T[] => {
+    const list: unknown[] = Array.isArray(raw[name]) ? raw[name] : [];
+    const got = list.map((x) => (x && typeof x === 'object' && !Array.isArray(x) ? read(x) : null));
+    const left = list.filter((_, i) => !got[i]);
+    if (left.length) unread[name] = left;
+    return byId(got);
+  };
   // (parts added by a later version of the same file version are kept, and saved back as they were)
   const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_PARTS.has(k)));
   return {
     version: 1,
-    references: byId((Array.isArray(raw.references) ? raw.references : []).map((r) => cleanLibRef(r))),
-    compounds: byId((Array.isArray(raw.compounds) ? raw.compounds : []).map((c) => cleanCompound(c))),
-    collections: byId((Array.isArray(raw.collections) ? raw.collections : []).map((c) => cleanCollection(c))),
+    references: items('references', (r) => cleanLibRef(r)),
+    compounds: items('compounds', (c) => cleanCompound(c)),
+    collections: items('collections', (c) => cleanCollection(c)),
     deleted,
+    ...(Object.keys(unread).length ? { unread } : {}),
     ...(Object.keys(extra).length ? { extra } : {}),
   };
 }
@@ -282,8 +297,9 @@ export function libraryTextProblem(text: string): string | null {
   if (lists.some((k) => o[k] !== undefined && !Array.isArray(o[k])) || (o.deleted !== undefined && (!o.deleted || typeof o.deleted !== 'object'))) {
     return 'the file there is damaged, so it was left as it is';
   }
-  // (an object with none of a library's parts is some other file, not an empty library)
-  if (Object.keys(o).length && o.version === undefined && !lists.some((k) => k in o)) return 'the file there is not a library, so it was left as it is';
+  // (an object with none of a library's parts is some other file, not an empty library: this app always
+  // writes the lists, empty ones too. A version number alone, or nothing at all, doesn't make it one)
+  if (![...lists, 'deleted'].some((k) => o[k] !== undefined)) return 'the file there is not a library, so it was left as it is';
   return null;
 }
 
@@ -294,7 +310,9 @@ export function isLibraryText(text: string): boolean {
 
 export function libraryText(lib: LibraryData): string {
   // (the parts this version doesn't know go back at the top level, after its own)
-  const { extra, ...known } = lib;
+  // (and the items it couldn't read, at the end of their lists)
+  const { extra, unread, ...own } = lib;
+  const known = unread ? { ...own, references: [...own.references, ...unread.references ?? []], compounds: [...own.compounds, ...unread.compounds ?? []], collections: [...own.collections, ...unread.collections ?? []] } : own;
   const more = Object.entries(extra ?? {}).filter(([k]) => !KNOWN_PARTS.has(k));
   return JSON.stringify(more.length ? { ...known, ...Object.fromEntries(more) } : known, null, 1);
 }
@@ -307,6 +325,24 @@ export function sortMentions(ms: FileMention[]): FileMention[] {
     if (!had || m.seen > had.seen) best.set(m.path, m);
   }
   return [...best.values()].sort((a, b) => b.seen - a.seen).slice(0, MAX_MENTIONS);
+}
+
+/** The unread items of two copies of the library together, each once. */
+function mergeUnread(a: UnreadItems | undefined, b: UnreadItems | undefined): UnreadItems | undefined {
+  if (!a || !b) return a ?? b;
+  const out: UnreadItems = {};
+  for (const k of ['references', 'compounds', 'collections'] as const) {
+    const seen = new Set<string>();
+    const all = [...a[k] ?? [], ...b[k] ?? []].filter((x) => { const t = JSON.stringify(x); return !seen.has(t) && !!seen.add(t); });
+    if (all.length) out[k] = all;
+  }
+  return out;
+}
+
+/** What to say of the items a library's file holds that can't be read, or ''. */
+export function unreadNote(lib: Pick<LibraryData, 'unread'>): string {
+  const n = Object.values(lib.unread ?? {}).reduce((sum, list) => sum + (list?.length ?? 0), 0);
+  return n ? `${n} item${n === 1 ? '' : 's'} in your library’s file can’t be read, so ${n === 1 ? 'it isn’t' : 'they aren’t'} listed. ${n === 1 ? 'It stays' : 'They stay'} in the file.` : '';
 }
 
 type Stamped = { id: string; modified: number };
@@ -333,12 +369,14 @@ function mergeList<T extends Stamped>(a: T[], b: T[], deleted: Record<string, nu
 export function mergeLibraries(a: LibraryData, b: LibraryData): LibraryData {
   const deleted: Record<string, number> = { ...a.deleted };
   for (const [k, v] of Object.entries(b.deleted)) deleted[k] = Math.max(deleted[k] ?? 0, v);
+  const unread = mergeUnread(a.unread, b.unread);
   return {
     version: 1,
     references: mergeList(a.references, b.references, deleted),
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
     collections: mergeList(a.collections, b.collections, deleted),
     deleted,
+    ...(unread ? { unread } : {}),
     // (the parts neither knows: the first's, as it is the file read from disk where there is one)
     ...(a.extra || b.extra ? { extra: { ...b.extra, ...a.extra } } : {}),
   };

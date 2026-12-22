@@ -177,12 +177,28 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   });
 }
 
-/** Zotero's collections as library collections ("z-" and Zotero's key, so a second sync finds them). */
-export function zoteroCollections(list: Json[], now = Date.now(), library?: string): LibCollection[] {
+/**
+ * The id each Zotero collection has here, by its key: "z-" and the key, so a second sync finds it. A
+ * key is its library's own, so where another library's collection has that id already (`had`), it is
+ * "z-", the library and the key.
+ */
+function collectionIds(list: Json[], had: LibCollection[], library?: string): Map<string, string> {
+  const byId = new Map(had.map((c) => [c.id, c]));
+  return new Map(list.map((c) => {
+    const key = str(c.key), short = `z-${key}`, long = `z-${library}-${key}`;
+    const owner = byId.get(short)?.zotero;
+    const taken = !!library && (byId.has(long) || (!!owner && owner !== library && owner !== UNKNOWN_LIBRARY));
+    return [key, taken ? long : short];
+  }));
+}
+
+/** Zotero's collections as library collections, with the ids they have here (`ids`, collectionIds). */
+export function zoteroCollections(list: Json[], now = Date.now(), library?: string, ids = collectionIds(list, [], library)): LibCollection[] {
+  const idOf = (key: string) => ids.get(key) ?? `z-${key}`;
   return list.map((c) => {
     const d = (c.data ?? {}) as Json;
     const parent = str(d.parentCollection);
-    return { id: `z-${str(c.key)}`, name: str(d.name) || 'Zotero collection', kind: 'references' as const, ...(parent && parent !== 'false' ? { parent: `z-${parent}` } : {}), modified: now, ...(library ? { zotero: library } : {}) };
+    return { id: idOf(str(c.key)), name: str(d.name) || 'Zotero collection', kind: 'references' as const, ...(parent && parent !== 'false' ? { parent: idOf(parent) } : {}), modified: now, ...(library ? { zotero: library } : {}) };
   });
 }
 
@@ -226,6 +242,20 @@ export async function fetchZotero(link: ZoteroLink, get: WebGet): Promise<Zotero
   return { collections, items };
 }
 
+/** The Zotero link kept on this computer can be opened but not read as one: trying again won't help, connecting again does. */
+export class DamagedZoteroLinkError extends Error {}
+
+/** The Zotero link from its file's text (null when none is kept). One cut short or changed by hand throws DamagedZoteroLinkError, never taken for none. */
+export function parseZoteroLink(text: string | null): ZoteroLink | null {
+  if (text === null) return null;
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { throw new DamagedZoteroLinkError('damaged, cut short'); }
+  if (raw === null) return null;
+  const { library, key, version } = raw as Partial<Record<keyof ZoteroLink, unknown>>;
+  if (typeof library !== 'string' || typeof key !== 'string') throw new DamagedZoteroLinkError('damaged');
+  return { library, key, version: typeof version === 'number' && Number.isFinite(version) ? version : 0 };
+}
+
 /** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
 export const UNKNOWN_LIBRARY = 'unknown';
 
@@ -238,8 +268,8 @@ export const UNKNOWN_LIBRARY = 'unknown';
  * library are taken as its own. It never decides whose a collection is.
  */
 export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLink, now = Date.now(), lastLibrary: string | null = link.library): ZoteroSync {
-  const cols = zoteroCollections(got.collections, now, link.library);
-  const colIds = new Map(cols.map((c) => [c.id.slice(2), c.id]));
+  const colIds = collectionIds(got.collections, lib.collections, link.library);
+  const cols = zoteroCollections(got.collections, now, link.library, colIds);
   // (an item's key is its library's own: a reference from another library that has the same key is another
   // paper. One brought in before the library was recorded is the library synced last's; with none known, its key decides)
   const libraryOf = (r: LibReference): string => r.zotero!.library || (lastLibrary ?? '');

@@ -88,9 +88,12 @@ fn keys_to_change(path: &std::path::Path) -> Result<HashMap<String, Saved>, Stri
 
 /// Write the keys file through a temporary file next to it that only this user can read from the
 /// start (so the keys are never readable by others, even for a moment, and a full disk or a crash
-/// never leaves a half-written file where the keys were).
+/// never leaves a half-written file where the keys were). When the keys file is a symbolic link (kept
+/// with the person's other settings files, say), the file it leads to is written, as it is the one
+/// read, and the link stays.
 fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
+    let path = &crate::folders::read_links(path)?;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".saving");
     let tmp = PathBuf::from(tmp);
@@ -198,7 +201,11 @@ fn web_address(base: &str) -> bool {
     b.starts_with("https://") || b.starts_with("http://")
 }
 
-#[tauri::command]
+/// One change to the keys file at a time: each reads it, changes it and writes it whole, so of two at
+/// once the later would write back the file without the other's key.
+static CHANGING_KEYS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[tauri::command(async)]
 pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: String) -> Result<(), String> {
     if !known(&provider) {
         return Err("Unknown AI service.".into());
@@ -208,6 +215,7 @@ pub fn ai_key_set(app: tauri::AppHandle, provider: String, key: String, base: St
         return Err("The address must start with http:// or https://.".into());
     }
     let path = keys_file(&app)?;
+    let _one = CHANGING_KEYS.lock().unwrap_or_else(|e| e.into_inner());
     let mut keys = keys_to_change(&path)?;
     if key.trim().is_empty() {
         keys.remove(&provider);
@@ -331,6 +339,20 @@ mod local_tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"b\":2}");
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["ai-keys.json"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_keys_file_that_is_a_link_stays_one() {
+        let dir = temp("link");
+        std::fs::create_dir_all(dir.join("mine")).unwrap();
+        std::fs::write(dir.join("mine/keys.json"), "{}").unwrap();
+        let path = dir.join("ai-keys.json");
+        std::os::unix::fs::symlink("mine/keys.json", &path).unwrap();
+        write_private(&path, "{\"a\":1}").unwrap();
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(dir.join("mine/keys.json")).unwrap(), "{\"a\":1}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
