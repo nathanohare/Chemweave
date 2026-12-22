@@ -12,7 +12,7 @@ import type { NamedStyle } from '../document/document';
 import { COUNT_NAMES, ENDS, HEADING_PRESETS, headingExample, headingFormat, presetOf, storedFormat, storeHeadingFormat, type CountStyle, type HeadingFormat } from '../si/heading-format';
 import { dateText, MARGIN_MAX, MARGIN_MIN, NUMBER_STYLES, PAPER_SIZES, pageSettings, storePageSettings } from '../si/page-setup';
 import { siDrawingStyle, storeSiDrawingStyle } from '../si/drawing-style';
-import { projectLayout, setProjectLayout } from '../si/scheme-edit';
+import { projectLayout, storeProjectLayout } from '../si/scheme-edit';
 import { readSchemeLayout, schemeLayoutFields } from './si-scheme';
 import { askChoice } from './ask';
 import { addInfo } from './info-tip';
@@ -258,7 +258,8 @@ async function schemes(p: SiProject, host: SiSettingsHost): Promise<void> {
   const now = projectLayout(p);
   const got = await ask('Schemes', schemeLayoutFields(now), { ok: 'Save', note: 'How every scheme page is laid out unless its own Layout (Scheme ▸ Layout) says otherwise.' });
   if (!got || p.readOnly) return;
-  await host.save(() => setProjectLayout(p, { ...now, ...readSchemeLayout(got) }));
+  // (host.save saves the settings, once)
+  await host.save(() => storeProjectLayout(p, { ...now, ...readSchemeLayout(got) }));
 }
 
 // ---------------------------------------------------------------- NMR impurities

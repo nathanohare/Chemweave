@@ -23,8 +23,69 @@ const partsOf = (num: string, cell: boolean): string => {
 /** The pattern of a dr: all its parts, else its two. `cell`: in a table's cell or a value of its own, where a letter after it is a footnote's, not a unit. */
 export const drPattern = (num: string, cell = false): string => String.raw`(?:${partsOf(num, cell)}|${num}\s*:\s*${num})`;
 
-/** A ratio that is the label's own, after it ("dr" in "at 12:30:45 dr 5:1"), not one with a label of its own ("10:1 dr 5:1 rr"); read in text with single spaces. */
-const OWN_AFTER = /^\s?[=:]?\s?[<>≥≤]?\s?\d+(?:\.\d+)?(?:\s?:\s?\d+(?:\.\d+)?)+(?!\.?\d|\s?:\s?\d|\s?(?:[der]\.?r\b|r\.?s\b|[EZ]\s?\/))/i;
+const RATIO_NEXT = /^\s?([=:]?)\s?[<>≥≤]?\s?\d+(?:\.\d+)?(?:\s?:\s?\d+(?:\.\d+)?)+(?!\.?\d|\s?:\s?\d)/;
+const LABEL_NEXT = /^\s?(?:[der]\.?\s?r(?![A-Za-z])\.?|r\.?s(?![A-Za-z])\.?|[EZ]\s?\/\s?[EZ](?![A-Za-z]))/i;
+/** How much of a text after a label is looked at for its ratio. */
+const NEXT_REACH = 160;
+
+/** Whether a ratio stands right after a label that ends at `end`, whosever it is. */
+export const ratioNext = (text: string, end: number): boolean => RATIO_NEXT.test(oneSpace(text.slice(end, end + NEXT_REACH)));
+
+/**
+ * Whether the ratio after a label (dr, er, rr, E/Z) that ends at `end` is that label's own: "dr" in "at 12:30:45 dr 5:1"
+ * and in "dr 10:1 er 97:3", but not in "10:1 dr 97:3 er", where 97:3 is the er's. With "=" between them it always is.
+ */
+export function ratioAfterIsOwn(text: string, end: number): boolean {
+  // (a pattern can end before the last point of "d.r.")
+  const from = text[end] === '.' && text[end - 2] === '.' ? end + 1 : end;
+  let rest = oneSpace(text.slice(from, from + NEXT_REACH));
+  for (let k = 0; k < 6; k++) {
+    const ratio = RATIO_NEXT.exec(rest);
+    if (!ratio) return false;
+    if (ratio[1] === '=') return true;
+    rest = rest.slice(ratio[0].length);
+    const label = LABEL_NEXT.exec(rest);
+    if (!label) return true;
+    rest = rest.slice(label[0].length);
+  }
+  return true;
+}
+
+const COMMA_RATIO = /\d{1,3}(?:,\d{1,3})?(?:\s?:\s?\d{1,3}(?:,\d{1,3})?){1,6}/g;
+const LABEL_LAST = /(?:^|[^A-Za-z])(?:[der]\.?\s?r\.?|[EZ]\s?\/\s?[EZ])\s?[=:]?\s?[<>≥≤]?\s?$/i;
+
+/**
+ * The text with the decimal commas of its ratios as points ("9,5:1 dr" is 9.5:1, "97,5:2,5 er" 97.5:2.5), so that no
+ * reader takes a part of one for the whole. As many characters as before, so places stay the same. Only of a ratio with
+ * a label beside it (`cell`: or of any, in a table's cell). Two ratios with only a comma between them, "10:1,97:3", are
+ * told from one of three parts by its sum, 100.
+ */
+export function ratioPoints(text: string, cell = false): string {
+  if (!text.includes(',') || !text.includes(':')) return text;
+  return text.replace(COMMA_RATIO, (r: string, at: number) => {
+    if (!r.includes(',')) return r;
+    const after = text.slice(at + r.length, at + r.length + 12);
+    if (/[\w.,]/.test(text[at - 1] ?? '') && !/%,$|[A-Za-z],$/.test(text.slice(Math.max(0, at - 2), at))) return r;
+    if (/^(?:\.?\d|,\d|\s?%)/.test(after)) return r;
+    if (!cell && !LABEL_NEXT.test(after) && !LABEL_LAST.test(text.slice(Math.max(0, at - 16), at))) return r;
+    const parts = r.split(':').map((p) => parseFloat(p.replace(',', '.')));
+    if (parts.length > 2 && Math.abs(parts.reduce((t, p) => t + p, 0) - 100) > 1) return r;
+    // (an ee and an er with only a comma between them: "94,97:3")
+    const off = (first: number): number => Math.abs(first + parts[1] - 100);
+    if (parts.length === 2 && off(parts[0]) > 1 && off(parseFloat(/,(\d+)\s?:/.exec(r)?.[1] ?? '')) <= 1) return r;
+    return r.replace(/,/g, '.');
+  });
+}
+
+/** The text with an er written with a slash, "97/3 er", as "97:3 er" (as many characters). `cell`: of a cell or value of its own, where two numbers of 100 together are one without a label. */
+export function slashErs(text: string, cell = false): string {
+  if (!text.includes('/')) return text;
+  const own = text.replace(/(\d{1,3}(?:[.,]\d{1,3})?\s?)\/(\s?\d{1,3}(?:[.,]\d{1,3})?\s?)(?=(?:er|e\.\s?r\.?)(?![A-Za-z]))/gi, (m, a: string, b: string, at: number) => (/[\w./]/.test(text[at - 1] ?? '') ? m : `${a}:${b}`));
+  if (!cell || own !== text) return own;
+  const m = /^(\s?[<>≥≤]?\s?(\d{1,3}(?:[.,]\d{1,3})?)\s?)\/(\s?(\d{1,3}(?:[.,]\d{1,3})?))(?=\s?$|\s?[(,;])/.exec(text);
+  if (!m || Math.abs(parseFloat(m[2].replace(',', '.')) + parseFloat(m[4].replace(',', '.')) - 100) > 1) return text;
+  return `${m[1]}:${m[3]}${text.slice(m[0].length)}`;
+}
 /** Words a compound's or an entry's number follows: that number is a label, though a colon comes after it. */
 const LABELLED = /\b(?:compounds?|cmpds?|entry|entries|example|run|no\.?)\s*$/i;
 const PRODUCT = /\b(?:products?|isomers?|for)\s*$/i;
@@ -37,8 +98,7 @@ const PRODUCT = /\b(?:products?|isomers?|for)\s*$/i;
 export function drBeforeLabel(text: string, at: number, end: number, value: string): boolean {
   const before = text.slice(Math.max(0, at - 24), at);
   const parts = value.split(':');
-  const inside = /[\d.]$|\d\s*:\s*$/.test(before);
-  if ((parts.length > 2 || inside) && OWN_AFTER.test(oneSpace(text.slice(end, end + 80)))) return false;
+  if (ratioAfterIsOwn(text, end)) return false;
   if (parts.length === 2) return true;
   if (/[\d.]$/.test(before)) return false;
   // (no label has a sign: "compound >20:1:1 dr")

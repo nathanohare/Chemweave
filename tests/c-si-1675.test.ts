@@ -18,12 +18,16 @@ import * as T from '../src/si/si-import-text';
 import * as Rd from '../src/si/si-import-read';
 import { parseMarkup } from '../src/si/markup';
 import { askImport } from '../src/ui/si-import-dialog';
-import { headerField, rowFields } from '../src/si/ms-parse';
+import { eeValue } from '../src/si/ms-check';
+import { headerField, parseValues, rowFields } from '../src/si/ms-parse';
 import { readDocx } from '../src/si/ms-read';
 import { splitRows, tableValues } from '../src/si/ms-reports';
 import { projectWarnings } from '../src/si/project-warnings';
+import { projectLayout } from '../src/si/scheme-edit';
 import { SiProjectError, type Json } from '../src/si/project';
 import { spectrumItems } from '../src/si/spectra';
+import { siSettingsWindow } from '../src/ui/si-settings';
+import { schemeLayoutFields } from '../src/ui/si-scheme';
 import { SiSpectraPage } from '../src/ui/si-spectra';
 import { flashes, makeMode, modalWindows, openProject, show, tabOf, tick } from './review-batch06-helpers';
 import { strToU8, zipSync } from 'fflate';
@@ -71,6 +75,50 @@ describe('Import SI', () => {
     expect(I.parseHrms('HRESIMS-calcd 185.9904, found 185.9901.')[0].ionization).toBe('ESI');
     const c = readData('HREIMS− m/z calcd for C6F6 185.9904, found 185.9901.');
     expect(c.values.hrms).toMatchObject({ ionization: 'EI−', adduct: '[M]−•' });
+  });
+
+  it('reads the sign of negative EI after the analyzer, in words, or in the ion', () => {
+    // (no source needed: only the ionization and the ion's sign are read, no mass is worked out)
+    const hrms = (head: string, ion = ''): unknown[] => { const v = readData(`${head} calcd for C6F6${ion} 185.9904, found 185.9901.`).values.hrms!; return [v.ionization, v.adduct]; };
+    expect(hrms('HRMS EI⁻ m/z')).toEqual(['EI⁻', '[M]−•']);
+    expect(hrms('HRMS EI-TOF (−) m/z')).toEqual(['EI-TOF (−)', '[M]−•']);
+    expect(hrms('HRMS EI negative m/z')).toEqual(['EI, negative', '[M]−•']);
+    expect(hrms('HREIMS neg. m/z')).toEqual(['EI, negative', '[M]−•']);
+    for (const ion of [' M•−', ' (M•−)', ' M•⁻', ' M•']) expect(hrms('HRMS EI (−) m/z', ion)[1]).toBe('[M]−•');
+    expect(hrms('HRMS EI m/z', ' M+•')[1]).toBe('[M]+•');
+    // (a hyphen before a voltage is no sign)
+    for (const head of ['HREIMS- 70 eV m/z', 'HRMS EI- 70 eV m/z', 'HRMS EI-TOF m/z']) expect(hrms(head)[1]).toBe('[M]+•');
+  });
+
+  it('reads a dr or er printed with decimal commas', () => {
+    expect(readData('Colorless oil (45 mg, 90%, 9,5:1 dr).').values.dr).toEqual({ value: '9.5:1' });
+    expect(readData('Colorless oil (45 mg, 90%). 12,5:1 dr.').values.dr).toEqual({ value: '12.5:1' });
+    expect(readData('dr = 9,5:1.').values.dr).toEqual({ value: '9.5:1' });
+    expect(readData('Colorless oil (45 mg, 90%, 97,5:2,5 er).').values.ee).toEqual({ value: '97.5:2.5 er' });
+    // (a comma between two ratios is no decimal one)
+    expect(readData('dr 10:1,97:3 er.').values).toMatchObject({ dr: { value: '10:1' }, ee: { value: '97:3 er' } });
+    // (Manuscript Check reads them the same way, in text and in a table's cells)
+    expect(parseValues('3a, 90%, 9,5:1 dr')).toMatchObject({ dr: '9.5:1' });
+    expect(parseValues('3a, 97,5:2,5 er')).toMatchObject({ er: '97.5:2.5', ee_from_er: 95 });
+    expect(rowFields({ Product: '3a', er: '97,5:2,5', dr: '9,5:1' })).toMatchObject({ er: '97.5:2.5', dr: '9.5:1' });
+    expect(rowFields({ Product: '3a', 'ee / er': '94,97:3' })).toMatchObject({ ee: '94', er: '97:3' });
+  });
+
+  it('gives each of two ratios side by side to its own label', () => {
+    for (const both of ['10:1 dr 97:3 er', 'd.r. 10:1 e.r. 97:3', '97:3 er 10:1 dr', 'er 97:3 dr 10:1', '10:1 dr, 97:3 er']) {
+      for (const text of [`Colorless oil (45 mg, 90%, ${both}).`, `Colorless oil (45 mg, 90%). ${both}.`]) expect([text, readData(text).values]).toMatchObject([text, { dr: { value: '10:1' }, ee: { value: '97:3 er' } }]);
+      expect([both, parseValues(`3a, ${both}`)]).toMatchObject([both, { dr: '10:1', er: '97:3' }]);
+    }
+    expect(I.parseDr('10:1 dr 5:1 rr').value).toBe('10:1');
+  });
+
+  it('keeps the dr of a yield with no colon, how it was measured, and the text after it', () => {
+    for (const y of ['Yield 45 mg (90%, 10:1 dr).', 'Yield = 45 mg (90%, 10:1 dr).']) expect(readData(y).values).toMatchObject({ yield: { mass: '45', percent: '90' }, dr: { value: '10:1' } });
+    expect(readData('Yield 45 mg (90%, 97:3 er).').values.ee).toEqual({ value: '97:3 er' });
+    expect(readData('Yield: 45 mg, 90%, 10:1 dr (NMR).').values.dr).toEqual({ value: '10:1', method: 'NMR' });
+    const c = readData('Colorless oil (45 mg, 90%). 10:1 dr. The minor isomer decomposes on standing.');
+    expect(c.values.dr).toEqual({ value: '10:1' });
+    expect(c.unrecognised).toEqual(['The minor isomer decomposes on standing.']);
   });
 
   it('keeps the name typed for a section with no heading when a heading’s level changes', () => {
@@ -130,6 +178,17 @@ describe('Manuscript Check', () => {
   });
 });
 
+describe('Manuscript Check, an er with a slash', () => {
+  it('is read as a ratio, not as an ee', () => {
+    // (no source needed: ee = |major − minor| for parts that add up to 100, so 95/5 is 90% ee)
+    expect([eeValue('95/5'), eeValue('97/3 er'), eeValue('97,5/2,5 er')].map((v) => v?.[1])).toEqual([90, 94, 95]);
+    expect(eeValue('95% ee')?.[1]).toBe(95);
+    expect(rowFields({ Product: '3a', '% er': '95/5' })).toMatchObject({ er: '95:5' });
+    expect(rowFields({ Product: '3a', 'ee (%)': '95/5' })).toEqual({ product_id: '3a', er: '95:5' });
+    expect(parseValues('3a, 97/3 er')).toMatchObject({ er: '97:3', ee_from_er: 94 });
+  });
+});
+
 describe('HRMS reports', () => {
   it('read a table headed “m/z exp.” and “m/z calcd”', () => {
     // (no source needed: made-up numbers for the reader)
@@ -158,6 +217,18 @@ describe('A change that can’t be saved', () => {
     expect(save).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(p.settings)).toBe(was);
     expect(flashes.join(' ')).toContain('It could not be saved.');
+  });
+
+  it('is written once from the Schemes page of Project Settings, so memory and file can’t differ', async () => {
+    const { p } = await openProject();
+    const save = vi.spyOn(p, 'saveSettings');
+    let saves = 0;
+    answers = Object.fromEntries(schemeLayoutFields(projectLayout(p)).filter((x) => 'value' in x).map((x) => [x.name, String(x.value ?? '')]));
+    answers.gap_mm = '6';
+    siSettingsWindow(p, { save: async (change: () => unknown) => { await change(); saves++; } } as never, 'schemes');
+    await vi.waitFor(() => expect(saves).toBe(1));
+    expect(save).not.toHaveBeenCalled();
+    expect(p.settings.schemes).toMatchObject({ gap_mm: 6 });
   });
 
   it('of one compound doesn’t stop Apply Defaults to All Spectra for the others', async () => {

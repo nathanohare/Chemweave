@@ -17,7 +17,7 @@ import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { goesOnAsSentence } from './caption-sentence';
-import { CELL_NOTE, drBeforeLabel, drPattern } from './dr';
+import { CELL_NOTE, drBeforeLabel, drPattern, ratioAfterIsOwn, ratioPoints, slashErs } from './dr';
 
 const NORM: Record<string, string> = {
   '−': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '：': ':', '∶': ':',
@@ -77,6 +77,11 @@ const CASE_SENSITIVE = new Set(['ez', 'time', 'scale', 'temperature']);
 const compile = ([k, p, own]: (typeof PATTERNS)[number]): [string, RegExp] => {
   const re = new RegExp(p, CASE_SENSITIVE.has(k) ? 'g' : 'gi');
   if (k === 'dr' && p.startsWith('(?<v>')) return [k, guarded(re, (m, s) => drBeforeLabel(s, m.index, m.index + m[0].length, m.groups!.v))];
+  // (a ratio between two labels is one's only: "10:1 dr 97:3 er", "d.r. 10:1 e.r. 97:3")
+  if (['er', 'dr', 'rr', 'ez'].includes(k)) {
+    return [k, guarded(re, (m, s) => (p.startsWith('(?<v>') ? !ratioAfterIsOwn(s, m.index + m[0].length)
+      : /[=:]\s*$/.test(m[0].slice(0, -m.groups!.v.length)) || ratioAfterIsOwn(s, m.index + m[0].length - m.groups!.v.length)))];
+  }
   return [k, own ? notAfter(re, /[\w.-]/) : re];
 };
 const COMPILED = PATTERNS.map(compile);
@@ -194,7 +199,7 @@ export const parseValues = (text: string): Values => valuesWithPlaces(text).foun
 /** parseValues, with the text it read (normalized) and the places in it that its values take up. */
 function valuesWithPlaces(text: string): { found: Values; t: string; spans: [number, number][] } {
   // (runs of spaces read as one: the patterns below would retry from each space of a long run)
-  const t = oneSpace(normalize(text));
+  const t = ratioPoints(slashErs(oneSpace(normalize(text))));
   const found: Values = {};
   const spans: [number, number][] = [];
   const taken = (a: number, b: number): boolean => spans.some(([x, y]) => a < y && b > x);
@@ -661,6 +666,8 @@ export function rowFields(cells: Record<string, string>): Values {
     const f = headerField(k);
     const [clean, notes] = splitFootnotes(normalize(v));
     let vv = clean.trim();
+    // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
+    if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? vv : slashErs(vv, true), true);
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
