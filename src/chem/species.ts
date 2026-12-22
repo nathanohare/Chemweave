@@ -19,6 +19,7 @@ import { atomLabelGraph, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, 
 import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
+import { reagentPieces } from './stoichiometry';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 
@@ -641,6 +642,11 @@ export interface PlacedSpecies {
   drawn?: MiniGraph;
 }
 
+/** One reagent's name (a piece of reagentPieces, not a whole text box) without its phase and what comes after: HCl (g), HCl (g) in dioxane, NH3 (l) at reflux. */
+export function withoutPhase(name: string): string {
+  return name.replace(/ ?\((?:g|l|s|aq)\)(?: (?:in|at) .*)?$/, '');
+}
+
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
  * (Copy Reaction as SMILES, Stoichiometry Table): such text stays text in the drawing's own formula
@@ -650,7 +656,12 @@ export interface PlacedSpecies {
 export function reagentSpecies(doc: Doc, c: Caption, m?: Measure): Species | null {
   const r = captionReading(doc, c, m);
   if (r.species || r.why !== 'arrow') return r.species;
-  return readSpecies(chemText(c.runs));
+  const text = chemText(c.runs).trim(), whole = readSpecies(text);
+  if (whole) return whole;
+  // (a phase and what follows it are left off one reagent alone: "NH3 (l) at reflux, NaBH4" names two, and
+  // an amount, "HCl (g) in dioxane (2 equiv)", is one the Stoichiometry Table reads with its reagent)
+  const [piece, next] = reagentPieces(text);
+  return !piece || next || piece.equiv !== undefined || piece.conc !== undefined ? null : readSpecies(withoutPhase(piece.name));
 }
 
 /**

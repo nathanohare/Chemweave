@@ -806,9 +806,11 @@ export const axialStyle = { helicity: false };
 
 /** A worked-out descriptor as shown: Ra and Sa become M and P when helicity is chosen (Ra = M, Sa = P). */
 export function shownDescriptor(d: string): string {
-  if (!axialStyle.helicity) return d;
-  return d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d;
+  return axialStyle.helicity ? asHelicity(d) : d;
 }
+
+/** Ra and Sa as helicity, M and P; any other descriptor as it is. */
+const asHelicity = (d: string): string => (d === 'Ra' ? 'M' : d === 'Sa' ? 'P' : d);
 
 /**
  * Text of an atom's stereo label as drawn, or null for none. A label typed by hand stays as typed;
@@ -824,8 +826,9 @@ export function stereoDisagrees(kind: 'a' | 'b', x: Atom | Bond, info: StereoInf
   if (!l?.fromFile || l.manual || !info?.asFirst?.(kind, x.id)) return null;
   const d = kind === 'a' ? info.atom(x.id) : info.bond(x.id);
   if (!d) return null;
-  const rules = `(${shownDescriptor(d)})`;
-  return rules === l.text.trim() ? null : { file: l.text.trim(), rules };
+  // (either way of writing a chiral axis agrees, whichever Settings shows: (Ra) and (M) are one)
+  const file = l.text.trim();
+  return file === `(${d})` || file === `(${asHelicity(d)})` ? null : { file, rules: `(${shownDescriptor(d)})` };
 }
 
 export function atomStereoText(a: Atom, info: StereoInfo | null): string | null {
@@ -1263,7 +1266,8 @@ export class StereoPlacer {
     let text = kind === 1 ? atomStereoText(x as Atom, info) : bondStereoText(x as Bond, info);
     if (!text && preview && this.preview && !x.showStereo && !x.stereoLabel) {
       const d = kind === 1 ? info?.atom(x.id) : info?.bond(x.id);
-      if (d) text = `(${d})`;
+      // (as the renderer draws the preview: (M) for (Ra) when Settings writes axes as helicity)
+      if (d) text = `(${shownDescriptor(d)})`;
     }
     if (!text) return null;
     const saved = x.stereoLabel;

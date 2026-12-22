@@ -66,6 +66,8 @@ export interface FragmentResult {
   /** A polymer, (C2H4)n: its formula has the unit in brackets and its masses are the end groups' only. */
   polymer?: boolean;
   error?: string;
+  /** The engine gave no answer (it stopped, or took too long): client.ts stood in for it. */
+  engineFailed?: true;
 }
 
 /** One structure's SMILES (empty for a run of atoms too long for it), or the reason it can't be read. */
