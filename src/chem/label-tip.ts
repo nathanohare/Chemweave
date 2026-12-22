@@ -3,7 +3,7 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
@@ -73,10 +73,12 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
-  const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
+  const given = givenPairs(g, text, { ext: Math.round(sum) });
+  const formula = groupFormula(given ?? g, sum);
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
-  // hydrogens as the formula; review of PR #1083)
-  const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
+  // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
+  // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
+  const shown = given ? drawnComplex(g, text, Math.round(sum)) ?? given : g;
   // the bonds to the structure, as * atoms on the label's first atom, or on the atom a bond meets
   // (`joins`, labelTipJoins: the Cl of CH2Cl a metal's line is drawn to)
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };

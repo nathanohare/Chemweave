@@ -1554,7 +1554,8 @@ class CdxmlWriter {
     // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's: the
     // label is read with only the rest on its first atom, as the molfile writer reads it, or its
     // carbonyl C has no room left for its own =O)
-    const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative);
+    const laterAt = new Map<number, number>();
+    const later = a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id) && !joins.get(b.id)?.dative, laterAt);
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
     const read = chargedDiatomic(label, ext - later, a.charge) ?? labelGraph(label, readingBonds(label, ext - later, a.charge));
     const g = a.group ? atomLabelGraph(a, ext) : read;
@@ -1583,7 +1584,7 @@ class CdxmlWriter {
     }
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
-    const inner = a.group ? g : givenPairs(g, label, { files: true, ext }) ?? g;
+    const inner = a.group ? g : givenPairs(g, label, { files: true, ext: ext - later, later: laterAt }) ?? g;
     n.insertBefore(this.innerFragment(a, inner, donations, joins), n.firstChild);
   }
 
@@ -1898,7 +1899,8 @@ class CdxmlWriter {
     const old = [...this.page.getElementsByTagName('bracketedgroup')].filter(ours);
     const elId = (kind: Kind, id: number, names: string[]) => this.source(kind, id, names)?.getAttribute('id') ?? String(id);
     const made = repeatGroups(this.doc).filter((g) => g.inner.length).map((g) => {
-      const count = g.count;
+      // (a count of 0, which no Multiple Group has, is kept as the label it is)
+      const count = g.count || null;
       const e = this.el('bracketedgroup', {
         id: '', BracketedObjectIDs: g.inner.map((id) => this.nodeId(id)).join(' '),
         BracketUsage: count === null ? 'SRU' : 'MultipleGroup', SRULabel: count === null ? g.text : null, RepeatCount: count,
@@ -3393,7 +3395,7 @@ class CdxmlWriter {
         set('BracketType', s.pair ? t + 'Pair' : t);
         set('BoundingBox', box(s));
         // a repeat group's label: the usage, and the label text as ChemDraw shows it by the bracket
-        set('BracketUsage', s.repeat ? (repeatCount(s.repeat) === null ? 'SRU' : 'MultipleGroup') : null);
+        set('BracketUsage', s.repeat ? (!repeatCount(s.repeat) ? 'SRU' : 'MultipleGroup') : null);
         for (const c of kids(g)) if (c.nodeName === 'objecttag' && (c.getAttribute('Name') === 'bracketusage' || c.getAttribute('Name') === 'parameterizedBracketLabel')) g.removeChild(c);
         if (s.repeat) {
           const look = s.repeatLook;
@@ -3403,7 +3405,7 @@ class CdxmlWriter {
           const tag = this.el('objecttag', { TagType: 'Unknown', Name: 'bracketusage' });
           const tt = this.el('t', { p: pt(p), BoundingBox: box({ x1: p.x, y1: p.y - CAP * size, x2: p.x + w, y2: p.y }), CaptionLineHeight: 'variable' });
           const run = () => {
-            const sp = this.el('s', { font: this.fontId(), size: f2(size).replace(/\.00$/, ''), color: this.colorAttr(look?.color ?? s.color) ?? '0', face: look?.face ?? (repeatCount(s.repeat!) === null ? 2 : 0) });
+            const sp = this.el('s', { font: this.fontId(), size: f2(size).replace(/\.00$/, ''), color: this.colorAttr(look?.color ?? s.color) ?? '0', face: look?.face ?? (!repeatCount(s.repeat!) ? 2 : 0) });
             sp.textContent = s.repeat!;
             return sp;
           };

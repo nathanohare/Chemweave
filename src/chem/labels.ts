@@ -2241,11 +2241,19 @@ class LabelBuilder {
     // is one of its ligands, each copy on the metal: PdCl2(PPh3)2, Pd(PPh3)Cl, not a P–P chain; so
     // is carbon monoxide, Fe(CO)5. A group with free valence of its own, (CH2)3 in Zn(CH2)3CO2Et,
     // still links a chain)
-    const whole = () => sub.g.atoms.every((a, i) => {
-      if (sub.body.has(i) || a.dummy) return true;
-      const low = lowestValence(a.z, a.charge);
-      return low !== undefined && sub.used(i) >= low;
-    });
+    // (so is a group with one bond to make, a thiolate or phosphide, Pd(SMe)2: each copy on the metal, not
+    // an S–S chain. Counted by each atom's lowest valence, an abbreviation's by its one bond: the P of PMe3
+    // has none left and the S of SMe one, whatever their higher valences would hold)
+    const whole = () => {
+      let free = 0;
+      return sub.g.atoms.every((a, i) => {
+        if (sub.body.has(i) || a.dummy) return true;
+        const low = sub.heads.has(i) ? undefined : lowestValence(a.z, a.charge);
+        if (!sub.heads.has(i) && low === undefined) return false;
+        free += low === undefined ? sub.open(i) : Math.max(0, low - sub.used(i));
+        return free <= 1;
+      });
+    };
     const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2 && !it.charge
       && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
     const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
@@ -3398,6 +3406,16 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
     }
   }
   return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };
+}
+
+/**
+ * The atom a bond at character `ch` of a label meets, in the label read without the bonds at its later
+ * atoms: `ext` is its valence with them and `read` without. Read so, the label can start from its other
+ * end (Ph3PPdCl from its P, not its Cl), so the atom is the one of that reading. Null: its first atom.
+ */
+export function laterAtom(label: string, ext: number, read: number, ch: number, takes: number, toMetal: boolean): number | null {
+  const k = labelAtomAt(label, ext, ch, takes, toMetal);
+  return k && read !== ext ? labelAtomAt(label, read, ch, takes, toMetal, read) ?? k : k;
 }
 
 const groupGraphs = new Map<string, MiniGraph>();

@@ -3,7 +3,7 @@
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, metalFormula } from './elements';
+import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
 import { stereoSense } from './stereo';
@@ -57,12 +57,13 @@ export function headDonations(doc: Doc, a: Atom): Set<number> {
  * `chelates: false`: in a file, a chelating ligand's other donor atoms get no coordination bond (as
  * files written before they did).
  * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
- * acyl's carbon has one, so it is not carbon monoxide).
+ * acyl's carbon has one, so it is not carbon monoxide). `later`: those it makes at its later atoms, by
+ * atom (one at the P of Ph3PPdCl leaves that P no lone pair to give).
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 export const LONE_PAIR: ReadonlySet<number> = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; later?: ReadonlyMap<number, number>; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   if (!NICKNAMES[body]) body = metalFormula(body);
@@ -72,8 +73,8 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   const bonds = kekulize(g);
   const metal = (i: number) => isMetal(g.atoms[i].z);
   const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
-  // (the label's own bonds to the structure, on its first atom: off the metal)
-  const outward = (i: number) => (i === 0 ? Math.max(0, opts.ext ?? 0) : 0);
+  // (the label's own bonds to the structure, on its first atom and its later ones: off the metal)
+  const outward = (i: number) => (i === 0 ? Math.max(0, opts.ext ?? 0) : 0) + (opts.later?.get(i) ?? 0);
   const d: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   let changed = false;
   const given = new Set<number>();
@@ -108,7 +109,9 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
       if (a.hCount > 0 && LONE_PAIR.has(a.z) && own + a.hCount === lowestValence(a.z, a.charge)) { given.add(i); changed = true; }
       return;
     }
-    if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {
+    // (or which the bond would take past the most it can have: the N of NMe3, whose fourth bond it would be)
+    const past = LONE_PAIR.has(a.z) && own === lowestValence(a.z, a.charge) && all > (maxValence(a.z, a.charge) ?? Infinity);
+    if (implicitHydrogens(a.z, own, a.charge) === 0 && (implicitHydrogens(a.z, all, a.charge) > 0 || past)) {
       d.atoms[i].hCount = 0;
       given.add(i);
       changed = true;
@@ -241,11 +244,11 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
  * (cod, nbd, dba: a bond from one atom would misstate it; only carbon monoxide's C is a lone-pair
  * donor) is left out, so it is drawn free beside the metal, as before. Undefined, so the formula is
  * drawn as its salt and free ligands, when nothing is left bonded or a ligand holds a metal of its
- * own written apart (dppf's iron, which would be left as a lone ion). `ext`: as for givenPairs, a
- * label's bond orders to the structure (Expand Label).
+ * own written apart (dppf's iron, which would be left as a lone ion). `ext` and `later`: as
+ * for givenPairs, a label's bond orders to the structure (Expand Label).
  */
-export function drawnComplex(g: MiniGraph, body: string, ext = 0): MiniGraph | undefined {
-  const d = givenPairs(g, body, { files: true, ext });
+export function drawnComplex(g: MiniGraph, body: string, ext = 0, later?: ReadonlyMap<number, number>): MiniGraph | undefined {
+  const d = givenPairs(g, body, { files: true, ext, later });
   if (!d) return undefined;
   const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
   // each ligand's atoms: joined without passing a metal

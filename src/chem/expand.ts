@@ -8,11 +8,12 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, joinValence, labelChargeOnRing, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, labelGraph, labelJoinAt, labelOverValent, nameStandsForGroup, parseSmiles, readAsWritten, type MiniGraph, type StereoRef } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, readingBonds, labelGraph, labelJoinAt, labelOverValent, laterAtom, nameStandsForGroup, parseSmiles, readAsWritten, type MiniGraph, type StereoRef } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors, sameDonorAtoms } from './ligand-bonding';
 import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { laterJoinValence } from './later-joins';
 import { joinV3000, v2000Lines } from './engine-guard';
 
 /** The metal a label hangs from, when its only bond is to one. */
@@ -149,10 +150,20 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // first atom), joined at a later atom can't be drawn out from there here: left as it is, not drawn
   // joined wrongly or with its mark moved to the joining atom (a ¹³C CH3CH2 joined at its CH2)
   if (a.group || a.charge || a.isotope || a.radical) return null;
-  const lg = labelGraph(a.label, own);
-  if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
+  // (read without the bond, as the molfile writer reads it: with it on the first atom, H2OPtCl joined at
+  // its Pt was an oxo dihydride and the two NH3 of Cl2Pt(NH3)2 a chain. Not when the bond is one along
+  // which the atom gives a metal its pair, already read without it)
+  const later = new Map<number, number>();
+  const first = own ? own - laterJoinValence(doc, a.id, a.label, own, undefined, later) : 0;
+  const at0 = first === own ? k : laterAtom(a.label, own, first, at, joinValence(b), otherIsMetal(doc, b, a.id)) ?? k;
+  const text = labelGraph(a.label, first);
+  if (!text || at0 >= text.atoms.length || text.atoms.some((x) => x.dummy)) return null;
+  // (a metal's neutral ligands give it their lone pairs here too, as labelSmiles has them: the two
+  // NH3 of CH3Pt(NH3)2 joined at its Pt keep three hydrogens each)
+  const given = givenPairs(text, a.label, { ext: first, later });
+  const lg = given ? drawnComplex(text, a.label, first, later) ?? given : text;
   // (the label's graph with atom k first, so its SMILES starts there)
-  const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
+  const swap = (i: number) => (i === 0 ? at0 : i === at0 ? 0 : i);
   const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
   return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
 }
@@ -786,7 +797,8 @@ const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 13: 3, 14: 4, 15: 3,
 
 /**
  * SMILES for a label with two or more bonds that stands for one atom with groups on it (PPh2 on
- * a metal and a ring, SiMe2 in a bridge, NMe2): all its bonds stay on that atom. Null for
+ * a metal and a ring, SiMe2 in a bridge, NMe2, the PdCl2 between two phosphines): all its bonds
+ * stay on that atom. Null for
  * anything else (a chain such as CH2CH2, whose bonds belong to different atoms).
  */
 export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
@@ -822,6 +834,8 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
     return !outsideValence(b) && !(o && isMetalAtom(o));
   }).map((b) => b.order);
   const inside = g.bonds.filter((b) => b.a === 0 || b.b === 0).map((b) => b.order);
+  // (a transition metal, zinc or magnesium has no one number of bonds to keep to)
+  if (VALENCE[head.z] === undefined && isMetal(head.z)) return smi;
   return VALENCE[head.z] !== undefined && valenceOfBonds([...inside, ...outside], head.z) <= VALENCE[head.z] ? smi : null;
 }
 
@@ -869,43 +883,83 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const crowdR = L * 1.5;
   const step = groups.length > 2 ? 15 : 5;
   const angles = Array.from({ length: 360 / step }, (_, d) => d * step * DEG);
-  // per group and angle: where its atoms go (the less crowded flip) and how crowded that is
-  const options = groups.map((g) => angles.map((ang) => {
-    let best: Vec[] = [], crowd = Infinity, flipped = false;
-    for (const mirror of [false, true]) {
-      const turn = ang - (mirror ? -g.dir : g.dir);
-      const c = Math.cos(turn), s = Math.sin(turn);
-      const at = g.atoms.map((i): Vec => {
-        const x = raw.atoms[i].x - o.x, y = (mirror ? -1 : 1) * (raw.atoms[i].y - o.y);
-        return { x: a.x + k * (x * c - y * s), y: a.y + k * (x * s + y * c) };
-      });
-      let sc = 0;
-      // (a labelled atom, Cl or another group's label, takes up more room)
-      for (const p of at) for (const q of doc.atomsNear(p, crowdR)) if (q.id !== a.id) sc += ((crowdR - dist(q, p)) / L) ** 2 * (q.label || q.z !== 6 ? 2 : 1);
-      for (const t of taken) sc += Math.max(0, (ideal - gap(ang, t)) / ideal) ** 2 * 10;
-      if (sc < crowd) { crowd = sc; best = at; flipped = mirror; }
-    }
-    return { at: best, crowd, flipped };
-  }));
-  const between = (p: Vec[], q: Vec[]) => { let c = 0; for (const u of p) for (const v of q) { const r = dist(u, v); if (r < crowdR) c += ((crowdR - r) / L) ** 2; } return c; };
-  let pick: number[] = groups.map(() => 0), pickScore = Infinity;
-  const choose = (g: number, chosen: number[], sc: number) => {
-    if (sc >= pickScore) return;
-    if (g === groups.length) { pick = [...chosen]; pickScore = sc; return; }
-    angles.forEach((ang, ai) => {
-      const opt = options[g][ai];
-      let s2 = sc + opt.crowd;
-      for (let h = 0; h < g; h++) {
-        s2 += Math.max(0, (ideal - gap(ang, angles[chosen[h]])) / ideal) ** 2 * 10;
-        s2 += between(opt.at, options[h][chosen[h]].at);
+  // (`reach`: how much longer than usual the bonds to groups of more than three atoms are drawn)
+  const placed = (reach: number): { at: Vec[]; flipped: boolean }[] => {
+    // per group and angle: where its atoms go (the less crowded flip) and how crowded that is
+    const options = groups.map((g) => angles.map((ang) => {
+      let best: Vec[] = [], crowd = Infinity, flipped = false;
+      for (const mirror of [false, true]) {
+        const turn = ang - (mirror ? -g.dir : g.dir);
+        const c = Math.cos(turn), s = Math.sin(turn);
+        const at = g.atoms.map((i): Vec => {
+          const x = raw.atoms[i].x - o.x, y = (mirror ? -1 : 1) * (raw.atoms[i].y - o.y);
+          const out = g.atoms.length > 3 ? reach : 0;
+          return { x: a.x + k * (x * c - y * s) + out * Math.cos(ang), y: a.y + k * (x * s + y * c) + out * Math.sin(ang) };
+        });
+        let sc = 0;
+        // (a labelled atom, Cl or another group's label, takes up more room)
+        for (const p of at) for (const q of doc.atomsNear(p, crowdR)) if (q.id !== a.id) sc += ((crowdR - dist(q, p)) / L) ** 2 * (q.label || q.z !== 6 ? 2 : 1);
+        for (const t of taken) sc += Math.max(0, (ideal - gap(ang, t)) / ideal) ** 2 * 10;
+        if (sc < crowd) { crowd = sc; best = at; flipped = mirror; }
       }
-      chosen.push(ai);
-      choose(g + 1, chosen, s2);
-      chosen.pop();
-    });
+      return { at: best, crowd, flipped };
+    }));
+    const between = (p: Vec[], q: Vec[]) => { let c = 0; for (const u of p) for (const v of q) { const r = dist(u, v); if (r < crowdR) c += ((crowdR - r) / L) ** 2; } return c; };
+    let pick: number[] = groups.map(() => 0), pickScore = Infinity;
+    const choose = (g: number, chosen: number[], sc: number) => {
+      if (sc >= pickScore) return;
+      if (g === groups.length) { pick = [...chosen]; pickScore = sc; return; }
+      angles.forEach((ang, ai) => {
+        const opt = options[g][ai];
+        let s2 = sc + opt.crowd;
+        for (let h = 0; h < g; h++) {
+          s2 += Math.max(0, (ideal - gap(ang, angles[chosen[h]])) / ideal) ** 2 * 10;
+          s2 += between(opt.at, options[h][chosen[h]].at);
+        }
+        chosen.push(ai);
+        choose(g + 1, chosen, s2);
+        chosen.pop();
+      });
+    };
+    // (a metal with more than three ligands, WCl4: every way of turning them all would be too many to
+    // try, so each in turn takes its best place among the others', until none moves)
+    if (groups.length <= 3) choose(0, [], 0);
+    else {
+      const chosen = groups.map(() => -1);
+      const cost = (g: number, ai: number) => chosen.reduce((s2, aj, h) => (h === g || aj < 0 ? s2
+        : s2 + Math.max(0, (ideal - gap(angles[ai], angles[aj])) / ideal) ** 2 * 10 + between(options[g][ai].at, options[h][aj].at)), options[g][ai].crowd);
+      for (let round = 0, moved = true; moved && round < 10; round++) {
+        moved = false;
+        groups.forEach((_, g) => {
+          let to = Math.max(0, chosen[g]);
+          angles.forEach((_a, ai) => { if (cost(g, ai) < cost(g, to) - 1e-9) to = ai; });
+          if (to !== chosen[g]) { chosen[g] = to; moved = true; }
+        });
+      }
+      pick = chosen;
+    }
+    return groups.map((_, gi) => options[gi][pick[gi]]);
   };
-  choose(0, [], 0);
-  groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = options[gi][pick[gi]].at[m]; }));
+  // (bulky ligands on a metal, the three PPh3 of RuCl2(PPh3)3, don't all fit round it at the usual bond
+  // length: their bonds are drawn longer, a step at a time, until no two atoms are on each other)
+  let where = placed(0);
+  // (more than 8 groups are no real metal's: left as placed, so a long made-up label takes no longer)
+  if (groups.length <= 8 && isMetal(elementNumber(o.sym) ?? 0) && groups.some((g) => g.atoms.length > 3)) {
+    const room = (w: { at: Vec[] }[]): number => {
+      let r = Infinity;
+      w.forEach(({ at }, g) => at.forEach((p) => {
+        for (const q of doc.atomsNear(p, L)) if (q.id !== a.id) r = Math.min(r, dist(p, q));
+        for (let h = 0; h < g; h++) for (const q of w[h].at) r = Math.min(r, dist(p, q));
+      }));
+      return r;
+    };
+    let had = room(where);
+    for (let n2 = 1; n2 <= 10 && had < L * 0.6; n2++) {
+      const w = placed(n2 * L * 0.5), r = room(w);
+      if (r > had) { where = w; had = r; }
+    }
+  }
+  groups.forEach((g, gi) => g.atoms.forEach((i, m) => { pts[i] = where[gi].at[m]; }));
   const best = pts;
   const extra = a.s && a.s !== 1 ? { s: a.s } : {};
   const colour = a.color ? { color: a.color } : {};
@@ -946,7 +1000,7 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   for (const [i, j, ord, st] of raw.bonds) {
     if (ids[i] < 0 || ids[j] < 0) continue;
     const gi = groupOf.get(i);
-    const mirror = gi !== undefined && options[gi][pick[gi]].flipped;
+    const mirror = gi !== undefined && where[gi].flipped;
     const display: BondDisplay = i === 0 || !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
     // (a coordination bond, type 9: the dative arrow from its donor, as expandWithMolblock draws it)
     if (ord === 9) { doc.addBond(ids[i], ids[j], 1, 'dative', { ...extra, display: 'dative' }); continue; }
