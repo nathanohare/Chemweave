@@ -276,7 +276,16 @@ describe('Expand Generic Structure: review cases', () => {
     expect(mol(pair.v).formula).toBe('ClH');
     // deuteride (a mass number on the R group) stays deuterium
     expect(expand([[3, { charge: 1 }]], [], { charge: -1, isotope: 2 }).atom).toMatchObject({ z: 1, label: null, charge: -1, isotope: 2 });
-    expect(expand([[6]], [], { isotope: 2 }).atom).toMatchObject({ z: 1, isotope: 2 });
+    // (one alone adds one deuterium or tritium, as choosing "D" or "T" for R does, and no hydrogen of its own)
+    const chosen = (v: string) => {
+      const doc = new Doc();
+      doc.edit('Draw', () => { doc.addAtom(0, 0, 6); doc.addAtom(12 * L, 0, 0, { label: 'R1' }); });
+      return mol(buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), [v])).formula;
+    };
+    const d = expand([[6]], [], { isotope: 2 }), t = expand([[6]], [], { isotope: 3 });
+    expect(mol(d.v).formula).toBe(chosen('D'));
+    expect(mol(t.v).formula).toBe(chosen('T'));
+    expect(mol(d.v).formula).toBe('CH4D');
   });
 
   it('keeps a charged R = H on a carbon, whose charge the carbon doesn’t take over', () => {

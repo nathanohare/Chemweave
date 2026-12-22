@@ -456,6 +456,9 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           } else if (plain && !bonds.length && !tmp.centresOf.get(id)?.length && tmp.atoms.size > 1) {
             // (bonded to nothing, there is no hydrogen to show: left as an atom it would add an H to the formula)
             tmp.removeAtom(id);
+          } else if (isotope && !bonds.length && !a.charge && !a.radical) {
+            // (D or T bonded to nothing, drawn as choosing "D" draws it: a bare atom would take a hydrogen, HD)
+            relabel(id, isotope === 2 ? 'D' : 'T');
           } else tmp.updateAtom(id, { z: 1, isotope, label: null, ...fresh });
         }
       } else if (tmp.atoms.has(s.atom)) {
