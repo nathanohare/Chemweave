@@ -5,7 +5,7 @@ import { drawScheme, SCHEME_DEFAULTS, type DrawBox } from '../src/si/scheme-draw
 import { drawingMolfileToKeep, keptMolfileDoc } from '../src/io/chem-formats';
 import { repeatGroups } from '../src/chem/polymer';
 import { chiralPrefs, flagOwners } from '../src/chem/chiral-flag';
-import { applyPrintedChange, applyToRaw, printedOf } from '../src/si/preview-edit';
+import { applyPrintedChange, applyToRaw, hiddenObjects, printedOf, takeOut } from '../src/si/preview-edit';
 import { markupFormat } from '../src/si/preview-format';
 import { ACS_1996 } from '../src/style';
 import { Doc, flagTextSize, type Contents } from '../src/model';
@@ -271,5 +271,83 @@ describe('typing in the Live Preview at the start of a paragraph after a figure 
 
   it('a figure’s caption printed from the section text still takes what is typed at its start', () => {
     expect(applyToRaw('Intro\n!figure{f1} Caption', 'Intro\nCaption', 6, 6, 'A ', true)).toBe('Intro\n!figure{f1} A Caption');
+  });
+});
+
+describe('deleting beside a figure or table in the Live Preview', () => {
+  const src = 's:s-1:@text';
+  it('deletes an old caption without its figure, table or picture line', () => {
+    for (const object of ['!figure{f-1}', '!table{t-1}', '!image{plot.png}', '!align{right} !figure{f-1}']) {
+      for (const caption of ['Plot', '**Plot**']) {
+        const raw = `Intro.\n${object} ${caption}\n# Next`;
+        expect(applyPrintedChange(raw, marked('Intro.', 'Plot', 'Next'), marked('Intro.', 'Next'), true)).toBe(`Intro.\n${object} \n# Next`);
+        // (the last paragraph, and the caption alone)
+        expect(applyPrintedChange(`Intro.\n${object} ${caption}`, marked('Intro.', 'Plot'), marked('Intro.'), true)).toBe(`Intro.\n${object} `);
+        expect(applyPrintedChange(`${object} ${caption}\nNext`, marked('Plot', 'Next'), marked('Next'), true)).toBe(`${object} \nNext`);
+      }
+    }
+  });
+  it('never deletes a captioned figure with the paragraphs round it', () => {
+    expect(applyToRaw('Intro.\n!figure{f-1} Plot\nNext', 'Intro.\nPlot\nNext', 3, 13, '', true)).toBeNull();
+  });
+  it('deletes the last paragraph after a figure, and its heading’s marker', () => {
+    expect(applyPrintedChange('Intro.\n!figure{f-1}\n# **End**', marked('Intro.', null, 'End'), marked('Intro.', null), true)).toBe('Intro.\n!figure{f-1}\n');
+  });
+  it('joins a paragraph with an alignment without leaving its brace', () => {
+    expect(applyPrintedChange('Intro.\n!align{right} Results.', marked('Intro.', 'Results.'), marked('Intro.Results.'), true)).toBe('Intro.Results.');
+    expect(applyPrintedChange('Intro.\n\n!align{right} H_{2}O', marked('Intro.', 'H2O'), marked('Intro.H2O'), true)).toBe('Intro.H_{2}O');
+  });
+
+  it('deletes the one selected of two paragraphs that read the same', () => {
+    const raw = 'Same\n!figure{f-1}\n**Same**', was = marked('Same', null, 'Same');
+    const one = marked('Same', null);
+    expect(applyPrintedChange(raw, was, one, true, { start: 5, end: 9 })).toBe('Same\n!figure{f-1}\n');
+    expect(applyPrintedChange(raw, was, one, true, { start: 0, end: 4 })).toBe('!figure{f-1}\n**Same**');
+    const three = marked('Same', null, 'Same', 'Next');
+    expect(applyPrintedChange(`${raw}\nNext`, three, marked('Same', null, 'Next'), true, { start: 5, end: 9 })).toBe('Same\n!figure{f-1}\nNext');
+    // (what was deleted isn't what the texts say: read from the texts)
+    expect(applyPrintedChange('One two', 'One two', 'One', true, { start: 0, end: 2 })).toBe('One');
+  });
+  it('follows Backspace letter by letter, and not a deletion somewhere else', () => {
+    let took = takeOut(undefined, 8, 9);
+    for (const at of [7, 6, 5]) took = takeOut(took!, at, at + 1);
+    expect(took).toEqual({ start: 5, end: 9 });
+    expect(takeOut({ start: 5, end: 6 }, 5, 7)).toEqual({ start: 5, end: 8 });
+    expect(takeOut({ start: 5, end: 6 }, 1, 2)).toBeNull();
+  });
+
+  it('tells a printed caption from one kept with its figure by the text each line prints', () => {
+    const lines = (raw: string, ...printed: string[]): number[] => hiddenObjects(raw, printed.join('\n')).map((l) => l.line);
+    // (a line of a mention alone, or of formatting alone, prints no text of the section's)
+    expect(lines('!figure{f-1} Plot\n@{c-1}', 'Plot')).toEqual([]);
+    expect(lines('!figure{f-1} Plot\n** **', 'Plot')).toEqual([]);
+    expect(applyPrintedChange('!figure{f-1} Plot\n@{c-1}', marked('Plot'), marked('Big Plot'), true)).toBe('!figure{f-1} Big Plot\n@{c-1}');
+    // (two captions, one hidden: the hidden one names a compound)
+    expect(lines('!figure{f-1} Plot of @{c-1}\n!figure{f-2} Other\nEnd', 'Other', 'End')).toEqual([0]);
+    expect(lines('!figure{f-1} Plot of @{c-1}\n!figure{f-2} Other\nEnd', 'Plot of ', 'End')).toEqual([1]);
+  });
+  it('reads a pasted U+FFFF as a character, not a line break', () => {
+    const got = printedOf('a\uffffb', [{ start: 0, end: 3, src }], src);
+    expect(got.printed).toBe('a\ufffdb');
+    expect(applyPrintedChange('ab', 'ab', got.marked, true)).toBe('a\ufffdb');
+  });
+  it('a change in several places isn’t moved back over the one before it', () => {
+    expect(applyPrintedChange('p\nab\n# ab q', 'p\uffffab\uffffab q', 'p\uffffXb q', true)).toBe('p\nXb q');
+  });
+});
+
+describe('a molfile with brackets far outside the drawing', () => {
+  it('leaves out a bracket whose coordinates no structure reaches', () => {
+    const at = HEXANE.split('\n').findIndex((l) => l.startsWith('M  SDI'));
+    const bad = HEXANE.split('\n').map((l, i) => (i === at ? l.slice(0, 13) + '      1e20'.repeat(4) : l)).join('\n');
+    const c = of(bad);
+    for (const s of c.shapes) expect(Math.max(...[s.x1, s.y1, s.x2, s.y2].map(Math.abs))).toBeLessThan(1e6);
+    expect(drawScheme([{ contents: c, label: [], yieldText: '' }], [], SCHEME_DEFAULTS, 2000)!.contents.atoms.every((a) => Math.abs(a.x) < 1e6)).toBe(true);
+  });
+  it('finds the atoms near a place however far out it is', () => {
+    const d = new Doc();
+    d.edit('draw', () => { d.addAtom(1e20, 0); d.addAtom(0, 0); });
+    expect(d.atomsNear({ x: 1e20, y: 0 }, 10)).toHaveLength(1);
+    expect(d.atomsIn({ x1: 1e20, y1: -1, x2: 1e20, y2: 1 })).toHaveLength(1);
   });
 });

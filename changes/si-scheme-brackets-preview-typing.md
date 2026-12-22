@@ -1,3 +1,3 @@
-Fixed: SI Project: a reaction scheme in the compiled SI and in the scheme page's preview keeps the brackets and number of a repeat unit and the Abs and Rac flags of its structures. They were left out, so CH₃–[CH₂]₄–CH₃ printed as propane.
+Fixed: SI Project: a reaction scheme in the compiled SI and in the scheme page's preview keeps the brackets and number of a repeat unit and the Abs, Rel and Rac flags of its structures. They were left out, so CH₃–[CH₂]₄–CH₃ printed as propane.
 Fixed: SI Project: text typed in the Live Preview beside a figure or table is saved in the paragraph it was typed in. At the start of the paragraph after one, it was saved as the figure's caption, where it could be lost.
 Fixed: SI Project: Backspace at the start of a paragraph in the Live Preview joins it to the one before when there is an empty line between them on the SI page. The paragraphs came back apart.
