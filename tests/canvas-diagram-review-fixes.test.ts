@@ -654,7 +654,7 @@ describe('Canvas UI redesign review fixes', () => {
     Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
 
     const runPlace = new Function(
-      'renderer', 'drawDrawing', 'popupHost', 'ws', 'doc', 'flash', 'pasteCentre',
+      'renderer', 'drawDrawing', 'popupHost', 'ws', 'doc', 'flash', 'pasteCentre', 'modalWindowOpen',
       `${js}; return placeWithPointer;`,
     )(
       {
@@ -667,6 +667,7 @@ describe('Canvas UI redesign review fixes', () => {
       { contentsKey: 'k0' },
       () => {},
       () => ({ x: 0, y: 0 }),
+      () => false,
     ) as (preview: { doc: Doc; box: { x1: number; y1: number; x2: number; y2: number } }, what: string) => Promise<{ x: number; y: number } | null>;
 
     const pending = runPlace({ doc: new Doc(), box: { x1: 0, y1: 0, x2: 400, y2: 300 } }, 'diagram');
