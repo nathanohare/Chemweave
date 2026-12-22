@@ -10,6 +10,12 @@ describe('a semicolon in the conditions read from a picture', () => {
     expect(chemWord('H,0;')).toBe('H2O;');
   });
 
+  it('stays between two solvents or reagents with no space after it', () => {
+    for (const w of ['THF;H2O', 'MeOH;H2O', 'DMF;K2CO3', 'EtOH;(Boc)2O']) expect(chemWord(w)).toBe(w);
+    // (the carbonate's 3, not a 2: PubChem CID 11430, potassium carbonate, CK2O3)
+    expect(chemWord('K2CO;H2O')).toBe('K2CO3H2O');
+  });
+
   it('is the 3 of a formula that is nothing without it', () => {
     // PubChem CID 14915, chromium trioxide, CrO3; CID 11430, potassium carbonate, CK2O3; CID 10796, caesium
     // carbonate, CCs2O3; CID 516892, sodium bicarbonate, CHNaO3; CID 11776, triphenylphosphine, C18H15P;

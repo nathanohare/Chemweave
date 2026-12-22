@@ -1,6 +1,6 @@
 // Make Editable: the boxes drawn round structures in a picture (ChemDraw's frames, often rounded
 // and with a shadow, as in a talk's schemes). Each is found from its shape (a mark that is only
-// the four sides of a box), taken out of the picture before the structures are read (a box read
+// the four sides of a box, with something inside it), taken out of the picture before the structures are read (a box read
 // as part of a structure becomes bonds, and boxes touching arrows join a whole scheme into one
 // part), and made a box of its own: its line width, rounded corners and shadow as drawn.
 
@@ -24,13 +24,33 @@ function dark(p: Pixels, i: number): number {
 }
 const INK = 0.2;
 
+/**
+ * Whether a box has something in it: ink inside its sides other than one or two level lines close
+ * along them. Four plain sides with nothing in them are a cyclobutane, and those lines are the
+ * double bonds of cyclobutene and cyclobutadiene. (x1 to y2: the paper inside the sides.) Such a
+ * ring is drawn about square: a longer box is a box, empty or not.
+ */
+function holdsInk(marks: Mark[], x1: number, y1: number, x2: number, y2: number, lw: number): boolean {
+  const inside = marks.filter((m) => m.pixels.length >= 4 && m.x1 >= x1 && m.x2 <= x2 && m.y1 >= y1 && m.y2 <= y2);
+  const w = x2 - x1 + 1, h = y2 - y1 + 1, thin = 2 * lw + 1;
+  if (Math.max(w, h) > 1.25 * Math.min(w, h)) return true;
+  const bond = (m: Mark) => {
+    const mw = m.x2 - m.x1 + 1, mh = m.y2 - m.y1 + 1;
+    if (mh <= thin && mw >= 0.5 * w) return Math.min(m.y1 - y1, y2 - m.y2) <= 0.3 * h;
+    return mw <= thin && mh >= 0.5 * h && Math.min(m.x1 - x1, x2 - m.x2) <= 0.3 * w;
+  };
+  return inside.length > 2 || inside.some((m) => !bond(m));
+}
+
 /** The boxes in the picture. */
 export function findFrames(p: Pixels): FoundFrame[] {
   const W = p.width, H = p.height;
   const least = Math.max(24, Math.round(Math.min(W, H) * 0.06));
   const out: FoundFrame[] = [];
   const ink = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && dark(p, y * W + x) > INK;
-  for (const m of marksOf(p, least * 2)) {
+  const marks = marksOf(p);
+  for (const m of marks) {
+    if (m.pixels.length < least * 2) continue;
     const w = m.x2 - m.x1 + 1, h = m.y2 - m.y1 + 1;
     if (w < least || h < least) continue;
     const own = new Set(m.pixels);
@@ -70,6 +90,8 @@ export function findFrames(p: Pixels): FoundFrame[] {
       along(h - 2 * R, (i) => mine(m.x2 - Math.floor(tRight / 2), m.y1 + R + i)),
     ];
     if (Math.min(...sides) < 0.9) continue;
+    // a box is drawn round something: an empty square one is a four-membered ring
+    if (!holdsInk(marks, m.x1 + tLeft, m.y1 + tTop, m.x2 - tRight, m.y2 - tBottom, lw)) continue;
     // a shadow: right and bottom sides clearly thicker than the others
     const shadow = tRight > 1.6 * tLeft && tBottom > 1.6 * tTop;
     const sx = shadow ? tRight - tLeft : 0, sy = shadow ? tBottom - tTop : 0;

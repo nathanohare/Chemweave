@@ -48,16 +48,40 @@ export function marksOf(p: Pixels, min = 1): Mark[] {
   return out;
 }
 
+/**
+ * What color the picture is just round a mark: white, or the pale color of the panel it is drawn
+ * on (a gray card on a white page).
+ */
+export function paperRound(p: Pixels, m: Mark): [number, number, number, number] {
+  const W = p.width, H = p.height, sum = [0, 0, 0];
+  let near = 0, pale = 0;
+  for (const k of m.pixels) {
+    const x = k % W, y = (k - x) / W;
+    for (const [nx, ny] of [[x - 3, y], [x + 3, y], [x, y - 3], [x, y + 3]]) {
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const j = ny * W + nx, d = dark(p, j);
+      if (d > INK) continue;
+      near++;
+      if (d <= 0.04) continue;
+      pale++;
+      const a = p.data[j * 4 + 3] / 255;
+      for (let c = 0; c < 3; c++) sum[c] += p.data[j * 4 + c] * a + 255 * (1 - a);
+    }
+  }
+  return pale > 0.8 * near ? [sum[0] / pale, sum[1] / pale, sum[2] / pale, 255] : [255, 255, 255, 255];
+}
+
 /** The picture with these marks made paper (and the soft edges round them). */
 export function rubOut(p: Pixels, marks: Mark[]): Pixels {
   const out = new Uint8ClampedArray(p.data);
   const W = p.width, H = p.height;
   for (const m of marks) {
+    const paper = paperRound(p, m);
     for (const k of m.pixels) {
       const x = k % W, y = (k - x) / W;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy;
-        if (nx >= 0 && ny >= 0 && nx < W && ny < H) out.set([255, 255, 255, 255], (ny * W + nx) * 4);
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H) out.set(paper, (ny * W + nx) * 4);
       }
     }
   }
@@ -241,30 +265,95 @@ export interface FoundText { x: number; y: number; w: number; lines: string[]; s
 
 /** Least confidence (0 to 100) the text reader's word needs to be taken. */
 const SURE_WORD = 50;
+/** Signs that belong to the word after them (a minus, ±, an open bracket) and to the word before (%, °, a closed one). */
+const LEAD = /^[-−–—+±~≈<>≤≥=([]+$/, TRAIL = /^[%‰°)\]*†‡+'′".,;:?!]+$/, DASH = /^[-−–—]$/;
+/** What goes between a sign and what is beside it, from `x1` to `x2` apart, by letters `h` high: a space, or nothing when they are written together (-78). */
+const between = (x1: number, x2: number, h: number) => (x2 - x1 - 1 < 0.3 * h ? '' : ' ');
+/** Whether a mark is a short level line. */
+const isDash = (m: Mark) => m.x2 - m.x1 + 1 >= 2 * (m.y2 - m.y1 + 1);
 
 /**
  * Captions from the lines read: words far apart on a line are captions of their own (compound
  * numbers under two structures); lines just under one another, overlapping, are one caption
  * (conditions in two lines). Sizes are in pixels (the height of a capital, over CAP_HEIGHT).
+ * A sign on its own (a dash, a colon) is kept between two words, and close before the first (a
+ * minus) or after the last (%). A word the reader is unsure of ends the caption there, and its
+ * marks, like any the reader gave no word for, are not the caption's: they stay in the picture, and
+ * the text on that line stays where it was read (never centered with other lines, over them).
  */
 export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): FoundText[] {
-  interface Piece { x1: number; y1: number; x2: number; y2: number; base: number; words: string[]; h: number }
+  type WordBox = [number, number, number, number];
+  interface Piece { x1: number; y1: number; x2: number; y2: number; base: number; words: string[]; h: number; boxes: WordBox[]; cut?: boolean }
   const pieces: Piece[] = [];
+  const unread: WordBox[] = [];
+  /** Whether a mark's middle is in a word's box, or within `by` of it. */
+  const holds = (b: WordBox, m: Mark, by = 0) => {
+    const x = (m.x1 + m.x2) / 2, y = (m.y1 + m.y2) / 2;
+    return x >= b[0] - by && x <= b[2] + by && y >= b[1] - by && y <= b[3] + by;
+  };
   for (const l of lines) {
     // a word the reader is less sure of is taken beside one it is sure of (a formula in a line of
     // conditions); an A on its own after a comma is heat (Δ), which it has no letter for
     const sureLine = l.words.some((w) => w.c >= 80 && /[A-Za-z0-9]{2}/.test(w.t));
-    const words = l.words.filter((w) => (w.c >= SURE_WORD || (sureLine && w.c >= 30)) && /[A-Za-z0-9]/.test(w.t)).map((w, i, all) => ({ ...w, t: /^A[,;]?$/.test(w.t) && /[,;]$/.test(all[i - 1]?.t ?? '') ? 'Δ' + w.t.slice(1) : chemWord(w.t) }));
+    // (a dash that looks like one is one, however unsure: 78 °C is not -78 °C)
+    const sure = (w: { t: string; box: WordBox; c: number }) => w.c >= SURE_WORD || (sureLine && (w.c >= 30 || (DASH.test(w.t) && marks.some((m) => holds(w.box, m) && isDash(m)))));
+    // (a word given for bare paper is nothing)
+    const words = l.words.filter((w) => w.t.trim() && (sure(w) || marks.some((m) => holds(w.box, m))));
+    // a temperature's minus the reader gave no word for
+    for (let i = words.length - 1; i >= 0; i--) {
+      const [x1, y1, , y2] = words[i].box, h = y2 - y1 + 1;
+      if (!/^\d+(\.\d+)?($|°)/.test(words[i].t) || !/^\d[\d.]*°/.test(words[i].t + (words[i + 1]?.t ?? ''))) continue;
+      const m = marks.find((k) => isDash(k) && k.x2 < x1 && x1 - k.x2 <= 0.6 * h && k.x2 - k.x1 < h && k.y1 > y1 + 0.25 * h && k.y2 < y2 - 0.15 * h);
+      if (m && !words.some((w) => holds(w.box, m))) words.splice(i, 0, { t: '-', box: [m.x1, m.y1, m.x2, m.y2], c: 100 });
+    }
     let cur: Piece | null = null;
-    for (const w of words) {
+    // signs read since the last word: the caption's when another word follows them, or they belong to a word beside them
+    let signs: typeof words = [];
+    let unsure = false;
+    /** The signs not between two words: those closing the caption before are its own, and those left (but the ones close before the word at `x`, h high, given back) stay in the picture. */
+    const signsLeft = (x = Infinity, h = 0): typeof words => {
+      const lead: typeof words = [];
+      for (let s = signs.pop(); s; s = signs.pop()) {
+        if (!LEAD.test(s.t) || x - s.box[2] > 0.8 * h) { signs.push(s); break; }
+        lead.unshift(s);
+        x = s.box[0];
+      }
+      const c = cur;
+      while (c && signs.length && TRAIL.test(signs[0].t) && signs[0].box[0] - c.x2 <= 0.8 * c.h) {
+        const s = signs.shift()!;
+        c.words.push(between(c.x2, s.box[0], c.h) + s.t);
+        c.boxes.push(s.box);
+        c.x2 = Math.max(c.x2, s.box[2]);
+      }
+      if (signs.length) { unsure = true; if (c) c.cut = true; }
+      signs = [];
+      return lead;
+    };
+    words.forEach((w, i) => {
+      if (!sure(w)) { signsLeft(); unread.push(w.box); if (cur) cur.cut = true; cur = null; unsure = true; return; }
+      if (!/[A-Za-z0-9]/.test(w.t)) { signs.push(w); return; }
+      const t = /^A[,;]?$/.test(w.t) && /[,;]$/.test(words[i - 1]?.t ?? '') ? 'Δ' + w.t.slice(1) : chemWord(w.t);
       const [x1, y1, x2, y2] = w.box, h = y2 - y1 + 1;
-      if (cur && x1 - cur.x2 <= 1.6 * Math.max(cur.h, h)) {
-        cur.x2 = Math.max(cur.x2, x2); cur.y1 = Math.min(cur.y1, y1); cur.y2 = Math.max(cur.y2, y2); cur.h = Math.max(cur.h, h); cur.words.push(w.t);
+      const room = 1.6 * Math.max(cur?.h ?? 0, h);
+      // (each gap on the way over the signs)
+      let from = cur?.x2 ?? 0, near = !!cur;
+      for (const s of [...signs, w]) { if (s.box[0] - from > room) near = false; from = Math.max(from, s.box[2]); }
+      if (cur && near) {
+        let at = cur.x2;
+        for (const s of signs) { cur.words.push(between(at, s.box[0], h) + s.t); at = Math.max(at, s.box[2]); }
+        cur.words.push((signs.length ? between(at, x1, h) : ' ') + t);
+        cur.x2 = Math.max(cur.x2, x2); cur.y1 = Math.min(cur.y1, y1); cur.y2 = Math.max(cur.y2, y2); cur.h = Math.max(cur.h, h);
+        cur.boxes.push(...signs.map((s) => s.box), w.box);
+        signs = [];
       } else {
-        cur = { x1, y1, x2, y2, base: l.base, words: [w.t], h };
+        const lead = signsLeft(x1, h);
+        const said = lead.map((s, k) => s.t + between(s.box[2], lead[k + 1]?.box[0] ?? x1, h));
+        cur = { x1: lead[0]?.box[0] ?? x1, y1, x2, y2, base: l.base, words: [...said, t], h, boxes: [...lead.map((s) => s.box), w.box], ...(unsure ? { cut: true } : {}) };
+        unsure = false;
         pieces.push(cur);
       }
-    }
+    });
+    signsLeft();
   }
   // lines of one caption: under one another, close, overlapping across
   pieces.sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
@@ -272,14 +361,16 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
   for (const pc of pieces) {
     const g = groups.find((gr) => {
       const last = gr[gr.length - 1];
-      return pc.y1 - last.y2 <= 0.6 * last.h && pc.y1 > last.y1 && Math.min(pc.x2, last.x2) - Math.max(pc.x1, last.x1) > 0.3 * Math.min(pc.x2 - pc.x1, last.x2 - last.x1);
+      return !pc.cut && !last.cut && pc.y1 - last.y2 <= 0.6 * last.h && pc.y1 > last.y1 && Math.min(pc.x2, last.x2) - Math.max(pc.x1, last.x1) > 0.3 * Math.min(pc.x2 - pc.x1, last.x2 - last.x1);
     });
     if (g) g.push(pc); else groups.push([pc]);
   }
   const W = p.width;
   return groups.map((g) => {
     const x1 = Math.min(...g.map((q) => q.x1)), x2 = Math.max(...g.map((q) => q.x2)), y1 = Math.min(...g.map((q) => q.y1)), y2 = Math.max(...g.map((q) => q.y2));
-    const inside = marks.filter((m) => m.x1 >= x1 - 2 && m.x2 <= x2 + 2 && m.y1 >= y1 - 2 && m.y2 <= y2 + 2);
+    const boxes = g.flatMap((q) => q.boxes);
+    const inside = marks.filter((m) => m.x1 >= x1 - 2 && m.x2 <= x2 + 2 && m.y1 >= y1 - 2 && m.y2 <= y2 + 2
+      && (boxes.some((b) => holds(b, m)) || (boxes.some((b) => holds(b, m, 2)) && !unread.some((b) => holds(b, m)))));
     // how big: from the capitals and digits (the line from the top of the tallest to the baseline)
     const first = g[0];
     const cap = Math.max(1, first.base - first.y1 + 1);
@@ -293,7 +384,7 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
     }
     const strokeW = edge ? (2 * area) / edge : 0;
     const size = cap / 0.72;
-    return { x: x1, y: first.base, w: x2 - x1, lines: g.map((q) => q.words.join(' ')), size, bold: strokeW > 0.125 * size, center: g.length > 1, marks: inside };
+    return { x: x1, y: first.base, w: x2 - x1, lines: g.map((q) => q.words.join('')), size, bold: strokeW > 0.125 * size, center: g.length > 1, marks: inside };
   });
 }
 
@@ -333,8 +424,9 @@ export function chemWord(w: string): string {
     else if (c === ',' && (inner || (last && !listed))) out += /\dCO$/.test(before) ? '3' : sub(before, after);
     // a semicolon ending a formula is mostly the caption's own (H2O; then HCl, DMSO;): it is a subscript
     // 3 only where the formula is nothing without one (CrO;, K2CO;, NaHCO;, PPh;, also in Pd(PPh;)4)
-    else if (c === ';' && NEEDS_3.test(before) && !/^[A-Za-z0-9]/.test(after)) out += '3';
-    else if (c === ';' && inner && !/(\dO|DMSO)$/.test(before)) out += sub(before, after);
+    else if (c === ';' && NEEDS_3.test(before) && !/^[a-z0-9]/.test(after)) out += '3';
+    // (inside a word too: only the 3 of Ph;P, Et;N and the like is one, as THF;H2O is two solvents)
+    else if (c === ';' && inner && sub(before, after) === '3') out += '3';
     else out += c;
   }
   // l read as I: Cl (HCI, CICO2Et, TBDPSCI, NaCI, AcCI), before the end, a subscript, a bracket

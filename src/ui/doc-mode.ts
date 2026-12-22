@@ -308,6 +308,9 @@ const TEXT_INSERTS = new Map([['compound-number', 'seq'], ['si-compound', 'seq']
 /** Commands that work on the marks of the paragraph typed in, in a table cell, a text box or a note (not a header or footer, whose marks are not listed). */
 const MARK_COMMANDS = /^mark-(entry|citation)$/;
 
+/** Commands on the structure or picture picked, which work on one picked in a table cell, text box or note too (others leave it first). */
+const PICKED_COMMANDS = /^(make-editable(-|$)|revert-to-picture$|compare-original$|convert-to-figure$|trace-original$|make-figure$|figure-fit$|remove-figure$|alt-text$|edit-figure$|edit-chart$|open-object$|picture-format$|pic-(remove-bg|reset)$)/;
+
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
   ['grid', 'Plain table (grid lines, as in Word)'],
@@ -1302,8 +1305,7 @@ export class DocumentMode {
     if (got === null || !cur || (cur.kind !== 'drawing' && cur.kind !== 'picture') || this.file !== f) return false;
     const next = { ...cur, alt: got || undefined } as DocObject;
     if (!got) delete (next as { alt?: string }).alt;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Alt Text');
-    this.typingAgain();
+    this.putObject(id, next, 'Alt Text');
     return true;
   }
 
@@ -1912,8 +1914,7 @@ export class DocumentMode {
       if (crop.h !== undefined) next.h = crop.h;
     }
     if (JSON.stringify(next) === JSON.stringify(cur)) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, kind);
-    this.typingAgain();
+    this.putObject(id, next, kind);
   }
 
   /** Crop ▾: the largest centered part of the picture with these proportions (null: the whole picture), keeping its width. */
@@ -4676,8 +4677,7 @@ export class DocumentMode {
       void this.host.editDiagram(o.contents).then((c) => {
         const cur = this.file === f ? f.t.objects[id] : undefined;
         if (!c || cur?.kind !== 'drawing') return;
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...cur, contents: c } } } as DocText, 'Edit Diagram');
-        this.typingAgain();
+        this.putObject(id, { ...cur, contents: c }, 'Edit Diagram');
         this.focus();
       });
       return;
@@ -4701,8 +4701,7 @@ export class DocumentMode {
         next.frame = grown;
         if (cur.float) next.float = { ...cur.float, x: cur.float.x - (cur.frame.x - grown.x) * k, y: cur.float.y - (cur.frame.y - grown.y) * k };
       }
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, grown ? 'Edit Figure (Grown to Fit)' : 'Edit Figure');
-      this.typingAgain();
+      this.putObject(id, next, grown ? 'Edit Figure (Grown to Fit)' : 'Edit Figure');
       this.focus();
     };
     const place = this.placeFor(id, (box) => { grown = box; });
@@ -4907,8 +4906,7 @@ export class DocumentMode {
         // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
         const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h, final ? 3 : 1), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
         // (only the picture made again at full quality: part of the last step, not one of its own)
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, pictureOnly ? null : 'Edit Chart');
-        if (!pictureOnly) this.typingAgain();
+        this.putObject(id, next, pictureOnly ? null : 'Edit Chart');
       },
       remove: () => {
         if (!obj()) return;
@@ -4944,8 +4942,7 @@ export class DocumentMode {
     }
     // (proportions chosen change its height even when the crop stays as it was)
     if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
-    this.typingAgain();
+    this.putObject(id, next, 'Picture Format');
     this.focus();
   }
 
@@ -5313,8 +5310,7 @@ export class DocumentMode {
     const b = figures.record(o.contents, f.t.drawingStyle).pic?.box;
     if (!b) return;
     const r = (x: number) => Math.round(x * 100) / 100;
-    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Convert Structure to Figure')) return;
-    this.typingAgain();
+    if (!this.putObject(id, { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } }, 'Convert Structure to Figure')) return;
     this.host.flash('It is a figure now: drag its corner handle to give it room, and drawing in it won\'t move the text around it.', 6000);
   }
 
@@ -5332,8 +5328,7 @@ export class DocumentMode {
     const at = f.layout().objects.find((x) => x.id === id);
     const k = at ? at.w / Math.max(1e-6, fr.w) : 1;
     if (o.float && next.kind === 'drawing') next.float = { ...o.float, x: o.float.x + (b.x1 - fr.x) * k, y: o.float.y + (b.y1 - fr.y) * k };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, remove ? 'Convert Figure to Structure' : 'Fit Figure');
-    this.typingAgain();
+    this.putObject(id, next, remove ? 'Convert Figure to Structure' : 'Fit Figure');
   }
 
   // ---------------------------------------------------------------- commands
@@ -5355,7 +5350,8 @@ export class DocumentMode {
     // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
-    if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
+    if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
+      && !(!f.box.hf && (MARK_COMMANDS.test(cmd) || (PICKED_COMMANDS.test(cmd) && this.pickedObject() !== null))) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
     if (BLOCK_COMMANDS.test(cmd)) {
       let ran = false;
       if (this.onBlock(() => { ran = this.run(cmd); })) return ran;
@@ -6281,6 +6277,22 @@ export class DocumentMode {
   }
 
   /**
+   * An object changed (`next` in its place), as a step of Undo of its own, also while the table
+   * cell, text box or note it is in is typed into (`label` null: part of the step before). False
+   * when a protected document refuses it.
+   */
+  private putObject(id: number, next: DocObject, label: string | null): boolean {
+    const f = this.file;
+    if (!f) return false;
+    // (all that was typed there undone: its step, which changes nothing, goes first)
+    const b = f.box;
+    if (label !== null && b && !b.hf && b.recorded && b.ed.t === b.start) this.typingAgain();
+    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, label)) return false;
+    if (label !== null) this.typingAgain();
+    return true;
+  }
+
+  /**
    * Make Editable: the picked picture of a structure read and made a structure in its place,
    * matching the picture's look or in the document's style (remembered for the button). With a
    * structure made this way picked, the other style is drawn from the picture kept, unread.
@@ -6295,8 +6307,7 @@ export class DocumentMode {
       if (o.fromPicture.style === choice) return;
       const next = await restyle(o, choice, f.t.drawingStyle);
       if (!next || this.file !== f || f.t.objects[id] !== o) return;
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, choice === 'match' ? 'Match Original Style' : 'Use Default Style');
-      this.typingAgain();
+      this.putObject(id, next, choice === 'match' ? 'Match Original Style' : 'Use Default Style');
       this.focus();
       return;
     }
@@ -6316,8 +6327,7 @@ export class DocumentMode {
     const f = this.file;
     if (!f) return;
     const drawing = keep ? made.drawing : (({ fromPicture: _fp, ...rest }) => rest)(made.drawing);
-    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: drawing } } as DocText, 'Make Editable')) return;
-    this.typingAgain();
+    if (!this.putObject(id, drawing, 'Make Editable')) return;
     // anything doubtful: the original shown beside it straight away, to check
     this.closeCompare();
     if (keep && made.problems.length) this.openCompare(id, made.problems);
@@ -6413,7 +6423,7 @@ export class DocumentMode {
         if (box.bottom < r.top || box.top > r.bottom || box.right < r.left || box.left > r.right) return null;
         return box;
       },
-      revert: () => { if (this.file === f && f.t.objects[id] === o) { this.revertToPicture(); } },
+      revert: () => { if (this.file === f && f.t.objects[id] === o) this.revertToPicture(id); },
       edit: () => { if (this.file === f && f.t.objects[id] === o) this.editFigure(id); },
       convert: () => { if (this.file === f && f.t.objects[id] === o && this.pickedObject() === id) this.convertToFigure(); },
       closed: () => { if (this.compareCard === card) this.compareCard = null; this.focus(); },
@@ -6454,8 +6464,7 @@ export class DocumentMode {
         setLastEditStyle(choice);
         const fig = figureFor(pic, size, choice, look);
         this.closeCompare();
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: fig } } as DocText, 'Convert to Figure');
-        this.typingAgain();
+        if (!this.putObject(id, fig, 'Convert to Figure')) return;
         this.redraw();
         this.editFigure(id);
       },
@@ -6483,8 +6492,7 @@ export class DocumentMode {
     const o = id !== null ? f?.t.objects[id] : undefined;
     if (!f || id === null || o?.kind !== 'drawing' || !o.fromPicture) { this.host.flash('Tracing is for a figure converted from a picture, or a structure made from one.'); return; }
     const trace = { ...traceOf(o.fromPicture), ...patch };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, fromPicture: { ...o.fromPicture, trace } } } } as DocText, trace.on !== traceOf(o.fromPicture).on ? (trace.on ? 'Trace On' : 'Trace Off') : 'Tracing Style');
-    this.typingAgain();
+    this.putObject(id, { ...o, fromPicture: { ...o.fromPicture, trace } }, trace.on !== traceOf(o.fromPicture).on ? (trace.on ? 'Trace On' : 'Trace Off') : 'Tracing Style');
     this.views.forEach((v) => v.redraw());
     this.comments.update();
     this.updateRibbon();
@@ -6506,12 +6514,21 @@ export class DocumentMode {
     const tick = (on: boolean) => (on ? '✓' : '');
     const set = (v: 'all' | 'editing' | 'none') => () => this.setOriginalPictures(v);
     popupMenu(x, y, [
-      ['Revert to Picture', () => { if (this.inPlace) { this.host.flash('Press Apply (or Cancel) first, then Revert to Picture.'); return; } const f = this.file; const at = f ? objectOffsets(f.t.runs).get(id) : undefined; if (!f || at === undefined) return; this.stopBox(); f.ed.select(at, at + 1); this.revertToPicture(); }, !this.inPlace, ''],
+      ['Revert to Picture', () => { if (this.inPlace) { this.host.flash('Press Apply (or Cancel) first, then Revert to Picture.'); return; } this.pickById(id); this.revertToPicture(id); }, !this.inPlace, ''],
       null,
       ['Show All', set('all'), true, tick(this.originalPictures === 'all')],
       ['Show When Editing', set('editing'), true, tick(this.originalPictures === 'editing')],
       ['Hide All', set('none'), true, tick(this.originalPictures === 'none')],
     ]);
+  }
+
+  /** Pick a structure in the text or in a table cell, whatever is being typed into. */
+  private pickById(id: number): void {
+    const f = this.file;
+    if (!f || this.pickedObject() === id) return;
+    this.stopBox();
+    const at = objectOffsets(f.t.runs).get(id);
+    if (at !== undefined) f.ed.select(at, at + 1); else this.goToObject(id);
   }
 
   private setOriginalPictures(v: 'all' | 'editing' | 'none'): void {
@@ -6563,16 +6580,14 @@ export class DocumentMode {
     ]);
   }
 
-  /** Revert to Picture: a structure made from a picture back to that picture, as it was. */
-  private revertToPicture(): void {
+  /** Revert to Picture: a structure made from a picture (the one picked, or `id`) back to that picture, as it was. */
+  private revertToPicture(id = this.pickedObject()): void {
     const f = this.file;
-    const id = this.pickedObject();
     const o = id !== null ? f?.t.objects[id] : undefined;
     if (!f || id === null || o?.kind !== 'drawing' || !o.fromPicture) { this.host.flash('Click a structure made from a picture first.'); return; }
     const back = pictureBack(o);
     if (!back) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: back } } as DocText, 'Revert to Picture');
-    this.typingAgain();
+    this.putObject(id, back, 'Revert to Picture');
     this.focus();
   }
 
@@ -6628,8 +6643,7 @@ export class DocumentMode {
     if (!got) { this.host.flash('The ChemDraw drawing in this object cannot be read; it is preserved unchanged and opens in Word.', 8000); return false; }
     // (saved as a ChemDraw object again, so it still opens in ChemDraw from Word)
     const next: DocObject = { ...got, ole: o.embed.prog };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit ChemDraw Object');
-    this.typingAgain();
+    if (!this.putObject(id, next, 'Edit ChemDraw Object')) return false;
     // (in one message: a second would take the first one's place)
     const told = notes.texts();
     if (told.length) this.host.flash(told.join(' '), 9000);
@@ -6710,8 +6724,8 @@ export class DocumentMode {
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     // (shown as its icon, no new picture: the icon keeps its own pixel size)
     if (pic && !pic.px) delete (next as { px?: unknown }).px;
-    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return;
-    if (this.file === f) this.typingAgain();
+    // (the document may be behind another one by now)
+    if (this.file === f ? !this.putObject(id, next, 'Edit Object') : !f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object')) return;
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
