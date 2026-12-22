@@ -228,7 +228,7 @@ describe('a figure paragraph copied in a custom section', () => {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
     const removeObject = (SiMode.prototype as unknown as { removeObject(this: unknown, s: SiSection, kind: 'figure', id: string): Promise<void> }).removeObject;
-    const fake = { project: p, commitAll: async () => {}, objLabels: new Map([['f-0000abcd', 'Figure S2']]), act: async () => { throw new Error('not asked to delete'); } };
+    const fake = { project: p, commitAll: async () => {}, kindLabels: new Map([['figure:f-0000abcd', 'Figure S2']]), act: async () => { throw new Error('not asked to delete'); } };
     const asked = removeObject.call(fake, s, 'figure', 'f-0000abcd');
     await vi.waitFor(() => expect(document.querySelector('.ask-message')).toBeTruthy());
     const text = document.querySelector('.ask-message')!.textContent!;

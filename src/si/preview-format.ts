@@ -388,6 +388,10 @@ export function applyPreviewFormats(doc: DocText, sources: readonly SourceSpan[]
  */
 export function addFormat(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number, look: FormatLook): PreviewFormat[] {
   if (b <= a) return [...items];
+  // (a subscript takes the place of a superscript and the other way round, and says so in the piece: turned
+  // off later, on some of the words or beside others, the one before doesn't come back)
+  if (look.sub && !look.sup) look = { ...look, sup: false };
+  else if (look.sup && !look.sub) look = { ...look, sub: false };
   const keys = Object.keys(look) as (keyof FormatLook)[];
   const out: PreviewFormat[] = [];
   for (const f of items) {
@@ -437,6 +441,16 @@ export function clearFormats(items: readonly PreviewFormat[], src: string, print
     if (fb > b) out.push(pieceAt(src, printed, b, fb, f.look));
   }
   return out;
+}
+
+/**
+ * The pieces before Subscript or Superscript goes in the field itself on [a, b): one that sets the
+ * other there loses it (it is put on after the field's text, so would win over it).
+ */
+export function clearRaised(items: readonly PreviewFormat[], src: string, printed: string, a: number, b: number, look: FormatLook): PreviewFormat[] {
+  const other = look.sub ? 'sup' : look.sup ? 'sub' : null;
+  if (!other) return [...items];
+  return items.flatMap((f) => (f.src === src && f.look[other] ? clearFormats([f], src, printed, a, b, [other]) : [f]));
 }
 
 /** The link of a look, with the blue and underline that came with it. */

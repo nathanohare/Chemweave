@@ -35,7 +35,7 @@ import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
-import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { addFormat, blockSrc, clearFormats, clearRaised, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
 import { dragPress } from './drag-press';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
@@ -1959,7 +1959,7 @@ export class SiPreview {
         }
         // (a look put back in the field: an earlier piece taking it off there goes; first, so the
         // pieces for the words the program writes, put in next, stay)
-        if (onKeys.length) later.push((items) => clearFormats(items, src, printed, a, b, onKeys));
+        if (onKeys.length) later.push((items) => clearFormats(clearRaised(items, src, printed, a, b, look), src, printed, a, b, onKeys));
         for (const [ma, mb] of got.missed) sideFile(src, printed, ma, mb);
       }
     }

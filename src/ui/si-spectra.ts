@@ -18,7 +18,7 @@ import {
   spectrumItems, structureBoxAt, structureBoxSize, structureSize, BOX_PAD, DEFAULTS, autoPlace, boxSpot, cropInk, roomBeside, PLACE_GAP, type Crop, type InkMap, type SpectrumLayout,
 } from '../si/spectra';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
-import { structurePicture } from '../si/compile-doc';
+import { structureFit, structurePicture } from '../si/compile-doc';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
 import { dragPress } from './drag-press';
@@ -36,7 +36,7 @@ export interface SiSpectraHost {
   /** A structure as SVG markup, in the project's style. */
   pictureOf(mol: string): string | null;
   /** The pages of a PDF as pictures (null when it can't be read). */
-  pdfPages(bytes: Uint8Array): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
+  pdfPages(bytes: Uint8Array, most?: number): Promise<{ src: string; w: number; h: number; failed?: boolean }[] | null>;
   /** The part of a picture that isn't blank margin (auto-crop). */
   contentBox(src: string): Promise<Crop | null>;
   /** Where a picture has ink (a structure box placed on blank space). */
@@ -65,6 +65,14 @@ type Pages = { src: string; w: number; h: number; failed?: boolean }[];
  */
 const pagesRead = new WeakMap<SiProject, Map<string, { key: string; pages: Pages }>>();
 const PAGES_KEPT = 40;
+/** Keep a file's pages (the most lately used last; the longest unused go). */
+function keepPages(p: SiProject, path: string, pages: { key: string; pages: Pages }): void {
+  let kept = pagesRead.get(p);
+  if (!kept) pagesRead.set(p, (kept = new Map()));
+  kept.delete(path);
+  kept.set(path, pages);
+  while (kept.size > PAGES_KEPT) kept.delete(kept.keys().next().value!);
+}
 
 /** A quick fingerprint of a file's bytes (FNV-1a) with its length. */
 function bytesKey(b: Uint8Array): string {
@@ -184,8 +192,7 @@ export class SiSpectraPage {
         kept.delete(path);
         // (pages that could not be drawn are tried again next time, not kept)
         if (pages && !pages.some((pg) => pg.failed)) {
-          kept.set(path, { key: bkey, pages });
-          while (kept.size > PAGES_KEPT) kept.delete(kept.keys().next().value!);
+          keepPages(this.p, path, { key: bkey, pages });
         }
       }
       if (!pages?.length) { out.push({ key, item, file, page: 1, pages: 1, src: null, aspect: 1.3, crop: null, problem: pages === null ? 'This file is missing or can’t be read as a picture or PDF.' : 'This PDF has no pages.' }); continue; }
@@ -200,15 +207,28 @@ export class SiSpectraPage {
     const contents = mol ? this.host.contentsOf(mol) : null;
     const svg = mol ? this.host.pictureOf(mol) : null;
     this.structure = svg ? { svg, own: contents ? this.host.sizeOf(contents) : null } : null;
-    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's is not shown here yet)
+    // (a compound with only a picture for its structure: that picture, at the size Compile prints it; a PDF's first page)
     const st = valuesOf(c).structure;
     const file = svg || !st || typeof st !== 'object' ? '' : String((st as Json).image_override ?? '');
-    if (file && !/\.pdf$/i.test(file)) {
-      const bytes = await this.p.folder.readBytes(`${c.folder}/${file}`).catch(() => null);
-      const pic = bytes ? structurePicture(file, bytes) : null;
+    if (file) {
+      const path = `${c.folder}/${file}`;
+      const bytes = await this.p.folder.readBytes(path).catch(() => null);
+      const pdf = bytes && /\.pdf$/i.test(file) ? await this.structurePage(path, bytes) : null;
+      const pic = pdf ? (pdf.failed ? null : { src: pdf.src, ...structureFit(pdf) }) : bytes ? structurePicture(file, bytes) : null;
       if (pic) this.structure = { src: pic.src, own: { w: pic.w, h: pic.h } };
     }
     this.render();
+  }
+
+  /** The first page of a structure kept as a PDF, drawn once for its bytes (pagesRead). */
+  private async structurePage(path: string, bytes: Uint8Array): Promise<Pages[number] | null> {
+    const key = bytesKey(bytes);
+    path += '#1';   // (its first page only: never taken for the whole file's pages, should a spectrum name it too)
+    const hit = pagesRead.get(this.p)?.get(path);
+    if (hit?.key === key) return hit.pages[0];
+    const page = (await this.host.pdfPages(bytes, 1).catch(() => null))?.[0] ?? null;
+    if (page && !page.failed) keepPages(this.p, path, { key, pages: [page] });
+    return page;
   }
 
   // ------------------------------------------------------------------ the spectrum's settings

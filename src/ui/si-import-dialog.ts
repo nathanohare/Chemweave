@@ -350,15 +350,16 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       idBox.classList.add('si-imp-id');
       row(f, 'ID', idBox);
       row(f, 'Name', lineBox(c.name, (v) => { c.name = v.trim(); title(); }, 'Name'));
-      if (c.structure || c.picture_pdf) {
+      if (c.structure || c.picture_pdf || c.structure_picture) {
         const pic = el('div', 'si-imp-thumb', '…');
         const note = el('span', 'muted', c.structure_note || 'found');
         if (c.structure) {
           const svg = host.pictureOf(c.structure);
           if (svg) pic.innerHTML = svg; else pic.textContent = '(can’t be drawn)';
           void host.analyze(c.structure).then((a) => { if (a?.formula) note.textContent = `${a.formula}, ${note.textContent}`; });
-        } else void drawPicture(pic, c.picture_pdf!, c.picture_ext || '.pdf', urls);
-        if (c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';
+        } else if (c.picture_pdf) void drawPicture(pic, c.picture_pdf, c.picture_ext || '.pdf', urls);
+        else { void drawPicture(pic, c.structure_picture!, '.emf', urls); note.textContent = 'only its picture'; }
+        if (c.structure && c.structure_picture) note.textContent += ' (with ChemDraw’s picture)';
         const side = el('span', 'si-imp-side');
         side.append(note, check('Import this structure', c.use_structure, (on) => { c.use_structure = on; }));
         row(f, 'Structure', pair(pic, side));
@@ -770,14 +771,16 @@ export function importSummary(result: ApplyResult, plan: ImportPlan): string[] {
   if (withNotes) lines.push(`${withNotes} compound(s) have text that was not recognized: it is in their Notes field.`);
   lines.push(...result.notes);
   const kept = plan.compounds.filter((c) => c.keep);
-  const withStructure = kept.filter((c) => c.structure && c.use_structure).length;
-  const withPicture = kept.filter((c) => c.picture_pdf && !c.structure && c.use_structure).length;
-  if (kept.length) {
-    const got = withStructure ? `${withStructure} of ${kept.length} compound(s) got their structure from the SI’s ChemDraw drawings` : '';
-    const pics = withPicture ? `${withPicture} got a picture of their structure cut out of the PDF (paste the structure itself from ChemDraw for its formula and masses)` : '';
-    const missing = kept.length - withStructure - withPicture;
-    lines.push([got, pics].filter(Boolean).join('; ') + (missing ? `${got || pics ? '; ' : ''}${missing} have no structure yet: paste them from ChemDraw.` : '.'));
-  }
+  const { drawn, cut, picture, had } = result.structures;
+  const missing = kept.length - drawn - cut - picture - had;
+  const parts = [
+    drawn ? `${drawn} of ${kept.length} compound(s) got their structure from the SI’s ChemDraw drawings` : '',
+    cut ? `${cut} got a picture of their structure cut out of the PDF (paste the structure itself from ChemDraw for its formula and masses)` : '',
+    // (a drawing with an element list: only its picture came in)
+    picture ? `${picture} got only the picture of their ChemDraw drawing, which has an element list` : '',
+    missing > 0 ? `${missing} have no structure yet: paste them from ChemDraw` : '',
+  ].filter(Boolean);
+  if (parts.length) lines.push(`${parts.join('; ')}.`);
   if (result.spectra) lines.push(`${result.spectra} spectra attached to their compounds.`);
   const other = [...(result.general ? ['the text block'] : []), ...(result.sections.length ? [`${result.sections.length} section(s)`] : []), ...(result.figures || result.tables ? [`${result.figures} figure(s) and ${result.tables} table(s)`] : [])];
   if (other.length) lines.push(`Made: ${other.join(', ')}.`);
