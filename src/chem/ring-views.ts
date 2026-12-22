@@ -1781,3 +1781,54 @@ export function puckeredSixRing(doc: Doc, id: number, cache?: Map<number, boolea
   cache?.set(id, got);
   return got;
 }
+
+/** A ring read as a chair from its shape on the page alone: its atoms, and the depth of each in that reading. */
+export interface ShapedChair { ring: number[]; depth: number[] }
+
+/** The depths a ring's atoms have as its shape on the page is read now (null: not a chair or boat). */
+function depthsRead(doc: Doc, ring: number[]): number[] | null {
+  const fit = fitView(doc, { ring, subs: [] });
+  const sh = fit.view === 'flat' || fit.misfit >= FITS ? null : shapeOf(fit.shape ?? fit.view);
+  return sh && fit.pos.map((p) => sh.z[p] * fit.scale);
+}
+
+/**
+ * The chairs among these atoms that show a configuration by their shape alone: a single ring with no
+ * depths (made with Flatten, or from a file without them) and a stereocentre in it, all of it and the
+ * first atom of each of its groups among them. For keepShapedChairs, before the atoms are turned.
+ */
+export function shapedChairs(doc: Doc, atoms: ReadonlySet<number>): ShapedChair[] {
+  const out: ShapedChair[] = [];
+  const seen = new Set<number>();
+  for (const id of atoms) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    const frag = doc.fragmentOf(id);
+    for (const x of frag) seen.add(x);
+    if (frag.size < 7 || onHexGrid(doc, frag)) continue;
+    let centres: Set<number> | null = null;
+    for (const r of perspectiveRings(doc, frag)) {
+      if (r.some((x) => !atoms.has(x) || doc.atoms.get(x)!.depth !== undefined)) continue;
+      // (a fused or bridged ring isn't read from its shape alone)
+      const got = viewRingOf(doc, r, { allowVariableAttachment: true });
+      if (!('ring' in got) || got.ring.subs.some((s) => !atoms.has(s.first))) continue;
+      centres ??= new Set(possibleStereocentres(doc, frag));
+      const depth = r.some((x) => centres!.has(x)) ? depthsRead(doc, r) : null;
+      if (depth) out.push({ ring: r, depth });
+    }
+  }
+  return out;
+}
+
+/**
+ * Those chairs after they were turned on the page: one that now reads as its mirror image (a chair
+ * turned half round looks as its mirror image does, fitView) gets the depths it was read with, so a turn
+ * never changes the molecule (coordinators #1763). Call inside an edit.
+ */
+export function keepShapedChairs(doc: Doc, chairs: readonly ShapedChair[]): void {
+  for (const { ring, depth } of chairs) {
+    if (ring.some((x) => doc.atoms.get(x)?.depth !== undefined)) continue;
+    const now = depthsRead(doc, ring);
+    if (now && now.every((d, i) => d * depth[i] >= 0)) continue;
+    ring.forEach((x, i) => doc.updateAtom(x, { depth: depth[i] }));
+  }
+}

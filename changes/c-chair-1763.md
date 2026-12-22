@@ -1,0 +1,1 @@
+Fixed: Canvas: a sugar or other ring drawn as a chair and then flattened, or opened from a file without its depths, no longer becomes its mirror image when it is rotated by more than about a quarter turn.
