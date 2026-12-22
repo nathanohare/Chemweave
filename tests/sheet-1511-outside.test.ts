@@ -117,13 +117,18 @@ describe('Solver with limits of very different sizes', () => {
 
 describe('a date series down a whole column', () => {
   it('stops at the last date there is', () => {
-    const wb = new Workbook(['Data']);
-    const s = wb.sheet;
-    // 9999-11-30 and 9999-12-30 (serials 2958434, 2958464), and no more: a stop value past the last date
-    type(s, [[2958434]]);
-    wb.edit('Fill', () => fillSeries(s, R('A1'), { by: 'cols', type: 'date', unit: 'month', step: 1, stop: 9999999 } as never));
-    expect(s.value(1, 0)).toBe(2958464);
-    expect(s.lastRow).toBeLessThan(4);
+    // 9999-12-31 is 2958465 (Microsoft Support, "Excel specifications and limits": latest date allowed)
+    const last = (from: number, unit: 'day' | 'month' | 'year') => {
+      const wb = new Workbook(['Data']);
+      const s = wb.sheet;
+      type(s, [[from]]);
+      wb.edit('Fill', () => fillSeries(s, R('A1'), { by: 'cols', type: 'date', unit, step: 1, stop: 9999999 }));
+      return s.value(s.lastRow, 0);
+    };
+    expect(last(2958460, 'day')).toBe(2958465);
+    // 9999-11-30 and a month on, 9999-12-30
+    expect(last(2958434, 'month')).toBe(2958464);
+    expect(last(2958465, 'year')).toBe(2958465);
   });
 });
 

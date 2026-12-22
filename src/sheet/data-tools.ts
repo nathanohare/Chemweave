@@ -456,6 +456,9 @@ function joinLined(blocks: Range[], from: 'r1' | 'c1', to: 'r2' | 'c2', lo: 'r1'
 
 // ---------------------------------------------------------------- the Series window
 
+/** 9999-12-31, the last date there is. */
+const LAST_DATE = 2958465;
+
 export interface SeriesOptions {
   /** Series in rows (along each row) or columns (down each column). */
   by: 'rows' | 'cols';
@@ -581,7 +584,7 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
       if (!Number.isFinite(v)) break;
       if (o.stop !== undefined && (up ? v > o.stop + 1e-12 : v < o.stop - 1e-12)) break;
       // (nor one that can get no nearer: steps too small to show, halving down to 0, dates past the last there is)
-      if (openEnded && i > 0 && (o.type === 'date' ? (up ? v < last : v > last) || (v === last && Math.abs(o.step) >= 1) : v === last)) break;
+      if (openEnded && i > 0 && (o.type === 'date' ? (up ? v < last : v > last) || (v === last && Math.abs(o.step) >= 1) || v >= LAST_DATE + 1 || v < 0 : v === last)) break;
       last = v;
       const [r, c] = at(i);
       if (r >= MAX_ROWS || c >= MAX_COLS) break;
