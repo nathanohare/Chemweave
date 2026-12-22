@@ -20,8 +20,9 @@ import {
   setRowDate, setRowFlowKind, setRowIcon, setRowLane, sliceParts, usesHierarchy, withoutIcons,
   type DiagramRow, type FlowNodeKind,
 } from '../design/diagram-rows';
-import { labelFromParts, type LabelPart } from '../design/energy';
+import { type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
+import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
 import { addInfo, infoIcon, setInfo } from './info-tip';
@@ -29,7 +30,7 @@ import { dialogChanged, markDialogChanged } from './outside-click';
 import { popupHost } from './popup-host';
 import { popupMenu } from './popup-menu';
 import type { RichField } from './rich-field';
-import { nameFields, type RichName } from './rich-names';
+import { nameFields, nameFromParts, type RichName } from './rich-names';
 import { bindSizeInputs } from './size-units';
 import { minOf } from '../io/min-max';
 
@@ -264,6 +265,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     let lastKey = 0;
     const newKey = (): number => ++lastKey;
     let rowKeys: number[] = rows.map(newKey);
+    // (which of the answers asked for an item is the newest: a slow lookup never replaces a later change)
+    const answers = new AnswerOrder<number>();
     let structsTouched = false;
     let sample = !editing;
     let activeCat: 'all' | DiagramCategory = 'all';
@@ -358,7 +361,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       laneDatalist.replaceChildren(...[...seen].map((ln) => new Option(ln, ln)));
     };
 
-    const nameOfParts = (parts: LabelPart[]): RichName => labelFromParts(parts.filter((p) => p.text));
+    /** The spaces a name's start loses as it is kept: the cursor moves back by as many. */
+    const leadOf = (parts: readonly LabelPart[]): number => { const t = parts.map((p) => p.text).join(''); return t.length - t.trimStart().length; };
 
     /** Open the searchable visual icon picker in `popupHost()` anchored to `chip`. */
     const openIconPicker = (chip: HTMLButtonElement, rowIndex: number): void => {
@@ -504,27 +508,29 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
       const was = dialogChanged(d);
       d.close();
-      const key = rowKeys[i];
+      const key = rowKeys[i], asked = answers.ask();
       const got = await o.structureHooks.edit(rowStructs[i] ?? null, `Structure for ${who} (Diagram)`);
       d.showModal();
       if (was || got) markDialogChanged(d);
-      if (got) putStructure(key, got);
+      if (got) putStructure(key, got, asked);
     };
 
     // A structure asked for the item with this key goes to that item wherever it is now (moved or
-    // renamed meanwhile); if the item was removed, it is not added, and the window says so.
-    const putStructure = (key: number, got: Contents): void => {
+    // renamed meanwhile); if the item was removed, or its structure changed since this one was
+    // asked for, it is not added, and the window says so.
+    const putStructure = (key: number, got: Contents, asked: number): void => {
       const i = rowKeys.indexOf(key);
       if (i < 0) setStructError('The structure was not added: its item was removed while it was being read.');
+      else if (!answers.take(key, asked)) setStructError(NEWER_STRUCTURE);
       else setRowStructure(i, got);
     };
 
     const pasteRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
-      const key = rowKeys[i];
+      const key = rowKeys[i], asked = answers.ask();
       const got = await o.structureHooks.paste();
       if ('error' in got) setStructError(got.error);
-      else putStructure(key, got);
+      else putStructure(key, got, asked);
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
@@ -538,9 +544,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       );
       const text = typedChemistryText(typed?.text ?? '');
       if (!text) return;
+      const asked = answers.ask();
       const got = await o.structureHooks.fromText(text);
       if ('error' in got) setStructError(got.error);
-      else putStructure(key, got);
+      else putStructure(key, got, asked);
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
@@ -556,7 +563,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
             ]
           : []),
         ...(has && hooks ? [null] : []),
-        ...(has ? [['Remove Structure', () => setRowStructure(i, null)] as [string, () => void]] : []),
+        ...(has ? [['Remove Structure', () => { answers.changed(rowKeys[i]); setRowStructure(i, null); }] as [string, () => void]] : []),
       ]);
       const host = popupHost(btn);
       if (m.parentElement !== host) host.append(m);
@@ -863,21 +870,21 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (rows[i].level <= 0) return;
           const parts = f.parts() as LabelPart[];
           const [a] = f.selection() ?? [f.text().length, f.text().length];
-          const moved = applyWordsToRow(rows[i], nameOfParts(parts), Math.max(0, rows[i].level - 1), layout);
+          const moved = applyWordsToRow(rows[i], nameFromParts(parts), Math.max(0, rows[i].level - 1), layout);
           if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return;
           rows[i] = moved;
           edited();
-          showRows({ i, at: a });
+          showRows({ i, at: a - leadOf(parts) });
           draw();
         });
         indentBtn?.addEventListener('click', () => {
           const parts = f.parts() as LabelPart[];
           const [a] = f.selection() ?? [f.text().length, f.text().length];
-          const moved = applyWordsToRow(rows[i], nameOfParts(parts), rows[i].level + 1, layout);
+          const moved = applyWordsToRow(rows[i], nameFromParts(parts), rows[i].level + 1, layout);
           if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return;
           rows[i] = moved;
           edited();
-          showRows({ i, at: a });
+          showRows({ i, at: a - leadOf(parts) });
           draw();
         });
 
@@ -933,8 +940,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const [a, b] = f.selection() ?? [len, len];
       const row = rows[i];
       if (e.key === 'Enter' && !e.shiftKey) {
-        const leftRow = applyWordsToRow(row, nameOfParts(sliceParts(parts, 0, a)), row.level, layout);
-        const rightWords = nameOfParts(sliceParts(parts, b, len));
+        const leftRow = applyWordsToRow(row, nameFromParts(sliceParts(parts, 0, a)), row.level, layout);
+        const rightWords = nameFromParts(sliceParts(parts, b, len));
         let rightRow: DiagramRow = { level: row.level, label: rightWords.label, ...(rightWords.rich ? { rich: rightWords.rich } : {}) };
         if (layout === 'swimlane' && row.level === 0) {
           const ln = rowLane(row).lane;
@@ -965,12 +972,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           return false;
         }
         const nextLevel = Math.max(0, row.level + (e.shiftKey ? -1 : 1));
-        const moved = applyWordsToRow(row, nameOfParts(parts), nextLevel, layout);
+        const moved = applyWordsToRow(row, nameFromParts(parts), nextLevel, layout);
         // (an item with a structure that would stop holding one, a Block list's sub-item, stays: its
         // structure would be lost on Save; coordinators #932, from #955)
         if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return true;
         rows[i] = moved;
-        showRows({ i, at: a });
+        showRows({ i, at: a - leadOf(parts) });
         edited();
         return true;
       }
@@ -983,7 +990,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         }
         const prev = fields[i - 1].parts() as LabelPart[];
         const at = prev.reduce((x, p) => x + p.text.length, 0);
-        const merged = applyWordsToRow(rows[i - 1], nameOfParts([...prev, ...parts]), rows[i - 1].level, layout);
+        const merged = applyWordsToRow(rows[i - 1], nameFromParts([...prev, ...parts]), rows[i - 1].level, layout);
         const mergedStruct = rowStructs[i - 1] ?? rowStructs[i] ?? null;
         // (nor one with a structure joined to an item where it would be lost, a Block list's sub-item)
         if (loses([...rows.slice(0, i - 1), merged, ...rows.slice(i + 1)], [...rowStructs.slice(0, i - 1), mergedStruct, ...rowStructs.slice(i + 1)])) return true;
@@ -992,7 +999,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         const mergedKey = !rowStructs[i - 1] && rowStructs[i] ? rowKeys[i] : rowKeys[i - 1];
         rowStructs.splice(i - 1, 2, mergedStruct);
         rowKeys.splice(i - 1, 2, mergedKey);
-        showRows({ i: i - 1, at });
+        showRows({ i: i - 1, at: at - leadOf([...prev, ...parts]) });
         edited();
         return true;
       }
@@ -1017,7 +1024,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const [first, ...more] = t.split(/\r?\n/);
       const was = rows[i];
       fields[i].insert(first);
-      rows[i] = applyWordsToRow(rows[i], nameOfParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
+      rows[i] = applyWordsToRow(rows[i], nameFromParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
       const hier = usesHierarchy(layout);
       const base = hier ? rows[i].level : 0;
       const added = more

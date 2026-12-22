@@ -17,6 +17,7 @@
 
 import { watchOutsideClick } from './outside-click';
 import { windowOpened } from './window-open';
+import { tellFoot } from './float-box';
 
 /** Makes a title strip for a modal window (the desktop app with its own title bar sets it). */
 type StripMaker = () => HTMLElement;
@@ -85,6 +86,8 @@ function layout(): void {
   // (a window taken off the page, or moved into the Settings window's pages, is no longer modal)
   for (let i = open.length - 1; i >= 0; i--) if (!stillModal(open[i])) closed(open[i]);
   for (const d of open) fit(d);
+  // (the windows beside the work stand below --dlg-top too)
+  tellFoot();
 }
 
 /** Whether a window this code saw opened modal still is. */
