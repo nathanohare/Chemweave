@@ -390,7 +390,7 @@ function refsApart(ops: Op[], a: { t: DocText; cells: Cell[]; tokens: Token[] },
       const x = stack.pop()!;
       if (set.has(x)) continue;
       set.add(x);
-      if (t.objects[x]) stack.push(...innerObjects(t.objects[x]));
+      if (t.objects[x]) pushAll(stack, innerObjects(t.objects[x]));
     }
   };
   const idAt = (d: { cells: Cell[]; tokens: Token[] }, k: number) => d.cells[d.tokens[k].start].run.obj;

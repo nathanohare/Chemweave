@@ -14,6 +14,7 @@ import { selectionBox } from '../editor/arrange';
 import { padRect, paintedBox } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
+import { pushAll } from '../io/min-max';
 import { fullStyle, highlightSizes } from '../render/highlight';
 import {
   TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps, expandParas, splitParas, wholeOnParas, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES, paraKey, wholeOfParas,
@@ -806,7 +807,7 @@ export class AnimationUI {
     const last = all.lastIndexOf(had[had.length - 1]);
     let n = 0;
     const anims = all.flatMap((a) => (mine(a) ? place[n++] : [a]));
-    if (last < 0) anims.push(...fresh);
+    if (last < 0) pushAll(anims, fresh);
     this.picked = fresh.length ? anims.indexOf(fresh[0]) : null;
     this.setAnims(anims, fresh.length ? '3-D Rotation' : 'Remove 3-D Rotation');
     // (with the real shape made for it, one step: Undo puts the structure back as it was too)

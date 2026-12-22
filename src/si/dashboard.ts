@@ -14,6 +14,7 @@
 import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
 import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, percentText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
+import { pushAll } from '../io/min-max';
 import { ppmText } from './checks';
 
 export type CellState = 'filled' | 'empty' | 'missing' | 'not_used';
@@ -102,7 +103,7 @@ export function availableColumns(scope: Scope): string[] {
   for (const e of scope.defaultFields) if (!keys.includes(e.key)) keys.push(e.key);
   const used = new Set(scope.compounds.flatMap((c) => fieldsOf(c).map((e) => e.key)));
   for (const d of [...CORE_FIELDS, ...LIBRARY_FIELDS]) if (used.has(d.key) && !keys.includes(d.key)) keys.push(d.key);
-  keys.push(...[...used].filter((k) => !keys.includes(k)).sort());
+  pushAll(keys, [...used].filter((k) => !keys.includes(k)).sort());
   return keys.filter((k) => !FIXED_KEYS.includes(k) && !HIDDEN_KEYS.includes(k));
 }
 
@@ -420,7 +421,7 @@ export function missingFields(s: SiSection, row: Row): string[] {
     const cell = row.cells.get(key);
     if (!cell || cell.state === 'not_used') continue;
     const subs = SPLIT_FIELDS.includes(key) ? [...row.cells].filter(([k, c]) => k.startsWith(key + ':') && c.state === 'missing').map(([k]) => k) : [];
-    if (subs.length) out.push(...subs.map((k) => fieldLabel(scope, k)));
+    if (subs.length) pushAll(out, subs.map((k) => fieldLabel(scope, k)));
     else if (cell.state === 'missing') out.push(fieldLabel(scope, key));
   }
   return out;

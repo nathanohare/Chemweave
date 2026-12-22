@@ -33,7 +33,7 @@ import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, fillShade, flatInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -45,6 +45,7 @@ import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
+import { pushAll } from '../io/min-max';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -425,7 +426,7 @@ export class Renderer {
       was.ids = new Set([...was.groups.values()].flatMap((g) => groupIds(g.group)));
     }
     if (any) this.fxBoxes(new Map([...this.wholeHighlights(doc)].map(([k, g]) => [k, { key: k, group: g }])), touched, boxes);
-    rects.push(...boxes.values());
+    pushAll(rects, boxes.values());
   }
 
   /**
@@ -2055,7 +2056,8 @@ export class Renderer {
     // (a design shape's outline, and any other's own width: a graphic's from a ChemDraw file, an outline's from a PowerPoint file, or one kept when the drawing style changed)
     const own = s.kind === 'geo' ? geoLineWidth(s, lw) : s.kind !== 'table' && s.kind !== 'ring' && s.kind !== 'picture' ? s.lineWidth : undefined;
     ctx.lineWidth = own ?? (s.bold ? lw * 2.5 : lw);
-    ctx.strokeStyle = s.color ?? '#000';
+    const seeLine = s.kind === 'geo' || s.kind === 'rect' || s.kind === 'oval' || s.kind === 'line' ? lineClear(s) : 0;
+    ctx.strokeStyle = seeLine ? withAlpha(s.color ?? '#000000', 1 - seeLine) : s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
     const dw = own ?? lw;
     // (dots are as wide as the line drawn, bold or not, or they would run together)
@@ -3683,7 +3685,8 @@ interface RingBeside { size: number; doubles: number }
 
 /** A colour with some see-through: "#rrggbb" and opacity 0–1 as rgba(). */
 function withAlpha(c: string, a: number): string {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : c);
   return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${+a.toFixed(3)})` : c;
 }
 

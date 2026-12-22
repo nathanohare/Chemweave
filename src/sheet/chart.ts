@@ -17,6 +17,7 @@ import type { Value } from './values';
 import { isError } from './values';
 import { dateKind, formatValue } from './numfmt';
 import type { FitKind } from './fit';
+import { pushAll } from '../io/min-max';
 import { chemPieces, showsChem, type Piece } from './cell-text';
 import { runsOf } from './rich-text';
 
@@ -584,7 +585,7 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
     for (const part of parts) {
       const got = refKept(wb, part, home, showHidden, leaveOut);
       if (!got) return null;
-      out.push(...got);
+      pushAll(out, got);
     }
     return out;
   }

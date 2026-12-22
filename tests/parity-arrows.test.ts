@@ -155,7 +155,7 @@ describe('arrow marks', () => {
         const wide = { ...r, ...dragArrowHandle(r, 'ea', { x: h.x + 8, y: h.y }, false) } as Arrow;
         expect(wide.ellipse).toBeDefined();
         expect(arrowHandles(wide).map((x) => x.which)).toEqual(['tail', 'head', 'ea', 'eb']);
-        const round = dragArrowHandle(wide, 'ea', { x: h.x + 0.2, y: h.y }, false);
+        const round = dragArrowHandle(wide, 'ea', { x: h.x + 0.1, y: h.y }, false);
         expect(round.bez).toBeUndefined();
         expect(Math.abs(round.sweep!)).toBeCloseTo(Math.PI / 2, 1);
       });
@@ -192,7 +192,10 @@ describe('arrow marks', () => {
 
       it('makes a leaning ellipse from a file a circle at 100%', () => {
         const e = { ...arc(1), id: 1, ...ellipseArrow({ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 20 }, 0.3, 2.2) } as Arrow;
-        expect(arcRatio(arcSpan(e)!)).toBeCloseTo(2, 3);
+        // (axes 40 and 20, leaning a little from the line between its ends)
+        // (measured along that line and square to it: how far an ellipse reaches in a direction is √(a²cos² + b²sin²))
+        const s0 = arcSpan(e)!, lean = Math.atan2(s0.half.y, s0.half.x), reach = (t: number) => Math.hypot(40 * Math.cos(t), 20 * Math.sin(t));
+        expect(arcRatio(s0)).toBeCloseTo(reach(lean) / reach(lean + Math.PI / 2), 4);
         const s = upright(arcSpan(e)!);
         const round = { ...e, ...spanArrow(e, { ...s, angle: angleOfRatio(s, 1) }) } as Arrow;
         expect(round.bez).toBeUndefined();

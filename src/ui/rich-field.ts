@@ -257,7 +257,8 @@ export class RichField {
     this.remember();
     const how = this.nextPos(a);
     // the field's characters are UTF-16 units, like the page's selection offsets
-    this.chars.splice(a, b - a, ...t.split('').map((c) => ({ c, ...how })));
+    // (never spread into splice, which overflows the stack for a text past about 125,000 characters)
+    this.chars = [...this.chars.slice(0, a), ...t.split('').map((c) => ({ c, ...how })), ...this.chars.slice(b)];
     this.settle();
     const at = a + t.length;
     this.render([at, at]);

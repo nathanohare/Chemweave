@@ -142,7 +142,7 @@ describe('RTF ▸ a table cell ending in \\par before \\cell', () => {
 });
 
 describe('Word ▸ an index entry in a table drawn as a figure', () => {
-  it('is said to be left out, as it is not kept', async () => {
+  it('is kept, on the paragraph of the table', async () => {
     const d = newDocument();
     const N = runStyleOf(d.styles.Normal);
     const table: TableData = { cols: [80, 40], head: 0, lines: 'grid', rows: [[{ runs: [{ text: 'Benzene' }] }, { runs: [{ text: 'B' }] }]] };
@@ -153,8 +153,9 @@ describe('Word ▸ an index entry in a table drawn as a figure', () => {
     expect(xml).toContain('>Benzene</w:t></w:r>');
     // (an XE field, ECMA-376 Part 1, 17.16.5.80, added in Word after the cell's word)
     files['word/document.xml'] = strToU8(xml.replace('>Benzene</w:t></w:r>', '>Benzene</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> XE "benzene" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'));
-    const { warnings } = await readDocx(zipSync(files));
-    expect(warnings.join(' ')).toMatch(/Index entries and marked citations inside tables drawn as figures were left out/);
+    const { doc, warnings } = await readDocx(zipSync(files));
+    expect(doc.paras[0].xe).toEqual([{ main: 'benzene' }]);
+    expect(warnings.join(' ')).not.toMatch(/Index entries/);
   });
 });
 
