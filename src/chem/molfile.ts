@@ -14,6 +14,7 @@ import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic'
 import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { readSpecies } from './species';
+import { diatomicBridge } from './diatomic-bridge';
 import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { expandNumbered, repeatGroups, type RepeatExpansion, type RepeatGroup } from './polymer';
@@ -201,7 +202,7 @@ export interface MRepeat { kind: 'MUL' | 'SRU'; atoms: number[]; parents: number
  * the same order in each (the first unit the drawn one; one unit only for a group not drawn out),
  * its count (MUL) or label (SRU), and its brackets' ends as drawn (the labelled bracket last).
  */
-export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean }
+export interface RepeatToWrite { kind: 'MUL' | 'SRU'; units: number[][]; mult: number; label: string; brackets: [{ x: number; y: number }, { x: number; y: number }][]; round?: boolean; /** The labeled bracket, of one not drawn out. */ id?: number }
 
 /** What a connection table holds besides atoms and bonds. */
 export interface CtabExtra {
@@ -614,7 +615,7 @@ export function repeatsToWrite(doc: Doc, ids: Iterable<number>, x: RepeatExpansi
       // (one partly in a group drawn out has no unit of its own to keep: written as one unit, and said)
       if ([...drawn.values()].some((o) => !held.includes(o) && g.inner.some((id) => o.group.inner.includes(id)))) { dropped?.push(g); continue; }
       const all = [...new Set([...g.inner, ...held.flatMap((o) => o.units.flatMap((u) => [...u.values()]))])];
-      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, ...round });
+      out.push({ kind: 'SRU', units: [all], mult: 0, label: g.text, brackets, ...round, id: g.label.id });
     }
   }
   return out;
@@ -815,7 +816,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // Labels written as their atoms: where each starts, so a bond's BeginAttach or EndAttach (the
   // character of the label it meets) picks its atom: F–CH2CH2–Cl has F and Cl on different carbons.
   const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
+  // (an N2 or O2 label between two atoms: the bond that meets its second atom, diatomicBridge)
+  const bridgeEnd = new Map<number, number>();
   const endOf = (id: number, b: Bond): number => {
+    if (bridgeEnd.get(id) === b.id) return attach.get(id)! + 1;
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     // (a dative bond takes none of the atom's valence, any other its order)
@@ -1294,6 +1298,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // drawn one is, and the giving atom keeps its own hydrogens)
       if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files, ext: own }) ?? g;
       if (!g) unknown.push(a.label);
+      const bridge = charged.has(id) ? null : diatomicBridge(doc, a);
+      if (bridge) { g = bridge.graph; bridgeEnd.set(id, bridge.second); }
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)
     const dummyLabel = !!a.label && (!g || (files && g.atoms.length === 1 && g.atoms[0].dummy));
@@ -1337,6 +1343,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
       laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
+      // (one between two atoms: its two atoms side by side where the label is, each towards its own neighbor)
+      const far = doc.bonds.get(bridgeEnd.get(id) ?? -1);
+      if (far) {
+        const q = doc.atoms.get(far.a1 === id ? far.a2 : far.a1)!, to = stand?.moves.get(q.id) ?? q;
+        const other = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((b) => b !== far)!;
+        const p = doc.atoms.get(other.a1 === id ? other.a2 : other.a1)!, from = stand?.moves.get(p.id) ?? p;
+        const dx = to.x - from.x, dy = from.y - to.y, d = Math.hypot(dx, dy) || 1;
+        laid = [-0.25, 0.25].map((s) => ({ x: x + s * dx / d, y: y + s * dy / d }));
+      }
       if (asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }
     // the label's own charge (the charge tool's, or one kept from a CDXML file: PPh3 +, CO2 −) goes on

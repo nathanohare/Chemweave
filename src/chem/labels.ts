@@ -112,6 +112,9 @@ export function labelDonates(label: string, others = 0, graph?: MiniGraph | null
  * electron (coordinators #795, from #1233). `others`: the label's bonds to atoms that aren't metals.
  */
 export function labelHeadGraph(label: string, others = 0): MiniGraph | null {
+  // (an N2 or O2 label with a bond to another atom too, the diazenido M–N2–R, is the N–N or O–O group
+  // that bond is on, never N≡N or O=O, which would count four bonds on its N and give a pair)
+  if (others > 0 && diatomicOrder(label)) return labelGraph(label, others + 1);
   const g = labelGraph(label, 0);
   if (!g) return g;
   const joined = labelGraph(label, others + 1);
