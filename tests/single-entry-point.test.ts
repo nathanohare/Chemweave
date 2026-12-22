@@ -37,7 +37,7 @@ export const RULES: EntryRule[] = [
     raw: 'cdxToCdxml',
     scope: ['src/'],
     // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
-    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts', 'src/si/ms-read.ts'],
     known: {},
     why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
   },
