@@ -13,7 +13,7 @@ import { atomMargin, bondWidths, doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, crosses, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, padRect, spanArrow } from '../objects';
+import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, isElbow, padRect, spanArrow } from '../objects';
 import { pairMoves, pairsMissing } from './lone-pairs';
 import { makePin, shapeAxis } from './pins';
 import { SYMBOLS } from './elements';
@@ -165,6 +165,8 @@ function stopAt(doc: Doc, m: Measure, id: number, d: Vec, end: 'start' | 'end' =
  * bond length.
  */
 export const arrowGaps: { start: number | null; end: number | null } = { start: null, end: null };
+/** The gap an automatic one leaves between an arrow's end and a label at this bond length, in points. */
+export const autoArrowGap = (bondLength: number): number => CLEAR * bondLength;
 /** The widest gap Settings allows between an arrow's end and what it starts or ends at, in points. */
 export const ARROW_GAP_MAX = 20;
 
@@ -281,8 +283,8 @@ function endPair(doc: Doc, e: PushEnd): [number, number] | null {
   return [b.a1, b.a2];
 }
 
-/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line. */
-const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid';
+/** A bond drawn with a π bond beside its σ line: a double bond, or an aromatic one drawn with a dashed second line (not one drawn as a plain line, `plain`). */
+const drawnDouble = (b: Bond): boolean => (b.order === 2 || (b.order === 1.5 && !b.circle && !b.plain)) && (b.display ?? 'solid') === 'solid';
 
 /** Which side a double bond's second line is on when the renderer isn't there to say: as set, else inside its ring, else centred. */
 function sideOf(doc: Doc, b: Bond): number {
@@ -1194,7 +1196,7 @@ const arrowLines = new WeakMap<Doc, { version: number; restores: number; lines: 
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] {
   const got = arrowLines.get(doc);
   if (got && got.version === doc.version && got.restores === doc.restores) return got.lines;
-  const lines = [...doc.arrows.values()].filter((r) => !r.elbow && arrowDrawn(doc, r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none', half: halfHead(r) }));
+  const lines = [...doc.arrows.values()].filter((r) => !isElbow(r) && arrowDrawn(doc, r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none', half: halfHead(r) }));
   arrowLines.set(doc, { version: doc.version, restores: doc.restores, lines });
   return lines;
 }

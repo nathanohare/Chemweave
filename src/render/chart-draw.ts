@@ -2,8 +2,9 @@
 // or EMF picture for documents and slides. Everything is laid out in the chart's own pixels at
 // 100%; the caller scales the canvas. Titles take simple sub- and superscripts: k_{obs}, s^{−1}.
 
-import type { Chart, ChartAxis, CategoryPick, SeriesData, MarkerShape } from '../sheet/chart';
-import { niceTicks, logTicks, chartPalette, isXY, hasLevels, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
+import { niceTicks, logTicks, chartPalette, isXY, hasLevels, catTexts, labelTexts, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
 import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
@@ -42,7 +43,7 @@ export type { CategoryPick };
  */
 export type ClickPart = { pick: CategoryPick; drill?: string[] } & (
   | { shape: 'rect'; x: number; y: number; w: number; h: number }
-  | { shape: 'wedge'; cx: number; cy: number; r: number; from: number; to: number }
+  | { shape: 'wedge'; cx: number; cy: number; r: number; /** The radius of a doughnut's hole, or of the ring inside this one. */ inner?: number; from: number; to: number }
   /** A Sankey band from x0 to x1, with its top and its bottom at each end (curving as level-charts.ts draws it). */
   | { shape: 'band'; x0: number; x1: number; top: [number, number]; bottom: [number, number] }
 );
@@ -52,7 +53,8 @@ function isOn(p: ClickPart, x: number, y: number): boolean {
   switch (p.shape) {
     case 'rect': return x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h;
     case 'wedge': {
-      if ((x - p.cx) ** 2 + (y - p.cy) ** 2 > p.r * p.r) return false;
+      const far = (x - p.cx) ** 2 + (y - p.cy) ** 2;
+      if (far > p.r * p.r || far < (p.inner ?? 0) ** 2) return false;
       const turn = 2 * Math.PI;
       const a = (((Math.atan2(y - p.cy, x - p.cx) - p.from) % turn) + turn) % turn;
       return a <= p.to - p.from;
@@ -151,7 +153,12 @@ interface TextOpts {
   rich?: readonly TitleRun[] | null;
   /** Text as typed, with no markup (series names, categories and numbers from cells: only titles take k_{obs}). */
   plain?: boolean;
+  /** Plain text that a cell shows with something lowered or raised, as the cell shows it (labelLook). */
+  looks?: LabelLooks;
 }
+
+/** How the cells show a drawing's labels, and what labels cut short or in brackets were found to be (kept apart: `cells` is searched). */
+interface LabelLooks { cells: Map<string, Piece[]>; cut: Map<string, Piece[] | null> }
 
 /** A title typed as markup (k_{obs}) as title runs. */
 export function markupRuns(markup: string): TitleRun[] {
@@ -175,9 +182,38 @@ export function titleLines(runs: readonly TitleRun[] | null): TitleRun[][] | nul
 
 const fontOf = (size: number, bold: boolean | undefined, family: string, italic?: boolean) => `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${family}`;
 
+/**
+ * How a label is drawn, as its cell shows it (KMnO₄): the label itself, one cut short to fit (KMn…),
+ * or one in brackets after other words (a fitted line's in the legend); null for text as it is.
+ */
+function labelLook(s: string, { cells, cut }: LabelLooks): Piece[] | null {
+  const own = cells.get(s);
+  if (own || !/[…)]$/.test(s)) return own ?? null;
+  const known = cut.get(s);
+  if (known !== undefined) return known;
+  let got: Piece[] | null = null;
+  if (s.endsWith('…')) {
+    const start = s.slice(0, -1);
+    let left = start.length;
+    const whole = start ? [...cells].find(([t]) => t.startsWith(start))?.[1] : null;
+    if (whole) {
+      got = whole.flatMap((p) => { const t = p.text.slice(0, left); left -= t.length; return t ? [{ ...p, text: t }] : []; });
+      got.push({ text: '…', pos: 'base' });
+    }
+  } else {
+    const at = s.indexOf(' ('), inner = at > 0 ? cells.get(s.slice(at + 2, -1)) : null;
+    if (inner) got = [{ text: s.slice(0, at + 2), pos: 'base' }, ...inner, { text: ')', pos: 'base' }];
+  }
+  cut.set(s, got);
+  return got;
+}
+
 /** The pieces text is drawn in: its markup's, or a title's own runs with their looks. */
 function pieces(text: string, o: TextOpts): (Run & { b?: boolean; i?: boolean; u?: boolean })[] {
-  if (o.plain) return [{ t: text, pos: 'base' }];
+  if (o.plain) {
+    const look = o.looks?.cells.size ? labelLook(text, o.looks) : null;
+    return look ? look.map((p) => ({ t: p.text, pos: p.pos, ...(p.italic ? { i: true } : {}) })) : [{ t: text, pos: 'base' }];
+  }
   if (!o.rich) return textRuns(text);
   return o.rich.map((r) => (r.text === '\n' ? { t: ' ', pos: 'base' as const } : { t: r.text, pos: r.sub ? 'sub' as const : r.sup ? 'sup' as const : 'base' as const, b: r.bold, i: r.italic, u: r.underline }));
 }
@@ -265,13 +301,14 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     max = a.max && a.max > min ? a.max : t.max > min ? t.max : min * 10;
     ticks = t.ticks.filter((v) => v >= min * (1 - 1e-9) && v <= max * (1 + 1e-9));
   } else {
-    if (a.min === undefined && a.max === undefined) {
-      if (zero === 'always' || (lo > 0 && (hi - lo) / hi > 1 / 6)) lo = Math.min(lo, 0);
-      if (zero === 'always' || (hi < 0 && (hi - lo) / -lo > 1 / 6)) hi = Math.max(hi, 0);
-    }
+    // (each end on its own: an automatic minimum still starts at zero when only the maximum is set, and the other way round)
+    const dataLo = lo, dataHi = hi;
     if (a.min !== undefined) lo = a.min;
+    else if (zero === 'always' || (dataLo > 0 && (dataHi - dataLo) / dataHi > 1 / 6)) lo = Math.min(dataLo, 0);
     if (a.max !== undefined) hi = a.max;
-    if (hi <= lo) hi = lo + (Math.abs(lo) || 1);
+    else if (zero === 'always' || (dataHi < 0 && (dataHi - dataLo) / -dataLo > 1 / 6)) hi = Math.max(dataHi, 0);
+    // (a set maximum at or below the minimum is no axis: up to the data's largest value instead, where that is above it)
+    if (hi <= lo) hi = dataHi > lo ? dataHi : lo + (Math.abs(lo) || 1);
     const t = niceTicks(lo, hi, want, a.step);
     min = a.min ?? t.min;
     // a set maximum at or below the minimum can't make an axis: the range is widened as above
@@ -388,7 +425,7 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   if (!d) return [];
   const h = histogram(d.ys, chart.bins);
   // (the bins are its categories now: the rows' outer category levels are not theirs)
-  return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined }];
+  return [{ ...d, cats: h.labels, texts: undefined, catFmt: undefined, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined, fmts: undefined }];
 }
 
 /** An XY series' x values that have a y to go with them (the points a fitted line is worked out from). */
@@ -497,7 +534,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
-  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, ...more });
+  const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
+  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, ...more });
   const kind = chart.kind;
   const fits = chartFits(chart, shares);
 
@@ -523,7 +561,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (kind === 'pie') {
     const pal = chartPalette(chart);
     // (no more entries than could be seen: a pie of a few hundred thousand rows has as many categories)
-    (data[0]?.cats ?? []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
+    // (a doughnut's rings share their colors: the ring with the most slices names them all)
+    const named = doughnutHole(chart) === undefined ? data[0] : data.reduce<SeriesData | undefined>((m, d) => (m && m.cats.length >= d.cats.length ? m : d), undefined);
+    (named ? catTexts(named) : []).slice(0, PIE_LEGEND_MAX).forEach((c, i) => legend.push({ name: c || String(i + 1), color: pal[i % pal.length], kind: 'box' }));
   } else if (!hasLevels(kind)) {
     data.forEach((d, i) => {
       const s = chart.series[i];
@@ -538,14 +578,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   }
   const sw = 22; // legend key width
   if (chart.legend !== 'none' && legend.length) {
-    const widths = legend.map((l) => measure(ctx, l.name, opt(fs, { plain: true })) + sw + 6);
+    // (an entry takes no more than the room the legend has, its name cut short to fit: a long one ran off the chart)
+    const entryRoom = chart.legend === 'right' ? w * 0.4 : Math.max(sw + 6, right - left);
+    const names = legend.map((l) => fitText(ctx, l.name, entryRoom - sw - 6, opt(fs, { plain: true })));
+    const widths = names.map((n) => measure(ctx, n, opt(fs, { plain: true })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
-      const lw = Math.min(most(widths), w * 0.4);
+      const lw = most(widths);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
-      for (const l of legend) { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, l.name, lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); ly += rowH; }
+      legend.forEach((l, i) => { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); ly += rowH; });
       right = lx - 10;
     } else {
       // rows of entries, centred
@@ -559,7 +602,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       let ly = chart.legend === 'top' ? top : bottom - lh;
       for (const r of rows) {
         let lx = (left + right) / 2 - r.w / 2;
-        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, legend[i].name, lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); lx += widths[i] + 12; }
+        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); lx += widths[i] + 12; }
         ly += rowH;
       }
       if (chart.legend === 'top') top += lh + 4; else bottom -= lh + 4;
@@ -684,6 +727,34 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const catAxisDef = horizontal ? chart.y : chart.x;
   const barsOn = (side: boolean) => data.some((_, i) => isBar(i) && onRight(i) === side);
   const zero = kind === 'column' || kind === 'bar' || kind === 'area' || kind === 'histogram' || (combo && barsOn(false)) ? 'always' : 'auto';
+  const tickFs = fs * 0.92;
+  /** What a point's data label says. */
+  const labelText = (i: number, j: number): string => {
+    const own = onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt, fmt = labelFormat(chart.series[i], data[i], j);
+    if (kind === 'scatter' && chart.series[i].labelX) return formatValue(data[i].xs[j], fmt ?? chart.x.numFmt).text;
+    // (100% stacked and stacked lines: the value itself, not its share or the running total it is drawn at)
+    if (pct) return formatValue(raw[i].ys[j], fmt).text;
+    return formatValue(stackedLines(chart) ? raw[i].ys[j] : data[i].ys[j], fmt ?? own).text;
+  };
+  /**
+   * Whether a column's or bar's label goes under its end (left of it, for bars) rather than over it: a negative value's
+   * does, or a positive one's on a reversed axis, so it is outside the bar and not on it.
+   */
+  const labelBack = (i: number, v: number) => isBar(i) && !stackable && (v < 0) !== !!(onRight(i) ? chart.y2 : valueAxisDef)?.reverse;
+  // (such a label is on the side of the category names: an automatic end of the axis leaves room for it between them, as
+  // Excel's automatic axes always go past the data, rather than writing one over the other)
+  data.forEach((d, i) => {
+    const side = onRight(i) ? 'r' : 'l', def = (onRight(i) ? chart.y2 : valueAxisDef) ?? {};
+    if (!chart.series[i].labels || !isBar(i) || stackable || logSide[side] || (def.reverse ? def.max : def.min) !== undefined) return;
+    const L = lim[side], span = Math.max(L[1], 0) - Math.min(L[0], 0);
+    let far = 0, wide = 0;
+    d.ys.forEach((v, j) => {
+      if (!Number.isFinite(v) || !labelBack(i, v)) return;
+      if (Math.abs(v) > Math.abs(far)) far = v;
+      if (horizontal) wide = Math.max(wide, measure(ctx, labelText(i, j), opt(tickFs, { plain: true })));
+    });
+    if (far) grow(far + Math.sign(far) * span * Math.min(0.25, horizontal ? (wide + 8) / (w * 0.5) : (tickFs + 8) / (h * 0.5)), side);
+  });
   const vAxis = numAxis(lim.l[0], lim.l[1], valueAxisDef, zero, Math.max(3, Math.round((horizontal ? w / 80 : h / 40))));
   const v2Axis = anyRight ? numAxis(lim.r[0], lim.r[1], chart.y2 ?? {}, barsOn(true) ? 'always' : 'auto', Math.max(3, Math.round(h / 40))) : null;
   const xAxis = xy ? numAxis(xlo, xhi, chart.x, 'auto', Math.max(3, Math.round(w / 80))) : null;
@@ -695,10 +766,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (xTitle) bottom -= fs * 1.5 + 2;
   if (yTitle) left += fs * 1.5 + 2;
   if (y2Title) right -= fs * 1.5 + 2;
-  const tickFs = fs * 0.92;
   // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
   // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
-  const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
+  // (as their cells or the axis's number format show them: a date, not its number)
+  const own = data[0] ? catTexts(data[0]) : [];
+  const cats = boxes ? boxTexts(boxes.cats, data) : chart.oneLevel && !xy ? oneLineCats(own, data[0]?.levels) : own;
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
   // (a level with no labels, such as one left out past the budget, takes no room)
   const outer = boxes || xy || chart.oneLevel ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
@@ -709,7 +781,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
   const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
-  left += Math.min(leftW, w * 0.35) + 6;
+  const leftRoom = Math.min(leftW, w * 0.35);
+  left += leftRoom + 6;
   for (const ow of outerW) left += ow + 8;
   bottom -= tickFs * 1.4 + 2;
   if (!horizontal) bottom -= outer.length * (tickFs * 1.4 + 2);
@@ -722,13 +795,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const X = (f: number) => plot.x + f * plot.w;
   const Y = (f: number) => plot.y + plot.h - f * plot.h;
   const band = (horizontal ? plot.h : plot.w) / Math.max(1, ncat);
-  const catAt = (j: number) => (horizontal ? (catAxisDef.reverse ? plot.y + plot.h - (j + 0.5) * band : plot.y + (j + 0.5) * band) : catAxisDef.reverse ? plot.x + plot.w - (j + 0.5) * band : plot.x + (j + 0.5) * band);
+  // (categories run from the axis' start: left to right, and on a bar chart from the bottom up, as Excel draws an axis whose
+  // c:orientation is minMax; the other way when it is reversed, maxMin: ECMA-376 Part 1, 21.2.2)
+  const back = horizontal !== !!catAxisDef.reverse;
+  const catAt = (j: number) => { const at = (back ? ncat - j - 0.5 : j + 0.5) * band; return horizontal ? plot.y + at : plot.x + at; };
   const valAt = (v: number, i = -1) => (horizontal ? X(vAxis.frac(v)) : Y((i >= 0 ? axisOf(i) : vAxis).frac(v)));
   const ptX = (d: SeriesData, j: number) => (xAxis ? X(xAxis.frac(d.xs[j])) : catAt(j));
   // columns side by side in each category (a histogram's touch)
   const groupW = kind === 'histogram' ? Math.max(1, band - 1) : band / 1.8;
   const each = stackable ? groupW : groupW / (boxes ? Math.max(1, data.length) : nBars);
-  const barMid = (i: number, j: number) => catAt(j) - groupW / 2 + (stackable ? 0 : (boxes ? i : barNo[i]) * each) + each / 2;
+  // (the series in each category run the same way as the categories do)
+  const barMid = (i: number, j: number) => catAt(j) + (back ? -1 : 1) * ((stackable ? 0 : (boxes ? i : barNo[i]) * each) + each / 2 - groupW / 2);
   /**
    * Where a point's value ends on its axis: on a stacked chart the top of its piece of the stack
    * (positive and negative values stack apart on columns and bars, as the bars are drawn), so data
@@ -766,6 +843,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const baseOf = (a: NumAxis) => (horizontal ? X : Y)(a.frac(a.log ? a.min : Math.min(Math.max(0, a.min), a.max)));
   const base = baseOf(vAxis);
   const clickable: ClickPart[] = [];
+  /** On stacked columns and bars, the part of each value's piece that shows: its data label goes in the middle of it. */
+  const pieceOf: (Box | null)[][] = data.map(() => []);
   if (data.some((_, i) => isBar(i))) {
     const pos = new Array<number>(ncat).fill(0), neg = new Array<number>(ncat).fill(0);
     data.forEach((d, i) => {
@@ -788,6 +867,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
           return clipBox(box, plot);
         };
         const r = span(a, b);
+        if (stackable) pieceOf[i][j] = r;
         if (!r) return;
         const rest = shown ? left.get(d.cats[j]) : undefined;
         const kept = rest !== undefined && Number.isFinite(rest) && rest !== 0;
@@ -1066,16 +1146,27 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
-      const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = labelText(i, j);
       const e = endOf(i, j, v);
-      if (horizontal) {
-        text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));
+      const back = labelBack(i, v);
+      // (a value past the end of the axis has no label: its bar is cut at the plot's edge)
+      if (stackable && bars) {
+        // in the middle of its own piece, however small, where Excel puts it when a file gives no place of its own
+        // (c:dLblPos, ECMA-376 Part 1, 21.2.2); a zero has no piece, only a place on the stack
+        const [zx, zy] = horizontal ? [valAt(e), barMid(i, j)] : [barMid(i, j), valAt(e)];
+        const at = pieceOf[i][j] ?? (v === 0 && inside(zx, zy) ? { x: zx, y: zy, w: 0, h: 0 } : null);
+        if (at) text(ctx, t, at.x + at.w / 2, at.y + at.h / 2 + tickFs * 0.35, opt(tickFs, { align: 'center', plain: true }));
+      } else if (horizontal) {
+        const x = valAt(e), y = barMid(i, j);
+        if (!inside(x, y)) return;
+        // (no room left of the bar, with the axis ended there by hand: on the bar, not over the category names)
+        const left = back && x - 4 - measure(ctx, t, opt(tickFs, { plain: true })) >= plot.x;
+        text(ctx, t, left ? x - 4 : x + 4, y + tickFs * 0.35, opt(tickFs, { align: left ? 'right' : 'left', plain: true }));
       } else {
         const x = bars ? barMid(i, j) : ptX(d, j);
         const y = valAt(e, i);
-        // under a peak drawn downwards
-        const below = chart.series[i].sticks && v < 0;
+        // under a peak drawn downwards, and under a column that hangs down where the plot has room
+        const below = (chart.series[i].sticks && v < 0) || (back && y + tickFs + 4 <= plot.y + plot.h);
         if (inside(x, y)) text(ctx, t, x, below ? y + tickFs + 4 : y - 6, opt(tickFs, { align: 'center', plain: true }));
       }
     });
@@ -1085,8 +1176,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const tick = opt(tickFs, { plain: true });
   if (horizontal) {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), valAt(t), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
-    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, l, plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
-    let at = plot.x - 6 - Math.min(leftW, w * 0.35);
+    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, fitText(ctx, l, leftRoom, tick), plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
+    let at = plot.x - 6 - leftRoom;
     // (each in its own column, cut short to its width: a long label would run off the chart's left edge)
     outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
   } else {
@@ -1094,8 +1185,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (v2Axis) for (const t of v2Axis.ticks) text(ctx, v2Axis.label(t), plot.x + plot.w + 6, Y(v2Axis.frac(t)) + tickFs * 0.35, tick);
     if (xAxis) for (const t of xAxis.ticks) text(ctx, xAxis.label(t), X(xAxis.frac(t)), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
     else {
+      // (a label is centered on its category and cut short where it would run off the chart's side)
       const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
-      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, l, p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
+      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
       // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
       // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
       const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
@@ -1124,6 +1216,12 @@ function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {
   if (!levels?.length) return cats;
   const carried = levels.map((l) => { let now = ''; return cats.map((_, j) => (now = l[j] || now)); });
   return cats.map((c, j) => [...carried.map((l) => l[j]).reverse(), c].filter(Boolean).join(' '));
+}
+
+/** A box and whisker chart's categories as they are drawn: each by the first series that has it. */
+function boxTexts(cats: string[], data: SeriesData[]): string[] {
+  const text = labelTexts(data);
+  return cats.map((c) => data.reduce((t, d, i) => (t === c && d.texts ? text(i, c) : t), c));
 }
 
 /**
@@ -1196,7 +1294,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   for (const d of data) for (const v of d.ys) if (Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
   if (lo === Infinity) { lo = 0; hi = 1; }
   const a = numAxis(lo, hi, { ...chart.y, log: false }, 'auto', 5);
-  const cats = (data[0]?.cats ?? []).slice(0, n);
+  const cats = (data[0] ? catTexts(data[0]) : []).slice(0, n);
   const labelW = cats.reduce((m, c) => Math.max(m, measure(ctx, c, opt(tickFs, { plain: true }))), 0);
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2;
   const R = Math.max(10, Math.min(area.w / 2 - Math.min(labelW, area.w * 0.25) - 8, area.h / 2 - tickFs * 1.6));
@@ -1247,7 +1345,7 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
     d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       const [x, y] = at(j, v);
-      text(ctx, formatValue(v, chart.series[i].labelFmt ?? chart.y.numFmt).text, x, y - 6, opt(tickFs, { align: 'center', plain: true }));
+      text(ctx, formatValue(v, labelFormat(chart.series[i], d, j) ?? chart.y.numFmt).text, x, y - 6, opt(tickFs, { align: 'center', plain: true }));
     });
   });
   // the scale up the first spoke, and the categories round the outside
@@ -1255,38 +1353,65 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   cats.forEach((c, j) => {
     const cos = Math.cos(ang(j)), sin = Math.sin(ang(j));
     const x = cx + cos * (R + 6), y = cy + sin * (R + 6) + tickFs * 0.35 + sin * tickFs * 0.5;
-    text(ctx, c, x, y, opt(tickFs, { plain: true, align: Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right' }));
+    // (cut short where it would run off its side of the chart)
+    const align = Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right', toRight = area.x + area.w - x, toLeft = x - area.x;
+    const room = align === 'center' ? 2 * Math.min(toRight, toLeft) : align === 'left' ? toRight : toLeft;
+    text(ctx, fitText(ctx, c, room, opt(tickFs, { plain: true })), x, y, opt(tickFs, { plain: true, align }));
   });
   return { plot, fitLabels: [], fits: [] };
 }
 
+/** The number format of a data label: its own, else that of the cell it shows (Excel's Linked to Source); undefined where neither has one. */
+function labelFormat(s: Series, d: SeriesData, j: number): string | undefined {
+  const cell = d.fmts?.[j];
+  return s.labelFmt ?? (cell && !/^general$/i.test(cell) ? cell : undefined);
+}
+
+/** What a pie's label says: its slice's percentage, its number, or both. */
+function pieLabel(s: Series, d: SeriesData, j: number, share: number): string {
+  const value = () => formatValue(d.ys[j], labelFormat(s, d, j)).text;
+  if (s.pieLabels === 'value') return value();
+  // (a format with a percent sign is the share's; any other would show it as a fraction)
+  // (not one typed as text beside the number, 0"%" or 0\%)
+  if (!s.pieLabels && s.labelFmt?.replace(/"[^"]*"|\\./g, '').includes('%')) return formatValue(share, s.labelFmt).text;
+  const pct = `${Math.round(share * 1000) / 10}%`;
+  return s.pieLabels === 'both' ? `${value()}; ${pct}` : pct;
+}
+
 function drawPie(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, fs: number, family: string, shown?: SeriesData[]): ChartHits {
-  const d = data[0];
   const plot = area;
-  if (!d) return { plot, fitLabels: [], fits: [] };
+  if (!data[0]) return { plot, fitLabels: [], fits: [] };
   const pal = chartPalette(chart);
-  const vals = d.ys.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
-  const total = vals.reduce((a, b) => a + b, 0);
   const cx = area.x + area.w / 2, cy = area.y + area.h / 2, r = Math.max(4, Math.min(area.w, area.h) / 2 - 4);
-  // on a dashboard, the categories the pick leaves any of (the rest are faded)
-  const leftIn = shown && new Set(shown[0]?.cats.filter((_, j) => shown[0].ys[j] > 0));
+  // (a doughnut has a ring for each series, the first innermost; a pie shows its first series alone)
+  const hole = doughnutHole(chart), rings = hole === undefined ? data.slice(0, 1) : data;
+  const inner = hole === undefined ? 0 : (r * hole) / 100, thick = (r - inner) / rings.length;
   const wedges: ClickPart[] = [];
-  let a0 = -Math.PI / 2;
-  vals.forEach((v, j) => {
-    if (!total || !v) return;
-    const a1 = a0 + (v / total) * Math.PI * 2;
-    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a1); ctx.closePath();
-    const color = pal[j % pal.length], cat = d.cats[j];
-    ctx.fillStyle = !leftIn || leftIn.has(cat) ? color : withAlpha(color, 0.3);
-    (ctx as CanvasRenderingContext2D).fill();
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
-    if (cat) wedges.push({ shape: 'wedge', cx, cy, r, from: a0, to: a1, pick: [{ level: 0, value: cat }] });
-    if (chart.series[0]?.labels) {
-      const m = (a0 + a1) / 2;
-      const t = `${Math.round((v / total) * 1000) / 10}%`;
-      text(ctx, t, cx + Math.cos(m) * r * 0.65, cy + Math.sin(m) * r * 0.65 + fs * 0.35, { size: fs * 0.92, family, align: 'center', color: '#ffffff', bold: true });
-    }
-    a0 = a1;
+  rings.forEach((d, i) => {
+    const r0 = inner + thick * i, r1 = r0 + thick;
+    const vals = d.ys.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+    const total = vals.reduce((a, b) => a + b, 0);
+    // on a dashboard, the categories the pick leaves any of (the rest are faded)
+    const left = shown?.[i], leftIn = shown && new Set(left?.cats.filter((_, j) => left.ys[j] > 0));
+    let a0 = -Math.PI / 2;
+    vals.forEach((v, j) => {
+      if (!total || !v) return;
+      const a1 = a0 + (v / total) * Math.PI * 2;
+      ctx.beginPath();
+      if (r0 > 0) { ctx.arc(cx, cy, r1, a0, a1); ctx.lineTo(cx + Math.cos(a1) * r0, cy + Math.sin(a1) * r0); ctx.arc(cx, cy, r0, a1, a0, true); } else { ctx.moveTo(cx, cy); ctx.arc(cx, cy, r1, a0, a1); }
+      ctx.closePath();
+      const color = pal[j % pal.length], cat = d.cats[j];
+      ctx.fillStyle = !leftIn || leftIn.has(cat) ? color : withAlpha(color, 0.3);
+      (ctx as CanvasRenderingContext2D).fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
+      if (cat) wedges.push({ shape: 'wedge', cx, cy, r: r1, ...(r0 > 0 ? { inner: r0 } : {}), from: a0, to: a1, pick: [{ level: 0, value: cat }] });
+      if (chart.series[i]?.labels) {
+        const m = (a0 + a1) / 2, at = r0 > 0 ? (r0 + r1) / 2 : r1 * 0.65;
+        const t = pieLabel(chart.series[i], d, j, v / total);
+        text(ctx, t, cx + Math.cos(m) * at, cy + Math.sin(m) * at + fs * 0.35, { size: fs * 0.92, family, align: 'center', color: '#ffffff', bold: true });
+      }
+      a0 = a1;
+    });
   });
   return { plot, fitLabels: [], fits: [], parts: wedges };
 }

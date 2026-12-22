@@ -16,11 +16,11 @@ import {
 import { colourButton } from './colour-picker';
 import type { Contents, Doc } from '../model';
 import {
-  fromRows, moveDiagramBlock, rowDate, rowFlowKind, rowIcon, rowLane, rowsOf,
-  setRowDate, setRowFlowKind, setRowIcon, setRowLane, sliceParts, usesHierarchy, withoutIcons,
-  type DiagramRow, type FlowNodeKind,
+  fromRows, joinRows, moveDiagramBlock, readRow, rowIcon, rowLane, rowsOf, rowWithParts, rowWithWords,
+  keptStructures, losesStructure, setRowFlowKind, setRowIcon, settleRow, sliceParts, usesHierarchy, withoutIcons,
+  type DiagramRow, type FlowNodeKind, type RowParts,
 } from '../design/diagram-rows';
-import { type LabelPart } from '../design/energy';
+import { labelParts, type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
 import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
@@ -70,7 +70,7 @@ const FLOW_BADGES: Record<FlowNodeKind, string> = {
   terminal: '◯ Start/End',
 };
 
-const OUTLINE_HELP = 'One item per card: Enter starts the next; in hierarchical layouts Tab moves an item a level down and Shift+Tab moves it up. Formulas are subscripted automatically (CO₂); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript.';
+const OUTLINE_HELP = 'One item per card: Enter starts the next; Tab moves an item a level down (under the one above it) and Shift+Tab moves it up. Formulas are subscripted automatically (CO₂); the bar (or Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+=, Ctrl+Shift+=) sets bold, italic, underline, subscript and superscript.';
 const STRUCT_HELP = 'Attach a structure directly on any item row, or drag a structure on the Canvas onto any diagram shape to hold and center it automatically.';
 
 export interface DiagramDialogOptions {
@@ -88,57 +88,10 @@ export interface DiagramDialogOptions {
   onSaveStructures?(structures: Record<string, Contents>): void;
 }
 
-/** Extract clean words + rich formatting shown inside a card's `RichField` for the active `layout`. */
+/** An item's words as its card's box shows them, without what the boxes beside it say. */
 function cardWordsOf(row: DiagramRow, layout: string): RichName {
-  if (/^\[\s*\]$/.test(row.label.trim())) return { label: '' };
-  if (layout === 'icon-list' && row.level === 0) {
-    const p = rowIcon(row);
-    return { label: p.words, ...(p.wordsRich ? { rich: p.wordsRich } : {}) };
-  }
-  if (layout === 'swimlane' && row.level === 0) {
-    const ln = rowLane(row);
-    const stepRow: DiagramRow = { level: row.level, label: ln.words, ...(ln.wordsRich ? { rich: ln.wordsRich } : {}) };
-    const fl = rowFlowKind(stepRow);
-    return { label: fl.words, ...(fl.wordsRich ? { rich: fl.wordsRich } : {}) };
-  }
-  if (layout === 'flowchart' && row.level === 0) {
-    const fl = rowFlowKind(row);
-    return { label: fl.words, ...(fl.wordsRich ? { rich: fl.wordsRich } : {}) };
-  }
-  if (layout === 'gantt' || (layout === 'dated-timeline' && row.level === 0)) {
-    const dt = rowDate(row, layout);
-    return { label: dt.words, ...(dt.wordsRich ? { rich: dt.wordsRich } : {}) };
-  }
-  return { label: row.label, ...(row.rich ? { rich: row.rich } : {}) };
-}
-
-/** Rebuild a `DiagramRow` when its clean words (or level) change, keeping active layout chips intact. */
-function applyWordsToRow(prev: DiagramRow, words: RichName, level: number, layout: string): DiagramRow {
-  const base: DiagramRow = { level, label: words.label, ...(words.rich ? { rich: words.rich } : {}) };
-  if (layout === 'icon-list') {
-    if (level === 0) return setRowIcon(base, rowIcon(prev).icon);
-    return withoutIcons([base])[0];
-  }
-  if (layout === 'swimlane') {
-    if (level > 0) return base;
-    const ln = rowLane(prev);
-    const stepPrev: DiagramRow = { level: 0, label: ln.words, ...(ln.wordsRich ? { rich: ln.wordsRich } : {}) };
-    const wasKind = rowFlowKind(stepPrev).kind;
-    let stepNext = base;
-    if (wasKind === 'decision') {
-      stepNext = setRowFlowKind(base, 'decision');
-    }
-    return setRowLane(stepNext, ln.lane);
-  }
-  if (layout === 'flowchart') {
-    if (level > 0) return base;
-    const wasKind = rowFlowKind(prev).kind;
-    return wasKind === 'decision' ? setRowFlowKind(base, 'decision') : base;
-  }
-  if (layout === 'gantt' || (layout === 'dated-timeline' && level === 0)) {
-    return setRowDate(base, layout, rowDate(prev, layout).date);
-  }
-  return base;
+  const p = row.parts ?? readRow(row, layout);
+  return { label: p.words, ...(p.wordsRich ? { rich: p.wordsRich } : {}) };
 }
 
 /** Move top-level block `fromTopIdx` to `toTopIdx` in a parallel array grouped by `rows`'s levels. */
@@ -273,8 +226,19 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     let galleryOpen = !isEditing;
     let dragFrom: number | null = null;
     let openPop: { el: HTMLElement; close: () => void } | null = null;
-    // Remember each row's last non-terminal step text so cycling Step -> Decision -> Start/End -> Step restores it
-    const savedStepWords = new WeakMap<DiagramRow, RichName>();
+    // Remember each item's last non-terminal step words (by its key) so cycling Step -> Decision -> Start/End -> Step restores them
+    const savedStepWords = new Map<number, RichName>();
+    // Items (by key) whose lane was filled in from the item before, not typed: a lane of the diagram typed in front of their words replaces it
+    const laneGiven = new Set<number>();
+    const laneOf = (r: DiagramRow): string => (r.level === 0 ? (r.parts ?? readRow(r, layout)).lane.trim() : '');
+    /** Item k with its pieces read again (settleRow), for its card drawn or just left. */
+    const settled = (k: number, row: DiagramRow = rows[k]): DiagramRow => {
+      const r = settleRow(row, layout), key = rowKeys[k];
+      if (layout !== 'swimlane' || !laneGiven.has(key) || !r.parts?.words.trim()) return r;
+      const typed = rowLane({ level: r.level, label: r.parts.words, ...(r.parts.wordsRich ? { rich: r.parts.wordsRich } : {}) });
+      if (!typed.lane || !rows.some((o, j) => j !== k && laneOf(o) === typed.lane)) return r;
+      return settleRow(rowWithParts(r, { lane: '' }, layout), layout);
+    };
 
     const showStructColumn = (): boolean =>
       Boolean(isEditing || o.structureHooks || o.structures || rowStructs.some((s) => s?.atoms.length));
@@ -292,21 +256,6 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const effectiveRows = (): DiagramRow[] =>
       rows.map((r, idx) => (!r.label.trim() && rowStructs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
 
-    /** The structures the rows `rs`, holding `structs`, keep on Save (a Block list's sub-item keeps none). */
-    const keptSet = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): Set<Contents> => {
-      const eff = rs.map((r, idx) => (!r.label.trim() && structs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
-      const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
-      let n = 0;
-      const kept = new Set<Contents>();
-      eff.forEach((r, idx) => {
-        const line = '\t'.repeat(Math.max(0, r.level)) + r.label;
-        if (!line.trim()) return;
-        n++;
-        const st = structs[idx];
-        if (st?.atoms.length && valid.has(n)) kept.add(st);
-      });
-      return kept;
-    };
     /**
      * Would these rows lose a structure on Save that the rows now keep? Then the change is not made
      * and the window says why (an item indented into a Block list's sub-item, or joined to one;
@@ -315,10 +264,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const LOSES = 'That would lose a structure on Save. Remove the structure first.';
     const UNSHOWN = 'An item with a structure isn\'t shown in this layout, or is a sub-item, which keeps none, so its structure would be lost. Move the item up or outdent it, or remove its structure first.';
     const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[], before: DiagramRow[] = rows, beforeStructs: (Contents | null | undefined)[] = rowStructs): boolean => {
-      // (by which structures are kept, not how many: a change that keeps one in place of another loses one too;
-      // `before`: the rows as they were, for a change already made to `rows`)
-      const after = keptSet(rs, structs);
-      if ([...keptSet(before, beforeStructs)].every((st) => after.has(st))) return false;
+      // (`before`: the rows as they were, for a change already made to `rows`)
+      if (!losesStructure(before, beforeStructs, rs, structs, layout)) return false;
       setStructError(LOSES);
       return true;
     };
@@ -623,6 +570,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       while (rowKeys.length < rows.length) rowKeys.push(newKey());
       if (rowKeys.length > rows.length) rowKeys.length = rows.length;
 
+      rows = rows.map((_, k) => settled(k));
+
       const hier = usesHierarchy(layout);
       const withStructs = showStructColumn();
       const probeRows = rows.map((r) => (r.label.trim() ? r : { ...r, label: '[]' }));
@@ -742,122 +691,119 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           card.append(stepBtns);
         }
 
-        // Contextual visual chips (zero raw bracket/colon/question-mark syntax in RichField!)
-        let syncFlowChip: ((r: DiagramRow) => void) | null = null;
+        // Contextual visual chips (zero raw bracket/colon/question-mark syntax in RichField!). While the
+        // words are typed, an empty one shows the lane, date, icon or shape the drawing reads in them.
+        const chipSync: ((p: RowParts) => void)[] = [];
+        const syncChips = (): void => {
+          const p = settled(i).parts;
+          if (p) for (const f of chipSync) f(p);
+        };
+        const p0 = row.parts ?? readRow(row, layout);
+        /** A box beside the words (Lane, Date): what is typed in it goes with the words as they are. */
+        const chipBox = (cls: string, label: string, key: 'lane' | 'date'): HTMLInputElement => {
+          const box = document.createElement('input');
+          box.type = 'text';
+          box.className = `dg-chip ${cls}`;
+          box.value = p0[key];
+          box.setAttribute('aria-label', label);
+          box.addEventListener('input', () => {
+            rows[i] = rowWithParts(rows[i], { [key]: box.value }, layout);
+            if (key === 'lane') { laneGiven.delete(rowKeys[i]); syncLaneDatalist(); }
+            edited();
+          });
+          // (Enter goes to the item's words; it doesn't insert the diagram)
+          box.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || e.isComposing) return;
+            e.preventDefault();
+            fields[i].el.focus();
+            fields[i].select(fields[i].text().length);
+          });
+          box.addEventListener('blur', () => { if (document.activeElement !== box) settle(); });
+          chipSync.push((p) => { if (document.activeElement !== box && box.value !== p[key]) box.value = p[key]; });
+          card.append(box);
+          return box;
+        };
 
         if (layout === 'icon-list' && row.level === 0) {
-          const ic = rowIcon(row).icon;
           const chip = document.createElement('button');
           chip.type = 'button';
           chip.className = 'dg-chip dg-icon-chip';
-          if (ic) {
-            chip.dataset.icon = ic;
-            chip.title = `Icon: ${iconName(ic)} (click to change)`;
-            chip.setAttribute('aria-label', `Icon: ${iconName(ic)}`);
-            chip.innerHTML = `${iconSvg(ICON_PREFIX + ic, 16)}<span class="dg-chip-label">${iconName(ic)}</span>`;
-          } else {
-            chip.textContent = '+ Icon';
-            chip.title = 'Choose an icon for this item';
-            chip.setAttribute('aria-label', 'Choose icon');
-          }
+          let shown: string | null | undefined;
+          const showIcon = ({ icon: ic }: RowParts): void => {
+            if (ic === shown) return;
+            shown = ic;
+            if (ic) {
+              chip.dataset.icon = ic;
+              chip.title = `Icon: ${iconName(ic)} (click to change)`;
+              chip.setAttribute('aria-label', `Icon: ${iconName(ic)}`);
+              chip.innerHTML = `${iconSvg(ICON_PREFIX + ic, 16)}<span class="dg-chip-label"></span>`;
+              chip.querySelector('.dg-chip-label')!.textContent = iconName(ic);
+            } else {
+              delete chip.dataset.icon;
+              chip.textContent = '+ Icon';
+              chip.title = 'Choose an icon for this item';
+              chip.setAttribute('aria-label', 'Choose icon');
+            }
+          };
+          showIcon(p0);
+          chipSync.push(showIcon);
           chip.addEventListener('click', () => openIconPicker(chip, i));
           card.append(chip);
         } else if ((layout === 'swimlane' || layout === 'flowchart') && row.level === 0) {
           if (layout === 'swimlane') {
-            const ln = rowLane(row);
-            const laneIn = document.createElement('input');
-            laneIn.type = 'text';
-            laneIn.className = 'dg-chip dg-lane-chip';
+            const laneIn = chipBox('dg-lane-chip', `Lane for item ${i + 1}`, 'lane');
             laneIn.placeholder = 'Lane';
-            laneIn.value = ln.lane;
             laneIn.setAttribute('list', laneListId);
-            laneIn.setAttribute('aria-label', `Lane for item ${i + 1}`);
-            laneIn.addEventListener('input', () => {
-              rows[i] = setRowLane(rows[i], laneIn.value);
-              syncLaneDatalist();
-              edited();
-            });
-            card.append(laneIn);
           }
-
-          const stepRowOf = (r: DiagramRow): DiagramRow => {
-            if (layout !== 'swimlane') return r;
-            const ln = rowLane(r);
-            return { level: r.level, label: ln.words, ...(ln.wordsRich ? { rich: ln.wordsRich } : {}) };
-          };
 
           const flowChip = document.createElement('button');
           flowChip.type = 'button';
           flowChip.className = 'dg-chip dg-flow-chip';
           flowChip.title = 'Step shape (click to cycle Step, Decision, Start/End)';
-
-          syncFlowChip = (r: DiagramRow): void => {
-            const fk = rowFlowKind(stepRowOf(r)).kind;
-            flowChip.dataset.kind = fk;
-            flowChip.textContent = FLOW_BADGES[fk];
-            flowChip.setAttribute('aria-label', `Flowchart shape: ${FLOW_BADGES[fk]}`);
+          const showKind = ({ kind }: RowParts): void => {
+            flowChip.dataset.kind = kind;
+            flowChip.textContent = FLOW_BADGES[kind];
+            flowChip.setAttribute('aria-label', `Flowchart shape: ${FLOW_BADGES[kind]}`);
           };
-          syncFlowChip(row);
+          showKind(p0);
+          chipSync.push(showKind);
 
           flowChip.addEventListener('click', () => {
-            const curRow = rows[i];
-            const curStep = stepRowOf(curRow);
-            const curFlow = rowFlowKind(curStep);
-            if (curFlow.kind !== 'terminal' && curFlow.words.trim()) {
-              savedStepWords.set(curRow, { label: curFlow.words, ...(curFlow.wordsRich ? { rich: curFlow.wordsRich } : {}) });
-            }
-            const nextKind = FLOW_CYCLE[(FLOW_CYCLE.indexOf(curFlow.kind) + 1) % FLOW_CYCLE.length];
-            let nextRow: DiagramRow;
-            if (nextKind === 'step' && curFlow.kind === 'terminal') {
-              const remembered = savedStepWords.get(curRow);
-              if (remembered) {
-                const restored: DiagramRow = { level: curRow.level, label: remembered.label, ...(remembered.rich ? { rich: remembered.rich } : {}) };
-                nextRow = layout === 'swimlane' ? setRowLane(restored, rowLane(curRow).lane) : restored;
-              } else {
-                nextRow = setRowFlowKind(curRow, 'step');
-              }
-            } else {
-              nextRow = setRowFlowKind(curRow, nextKind);
-            }
-            const prevMem = savedStepWords.get(curRow);
-            if (prevMem) savedStepWords.set(nextRow, prevMem);
-            rows[i] = nextRow;
+            const cur = settled(i);
+            const now = readRow(cur, layout), key = rowKeys[i];
+            if (now.kind !== 'terminal' && now.words.trim()) savedStepWords.set(key, cardWordsOf(cur, layout));
+            const nextKind = FLOW_CYCLE[(FLOW_CYCLE.indexOf(now.kind) + 1) % FLOW_CYCLE.length];
+            const remembered = nextKind === 'step' && now.kind === 'terminal' ? savedStepWords.get(key) : undefined;
+            rows[i] = remembered
+              ? rowWithParts(cur, { words: remembered.label, wordsRich: remembered.rich, kind: 'step' }, layout)
+              : setRowFlowKind(cur, nextKind);
             edited();
-            showRows({ i, at: cardWordsOf(nextRow, layout).label.length });
+            showRows({ i, at: cardWordsOf(rows[i], layout).label.length });
             draw();
           });
           card.append(flowChip);
         } else if (layout === 'gantt' || (layout === 'dated-timeline' && row.level === 0)) {
-          const dt = rowDate(row, layout);
-          const dateIn = document.createElement('input');
-          dateIn.type = 'text';
-          dateIn.className = 'dg-chip dg-date-chip';
-          dateIn.placeholder = layout === 'gantt' ? 'Jan – Mar 2026' : '2026-03';
-          dateIn.value = dt.date;
-          dateIn.setAttribute('aria-label', `Date or range for item ${i + 1}`);
-          dateIn.addEventListener('input', () => {
-            const cleanWords = cardWordsOf(rows[i], layout);
-            const rawDate = dateIn.value.trim();
-            if (!rawDate) {
-              rows[i] = { level: rows[i].level, label: cleanWords.label, ...(cleanWords.rich ? { rich: cleanWords.rich } : {}) };
-            } else {
-              const updated = setRowDate(
-                { level: rows[i].level, label: cleanWords.label, ...(cleanWords.rich ? { rich: cleanWords.rich } : {}) },
-                layout,
-                rawDate,
-              );
-              rows[i] = updated;
-            }
-            edited();
-          });
-          card.append(dateIn);
+          chipBox('dg-date-chip', `Date or range for item ${i + 1}`, 'date').placeholder = layout === 'gantt' ? 'Jan – Mar 2026' : '2026-03';
         }
 
-        const initialWords = cardWordsOf(row, layout);
-        const f = names.field(initialWords, `Item ${i + 1}`, (n) => {
-          rows[i] = applyWordsToRow(rows[i], n, rows[i].level, layout);
-          syncFlowChip?.(rows[i]);
+        const f = names.field(cardWordsOf(row, layout), `Item ${i + 1}`, (n) => {
+          rows[i] = rowWithWords(rows[i], n, rows[i].level, layout);
+          savedStepWords.delete(rowKeys[i]);
+          syncChips();
+          if (layout === 'swimlane') syncLaneDatalist();
         }, { keys: (e, rf) => rowKey(e, rf, i) });
+        /** Leaving a box: a lane, date, icon or ? typed among the words goes to its own place in the card. */
+        const settle = (): void => {
+          if (fields[i] !== f) return; // (the cards were drawn again)
+          const was = cardWordsOf(rows[i], layout), line = rows[i].label;
+          rows[i] = settled(i);
+          if (rows[i].label !== line) later();
+          const now = cardWordsOf(rows[i], layout);
+          if (JSON.stringify(now) !== JSON.stringify(was)) f.setParts(labelParts(now.label, now.rich));
+          syncChips();
+        };
+        // (not when only the whole window loses the focus: the caret comes back to these words)
+        f.el.addEventListener('blur', () => { if (document.activeElement !== f.el) settle(); });
         f.el.classList.add('dg-row');
         f.el.style.marginLeft = row.level > 0 ? `${row.level * 1.25}em` : '0px';
         f.el.addEventListener('paste', (e) => pasteLines(e, i));
@@ -870,7 +816,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (rows[i].level <= 0) return;
           const parts = f.parts() as LabelPart[];
           const [a] = f.selection() ?? [f.text().length, f.text().length];
-          const moved = applyWordsToRow(rows[i], nameFromParts(parts), Math.max(0, rows[i].level - 1), layout);
+          const moved = rowWithWords(rows[i], nameFromParts(parts), Math.max(0, rows[i].level - 1), layout);
           if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return;
           rows[i] = moved;
           edited();
@@ -880,7 +826,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         indentBtn?.addEventListener('click', () => {
           const parts = f.parts() as LabelPart[];
           const [a] = f.selection() ?? [f.text().length, f.text().length];
-          const moved = applyWordsToRow(rows[i], nameFromParts(parts), rows[i].level + 1, layout);
+          const moved = rowWithWords(rows[i], nameFromParts(parts), rows[i].level + 1, layout);
           if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return;
           rows[i] = moved;
           edited();
@@ -940,28 +886,30 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const [a, b] = f.selection() ?? [len, len];
       const row = rows[i];
       if (e.key === 'Enter' && !e.shiftKey) {
-        const leftRow = applyWordsToRow(row, nameFromParts(sliceParts(parts, 0, a)), row.level, layout);
-        const rightWords = nameFromParts(sliceParts(parts, b, len));
-        let rightRow: DiagramRow = { level: row.level, label: rightWords.label, ...(rightWords.rich ? { rich: rightWords.rich } : {}) };
-        if (layout === 'swimlane' && row.level === 0) {
-          const ln = rowLane(row).lane;
-          if (ln) rightRow = setRowLane(rightRow, ln);
-        }
         const curStruct = rowStructs[i] ?? null;
-        const atStart = a === 0 && b === 0 && len > 0;
+        // (at the start of the words a blank item goes above, and the item moves down with all that is its own)
+        const atStart = a === 0 && b < len;
+        const own = rowWithWords(row, nameFromParts(atStart ? sliceParts(parts, b, len) : sliceParts(parts, 0, a)), row.level, layout);
+        const lane = layout === 'swimlane' && row.level === 0 ? laneOf(settled(i, own)) : '';
+        const words = nameFromParts(atStart ? [] : sliceParts(parts, b, len));
+        const added = rowWithParts({ level: row.level, label: '' }, { words: words.label, wordsRich: words.rich, lane }, layout);
+        const [leftRow, rightRow] = atStart ? [added, own] : [own, added];
         // (an item that pushes one with a structure out of the diagram, a Matrix's fifth item, isn't
         // added: that structure would be lost on Save)
         const nextStructs = [...rowStructs.slice(0, i), ...(atStart ? [null, curStruct] : [curStruct, null]), ...rowStructs.slice(i + 1)];
         if (loses([...rows.slice(0, i), leftRow, rightRow, ...rows.slice(i + 1)], nextStructs)) return true;
         rows.splice(i, 1, leftRow, rightRow);
-        const curKey = rowKeys[i];
-        if (atStart) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, newKey(), curKey); }
-        else { rowStructs.splice(i, 1, curStruct, null); rowKeys.splice(i, 1, curKey, newKey()); }
+        const curKey = rowKeys[i], addedKey = newKey();
+        if (lane) laneGiven.add(addedKey);
+        if (atStart) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, addedKey, curKey); }
+        else { rowStructs.splice(i, 1, curStruct, null); rowKeys.splice(i, 1, curKey, addedKey); }
         showRows({ i: i + 1, at: 0 });
         edited();
         return true;
       }
       if (e.key === 'Tab') {
+        // (an item that can go no further down or up lets the key move on, so the keyboard isn't held here)
+        if (usesHierarchy(layout) && (e.shiftKey ? row.level <= 0 : row.level > (rows[i - 1]?.level ?? -1))) return false;
         if (!usesHierarchy(layout)) {
           const nextIdx = i + (e.shiftKey ? -1 : 1);
           if (nextIdx >= 0 && nextIdx < fields.length) {
@@ -972,10 +920,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           return false;
         }
         const nextLevel = Math.max(0, row.level + (e.shiftKey ? -1 : 1));
-        const moved = applyWordsToRow(row, nameFromParts(parts), nextLevel, layout);
+        const moved = rowWithWords(row, nameFromParts(parts), nextLevel, layout);
         // (an item with a structure that would stop holding one, a Block list's sub-item, stays: its
-        // structure would be lost on Save; coordinators #932, from #955)
-        if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return true;
+        // structure would be lost on Save; coordinators #932, from #955. The window says so, and the
+        // key moves on, so the keyboard isn't held here)
+        if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return false;
         rows[i] = moved;
         showRows({ i, at: a - leadOf(parts) });
         edited();
@@ -990,7 +939,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         }
         const prev = fields[i - 1].parts() as LabelPart[];
         const at = prev.reduce((x, p) => x + p.text.length, 0);
-        const merged = applyWordsToRow(rows[i - 1], nameFromParts([...prev, ...parts]), rows[i - 1].level, layout);
+        const merged = joinRows(rows[i - 1], row, layout);
         const mergedStruct = rowStructs[i - 1] ?? rowStructs[i] ?? null;
         // (nor one with a structure joined to an item where it would be lost, a Block list's sub-item)
         if (loses([...rows.slice(0, i - 1), merged, ...rows.slice(i + 1)], [...rowStructs.slice(0, i - 1), mergedStruct, ...rowStructs.slice(i + 1)])) return true;
@@ -1023,8 +972,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       e.preventDefault();
       const [first, ...more] = t.split(/\r?\n/);
       const was = rows[i];
+      // (an outline pasted in a new item names its own lane)
+      if (laneGiven.has(rowKeys[i]) && !cardWordsOf(was, layout).label.trim() && rowLane({ level: 0, label: first.trim() }).lane) rows[i] = rowWithParts(was, { lane: '' }, layout);
       fields[i].insert(first);
-      rows[i] = applyWordsToRow(rows[i], nameFromParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
+      rows[i] = rowWithWords(rows[i], nameFromParts(fields[i].parts() as LabelPart[]), rows[i].level, layout);
       const hier = usesHierarchy(layout);
       const base = hier ? rows[i].level : 0;
       const added = more
@@ -1050,14 +1001,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     form.querySelector('[data-act="add-row"]')!.addEventListener('click', () => {
       const last = rows[rows.length - 1];
       const nextLevel = usesHierarchy(layout) && last ? last.level : 0;
-      let nextRow: DiagramRow = { level: nextLevel, label: '' };
-      if (layout === 'swimlane' && nextLevel === 0 && last) {
-        const ln = rowLane(last).lane;
-        if (ln) nextRow = setRowLane(nextRow, ln);
-      }
+      const lane = layout === 'swimlane' && nextLevel === 0 && last ? laneOf(settled(rows.length - 1)) : '';
+      const nextRow = rowWithParts({ level: nextLevel, label: '' }, { lane }, layout);
       rows.push(nextRow);
       rowStructs.push(null);
       rowKeys.push(newKey());
+      if (lane) laneGiven.add(lastKey);
       edited();
       showRows({ i: rows.length - 1, at: 0 });
       draw();
@@ -1250,6 +1199,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         sections.push({ cat, head, grid, items: secItems });
       }
       searchIn.addEventListener('input', filterLayouts);
+      // Enter chooses the first layout found; it doesn't insert the diagram
+      searchIn.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        const first = searchIn.value.trim() ? sections.flatMap((s) => s.items).find((it) => !it.btn.hidden) : undefined;
+        if (first && first.id !== layout) chooseLayout(first.id);
+      });
     }
 
     const view = $<HTMLDivElement>('.dg-preview');
@@ -1364,12 +1320,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      rows = rows.map((_, k) => settled(k));
       const out = data();
       if (!out.text.trim()) { fields[0]?.el.focus(); return; }
       // (an item that holds a structure but that the diagram doesn't show, past a Matrix's four after
       // typing or a change of layout, would lose its structure: nothing is applied until it is moved
       // up or its structure removed)
-      const kept = keptSet(rows, rowStructs);
+      const kept = keptStructures(rows, rowStructs, layout);
       const lost = rowStructs.findIndex((st) => !!st?.atoms.length && !kept.has(st));
       if (lost >= 0) {
         setStructError(UNSHOWN);

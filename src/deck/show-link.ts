@@ -4,18 +4,63 @@
 // In the desktop app the link is Tauri's events between windows; in a browser, a BroadcastChannel.
 
 import { isTauri } from '@tauri-apps/api/core';
-import { Doc, type Contents } from '../model';
+import { Doc, type Contents, type StereoInfo } from '../model';
 import { Deck, type LayoutId, type Master, type SlideSize, type SlideHF } from './deck';
 import type { Anim, Transition } from './animation';
 import type { Background } from './background';
 import type { CanvasData } from './canvas';
 import type { DeckRefs, RefListSpec, RefLook } from './slide-refs';
 
+/** A label worked out for an atom or bond (null: none); true at the end: the label ChemDraw's file came with still stands (StereoInfo.asFirst). */
+type SentLabel = [number, string | null, true?];
+/** The R/S and E/Z labels a slide shows, by atom and bond: the audience's window has no chemistry engine to work them out. */
+export interface SentLabels { atoms: SentLabel[]; bonds: SentLabel[] }
+
+function labelsOf(doc: Doc): { labels?: SentLabels } {
+  const info = doc.stereo;
+  if (!info) return {};
+  // (one the engine has not answered for is left out: the label saved with the drawing shows, here as there)
+  const known = <T extends { id: number; showStereo?: boolean; stereoLabel?: { fromFile?: boolean } }>(all: Iterable<T>, kind: 'a' | 'b', of: (id: number) => string | null | undefined) =>
+    [...all].flatMap((x): SentLabel[] => {
+      const l = x.showStereo || x.stereoLabel ? of(x.id) : undefined;
+      return l === undefined ? [] : [x.stereoLabel?.fromFile && info.asFirst?.(kind, x.id) ? [x.id, l, true] : [x.id, l]];
+    });
+  const labels = { atoms: known(doc.atoms.values(), 'a', (id) => info.atom(id)), bonds: known(doc.bonds.values(), 'b', (id) => info.bond(id)) };
+  return labels.atoms.length || labels.bonds.length ? { labels } : {};
+}
+
+/** The labels of the slides whose labels have changed since `seen` (each slide's stereo.version as last sent) was brought up to date. */
+export function newLabels(deck: Deck, seen: Map<number, number>): [number, SentLabels][] {
+  const out: [number, SentLabels][] = [];
+  deck.slides.forEach((_, i) => {
+    const doc = deck.docOf(i), v = doc.stereo?.version ?? 0;
+    if (seen.get(i) === v) return;
+    seen.set(i, v);
+    const { labels } = labelsOf(doc);
+    if (labels) out.push([i, labels]);
+  });
+  return out;
+}
+
+/** Give a slide of the audience's deck the labels sent for it. */
+export function takeLabels(deck: Deck, i: number, sent: SentLabels): void {
+  if (!deck.slides[i]) return;
+  const doc = deck.docOf(i);
+  const atoms = new Map(sent.atoms.map((l) => [l[0], l])), bonds = new Map(sent.bonds.map((l) => [l[0], l]));
+  const info: StereoInfo = {
+    atom: (id) => atoms.get(id)?.[1],
+    bond: (id) => bonds.get(id)?.[1],
+    asFirst: (kind, id) => !!(kind === 'a' ? atoms : bonds).get(id)?.[2],
+    version: (doc.stereo?.version ?? 0) + 1,
+  };
+  doc.stereo = info;
+}
+
 /** Everything the audience window needs to show the slides. */
 export interface DeckData {
   size: SlideSize;
   master: Master;
-  slides: { layout: LayoutId; contents: Contents; transition?: Transition; anims?: Anim[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean; refs?: string[]; refLook?: Partial<RefLook>; refList?: RefListSpec }[];
+  slides: { layout: LayoutId; contents: Contents; transition?: Transition; anims?: Anim[]; background?: Background; hideGraphics?: boolean; hidden?: boolean; hf?: SlideHF; canvas?: CanvasData; ownItems?: boolean; labels?: SentLabels; refs?: string[]; refLook?: Partial<RefLook>; refList?: RefListSpec }[];
   /** The presentation's references, for the reference lines at the foot of slides and the References slide. */
   refs?: DeckRefs;
   /** How the show plays, as the presenter's player does (Set Up Show): its slides in order, without animations, by its timings. */
@@ -25,6 +70,7 @@ export interface DeckData {
 export type ShowMessage =
   | { kind: 'hello' } // audience → presenter: ready, send the slides
   | { kind: 'deck'; deck: DeckData; i: number; done: number; pos?: number } // done: steps shown, one still playing counted; pos: the place in a custom show's order
+  | { kind: 'labels'; slides: [number, SentLabels][] } // R/S and E/Z labels that were not known when the deck was sent, by slide
   | { kind: 'next' }
   | { kind: 'prev' }
   | { kind: 'go'; i: number; atEnd?: boolean; done?: number; transition?: boolean; pos?: number } // `done`: the animation steps played; `transition`: the slide comes in as a click would bring it; `pos`: its place in a custom show's order
@@ -32,6 +78,7 @@ export type ShowMessage =
   | { kind: 'zoom'; i: number; rect: { x1: number; y1: number; x2: number; y2: number }; out: boolean } // a zoom, its box in the slide's points
   | { kind: 'tap'; x: number; y: number } // a click on a video, sound or trigger, in the slide's points (each window has its own margins round the slide)
   | { kind: 'fly'; key: number; go: boolean } // a canvas slide's view flown to a keyframe: to look (back on the next click), or to go on from there
+  | { kind: 'look'; view: { x1: number; y1: number; x2: number; y2: number } | null } // a canvas slide looked round by hand: the part in view (canvas points), or null: back to the show
   | { kind: 'ink'; i: number; strokes: { tool: 'pen' | 'highlighter'; color: string; width: number; pts: { x: number; y: number }[] }[] }
   | { kind: 'laser'; p: { x: number; y: number } | null }
   | { kind: 'key'; key: string; ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean } // audience → presenter: a key pressed (with Ctrl, Shift, Alt or Cmd held) or a click there
@@ -46,7 +93,7 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
   return {
     size: { ...deck.size },
     master: deck.master,
-    slides: deck.slides.map((s, i) => ({ layout: s.layout, contents: deck.docOf(i).contents(), transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ...(s.ownItems ? { ownItems: true } : {}), ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}) })),
+    slides: deck.slides.map((s, i) => ({ layout: s.layout, contents: deck.docOf(i).contents(), transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ...(s.ownItems ? { ownItems: true } : {}), ...labelsOf(deck.docOf(i)), ...(s.refs ? { refs: s.refs } : {}), ...(s.refLook ? { refLook: s.refLook } : {}), ...(s.refList ? { refList: s.refList } : {}) })),
     ...(deck.settings.refs ? { refs: structuredClone(deck.settings.refs) } : {}),
     ...(play ? { play } : {}),
   };
@@ -56,6 +103,9 @@ export function deckData(deck: Deck, play?: DeckData['play']): DeckData {
 export function deckFromData(d: DeckData): Deck {
   const deck = new Deck(new Doc());
   deck.load(d.slides.map((s) => deck.makeSlide(s.layout, s.contents, '', { transition: s.transition, anims: s.anims, background: s.background, hideGraphics: s.hideGraphics, hidden: s.hidden, hf: s.hf, canvas: s.canvas, ownItems: s.ownItems, refs: s.refs, refLook: s.refLook, refList: s.refList })), d.size, d.master, undefined, d.refs ? { refs: d.refs } : {});
+  d.slides.forEach((s, i) => {
+    if (s.labels) takeLabels(deck, i, s.labels);
+  });
   return deck;
 }
 

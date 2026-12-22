@@ -7,7 +7,7 @@
 // the usual electron bookkeeping (formal charge = valence electrons − non-bonding electrons −
 // bonds), so they don't depend on how the arrows look.
 
-import type { Arrow, Atom, Doc, Shape } from '../model';
+import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { Doc as Drawing, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
@@ -24,6 +24,7 @@ import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
+import { joinsLater, laterJoinValence } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
 
@@ -488,8 +489,11 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const bonds = (doc.adj.get(id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
     if (!bonds.length) continue;
     // (a σ bond to a metal counts; a dative, ionic or hydrogen bond doesn't)
-    const attached = (drawing: Doc) => (drawing.adj.get(id) ?? []).filter((bid) => !outsideValence(drawing.bonds.get(bid)!)).length;
-    const graph = a.label ? atomLabelGraph(a, doc.bondOrderSum(id)) : null;
+    // (nor one drawn to a later atom of its label, the CH2 of CCH2: that atom's bond, not the ring atom's)
+    const own = doc.bondOrderSum(id);
+    const later = (drawing: Doc, b: Bond) => !!a.label && !a.group && joinsLater(drawing, id, a.label, own, b);
+    const attached = (drawing: Doc) => (drawing.adj.get(id) ?? []).filter((bid) => { const b = drawing.bonds.get(bid)!; return !outsideValence(b) && !later(drawing, b); }).length;
+    const graph = a.label ? atomLabelGraph(a, own - (a.group ? 0 : laterJoinValence(doc, id, a.label, own))) : null;
     const fromLabel = (graph?.atoms[0]?.hCount ?? 0)
       + (graph?.bonds.filter((b) => b.a === 0 || b.b === 0).length ?? 0);
     // (the hydrogens drawn on the starting atom; a dative or ionic bond or a metal neighbor doesn't hide them)

@@ -417,7 +417,7 @@ describe('Animate Reaction ▸ the window says the rest of a saved pairing is ke
     doc.edit('Pairing', () => { const arrow = [...doc.arrows.values()][0]; doc.updateArrow(arrow.id, { morph }); });
     const hooks = {
       doc: () => doc, renderer, selectedAtoms: () => new Set<number>(),
-      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+      setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined,
     };
     const dlg = new AnimateDialog(hooks as never);
     dlg.open();

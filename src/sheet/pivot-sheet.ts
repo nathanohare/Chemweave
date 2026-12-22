@@ -5,8 +5,9 @@ import type { Sheet, Workbook, CellStyle } from './workbook';
 import { mergeStyle, valueInput } from './workbook';
 import { Range, fitsOnSheet, rangesOverlap, inRange, rangeName, keyOf, rowOf, colOf } from './refs';
 import { nameTarget, resolveName, refersTo } from './names';
-import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries } from './pivot';
+import { PivotTable, PivotSource, PivotReport, layoutPivot, sourceOf, pivotChartSeries, filePivot, fieldItems } from './pivot';
 import type { Value } from './values';
+import { formatValue } from './numfmt';
 import type { Chart } from './chart';
 import { DEFAULT_COL_W } from './layout';
 import { cellHoldsContent } from './cell-holds';
@@ -37,7 +38,16 @@ export function sourceRange(wb: Workbook, source: string, home: Sheet): { sheet:
 export function readSource(wb: Workbook, pt: PivotTable, home: Sheet): PivotSource | string {
   const at = sourceRange(wb, pt.source, home);
   if (typeof at === 'string') return at;
-  return sourceOf(blockValues(at.sheet, at.range));
+  const block = blockValues(at.sheet, at.range);
+  return sourceOf(block, blockFormats(at.sheet, at.range, block));
+}
+
+/** Each column's number format: that of its first number under the heading, as Excel takes a field's. */
+function blockFormats(s: Sheet, R: Range, block: Value[][]): (string | undefined)[] {
+  return (block[0] ?? []).map((_, c) => {
+    const r = block.findIndex((row, i) => i > 0 && typeof row[c] === 'number');
+    return r < 0 ? undefined : s.styleAt(R.r1 + r, R.c1 + c)?.numFmt;
+  });
 }
 
 /** The values of a block of cells (stopping at the last row in use). */
@@ -57,10 +67,40 @@ export const sourceText = (sheet: Sheet, r: Range): string => refersTo(sheet.nam
 
 /** Lay a PivotTable out from its source (or say why it can't be). */
 export function reportOf(wb: Workbook, s: Sheet, pt: PivotTable): PivotReport | string {
+  // (laid out from its records, its groups and calculated fields would be gone)
+  if (filePivot(pt)?.grouped) return `${pt.name} has grouped or calculated fields from Excel, which can't be refreshed here. Refresh it in Excel.`;
   const src = readSource(wb, pt, s);
   if (typeof src === 'string') return src;
   return layoutPivot(pt, src);
 }
+
+/**
+ * A changed PivotTable without the fields Excel made that its source doesn't have (groups of dates,
+ * calculated fields), so it can be laid out here, and with no groups among a field's hidden items.
+ */
+export function withoutExcelFields(wb: Workbook, s: Sheet, pt: PivotTable): PivotTable {
+  const made = pt.file?.made;
+  if (!made || filePivot(pt)) return pt;
+  const src = readSource(wb, pt, s);
+  if (typeof src === 'string') return pt;
+  const has = new Set(src.fields);
+  const gone = new Set(made.filter((f) => !has.has(f)));
+  const stays = (f: string) => !gone.has(f);
+  const hidden: Record<string, string[]> = Object.create(null);
+  for (const f of Object.keys(pt.hidden).filter(stays)) {
+    const items = made.includes(f) ? new Set(fieldItems(src, f).map((it) => it.text)) : null;
+    const list = items ? pt.hidden[f].filter((t) => items.has(t)) : pt.hidden[f];
+    if (list.length) hidden[f] = list;
+  }
+  return {
+    ...pt, rows: pt.rows.filter(stays), cols: pt.cols.filter(stays), filters: pt.filters.filter(stays), values: pt.values.filter((v) => stays(v.field)),
+    hidden, ...(pt.descending ? { descending: pt.descending.filter(stays) } : {}),
+  };
+}
+
+/** What laying a PivotTable out here took away of what Excel made for it (null when nothing). */
+export const excelFieldsNote = (pt: PivotTable): string | null =>
+  (pt.file?.made ? `${pt.name} no longer has its grouped or calculated fields from Excel (${pt.file.made.join(', ')}). Undo brings them back.` : null);
 
 /** The cells a report fills at a PivotTable's place. */
 export function reportRange(pt: PivotTable, rep: PivotReport): Range {
@@ -111,7 +151,7 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
   if (typeof rep === 'string') return rep;
   const R = reportRange(pt, rep);
   if (!fitsOnSheet(R)) return 'The PivotTable does not fit on the sheet: move it further up or to the left.';
-  if (pt.last) s.clear(pt.last, 'all');
+  if (pt.last) s.clear(pt.last, 'all', true);
   // cells the person agreed to cover (outside the last report) lose their contents too, so none shows through a blank
   // report cell; their formats and notes are not the report's to take (the person was asked about contents only)
   s.clear(R, 'contents');
@@ -136,14 +176,18 @@ export function writePivot(s: Sheet, pt: PivotTable): PivotTable | string {
       const v = row[c];
       if (v === null || v === undefined || r < rep.filterRows - 1) return;
       // (read from each cell's look worked out above, not by searching every style for each cell)
-      const indent = looks.get(keyOf(r, c))?.indent ?? 0;
-      chars = Math.max(chars, (typeof v === 'number' ? Math.min(11, String(Math.round(v * 100) / 100).length) : String(v).length) + indent * 1.3);
+      const look = looks.get(keyOf(r, c)), indent = look?.indent ?? 0;
+      // (a date or percentage among the headings is as wide as it shows)
+      const label = typeof v === 'number' && look?.numFmt && (r < rep.body.row || c < rep.body.col) ? formatValue(v, look.numFmt).text : null;
+      chars = Math.max(chars, (label !== null ? label.length : typeof v === 'number' ? Math.min(11, String(Math.round(v * 100) / 100).length) : String(v).length) + indent * 1.3);
     });
     const want = Math.min(300, Math.ceil(chars * 7.5 + 14));
     const col = R.c1 + c;
     if (want > (s.colWidths.get(col) ?? DEFAULT_COL_W)) s.setColWidth(col, want);
   }
-  const kept: PivotTable = { ...pt, last: R };
+  // (laid out here, it is no longer the one in the file it came from)
+  const { file: _file, ...own } = pt;
+  const kept: PivotTable = { ...own, last: R };
   s.setPivots(s.pivots.some((p) => p.id === pt.id) ? s.pivots.map((p) => (p.id === pt.id ? kept : p)) : [...s.pivots, kept]);
   // PivotCharts on any sheet that chart this report (PivotTable ids are the workbook's own)
   const series = pivotChartSeries(rep, pt.at, s.name, kept);
@@ -165,9 +209,18 @@ export function pivotChart(c: Chart, series: { name: string; x: string; y: strin
   };
 }
 
+/** Write the records behind a number (Show Details) into a new sheet, headings first, each field's numbers in its source's format. */
+export function writeDetails(s: Sheet, rows: Value[][], formats?: (string | undefined)[]): void {
+  rows.forEach((row, r) => row.forEach((v, c) => {
+    const input = v === null ? undefined : valueInput(v);
+    const numFmt = r > 0 && typeof v === 'number' ? formats?.[c] : undefined;
+    if (input || r === 0) s.setCell(r, c, { input: input || undefined, style: r === 0 ? { bold: true, fill: '#dde6f4' } : numFmt ? { numFmt } : undefined });
+  }));
+}
+
 /** Take a PivotTable away (Clear All): its report's cells and itself. PivotCharts become ordinary charts. */
 export function removePivot(s: Sheet, pt: PivotTable): void {
-  if (pt.last) s.clear(pt.last, 'all');
+  if (pt.last) s.clear(pt.last, 'all', true);
   s.setPivots(s.pivots.filter((p) => p.id !== pt.id));
   for (const sh of s.wb.sheets) {
     if (!sh.charts.some((c) => c.pivot === pt.id)) continue;
