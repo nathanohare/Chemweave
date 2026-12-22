@@ -317,7 +317,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   for (const g of s.groups) if (g.contested && g.entry.who === who) for (const v of g.of) {
     if (!(w.changes.get(v.key)?.after ?? null) || !v.key.startsWith(':chemweave-flags.json#/threads/')) continue;
     const at = flagOf(v.key), has = view.val(at);
-    if (has !== null && !w.changes.has(at)) for (const x of g.with) if (x.key === at) w.write(at, has, { over: [...new Set([...view.heads(at).filter((y) => y.value === has), ...loose(s, at).filter((y) => y === x)])].map(idOf) });
+    if (has !== null && !w.changes.has(at)) for (const x of g.with) if (x.key === at) w.write(at, has, { over: [...new Set([...view.heads(at).filter((y) => y.value === has), x])].map(idOf) });
   }
   together(w, now, view, gone, dropped);
   mergedReferences(w);
@@ -327,7 +327,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
 
 /** Whether someone else's comment is in the same place as one that is taken out, waiting beside it: that one stays. */
 function hasOther(w: Writer, c: Change): boolean {
-  return [...w.view.heads(c.key), ...w.all.heads(c.key)].some((v) => v.value !== null && idOf(v) !== c.undo && !c.over.includes(idOf(v)) && v.entry?.who !== w.view.who);
+  return [...w.view.heads(c.key), ...w.all.heads(c.key)].some((v) => v.value !== null && idOf(v) !== c.undo && !c.over.includes(idOf(v)) && !!v.entry && v.entry.who !== w.view.who);
 }
 /** A comment that is taken out goes with its thread, also with one that someone is just beginning. */
 function withThreads(w: Writer): void {
@@ -587,6 +587,9 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     for (const x of all) if (holdersIn(x.key).has(v.key)) left.add(x.key);
     if (v.reg.type === 'file') { const names = new Writer(s, view); for (const x of all) names.changes.set(x.key, { key: x.key, after: x.undo ? (view.shown(x.key)?.value ?? null) : x.value, over: [] }); for (const k of naming(names, view, v.reg.file, (c) => c.after !== null)) left.add(k); }
   }
+  // (names of rows go by place: when one was changed since, the others can't go back past it)
+  const byRow = all.filter((v) => v.reg.type === 'line' && isByRow(v.reg.item)), since = new Set(byRow.filter((v) => !v.undo && !view.heads(v.key).includes(v)).map((v) => v.reg.item));
+  for (const v of byRow) if (since.has(v.reg.item)) { left.add(v.key); stuck.add(v.key); }
   const going = new Set([...goes].map((g) => g.key)), under = (k: string): boolean => [...holdersIn(k)].some((h) => h !== k && going.has(h));
   for (const v of all) {
     if (left.has(v.key) || (under(v.key) && !v.undo)) continue;
@@ -597,7 +600,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
       continue;
     }
     const isIn = reg.type === 'in' || (reg.type === 'pos' && !reg.file);
-    if (!isIn && ((reg.owner && view.where(reg.owner) === 'gone' && !holders.some((h) => h.reg.type === 'in' && h.reg.owner === reg.owner)) || (reg.file && reg.type !== 'file' && view.form(reg.file) === null && !holders.some((h) => h.key === `${reg.file}@file`)))) { stuck.add(key); continue; }
+    if (!isIn && ((reg.owner && view.where(reg.owner) === 'gone' && !holders.some((h) => h.reg.type === 'in' && h.reg.owner === reg.owner)) || (reg.file && reg.type !== 'file' && view.form(reg.file) === null && !holders.some((h) => h.key === `${reg.file}@file`)))) { if (v.value !== null || before(v)?.value) stuck.add(key); continue; }
     // (a reply in a thread that they deleted since: it went with that)
     if ((reg.type === 'reply' || reg.type === 'pos') && reg.item.startsWith(':chemweave-flags.json#/threads/') && view.val(reg.item) === null && !which.some((c) => c.key === reg.item)) { stuck.add(key); continue; }
     if (goes.has(v)) {
@@ -612,6 +615,8 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
       w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who).map(idOf), weak: true });
       continue;
     }
+    // (written again as it was: what someone else makes of that place meanwhile is asked about)
+    if (reg.type === 'line' && isByRow(reg.item)) { w.write(key, before(v)?.value ?? null); continue; }
     if (view.heads(key).includes(v)) w.changes.set(key, { key, after: null, over: [], undo: e.id });
     else if (reg.type === 'pos' ? !reg.file : view.val(key) !== (before(v)?.value ?? null)) stuck.add(key);
   }
@@ -623,7 +628,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     if (at && w.changes.has(at) && view.val(at) !== null) for (const x of [k, at]) { w.changes.delete(x); stuck.add(x); }
   }
   // (a comment that was answered since stays, with the answers)
-  for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v?.value && v.over.every((o) => o.value === null) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
+  for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v && (v.undo ? !v.undo.undo && v.undo.value === null : v.value !== null && v.over.every((o) => o.value === null)) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
   withThreads(w);

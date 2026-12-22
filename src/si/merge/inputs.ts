@@ -5,8 +5,8 @@
 // took something out: it counts every text and every value in both copies as people had them, file
 // by file, and counts them again in the project put together. One that is there fewer times than
 // before must be in a change that waits, or some entry the copy did not have must have replaced
-// or deleted exactly that. It shares no reasoning with engine.ts or check.ts (only how pieces are
-// keyed), and it finds what they can't: that one of two equal values is gone, or that something
+// or deleted exactly that. It takes nothing from how engine.ts and check.ts reason about versions
+// (only how pieces are keyed, and what a change that waits is about), and it finds what they can't: that one of two equal values is gone, or that something
 // was lost before it became an entry.
 
 import { normaliseDoi } from '../../document/references';

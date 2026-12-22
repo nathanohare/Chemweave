@@ -127,9 +127,9 @@ export function lostIn(s: State, who: string | null = null): string[] {
   const beside: Waits = new Map();
   const wait = (c: Conflict, t: string | null | undefined, to = waits): void => { if (!t) return; const l = said(t, false, false); if (/^[[{]/.test(t)) for (const ref of [false, true]) l.push(...said(t, true, ref)); waitIn(to, c, l); };
   for (const c of s.conflicts) if (c.state === 'open') {
-    // (only the side that waits: the other one has to be there itself)
+    // (only the side that waits, and whoever else says exactly that: the other one has to be there itself)
     wait(c, c.other);
-    for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) waiting.add(v); wait(c, text ?? v?.value); }
+    for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) for (const x of s.versions(key)) if (x.value === v.value) waiting.add(x); wait(c, text ?? v?.value); }
     if (own) for (const [key, entry, text] of c.reject) wait(c, text ?? (entry === null ? null : s.version(key, entry)?.value), beside);
   }
   const to = new Map([...s.aliases].flatMap(([one, l]) => l.map((k): [string, string] => [last(k), last(one)])));

@@ -1,6 +1,6 @@
 // An SI project taken apart into the pieces that two people's changes are merged by, and put
 // together again: one piece is a field of a compound, an NMR report, a paragraph file, a
-// structure, a row order… (which pieces merge and which conflict: values.ts).
+// structure, a row order… (which pieces merge and which conflict: engine.ts).
 //
 // A piece's key names what it belongs to by its internal ID, not by its folder, so a compound
 // renamed, moved to another section or sent to the Trash is still the same compound:

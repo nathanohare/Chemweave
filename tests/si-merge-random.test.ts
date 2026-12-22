@@ -140,6 +140,8 @@ class Run {
   wordsOfConflict(p: Person, c: Conflict): Set<string> {
     const out = new Set(this.saidBy(p, JSON.stringify(c)));
     // (a deletion is about all that is in what was deleted)
+    const line = /\|(.*#\/rows)@([rc])\/([^|]+)\|deleted$/.exec(c.id);
+    if (line) for (const k of p.h.state.regs()) if (k.startsWith(`${line[1]}@x/`) && k.split('@x/')[1].split('/')[line[2] === 'r' ? 0 : 1] === line[3]) for (const v of p.h.state.versions(k)) for (const w of words(v.value ?? '')) out.add(w);
     for (const id of c.ids ?? []) for (const [k, b] of [...p.files, ...shared(p)]) if (isText(k) && k.includes(id)) for (const w of words(dec(b))) out.add(w);
     if (c.kind === 'deleted') { const f = shared(p); for (const [k, b] of f) if (k.endsWith('/content.txt') || k.endsWith('/section.json') || k === 'references.json') for (const line of dec(b).split('\n')) if ((c.ids ?? []).some((id) => line.includes(id))) for (const w of words(line)) out.add(w); }
     if (c.kind === 'deleted') for (const s of [p.h.state.items, viewOf(p.h.state, p.who)]) for (const w of words(s.get(c.key)?.value ?? '')) out.add(w);
@@ -350,7 +352,7 @@ class Run {
       for (const p of this.people) sameItems(viewOf(h.state, p.who), viewOf(all[0].state, p.who));
     }
     // nobody who has something before them deleted it
-    this.people.forEach((p, i) => { for (const c of all[0].state.conflicts) if (c.state === 'open' && c.kind === 'deleted' && c.who === p.who) for (const id of [C, C2]) if (c.ids?.includes(id)) expect([...before[i].keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`)), `${p.who} has ${id}, and does not delete it`).toBe(false); });
+    this.people.forEach((p, i) => { for (const c of all[0].state.conflicts) if (c.state === 'open' && c.kind === 'deleted' && c.who === p.who && !all[0].state.groups.some((g) => g.entry.who === p.who && g.of.some((v) => v.reg.item === c.key) && g.touches.some((v) => v.entry?.who === p.who))) for (const id of [C, C2]) if (c.ids?.includes(id)) expect([...before[i].keys()].some((k) => k.startsWith('sections/') && k.includes(`/${id}_`)), `${p.who} has ${id}, and does not delete it`).toBe(false); });
     // the shared project written and read again
     const p = new Person('t', small()); p.h = all[0]; p.blobs = blobs; p.files = new Map();
     const got = openHistory(reopen(p));

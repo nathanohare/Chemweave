@@ -158,7 +158,7 @@ it('one paragraph that two people each wrote anew as several is not both one aft
   }
 });
 
-it('two ways to write one paragraph anew are never a mix of both without a question', () => {
+it('two ways to write one paragraph anew, in as many paragraphs, are never a mix of both without a question', () => {
   const x = new Person('x', fixture()), content = x.path(TEXT, 'content.txt');
   const marked = `!table{${T}} Caption`;
   for (const [was, one, two] of [['The old method.', 'Under nitrogen:\nAAA heat.', 'Under nitrogen:\nBBB cool.'], ['The old method.', '\nAAA heat.\nAAA filter.', '\nBBB cool.\nBBB wash.'], [marked, 'AAA whole new.', 'BBB something else.']]) for (const first of [0, 1]) {
@@ -651,6 +651,46 @@ describe('comments of two people in one place', () => {
     sync(s, [a]);
     expect((await opened(shared(s))).s.allFlags().flatMap((f) => f.thread.replies.map((r) => r.text))).toContain('ANSWER');
     expect(s.open.length).toBe(1);
+  });
+  it('two who both put back a comment that a third resolved can be put together', async () => {
+    const x = new Person('x', fixture());
+    await app(x, (p) => p.setFlag(p.compound(C), 'hrms', true, 'BEFORE'));
+    const [a, b, c, s] = team(x.files, 'a', 'b', 'c', 's'), { anchor } = (await opened(a.files)).s.allFlags()[0];
+    await app(a, (p) => p.deleteFlag(anchor)); await app(b, (p) => p.replyToFlag(anchor, 'ANSWER'));
+    s.get(a, b); b.get(s); c.get(s);
+    await app(c, (p) => p.resolveFlag(anchor, true));
+    b.decide(b.open[0], 'reject'); restore(a.h, a.me, 0, a.blobs); a.show();
+    s.get(c, b, a);
+    expect(lostIn(s.h.state)).toEqual([]);
+  });
+  it('taking back that a comment was taken away again leaves the comment when it was answered since', async () => {
+    const [a] = team(fixture(), 'a');
+    await app(a, (p) => p.setFlag(p.compound(C), 'hrms', true, 'MINE'));
+    const { anchor } = (await opened(a.files)).s.allFlags()[0];
+    const back = (): string[] => { const { stuck, ...u } = undoing(a.h.state, 'a', a.h.state.entries.at(-1)!); if (u.changes.length) addEntry(a.h.state, a.me, u); a.show(); return stuck; };
+    await app(a, (p) => p.deleteFlag(anchor));
+    expect(back()).toEqual([]);
+    const undid = a.h.state.entries.at(-1)!;
+    await app(a, (p) => p.replyToFlag(anchor, 'ANSWER'));
+    const { stuck, ...u } = undoing(a.h.state, 'a', undid);
+    expect(stuck.length).toBeGreaterThan(0);
+    if (u.changes.length) { addEntry(a.h.state, a.me, u); a.show(); }
+    expect((await opened(a.files)).s.allFlags().flatMap((f) => [f.flag.comment, ...f.thread.replies.map((r) => r.text)])).toEqual(['MINE', 'ANSWER']);
+  });
+  it('an answer to a comment that their own waiting deletion was about keeps the comment', async () => {
+    const x = new Person('x', fixture());
+    await app(x, (p) => p.setFlag(p.compound(C), 'hrms', true, 'BEFORE'));
+    const [b, c, s] = team(x.files, 'b', 'c', 's');
+    const { anchor } = (await opened(c.files)).s.allFlags()[0];
+    await app(b, (p) => p.setFlag(p.compound(C), 'hrms', true, 'EDITED')); await app(c, (p) => p.deleteFlag(anchor));
+    s.get(b); c.get(s);
+    expect((await opened(c.files)).s.allFlags().map((f) => f.flag.comment)).toEqual(['EDITED']);
+    // (and put back as it was at the start, and that taken back)
+    restore(c.h, c.me, 0, c.blobs); c.show();
+    const { stuck: _, ...u } = undoing(c.h.state, 'c', c.h.state.entries.at(-1)!); addEntry(c.h.state, c.me, u); c.show();
+    await app(c, (p) => p.replyToFlag(anchor, 'ANSWER'));
+    expect((await opened(c.files)).s.allFlags().flatMap((f) => [f.flag.comment, ...f.thread.replies.map((r) => r.text)])).toEqual(['EDITED', 'ANSWER']);
+    expect(c.h.state.entries.at(-1)!.exact ?? []).toEqual([]);
   });
   it('taking back a comment that has answers leaves it, and says so', async () => {
     const [a, b, s] = team(fixture(), 'a', 'b', 's');

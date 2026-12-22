@@ -21,6 +21,22 @@ const reply = (t: string) => (p: Person) => p.json(FLAGS, (o) => { (o.threads[ON
 const replies = (f: Files) => ((JSON.parse(dec(f.get(FLAGS))).threads[ON]?.replies ?? []) as { text: string }[]).map((x) => x.text);
 const ids = (v: string[], id = TEXT) => (p: Person) => p.json(p.path(id, 'section.json'), (o) => { o.id_table = v; });
 const idsIn = (f: Files, id = TEXT) => read(f, id, 'section.json').id_table;
+
+it('a row’s name that moved goes back without the others being lost, whatever someone made of its place', () => {
+  const from = new Person('x', fixture()); ids(['ONE', 'TWO'])(from);
+  for (const knew of [true, false]) {
+    const [a, b, s] = ['a', 'b', 's'].map((n) => new Person(n, from.files));
+    ids(['NEW', 'ONE', 'TWO'])(b); b.save(); const e = b.h.state.entries.at(-1)!;
+    s.get(b); a.get(s); ids(['OTHER', 'ONE', 'TWO'])(a); a.save();
+    if (knew) { s.get(a); b.get(s); }
+    const { stuck, ...u } = undoing(b.h.state, 'b', e);
+    if (u.changes.length) { addEntry(b.h.state, b.me, u); b.show(); }
+    s.get(a, b);
+    const said = JSON.stringify([idsIn(shared(s)), s.open]);
+    for (const w of ['OTHER', 'ONE', 'TWO']) expect(said).toContain(w);
+    expect([stuck.length > 0, s.open.length > 0]).toEqual([knew, !knew]);
+  }
+});
 const table = (f: (o: any) => void) => (p: Person) => p.json(p.path(TEXT, TABLE), f);
 const rows = (f: Files) => read(f, TEXT, TABLE).rows as ({ text: string } | null)[][];
 const has = (f: Files, t: string) => JSON.stringify(rows(f)).includes(t);
