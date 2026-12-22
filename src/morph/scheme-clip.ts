@@ -14,6 +14,8 @@ import { orbitalPartsOf } from '../chem/orbitals';
 import { shapeBox } from '../objects';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
+import { colorChannels } from '../render/css-color';
+import { plainMeasure } from '../chem/reaction';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
 
 /** A bond a step changes: `lines` 0 for the whole bond (its σ bond goes or comes), else how many π bonds. */
@@ -60,6 +62,11 @@ type RGB = [number, number, number];
 export const DEFAULT_CHANGE_COLORS = { breaking: '#d62828', forming: '#1e9e4a' };
 export interface ChangeColors { breaking: string; forming: string }
 const BLACK: RGB = [0, 0, 0];
+/** A bond's own color as the drawing has it (black when it has none), and how opaque it is. */
+function ownRgb(c: string | undefined): { rgb: RGB; alpha: number } {
+  const k = colorChannels(c);
+  return k ? { rgb: [k[0], k[1], k[2]], alpha: k[3] } : { rgb: BLACK, alpha: 1 };
+}
 
 export function hexRgb(hex: string, fallback: string): RGB {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim()) ?? /^#?([0-9a-f]{6})$/i.exec(fallback)!;
@@ -72,23 +79,25 @@ const css = (c: RGB, alpha = 1) => (alpha >= 1 ? `rgb(${c[0]},${c[1]},${c[2]})` 
 const ramp = (t: number, lo: number, hi: number) => (t <= lo ? 0 : t >= hi ? 1 : (t - lo) / (hi - lo));
 
 /**
- * A changing bond's colour part way (t from 0 to 1) through its step. Breaking: black to the
- * breaking colour, fading to a pale trace, then back to black as drawn. Forming: black to the
- * forming colour, held, then back to black. Undefined while it is still drawn as it is.
+ * A changing bond's colour part way (t from 0 to 1) through its step. Breaking: its own colour
+ * (`drawn`, black when it has none) to the breaking colour, fading to a pale trace, then back to
+ * its own as drawn. Forming: its own to the forming colour, held, then back. Undefined while it is
+ * still drawn as it is.
  */
-export function changeColor(kind: 'break' | 'form', t: number, colors: ChangeColors = DEFAULT_CHANGE_COLORS): string | undefined {
+export function changeColor(kind: 'break' | 'form', t: number, colors: ChangeColors = DEFAULT_CHANGE_COLORS, drawn?: string): string | undefined {
+  const { rgb: own, alpha } = ownRgb(drawn);
   const settle = ramp(t, 0.85, 1);
   if (kind === 'break') {
     const c = hexRgb(colors.breaking, DEFAULT_CHANGE_COLORS.breaking);
     const on = ramp(t, 0, 0.3), fade = ramp(t, 0.35, 0.65);
-    if (settle > 0) return css(mix(c, BLACK, settle), 0.25 + 0.75 * settle);
-    if (on < 1) return css(mix(BLACK, c, on));
+    if (settle > 0) return css(mix(c, own, settle), 0.25 + (alpha - 0.25) * settle);
+    if (on < 1) return css(mix(own, c, on), alpha + (1 - alpha) * on);
     return css(c, 1 - 0.75 * fade);
   }
   const c = hexRgb(colors.forming, DEFAULT_CHANGE_COLORS.forming);
   const on = ramp(t, 0.35, 0.65);
-  if (settle > 0) return css(mix(c, BLACK, settle));
-  return on > 0 ? css(mix(BLACK, c, on)) : undefined;
+  if (settle > 0) return css(mix(c, own, settle), 1 + (alpha - 1) * settle);
+  return on > 0 ? css(mix(own, c, on), alpha + (1 - alpha) * on) : undefined;
 }
 
 /**
@@ -108,6 +117,10 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
   const m = 1.5 * doc.style.bondLength;
   const box: Rect = { x1: x1 - m, y1: y1 - m, x2: x2 + m, y2: y2 + m };
   const inside = (x: number, y: number) => x >= box.x1 && x <= box.x2 && y >= box.y1 && y <= box.y2;
+  // the text among them: every condition the arrows have, however far up its lines reach, and any
+  // other whose box (not just where its first line starts) meets theirs
+  const texts = new Set(plan.texts ?? []), measure = plainMeasure(doc);
+  const meets = (r: Rect) => r.x1 <= box.x2 && r.x2 >= box.x1 && r.y1 <= box.y2 && r.y2 >= box.y1;
   out.bulk(() => {
     for (const id of atoms) {
       const a = doc.atoms.get(id);
@@ -118,7 +131,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
     }
     for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     for (const r of doc.arrows.values()) if (plan.arrows.includes(r.id) || (inside(r.tail.x, r.tail.y) && inside(r.head.x, r.head.y))) out.addArrow(structuredClone(r));
-    for (const c of doc.captions.values()) if (!c.ph && !c.hidden && inside(c.x, c.y)) out.addCaption(structuredClone(c));
+    for (const c of doc.captions.values()) if (!c.ph && !c.hidden && (texts.has(c.id) || meets(measure.captionBox(c)))) out.addCaption(structuredClone(c));
     const take = new Set<number>();
     for (const s of doc.shapes.values()) {
       if (s.hidden) continue;
@@ -177,6 +190,9 @@ export class SchemeClip {
     this.changes = steps.map(bondChanges);
     for (const b of this.drawing.bonds.values()) this.plain.set(b.id, b.color);
     const b = this.drawing.bounds();
+    // (the drawing's bounds count each atom as a point: a label can reach well past it)
+    r.useStyle(this.drawing);
+    if (b) for (const a of this.drawing.atoms.values()) for (const q of r.atomLayout(this.drawing, a).boxes) { b.x1 = Math.min(b.x1, q.x1); b.y1 = Math.min(b.y1, q.y1); b.x2 = Math.max(b.x2, q.x2); b.y2 = Math.max(b.y2, q.y2); }
     this.box = b ? { x1: b.x1 - pad, y1: b.y1 - pad, x2: b.x2 + pad, y2: b.y2 + pad } : { x1: 0, y1: 0, x2: 1, y2: 1 };
   }
 
@@ -197,8 +213,8 @@ export class SchemeClip {
       if (c.lines === 0) bonds.set(c.id, color);
       else pi.set(c.id, { n: c.lines, color });
     };
-    for (const c of ch.breaking) put(c, changeColor('break', t, this.colors));
-    for (const c of ch.forming) put(c, changeColor('form', t, this.colors));
+    for (const c of ch.breaking) put(c, changeColor('break', t, this.colors, this.plain.get(c.id)));
+    for (const c of ch.forming) put(c, changeColor('form', t, this.colors, this.plain.get(c.id)));
     return { bonds, pi };
   }
 

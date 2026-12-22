@@ -16,6 +16,7 @@ import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
 import { anyWithin } from '../sorted';
+import { charCount, charsBefore, charStarts } from './clusters';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
 
@@ -548,7 +549,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       }
     }
     const segWidth = (s: Seg, a: number, b: number): number =>
-      s.hide ? 0 : s.obj !== undefined || s.tab ? (b > a ? s.w ?? 0 : 0) : measure(unshy(s.text.slice(a, b)), s.size, s.family, f.boxes && s.fx?.noKern ? s.style + NO_KERN : s.style) + (s.spacing ? s.spacing * (b - a) : 0);
+      s.hide ? 0 : s.obj !== undefined || s.tab ? (b > a ? s.w ?? 0 : 0) : measure(unshy(s.text.slice(a, b)), s.size, s.family, f.boxes && s.fx?.noKern ? s.style + NO_KERN : s.style) + (s.spacing ? s.spacing * charCount(s.text.slice(a, b)) : 0);
 
     // the width of part of the paragraph (offsets within it), piece by piece
     const widthOf = (a: number, b: number): number => {
@@ -1037,7 +1038,7 @@ export function pieceX(lay: TextLayout, g: Glyphs, k: number): number {
   const t = g.text.slice(0, k);
   // (soft hyphens have no width, as in the piece's own: segWidth)
   let w = lay.measure(unshy(t), g.size, g.family, g.style);
-  if (g.spacing) w += g.spacing * k;
+  if (g.spacing) w += g.spacing * charsBefore(g.text, k);
   if (g.spread) for (const ch of t) if (ch === ' ') w += g.spread;
   return w;
 }
@@ -1175,8 +1176,10 @@ export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const pieces = textPieces(l);
   if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
-    // (never between the two halves of one character, as an emoji or a math letter is kept)
-    for (let k = 0; k <= g.text.length; k++) if (!/^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(g.text.slice(Math.max(0, k - 1), k + 1)) || !k) consider(g.start + k, g.x + placeX(lay, g, k));
+    // (never inside a character of several units, a letter and its accent or an emoji)
+    const starts = charStarts(g.text);
+    if (starts) for (const k of [...starts, g.text.length]) consider(g.start + k, g.x + placeX(lay, g, k));
+    else for (let k = 0; k <= g.text.length; k++) consider(g.start + k, g.x + placeX(lay, g, k));
   }
   return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }

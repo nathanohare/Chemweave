@@ -15,6 +15,7 @@ import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
+import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -29,7 +30,8 @@ import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
 import { UNITS, unitFormat } from '../sheet/units';
-import { isError, CellError, ChemistryEngineError, Value, maxOf } from '../sheet/values';
+import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
+import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
@@ -76,7 +78,7 @@ import type { IssuePlace } from '../accessibility';
 import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
 import type { TableDef } from '../sheet/table-styles';
-import type { Contents, TextRun } from '../model';
+import { Doc, type Contents, type TextRun } from '../model';
 import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-formats';
 import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
@@ -85,6 +87,7 @@ import { cellFavoriteLook, favoriteCellLook, favoriteFill, type FavoriteLook } f
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
 import { isSheetInk, recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, turnedInk, type SheetInk } from '../sheet/sheet-ink';
 import { PageInk, type InkPens } from './page-ink';
+import { drawThings, type InkThing } from '../ai/ink-draw';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
 import { SheetSparklines } from './sheet-sparkline-ui';
@@ -402,6 +405,48 @@ export class SheetMode {
       preview: (p) => { if (!p) { drawnIn = pane; pane = undefined; } v.inkPreview = p; v.render(); },
       zoom: (k) => v.setZoom(v.zoom * k),
     }, pens);
+  }
+
+  /**
+   * Convert Ink with AI: each structure in the cell under its ink, each text as that cell's text; where
+   * that cell holds something or is hidden, the next empty one below. Nothing there is written over.
+   * False when one has no cell to go to: then nothing is changed.
+   */
+  convertInk(things: InkThing[], ink: number[]): boolean {
+    const v = this.view, s0 = v.sheet, gone = new Set(ink), cells: { row: number; col: number }[] = [];
+    if (!s0 || !this.canInk()) return false;
+    const z = v.zoom / 0.75, style = this.book!.drawingStyle;
+    for (const { box } of things) {
+      const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col);
+      let c = m?.c1 ?? col;
+      while (c < MAX_COLS - 1 && s0.hiddenCols.has(c)) c++; // bounded: MAX_COLS
+      let r = m?.r1 ?? row;
+      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || s0.hiddenCols.has(c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
+      while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
+      if (taken()) return false;
+      cells.push({ row: r, col: c });
+    }
+    this.edit('Convert Ink', (s) => {
+      things.forEach((thing, i) => {
+        const { row: r, col: c } = cells[i], { item, molblock, contents: made } = thing;
+        // (text changed by hand is still the cell's text while it is one line of text and nothing else)
+        const only = made && made.captions.length === 1 && !made.atoms.length && !made.arrows.length && !made.shapes.length ? made.captions[0].runs.map((x) => x.text).join('') : null, one = only !== null && !only.trim().includes('\n') ? only.trim() : null;
+        const text = made ? one : item.kind === 'text' ? item.text : null;
+        // (a number is a number; what the sheet would take for a formula or a date, such as compound 1-2, is kept as written)
+        // (and read as typing is, in the unit of the column's heading and the cell's own format)
+        if (text !== null) s.typeInput(r, c, text.startsWith("'") || readTyped(text).formula !== undefined || readDateTime(text.trim(), true) ? `'${text}` : text);
+        else if (made || (item.kind === 'structure' && molblock)) {
+          const doc = new Doc();
+          doc.style = { ...style };
+          doc.edit('Read', () => { drawThings(doc, [thing]); });
+          s.setStructure(r, c, doc.contents());
+        }
+      });
+      s.setObjects(s.objects.filter((o) => !gone.has(o.id)));
+    });
+    this.pageInk?.clear();
+    if (cells.length) v.selectCell(cells[0].row, cells[0].col);
+    return cells.length > 0;
   }
 
   /** The Draw tab's tool changed. */

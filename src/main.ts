@@ -8,6 +8,8 @@ import { onWindowOpen } from './ui/window-open';
 // the developer tools' first look at every pointer and key event: before any other module, so before
 // any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
 import { onFirst as devToolsFirst } from './ui/dev-capture';
+// Enter, Escape and the arrows that belong to an input method never reach the app's own keys
+import './ui/input-method-keys';
 // the Animations setting on the page before anything shows (Off on the web until settings load)
 import { chosenMotion, enter as motionEnter, holdTransitions, isMotionLevel, motionLevel, scrollBehavior as motionScroll, scrollToItem as motionScrollTo, setMotion } from './ui/motion';
 import { watchRibbonTabs } from './ui/ribbon-glide';
@@ -153,7 +155,7 @@ import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook }
 import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
-import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation';
+import { shapeMathPicture, changedMathBox, shapeMathSize } from './deck/equation';
 import { solid } from './deck/background';
 import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
@@ -225,13 +227,14 @@ import { effectPatch, effectsMenu, showStyleGallery, styleColours, stylePatch } 
 import { CommandSearch, uniqueCommands, type CommandItem } from './ui/command-search';
 import { fillTemplate, templateSize } from './design/templates';
 import { applyDiagramStructures, putDiagram, readDiagramStructures, renderDiagramDoc, type DiagramData } from './design/diagrams';
-import type { EnergyData } from './design/energy';
+import { energyAutoLook, type EnergyData } from './design/energy';
 import { newDSplitPlate, newPlate, type PlateData, type PlateKind } from './design/plates';
-import { fitWidth, fromMolecule, moNameToEdit, toRich, withLevel } from './design/mo';
+import { fitWidth, fromMolecule, moleculeHeight, moNameToEdit, toRich, withLevel } from './design/mo';
 import { editMoName } from './ui/mo-name-pop';
 import { askDSplit, askMo } from './ui/mo-dialog';
 import { dSplitChemWarning } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
+import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
 import { implicitHydrogens, valenceOfBonds } from './chem/elements';
 import { NEWMAN_PRESETS, newmanPreset } from './chem/newman-presets';
@@ -298,7 +301,7 @@ import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } fr
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
 import { fieldKeyHandler, fileKeyAction, historyKeyHandler, isTypingField, leaveTypedBox, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
-import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
+import { arrowGaps, autoArrowGap, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
 import { TypingDialog } from './ui/typing-dialog';
 import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
@@ -347,7 +350,7 @@ import { groupLabel, groupName, neighbours, newmanConformers, newmanView, norm36
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
-import { newmanCentres, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
@@ -432,7 +435,8 @@ import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExt
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
-import { DEFAULT_AI, type AiPrefs } from './ai/link';
+import { aiReady, DEFAULT_AI, type AiPrefs } from './ai/link';
+import type { InkLine } from './ai/ink-read';
 import type { AssistantAction, AssistantMode, SendItem } from './ai/assistant';
 import { cappedText, proposalLeftOut, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assistant';
 import type { AssistantBar } from './ui/assistant-bar';
@@ -1040,7 +1044,7 @@ function moTemplate(cmd: string, molecule?: string): PlateData {
   if (cmd === 'd-orbital-splitting') return newDSplitPlate(L);
   const plate = newPlate('mo', L);
   const spec = molecule ? fromMolecule(molecule) : null;
-  return spec ? { ...plate, mo: { ...spec, labelBack: 'white' } } : plate;
+  return spec ? { ...plate, h: moleculeHeight(L), mo: { ...spec, labelBack: 'white' } } : plate;
 }
 
 /** The Ink groups on every mode's Draw tab. */
@@ -1193,6 +1197,10 @@ const pagePens: InkPens = {
   snap: () => editor.inkSnap,
   stop: () => pickTool('select'),
   changed: () => showInk(),
+  menu: (x, y) => void popupMenu(x, y, [
+    ...(inkHost.canConvert() ? [['Convert Ink with AI…', inkHost.convert] as [string, () => void], null] : []),
+    ['Cut', () => void command('cut')], ['Copy', () => void command('copy')], ['Delete', () => void pageInkNow()?.erase()],
+  ]),
   write: async (html) => {
     forgetCopy();
     try {
@@ -1206,11 +1214,72 @@ const pagePens: InkPens = {
     return item ? (await item.getType('text/html')).text() : '';
   },
 };
+/** Whether an AI model is linked (its settings are read after the Draw tab is first shown). */
+let aiLinked = (): boolean => false;
+/** The handwriting selected in the tab worked in, as Convert Ink with AI reads it (highlighter lines are marks, not writing). */
+function handwriting(): InkLine[] {
+  const ink = pageInkNow();
+  return ink ? ink.handwriting() : onPageInk() ? [] : editor.handwriting();
+}
+/** Convert Ink with AI: shows what the linked model reads the selected ink as, and draws what is chosen in its place. */
+async function convertInk(): Promise<void> {
+  finishTyping();
+  const lines = handwriting(), page = onPageInk() ? pageInkNow() : null, tab = focusTab(), sheet = page && sheetActive() ? sheetMode.view.sheet : null, drawing = doc.contentsKey;
+  // (another tab, sheet or slide shown meanwhile has other ink)
+  const gone = () => {
+    if (focusTab() === tab && (sheet ? sheetMode.view.sheet === sheet : page || doc.contentsKey === drawing)) return false;
+    flash('Another page is showing now, so the ink was left as it was.', 6000);
+    return true;
+  };
+  if (!lines.length) { flash('Select the ink to convert first: Draw ▸ Lasso Select, then drag a loop around it.', 6000); return; }
+  if (!await aiReady(aiPrefs).catch(() => false)) { flash('Link an AI model in Edit ▸ Settings ▸ AI and Online to convert ink.', 6000, { label: 'AI Model…', run: () => void aiSettings() }); return; }
+  if (!chem.ready) { flash(engineDownText()); return; }
+  const { openInkReview } = await import('./ui/ink-review');
+  if (gone()) return;
+  await openInkReview({
+    lines, prefs: aiPrefs, chem,
+    style: sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style,
+    ...(sheet ? { cannot: (i) => (i.kind === 'arrow' ? 'Cells hold structures and text: an arrow stays as ink.' : null) } : {}),
+    // (in a structure's own drawing area already: a second one would close it)
+    ...(cellEdit ? { noEdit: 'You are in the drawing tools already: replace the ink, then change it there' } : {}),
+    edit: async (contents, title, ink) => {
+      if (gone()) return 'gone';
+      const style = sheet ? sheetMode.book!.drawingStyle : page ? docStyle() : doc.style;
+      // (the page's tool, its ink selected and, in a split window, its side are as they were afterwards)
+      const main = ws.active, side = splitDrawing, tool = editor.toolName, shapes = new Set(editor.sel.shapes), lines = page ? [...page.selected] : [];
+      const got = await new Promise<Contents | null>((done) => {
+        editCellStructure(contents, title, done, { ...style }, undefined, undefined, ink);
+        if (Object.hasOwn(PAGE_INK_TOOLS, editor.toolName)) editor.setTool('select');
+      });
+      if (side && ws.active === main) setSplitSide(true);
+      if (gone()) return 'gone';
+      modeTool[main.mode] = tool;
+      editor.setTool(tool);
+      if (page) page.pick(lines);
+      else { editor.sel.shapes = shapes; editor.requestScene(); showInk(); }
+      return got;
+    },
+    convert: (things, ink) => {
+      if (gone()) return null;
+      if (page) {
+        if (sheet ? !sheetMode.convertInk(things, ink) : !docMode.convertInk(things, ink)) return sheet ? 'There is no empty cell under the ink, so it was left as it was.' : 'Nothing could be drawn here, so the ink was left as it was.';
+      } else {
+        const deck = deckNow(), p = doc.page;
+        editor.convertInk(things, ink, deck ? { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h } : p ? { x1: 0, y1: 0, ...(p.grow ? {} : { x2: p.w * (p.across ?? 1), y2: p.h * (p.down ?? 1) }) } : {});
+      }
+      showInk();
+      flash(`Converted ${things.length === 1 ? '1 item' : `${things.length} items`}. Check ${things.length === 1 ? 'it' : 'them'} against what you drew; Undo brings the ink back.`, 6000);
+      return null;
+    },
+  });
+}
 const inkHost: InkOptionsHost = {
   now: () => pageInkNow()?.now() ?? editor.inkNow(),
   set: (pen, patch) => { if (!pageInkNow()?.set(patch)) editor.setInkLook(pen, patch); showInk(); storeSettings(); },
   snap: () => editor.inkSnap,
   setSnap: (on) => { editor.inkSnap = on; showInk(); storeSettings(); },
+  canConvert: () => aiLinked() && handwriting().length > 0,
+  convert: () => void command('ink-convert'),
 };
 const inkShown = inkRows.map((row) => inkOptions(row, inkHost));
 /** Shows the Ink toolbox's options as they are now (null until it is built). */
@@ -1219,6 +1288,8 @@ let inkToolbox: (() => void) | null = null;
 function showInk(): void {
   for (const f of inkShown) f();
   inkToolbox?.();
+  const convert = inkHost.canConvert();
+  for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="ink-convert"]')) b.hidden = !convert;
   for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`:is(.ribbon, .toolbox) button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
   for (const [cmd, on] of [['pen-draws-ink', editor.options.penInk], ['ink-snap', editor.inkSnap]] as const) for (const b of document.querySelectorAll(`[data-cmd="${cmd}"]`)) b.setAttribute(b.closest('.ribbon, .toolbox') ? 'aria-pressed' : 'aria-checked', String(on));
 }
@@ -2221,6 +2292,7 @@ function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.st
 
 /** The Energy Diagram window's Structure column: drawn in the drawing area, pasted, or from a name, in the drawing style `style` gives (the drawing's, or a Document's own). */
 const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
+  auto: () => energyAutoLook(style()),
   edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
     const win = topModalWindow();
@@ -2973,7 +3045,6 @@ async function editEquationShape(id: number): Promise<void> {
   finishTyping();
   const s = doc.shapes.get(id);
   if (!s?.math) return;
-  const k = shapeMathScale(s.math, s.x2 - s.x1, s.y2 - s.y1, measureText);
   const here = sameDrawing('The equation change', 'applied');
   const got = await askEquation({ tex: s.math.tex, font: s.math.font ?? 'Arial', ok: 'Apply', app: 'PowerPoint' });
   if (!got || here.left()) return;
@@ -2981,8 +3052,8 @@ async function editEquationShape(id: number): Promise<void> {
   if (!now?.math || got.tex === now.math.tex) return;
   const math = { ...now.math, tex: got.tex };
   const { w, h } = shapeMathSize(math, measureText);
-  const x = Math.min(now.x1, now.x2), y = Math.min(now.y1, now.y2);
-  doc.edit('Change Equation', () => doc.updateShape(id, { math, src: shapeMathPicture(math, measureText), px: { w: Math.round(w), h: Math.round(h) }, x1: x, y1: y, x2: x + w * k, y2: y + h * k }));
+  const box = changedMathBox({ ...now, math: now.math }, math, measureText);
+  doc.edit('Change Equation', () => doc.updateShape(id, { math, src: shapeMathPicture(math, measureText), px: { w: Math.round(w), h: Math.round(h) }, ...box }));
   editor.changed();
 }
 editor.onEquation = (id) => void editEquationShape(id);
@@ -3494,6 +3565,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   const L0 = doc.style.bondLength || 14.4;
   const got = await askNewman(start, {
     xtb: !!conformerTools(w.ex.molblock).xtb,
+    autoTextSize: newmanTextSize({ ...newmanPrefs.look, text: undefined }, doc.style.captionSize),
     hasStereo: () => w.hasStereo(),
     list: (rev, method, progress) => w.list(rev, method, progress),
     drawn: (rev) => w.drawn(rev),
@@ -3701,7 +3773,7 @@ async function redoNewman(id: number): Promise<void> {
   const step = newmanStep.get(key, id)?.step ?? {};
   newmanStep.delete(key, id);
   const d = doc.shapes.get(id)?.newman;
-  if (!d?.link || fragmentKey(doc, d.link.front) === d.link.key) return;
+  if (!d?.link || fragmentKey(doc, d.link.front, d.link.key) === d.link.key) return;
   const { front, back } = d.link;
   const run = (newmanRuns.get(key, id) ?? 0) + 1;
   newmanRuns.set(key, id, run);
@@ -3851,6 +3923,7 @@ async function newmanSettingsPage(): Promise<void> {
       if (restyle) editor.restyleNewman(newmanPrefs.look);
     },
     count,
+    newmanTextSize({ ...newmanPrefs.look, text: undefined }, doc.style.captionSize),
   );
 }
 
@@ -4166,6 +4239,7 @@ async function structureToName(): Promise<void> {
 let pubchemNames = true;
 /** The person's own AI model, if linked (Edit ▸ Settings ▸ AI and Online). */
 let aiPrefs: AiPrefs = { ...DEFAULT_AI };
+aiLinked = () => aiPrefs.provider !== 'none';
 
 /** Why a name couldn't be turned into a structure: a plain message, the part that couldn't be read, and the name reader's own words. */
 interface NameError { error: string; bad?: string; details?: string }
@@ -4796,6 +4870,7 @@ const liveLink = new LiveLink(liveHost);
 function showAssistantMenu(): void {
   for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="assistant"]')) b.hidden = aiPrefs.provider === 'none';
   if (aiPrefs.provider === 'none') assistantBar.now()?.close();
+  showInk();
 }
 
 /** Edit > Assistant (Ctrl+/): the prompt bar, loaded and made the first time. */
@@ -11725,7 +11800,7 @@ async function doneCellStructure(): Promise<void> {
   finishCellStructure(true);
 }
 
-function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null): void {
+function editCellStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style: DocStyle = sheetStyle(), inPlace?: InPlace, area?: () => DOMRect | null, beside?: HTMLElement | null): void {
   finishCellStructure(true);
   // (the tab the drawing area is for: a canvas live beside a document in split screen, once
   // clicked, rather than the document; asked before cellEdit is set, which gives the keys back)
@@ -11760,9 +11835,19 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   document.body.classList.add('floating-drawing');
   layoutSplit();
   $('#structure-title').textContent = title;
+  // (what it is drawn from, a handwritten structure's ink, stays in view at its left)
+  $('#structure-beside').replaceChildren(...(beside ? [beside] : []));
+  $('#structure-beside').hidden = !beside;
+  document.body.classList.toggle('drawing-beside', !!beside);
   $('#structure-bar').hidden = false;
   if (ws.active.mode === 'sheet' || ws.active.mode === 'si' || boxed) setStructureSize(0);
   showSheetParts();
+  if (beside) {
+    // (clear of a toolbox floating at the left, which would cover the ink)
+    document.body.style.setProperty('--beside-left', '0px');
+    const at = $('#structure-bar').getBoundingClientRect(), left = Math.max(28, ...[...document.querySelectorAll('.toolbox.floating')].map((t) => t.getBoundingClientRect()).filter((r) => r.width && r.right > at.left && r.left < at.left + at.width * 0.2 && r.right < at.left + at.width * 0.4).map((r) => r.right - at.left + 8));
+    document.body.style.setProperty('--beside-left', `${Math.round(left)}px`);
+  }
   editor.paused = false;
   editor.lastEdited = null;
   editor.cropping = null;
@@ -11854,7 +11939,9 @@ function finishCellStructure(keep: boolean): void {
   // the drawing beside is back as it was: not changed, at its own zoom
   if (ws.pane) ws.pane.seen = doc.version;
   renderer.view = e.view;
-  document.body.classList.remove('floating-drawing', 'boxed-drawing');
+  document.body.classList.remove('floating-drawing', 'boxed-drawing', 'drawing-beside');
+  $('#structure-beside').replaceChildren();
+  $('#structure-beside').hidden = true;
   $('#drawing-backdrop').hidden = true;
   $<HTMLDivElement>('#drawing-backdrop').style.backgroundImage = '';
   hideWithTips($('#structure-bar'));
@@ -11965,6 +12052,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
   'ink-snap': () => COMMANDS['ink-snap'](),
+  'ink-convert': () => COMMANDS['ink-convert'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
   // (through the sheet's own command, which copies a selected chart rather than the cells under it)
   cut: () => sheetMode.run('cut'),
@@ -13930,6 +14018,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
   'ink-snap': () => COMMANDS['ink-snap'](),
+  'ink-convert': () => COMMANDS['ink-convert'](),
   'insert-shapes': () => {
     shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
@@ -14985,6 +15074,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => pickTool(editor.toolName === 'ink-highlighter' ? 'select' : 'ink-highlighter'),
   'ink-eraser': () => pickTool(editor.toolName === 'ink-eraser' ? 'select' : 'ink-eraser'),
   'ink-snap': () => inkHost.setSnap(!editor.inkSnap),
+  'ink-convert': () => convertInk(),
   'pen-draws-ink': () => { editor.options.penInk = !editor.options.penInk; showInk(); storeSettings(); },
   'dark-page': () => { showDark(!dark.on); storeSettings(); },
   'dark-colours': () => settingsWindow.open('dark'),
@@ -17146,8 +17236,8 @@ async function drawingPreferences(): Promise<void> {
       help: 'Manually curved arrows remain unchanged.' },
     { name: 'arrowProducts', label: 'Offer Draw Next Intermediate and Check Arrows', type: 'checkbox', value: String(editor.options.arrowProducts),
       help: 'Check Arrows validates curved arrows as electron movement; Draw Next Intermediate draws the resulting structure (Chemistry ▸ Mechanism Arrows).' },
-    { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX, step: 0.2 },
-    { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', min: 0, max: ARROW_GAP_MAX, step: 0.2,
+    { name: 'startGap', label: 'Gap between arrow tail and origin', value: arrowGaps.start === null ? '' : String(arrowGaps.start), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2 },
+    { name: 'endGap', label: 'Gap between arrowhead and target', value: arrowGaps.end === null ? '' : String(arrowGaps.end), type: 'number', unit: 'pt', placeholder: 'Automatic', auto: Math.round(autoArrowGap(doc.style.bondLength) * 10) / 10, min: 0, max: ARROW_GAP_MAX, step: 0.2,
       help: 'Measured from the atom label, bare carbon corner or lone pair dots. Leave blank to scale automatically with bond length.' },
   ], { ok: 'Save', preview: { title: 'Mechanism arrows', draw: (v, focus) => mechanismPreview({ start: arrowGap(v.startGap), end: arrowGap(v.endGap) }, doc.style, undefined, focus) } });
   if (!r) return;
@@ -20122,6 +20212,7 @@ function drawingMenu(): MenuItem[] {
     ...(focal.length ? [...focal, null] : []),
     ...(focus === 'bond' && s.bonds.size <= 2 && !s.arrows.size ? [{ cmd: 'homolysis-arrows' }] : []),
     ...arrows,
+    ...(inkHost.canConvert() ? [{ cmd: 'ink-convert' }, null] : []),
     ...(editor.selectedEnergy() !== null ? [{ cmd: 'edit-energy' }, null] : []),
     ...(editor.selectedTorsion() !== null ? [{ cmd: 'edit-torsion' }, { cmd: 'copy-torsion-data' }, null] : []),
     ...(editor.selectedNewman() !== null ? [{ cmd: 'edit-newman' }, ...(doc.shapes.get(editor.selectedNewman()!)?.newman?.link ? [{ cmd: 'unlink-newman' }] : []), null] : []),
@@ -20399,13 +20490,13 @@ stylePanel.diagram = {
 };
 stylePanel.plate = {
   edit: (id) => void plateFigure(null, id),
-  restyle: (id, patch) => {
+  restyle: (id, patch, onto) => {
     const d = doc.shapes.get(id)?.plate;
     if (!d) return;
     // the level shown in the Side Panel stays only while it is still that level (new atoms fill in other levels)
     const a = editor.moActive?.frame === id ? editor.moActive.level : null, was = a !== null ? d.mo?.levels[a] : undefined, now = a !== null ? (patch.mo ?? d.mo)?.levels[a] : undefined;
     if (a !== null && (!was || !now || was.label !== now.label || was.column !== now.column)) editor.moActive = null;
-    editor.putPlateAt({ ...d, ...patch }, pasteCentre(), id);
+    editor.putPlateAt({ ...d, ...patch }, pasteCentre(), id, undefined, onto);
   },
   moLevel: (id) => (editor.moActive?.frame === id && doc.shapes.get(id)?.plate?.mo?.levels[editor.moActive.level] ? editor.moActive.level : null),
   moRename: (id, level) => renameMo(id, { level }),
@@ -20424,7 +20515,7 @@ stylePanel.orbital = {
 };
 stylePanel.energy = {
   edit: (id) => void energyDiagram(id),
-  restyle: (id, patch) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id); },
+  restyle: (id, patch, onto) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id, undefined, onto); },
 };
 stylePanel.ringFill = () => void command('fill-rings');
 stylePanel.focalPick = () => startFocalPick();
@@ -22628,6 +22719,7 @@ const smartPane = new SmartPane({
     return { x1: a.x + o.left, y1: a.y + o.top, x2: b.x + o.left, y2: b.y + o.top };
   },
   area: () => { const o = host.getBoundingClientRect(); return { x1: o.left, y1: o.top, x2: o.right, y2: o.bottom }; },
+  taken: floatingToolboxes,
   slotRuns: (id, k, parts) => editor.smartSlotRuns(id, k, parts),
   stepRuns: (id, k, part, parts) => editor.smartStepRuns(id, k, part, parts),
   toStructure: (id, k) => editor.smartToHolder(id, k),
@@ -22662,6 +22754,7 @@ const smartPane = new SmartPane({
   addBranch: (id, k, dir) => editor.smartAddBranch(id, k, dir),
   removeBranch: (id, run) => editor.smartRemoveBranch(id, run),
   picked: () => editor.smartPicked(),
+  partAt: (e) => (e.target === overlay ? editor.smartPartAt(e) : undefined),
   tucked: () => editor.smartSubSelected(),
   hot: (id, slot) => editor.smartHotRow(id, slot),
   reverseStep: (id, k) => { if (smartLocked(id)) return; if (!editor.smartReverseStep(id, k)) flash('That step cannot be reversed: it would lead back around to itself.', 4000); },
@@ -22692,6 +22785,7 @@ diagramPane = new DiagramPane({
     return { x1: a.x + o.left, y1: a.y + o.top, x2: b.x + o.left, y2: b.y + o.top };
   },
   area: () => { const o = host.getBoundingClientRect(); return { x1: o.left, y1: o.top, x2: o.right, y2: o.bottom }; },
+  taken: floatingToolboxes,
   edit: (id) => {
     const sh = doc.shapes.get(id);
     if (!sh) return;
@@ -22701,12 +22795,12 @@ diagramPane = new DiagramPane({
     else if (sh.torsion) void editTorsion(id);
     else if (sh.diagram) void smartDiagram(id);
   },
-  restyleEnergy: (id, patch) => stylePanel.energy?.restyle(id, patch),
-  restylePlate: (id, patch) => stylePanel.plate?.restyle(id, patch),
+  restyleEnergy: (id, patch, onto) => stylePanel.energy?.restyle(id, patch, onto),
+  restylePlate: (id, patch, onto) => stylePanel.plate?.restyle(id, patch, onto),
   restyleNewman: (id, patch) => stylePanel.newman?.look(id, patch),
-  restyleDiagram: (id, patch, structures) => {
+  restyleDiagram: (id, patch, structures, onto) => {
     const d = doc.shapes.get(id)?.diagram;
-    if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures);
+    if (d) editor.putDiagramAt({ ...d, ...patch }, pasteCentre(), id, undefined, structures, onto);
   },
   editDiagramStructure: (frameId, line) => {
     void (async () => {
@@ -22726,6 +22820,7 @@ diagramPane = new DiagramPane({
     })();
   },
   thumbStructure: (c, canvas) => energyStructureHooks.thumb(c, canvas),
+  notice: (text) => flash(text, 6000),
 });
 // Auto-Animate Steps offered when a scheme of two steps or more (or a Smart Scheme) is selected on a slide
 const buildHint = new BuildHint({

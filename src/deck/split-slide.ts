@@ -6,7 +6,7 @@ import type { Doc, Caption, Shape, Arrow, OleMark } from '../model';
 import type { Rect } from '../geom';
 import { layoutText, PPT_SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
-import { arrowPoints, shapeBox, boxOf, shapeOrder } from '../objects';
+import { arrowPoints, shapeBox, boxOf, shapeOrder, isElbow } from '../objects';
 import type { Selection } from '../editor/editor';
 import type { StackItem } from '../editor/stacking';
 
@@ -100,7 +100,7 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
   const connectors: Arrow[] = [];
   // (and lines drawn in PowerPoint stay PowerPoint lines, while they are ones PowerPoint can draw)
   // (a plain structure's arrows as any structure's, unless it is hidden: OleMark.plain)
-  const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || r.elbow) || pptLine(r));
+  const own = (r: Arrow) => !inPicture(r.ole) && (!!(r.from || r.to || isElbow(r)) || pptLine(r));
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && own(r)) connectors.push(r);
   for (const r of doc.arrows.values()) if (!dia.arrows.has(r.id) && !own(r)) items.push({ box: boxOf(arrowPoints(r, 12)), chem: true, add: (s) => s.arrows.add(r.id), ...(r.piece !== undefined ? { piece: r.piece } : {}), ...(r.ole ? { ole: r.ole } : {}) });
   for (const sh of doc.shapes.values()) {

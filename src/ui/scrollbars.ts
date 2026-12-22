@@ -227,9 +227,15 @@ export class Scrollbars {
       this.use.held = true;
       this.use.poke();
       thumb.classList.add('dragging');
-      let last = axis === 'h' ? e.clientX : e.clientY;
+      // worked out from where the drag started, not from the last move: past the track's end the view stops,
+      // and it goes back only once the pointer is back where the thumb stopped
+      const at = () => (axis === 'h' ? this.seen().x1 : this.seen().y1);
+      let from = axis === 'h' ? e.clientX : e.clientY;
+      let start = at(), left = start, last = from;
       const move = (ev: PointerEvent) => {
         const now = axis === 'h' ? ev.clientX : ev.clientY;
+        // (scrolled or zoomed by something else since, as by the wheel: on from there)
+        if (Math.abs(at() - left) * this.r.view.scale > 0.01) { start = at(); from = last; }
         const bar = axis === 'h' ? this.h : this.v;
         const track = axis === 'h' ? bar.clientWidth : bar.clientHeight;
         const thumbLen = axis === 'h' ? thumb.offsetWidth : thumb.offsetHeight;
@@ -238,7 +244,8 @@ export class Scrollbars {
         const room = Math.max(1, track - thumbLen);
         // points of drawing per pixel of thumb travel
         const k = Math.max(0, span) / room;
-        this.scrollBy(axis, (now - last) * k);
+        this.scrollTo(axis, start + (now - from) * k, start);
+        left = at();
         last = now;
       };
       const up = () => {
@@ -276,10 +283,18 @@ export class Scrollbars {
   /** Move what is on screen by `d` points along an axis. */
   private scrollBy(axis: 'h' | 'v', d: number): void {
     if (!d) return;
-    const from = { ox: this.r.view.ox, oy: this.r.view.oy };
-    if (axis === 'h') this.r.view.ox -= d * this.r.view.scale;
-    else this.r.view.oy -= d * this.r.view.scale;
+    const seen = this.seen();
+    const now = axis === 'h' ? seen.x1 : seen.y1;
+    this.scrollTo(axis, now + d, now);
+  }
+
+  /** Bring `at` (points) to the left or top of the window, as far as the drawing's edges let a scroll that started at `start` go. */
+  private scrollTo(axis: 'h' | 'v', at: number, start: number): void {
+    const v = this.r.view, was = { ox: v.ox, oy: v.oy };
+    const from = axis === 'h' ? { ox: -start * v.scale, oy: v.oy } : { ox: v.ox, oy: -start * v.scale };
+    if (axis === 'h') v.ox = -at * v.scale;
+    else v.oy = -at * v.scale;
     stopAtEdge(this.r, this.content(), from);
-    this.moved();
+    if (v.ox !== was.ox || v.oy !== was.oy) this.moved();
   }
 }
