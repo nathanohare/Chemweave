@@ -1338,6 +1338,11 @@ export class Workspace {
     }
     if (old && this.tabs.includes(old)) {
       t.autoSave = old.autoSave;
+      // (a copy kept as CDXML doesn't say which kind of .json or molfile its file is: Save goes on writing the same kind)
+      if (['cdxml', 'cdx'].includes(extensionOf(file))) {
+        if (old.ketJson) t.ketJson = true;
+        if (old.v3000) t.v3000 = true;
+      }
       // in the split screen in the old tab's place (a canvas beside a document or sheet comes back in beside it)
       const sp = this.split;
       if (sp && (sp.left === old || sp.right === old)) {

@@ -10679,7 +10679,7 @@ async function batchConvert(): Promise<void> {
   const lines: string[] = [];
   let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
   // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
-  const changed = new Map<string, number>();
+  const changed = new Map<string, number>(), unshown = new Map<string, number>();
   // (each molfile written, so what it holds differently from its drawing can be said)
   const mols: MolNoteSource[] = [];
   // (the files' atom lists and query bonds, said as opening them says them)
@@ -10694,6 +10694,8 @@ async function batchConvert(): Promise<void> {
     leftOut += got.leftOut;
     if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
     addQueryCounts(query, got.query);
+    // (what a ChemDraw file had that isn't shown, as opening it says)
+    for (const n of got.notes ?? []) unshown.set(n, (unshown.get(n) ?? 0) + 1);
     for (const it of got.items) {
       if (format === 'smi') {
         const line = await smilesLine(it, deps);
@@ -10714,7 +10716,7 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
-  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, mols, query };
+  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, unshown, mols, query };
   if (!done) { flash(batchSummary(tally).text, 8000); return; }
   try {
     if (format === 'smi') {
