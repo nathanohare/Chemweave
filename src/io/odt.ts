@@ -34,11 +34,11 @@ import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
-import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
+import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, headingId, shortMark, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
-import { CHUNK_LOST_NOTE, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
+import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -120,7 +120,6 @@ const MAX_START = 32767;
 /** How deep notes and text boxes are read inside one another: a damaged file can nest them past what the reader's stack holds. */
 const MAX_NEST = 8;
 /** Said when notes or text boxes nested deeper than that are left out. */
-const ODT_MARK_NOTE = `Note marks longer than ${MAX_NOTE_MARK} characters were shortened.`;
 export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were left out.';
 /**
  * How many levels of lists, list items, sections, indexes and spans the reader goes down, counted on the
@@ -167,13 +166,6 @@ function cellFlow(el: Element | null): TableCell['textDir'] | null | undefined {
   const v = attr(el, 'loext', 'writing-mode') ?? attr(el, 'style', 'writing-mode');
   return v === null || v === 'page' ? undefined : FLOW_DIRS.get(v) ?? null;
 }
-/** A note's mark cut to the most characters one has here, none of them cut in half. */
-function shortMark(mark: string): string {
-  let out = '';
-  for (const ch of mark) { if (out.length + ch.length > MAX_NOTE_MARK) break; out += ch; }
-  return out.trim();
-}
-
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
 function textProps(el: Element | null, fonts: Map<string, string>): TextProps {
@@ -1274,7 +1266,7 @@ class OdtReader {
           this.nest++;
           try { if (body) this.blocks(kids(body), { list: null }, inner); } finally { this.nest--; }
           const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras, ...(mark ? { mark: shortMark(mark) } : {}) };
-          if (mark && mark.length > MAX_NOTE_MARK) this.warnings.add(ODT_MARK_NOTE);
+          if (mark && mark.length > MAX_NOTE_MARK) this.warnings.add(LONG_MARK_NOTE);
           this.holdObject(note, out, look, cell);
           break;
         }
@@ -2315,7 +2307,7 @@ class OdtWriter {
     // (and any other field in a header or footer: what it shows on the first page, as a body's fields show theirs)
     const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' ? hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) : undefined);
     // (the words that stand for an embedded part not shown here, which only a Word file can hold)
-    if (chunkKey(o)) this.deps.warn?.(CHUNK_LOST_NOTE);
+    if (chunkKey(o)) this.deps.warn?.(chunkLostNote(this.t, o));
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text

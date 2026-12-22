@@ -16,7 +16,7 @@ import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, s
 import { COMPOUND, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
-import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, styleIdOf, symbolSign, toCp1252 } from './doc-build';
+import { CaptionRefs, DocBuilder, LONG_MARK_NOTE, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, shortMark, styleIdOf, symbolSign, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
@@ -45,7 +45,7 @@ import { keepDirectBorders } from './docx-table-styles';
 import { PAGE_SWITCHES, pageNumberAs, pageSwitchFormat, seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
 import { linePoints } from '../text/line-spacing';
-import { CHUNK_LOST_NOTE, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
+import { chunkLostNote, TURNED_CELLS_NOTE, chunkKey } from './docx-base';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -239,9 +239,9 @@ const borderKind = (w: string): BorderLine['style'] | undefined => (Object.hasOw
 const EDGE_NEAR = 6;
 /** The width a cell is given where the file gives it none (its edge is not past the one before). */
 const NO_WIDTH = 12;
-/** The largest \\s of a SYMBOL field taken, in points: Word's own largest font size. */
-/** Fonts of signs, not letters: a character's code in one is its place in the font (kept from U+F000, as docx-read keeps Word's w:sym). */
 
+/** The longest raised text before a note and at its start that is taken as its mark (cut to MAX_NOTE_MARK): longer is text. */
+const MOST_MARK = 60;
 /** An index entry's or a marked citation's instruction (Word's XE and TA fields). */
 const MARK_FIELD = /^\s*(XE|TA)\b/i;
 interface ListLines { at: number; o: Extract<DocObject, { kind: 'toc' | 'tof' | 'index' | 'toa' }>; /** Its paragraphs: the first, and the one after the last. */ from: number; to: number }
@@ -2256,7 +2256,7 @@ class RtfReader {
       own += r.text;
     }
     own = own.trim();
-    if (!own || own.length > MAX_NOTE_MARK || own.includes('\n')) return '';
+    if (!own || own.length > MOST_MARK || own.includes('\n')) return '';
     const outer = this.hfCell() ? null : this.note;
     const into = outer ? outer.runs : intbl ? this.cell.runs : null;
     const before = into ?? this.b.lastRuns;
@@ -2269,7 +2269,9 @@ class RtfReader {
     if (!text.trimEnd().endsWith(own)) return '';
     const cut = own.length + text.length - text.trimEnd().length;
     if (into) cutRunsEnd(into, cut); else this.b.cutEnd(cut);
-    return own;
+    if (own.length <= MAX_NOTE_MARK) return own;
+    this.warnings.add(LONG_MARK_NOTE);
+    return shortMark(own);
   }
 
   /** What a header or footer holds, its objects by what they are and not their numbers, to tell two apart. */
@@ -3288,7 +3290,7 @@ class RtfWriter {
       }
     }
     // (the words that stand for an embedded part not shown here, which only a Word file can hold)
-    if (chunkKey(o)) this.deps.warn?.(CHUNK_LOST_NOTE);
+    if (chunkKey(o)) this.deps.warn?.(chunkLostNote(this.t, o));
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
     if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) });

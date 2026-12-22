@@ -75,13 +75,45 @@ describe('a numbered list in an .rtf footnote', () => {
   });
 });
 
+describe('a numbered list in a note, text box or header', () => {
+  const item = (s: string) => `\\pard\\ls1\\ilvl0 ${s}`;
+  it('starts at the number its list gives in an .rtf endnote, text box and header', () => {
+    const end = rtf(`{\\rtf1\\ansi${LIST(5)}Yield{\\super\\chftn}{\\footnote\\ftnalt\\pard\\plain{\\super\\chftn} \\ls1\\ilvl0 Dry THF.}\\par}`).doc;
+    expect(objs(end, 'note').map((n) => [n.end, numbers(n)])).toEqual([[true, ['5.']]]);
+    const box = rtf(`{\\rtf1\\ansi${LIST(5)}Text{\\shp{\\*\\shpinst\\shpleft0\\shptop0\\shpright3000\\shpbottom1500{\\sp{\\sn shapeType}{\\sv 202}}{\\shptxt ${item('One')}\\par}}}\\par}`).doc;
+    expect(objs(box, 'textbox').map(numbers)[0]?.[0]).toBe('5.');
+    const head = rtf(`{\\rtf1\\ansi${LIST(5)}{\\header ${item('One')}\\par}Text\\par}`).doc;
+    expect(JSON.stringify(head.hf)).toContain('"startAt":5');
+  });
+  // WordprocessingML: w:abstractNum with w:start 5 (17.9.25), its list used in each place
+  const NUM = `<?xml version="1.0"?><w:numbering ${NSS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="5"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`;
+  const LI = (s: string) => `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>${T(s)}</w:p>`;
+  const NOTES = (kind: string) => `<?xml version="1.0"?><w:${kind}s ${NSS}><w:${kind} w:id="1">${LI('Dry THF.')}${LI('Degassed.')}</w:${kind}><w:${kind} w:id="2">${LI('Again.')}</w:${kind}></w:${kind}s>`;
+  it.each(['footnote', 'endnote'])('starts there in a .docx %s, goes on in the next, and stays so when saved', async (kind) => {
+    const ref = (id: number) => `<w:r><w:${kind}Reference w:id="${id}"/></w:r>`;
+    const { doc: d } = await readDocx(wordFile(P(T('Yield') + ref(1) + T(' and ') + ref(2)), [{ id: 'rIdN', path: 'word/numbering.xml', type: 'numbering', data: NUM }, { id: 'rIdF', path: `word/${kind}s.xml`, type: `${kind}s`, data: NOTES(kind) }]));
+    expect(objs(d, 'note').map(numbers)).toEqual([['5.', '6.'], ['7.']]);
+    expect(objs((await readDocx(await writeDocx(d, deps))).doc, 'note').map(numbers)).toEqual([['5.', '6.'], ['7.']]);
+  });
+  it('starts there in a .docx header', async () => {
+    const bytes = wordFile(P(T('Text')), [{ id: 'rIdN', path: 'word/numbering.xml', type: 'numbering', data: NUM }, { id: 'rIdH', path: 'word/header1.xml', type: 'header', data: `<?xml version="1.0"?><w:hdr ${NSS}>${LI('One')}</w:hdr>` }]);
+    const files = unzipSync(bytes);
+    files['word/document.xml'] = u8(strFromU8(files['word/document.xml']).replace('<w:sectPr/>', '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>'));
+    expect(JSON.stringify((await readDocx(new Uint8Array(zipSync(files)))).doc.hf)).toContain('"startAt":5');
+  });
+});
+
 describe('plain text embedded in a Word file with <P> in it', () => {
   const chunk = (text: string) => readDocx(wordFile(`${P(T('Before'))}<w:altChunk r:id="rIdC"/>${P(T('After'))}`, [{ id: 'rIdC', path: 'word/notes.txt', type: 'aFChunk', data: text }]));
   it('keeps all of its text', async () => {
-    expect(rt.plainText((await chunk('The <P> value was 0.03 here.')).doc.runs)).toBe('Before\nThe <P> value was 0.03 here.\nAfter');
+    for (const t of ['The <P> value was 0.03 here.', '<P> = 0.03', '<P> and <P>']) expect(rt.plainText((await chunk(t)).doc.runs)).toBe(`Before\n${t}\nAfter`);
   });
-  it.each(['<P>One<P>Two', 'One\n<p>Two'])('still reads a web page that ends no paragraph: %s', async (html) => {
-    const text = rt.plainText((await chunk(html)).doc.runs);
+  it.each(['Intro<p>Second', 'Intro<p >Second', 'Intro<p/>Second', '<h1>Intro<p>Second'])('reads a part that says it is a web page as one: %s', async (html) => {
+    const text = rt.plainText((await readDocx(wordFile(`${P(T('Before'))}<w:altChunk r:id="rIdC"/>`, [{ id: 'rIdC', path: 'word/part.htm', type: 'aFChunk', data: html }]))).doc.runs);
+    expect(text).toMatch(/^Before\nIntro\n+Second$/);
+  });
+  it.each(['<P>One<P>Two', 'One\n<p>Two'])('still reads a web page that ends no paragraph, in a part that doesn\'t say what it is: %s', async (html) => {
+    const text = rt.plainText((await readDocx(wordFile(`${P(T('Before'))}<w:altChunk r:id="rIdC"/>`, [{ id: 'rIdC', path: 'word/part.bin', type: 'aFChunk', data: html }]))).doc.runs);
     expect(text).not.toMatch(/<p>/i);
     expect(text).toMatch(/One\s+Two/);
   });
@@ -89,12 +121,18 @@ describe('plain text embedded in a Word file with <P> in it', () => {
 
 describe('a SYMBOL field whose result is blank', () => {
   // 97 is alpha and 0x44 capital Delta in Adobe's Symbol encoding; 169 is the copyright sign in Windows-1252; 252 is Wingdings' check mark
-  it.each([['97 \\f "Symbol"', 'α'], ['0x44 \\f Symbol \\s 12', 'Δ'], ['169', '©'], ['252 \\f Wingdings', '\uf0fc']])('shows the character of SYMBOL %s, from a .docx', async (ins, ch) => {
+  it.each([['97 \\f "Symbol"', 'α'], ['0x44 \\f Symbol \\s 12', 'Δ'], ['61537 \\f Symbol', 'α'], ['169', '©'], ['252 \\f Wingdings', '\uf0fc'], ['61692 \\f Wingdings', '\uf0fc']])('shows the character of SYMBOL %s, from a .docx', async (ins, ch) => {
     const { doc: d } = await readDocx(wordFile(P(T('x') + fld(`SYMBOL ${ins}`, T(' ')) + T('y'))));
     expect(shownText(d)).toBe(`x${ch}y`);
     const xml = await docXml(d);
     expect(xml).toContain('SYMBOL');
     expect(shownText((await readDocx(await writeDocx(d, deps))).doc)).toBe(`x${ch}y`);
+    const cell = await readDocx(wordFile(`<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>${P(T('x') + fld(`SYMBOL ${ins}`, T(' ')) + T('y'))}</w:tc></w:tr></w:tbl>${P(T('End'))}`));
+    expect(shownText({ ...cell.doc, runs: objs(cell.doc, 'table')[0].table.rows[0][0].runs })).toBe(`x${ch}y`);
+  });
+  it('stays hidden where the field or its result is', async () => {
+    const V = '<w:vanish/>', hide = (s: string) => s.replace(/<w:r>/g, `<w:r><w:rPr>${V}</w:rPr>`);
+    for (const f of [hide(fld('SYMBOL 169', '')), begin('SYMBOL 169') + T(' ', V) + END, begin('SYMBOL 169') + T('©', V) + END]) expect(shownText((await readDocx(wordFile(P(T('x') + f + T('y'))))).doc).trim()).toMatch(/^x *y$/);
   });
   it.each([['97 \\f "Symbol"', 'α'], ['169', '©'], ['252 \\f Wingdings', '\uf0fc']])('shows the character of SYMBOL %s, from an .rtf', (ins, ch) => {
     const src = ins.replaceAll('\\', '\\\\');
@@ -120,8 +158,19 @@ describe('an index of only some entries in a Word file', () => {
   });
 });
 
-describe('a long note mark in an .odt', () => {
-  it('is shortened, and said so', () => {
+describe('a long note mark', () => {
+  it('is shortened in a Word file, with its text out of the body, and said so', async () => {
+    const { doc: d, warnings } = await readDocx(wordFile(P(`${T('Yield')}<w:r><w:footnoteReference w:id="1" w:customMarkFollows="1"/><w:t>corresponding</w:t></w:r>`), [{ id: 'rIdF', path: 'word/footnotes.xml', type: 'footnotes', data: `<?xml version="1.0"?><w:footnotes ${NSS}><w:footnote w:id="1">${P(T('Isolated.'))}</w:footnote></w:footnotes>` }]));
+    expect([objs(d, 'note')[0].mark, shownText(d).slice(0, 5), shownText(d)]).toEqual(['correspond', 'Yield', expect.not.stringContaining('corresponding')]);
+    expect(warnings.join()).toContain('shortened');
+  });
+  it('is shortened in an .rtf, and said so', () => {
+    const { doc: d, warnings } = rtf('{\\rtf1\\ansi Yield{\\super corresponding}{\\footnote\\pard\\plain{\\super corresponding} Isolated.}\\par}');
+    expect(objs(d, 'note')[0].mark).toBe('correspond');
+    expect(rt.plainText(d.runs)).not.toContain('corresponding');
+    expect(warnings.join()).toContain('shortened');
+  });
+  it('is shortened in an .odt, and said so', () => {
     const { doc: d, warnings } = readOdt(odt('<text:p>Yield<text:note text:note-class="footnote"><text:note-citation text:label="corresponding">corresponding</text:note-citation><text:note-body><text:p>Isolated.</text:p></text:note-body></text:note></text:p>'));
     expect(objs(d, 'note')[0].mark).toBe('correspond');
     expect(warnings.join()).toContain('shortened');
@@ -192,6 +241,8 @@ describe('a document with embedded content not shown', () => {
   it('says that an .rtf and an .odt leave it out', async () => {
     expect(await notes((d, warn) => writeRtf(d, { warn }))).toContain('embedded');
     expect(await notes((d, warn) => writeOdt(d, { warn }))).toContain('embedded');
+    // (with no part to keep, saving as .docx would not keep it either)
+    for (const save of [writeRtf, writeOdt]) expect(await notes((d, warn) => save(d, { warn }), (d) => ({ ...d, kept: undefined }))).toContain('copied from another document');
   });
   it('says so for a Word file only where the line was copied from another document', async () => {
     expect(await notes((d, warn) => writeDocx(d, { ...deps, warn }))).toBe('');
@@ -200,6 +251,15 @@ describe('a document with embedded content not shown', () => {
 });
 
 describe('the line for embedded content joined to the next paragraph', () => {
+  it('is kept after the paragraph where it is a line of one (Shift+Enter)', async () => {
+    const { doc: d } = await readDocx(wordFile(`${P(T('Before'))}<w:altChunk r:id="rIdC"/>${P(T('After'))}`, [{ id: 'rIdC', path: 'word/part.bin', type: 'aFChunk', data: new Uint8Array([1, 0, 2, 0, 3]) }]));
+    const warned: string[] = [];
+    const xml = await docXml({ ...d, paras: [d.paras[0], { ...d.paras[0], soft: true }, d.paras[2]] }, { warn: (w: string) => warned.push(w) });
+    expect(xml.match(/<w:altChunk /g)).toHaveLength(1);
+    expect(xml.indexOf('Before')).toBeLessThan(xml.indexOf('<w:altChunk'));
+    expect(xml.indexOf('<w:altChunk')).toBeLessThan(xml.indexOf('After'));
+    expect(warned.join()).not.toContain('copied from another');
+  });
   it('is saved before that paragraph, and after one it ends', async () => {
     const { doc: d } = await readDocx(wordFile(`${P(T('Before'))}<w:altChunk r:id="rIdC"/>${P(T('After'))}`, [{ id: 'rIdC', path: 'word/part.bin', type: 'aFChunk', data: new Uint8Array([1, 0, 2, 0, 3]) }]));
     const at = d.runs.findIndex((r) => r.obj !== undefined);
