@@ -396,7 +396,8 @@ import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templ
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import { rowsLeftOutNote, copyMarkIn, type PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, copiedCellsHtml, copyMarkIn, type PastedRows } from './io/table-clip';
+import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
@@ -1735,8 +1736,13 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
 function pasteTable(rows: PastedRows): void {
-  const t = tableFromCells(rows, textMeasure, doc.style.captionSize);
-  placeTable(t, 'Paste Table');
+  renderer.useStyle(doc);
+  // (the structures of cells copied from a spreadsheet here are drawn in their cells, at the slide master's bond length as a structure pasted alone is)
+  const deck = deckNow();
+  const { table: t, place } = tableWithStructures(rows, doc.style, {
+    text: textMeasure, measure: plainMeasure, layoutOf: (x) => renderer.tableLayout(x), area: slideContentArea(), ...(deck?.master.fitPasted ? { bond: deck.master.drawing.bondLength } : {}),
+  });
+  placeTable(t, 'Paste Table', undefined, place);
   // (rows left out to stay within the paste's limits are said; review of PR #1085)
   const cut = rowsLeftOutNote(rows);
   flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`, cut ? 10000 : 7000);
@@ -1745,14 +1751,14 @@ function pasteTable(rows: PastedRows): void {
 const textMeasure = (t: string, size: number, family: string, style: string) => measureText(t, size, family, style);
 
 /** Put a table in the middle of the window (or slide), selected. */
-function placeTable(t: TableData, label: string, top?: Vec): number {
+function placeTable(t: TableData, label: string, top?: Vec, inside?: (doc: Doc, at: Vec) => void): number {
   finishTyping();
   renderer.useStyle(doc);
   const lay = renderer.tableLayout(t);
   const c = top ?? pasteCentre();
   const x1 = c.x - lay.width / 2, y1 = top ? top.y : c.y - lay.height / 2;
   let id = 0;
-  doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; });
+  doc.edit(label, () => { id = doc.addShape({ kind: 'table', x1, y1, x2: x1 + lay.width, y2: y1 + lay.height, table: t }).id; inside?.(doc, { x: x1, y: y1 }); });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([id]) };
   editor.tablePart = { id, part: { r: 0, c: 0 } };
   editor.changed();
@@ -13631,7 +13637,9 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (p?.kind === 'drawing') return drawn(p.doc);
   // (with its HTML when that is asked for, where the browser gives it: a box's copy is known by the mark in it, DocMode.isClip)
   const withHtml = !e && text && wantHtml ? p ?? await readWebClipboard(true) : null;
-  if (text) return { text, ...(withHtml?.kind === 'text' && withHtml.html ? { html: withHtml.html } : {}) };
+  // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
+  const cells = e ? null : copiedCellsHtml(text);
+  if (text) return { text, ...(withHtml?.kind === 'text' && withHtml.html ? { html: withHtml.html } : cells ? { html: cells } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return {};
 }
@@ -13972,12 +13980,12 @@ function offerTemplates(kind: 'document' | 'sheet' | 'slides', always = false): 
   };
   const note = 'Choose a template, or press Enter or click outside this window to keep the blank file. Type over the text in [brackets].';
   if (kind === 'document') {
-    showTemplateWindow({ mode: 'document', title: 'New Document', note, showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: documentCategories((t) => {
+    showTemplateWindow({ mode: 'document', title: 'New Document', note, showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: documentCategories((t) => {
       ws.newDocument(t.make(), blank);
       flash(`Started from the ${t.name} template: type over the text in [brackets].`);
     }) });
   } else if (kind === 'sheet') {
-    showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', note, showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: sheetCategories((t) => {
+    showTemplateWindow({ mode: 'sheet', title: 'New Spreadsheet', note, showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: sheetCategories((t) => {
       ws.newSheet(t.make(unitPrefs.place), blank);
       flash(`Started from the ${t.name} template: type over the text in [brackets].`);
     }) });
@@ -13985,7 +13993,7 @@ function offerTemplates(kind: 'document' | 'sheet' | 'slides', always = false): 
     const d = blank.deck;
     if (!d) return;
     const fresh = () => ws.active === blank && d.edits === 0;
-    showTemplateWindow({ mode: 'slides', title: 'New Presentation', note: 'Choose a theme or a starter deck, or press Enter or click outside this window to keep the blank presentation. Design ▸ Templates changes the theme later.', showPref, all: true, initial: 'all', initialCard: BLANK_CARD, categories: slideCategories({
+    showTemplateWindow({ mode: 'slides', title: 'New Presentation', note: 'Choose a theme or a starter deck, or press Enter or click outside this window to keep the blank presentation. Design ▸ Templates changes the theme later.', showPref, focusFile: focusWork, all: true, initial: 'all', initialCard: BLANK_CARD, categories: slideCategories({
       master: d.master, size: d.size, mine: slideThemes,
       paint: (c, m, size, w, h, stacked) => { void import('./ui/slide-templates').then((x) => x.paintTemplate(c, m, size, w, h, stacked)); },
       useTheme: (t) => {

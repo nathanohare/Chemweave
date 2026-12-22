@@ -33,6 +33,7 @@ import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
+import { textOfDrawing } from '../sheet/drawing-text';
 import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
@@ -91,7 +92,7 @@ import { NOTHING_TO_COPY } from '../editor/can-run';
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
-import { COPY_MARK } from '../io/table-clip';
+import { COPY_MARK, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
 import { trimEndNewlines } from '../text/space-runs';
 
 
@@ -272,6 +273,7 @@ export class SheetMode {
       if (!wb) return;
       wb.recalc();
       this.view.refresh();
+      this.refreshBar();
       this.schedulePanel();
     };
     this.formatting = new SheetFormatting({
@@ -360,6 +362,7 @@ export class SheetMode {
       wb.onChange = () => {
         this.view.refresh();
         this.host.changed();
+        this.refreshBar();
         this.schedulePanel();
       };
       wb.recalc();
@@ -515,6 +518,12 @@ export class SheetMode {
     }
   }
 
+  /** The active cell's contents changed (an answer about its structure came, or an edit): show them, but never over typing. */
+  private refreshBar(): void {
+    const at = document.activeElement;
+    if (!this.view.editing && at !== this.bar && at !== this.nameBox) this.showActive();
+  }
+
   /** The name box and formula bar show the active cell. */
   private showActive(): void {
     const s = this.view.sheet;
@@ -539,7 +548,7 @@ export class SheetMode {
       this.bar.readOnly = true;
       this.bar.title = '';
     } else {
-      this.bar.value = s.effectiveInput(r, c) ?? '';
+      this.bar.value = s.editInput(r, c) ?? '';
       this.bar.placeholder = '';
       this.bar.readOnly = false;
       this.bar.title = '';
@@ -617,7 +626,11 @@ export class SheetMode {
         const t = table();
         if (!t) return;
         const opt = box.dataset.tableOpt as keyof TableDef;
-        if (opt === 'totals') this.formatting.toggleTotals(t);
+        if (opt === 'totals') {
+          this.formatting.toggleTotals(t);
+          // (no room for the row, or the change refused: the box says what the table has)
+          box.checked = !!table()?.totals;
+        }
         else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
         else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
         this.view.focus();
@@ -2297,7 +2310,14 @@ export class SheetMode {
       if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && region.r2 === region.r1) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
-    const header = first > 0 ? first - 1 : -1;
+    let header = first > 0 ? first - 1 : -1;
+    // compounds with no structure yet above the first one: the headings go in the header row over
+    // them (the table's, else the column's own heading), and those rows calculate too
+    const table = s.tableAt(first, col);
+    let top = first;
+    while (top - 1 > region.r1 && !this.cellText(s, top - 1, col)) top--;
+    if (table?.header && first > table.range.r1 + 1) top = table.range.r1 + 1;
+    if (top < first && typeof s.values.get(keyOf(top - 1, col)) === 'string') { first = top; header = top - 1; }
     const at = region.c2 + 1;
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
@@ -2460,9 +2480,17 @@ export class SheetMode {
     this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
     v.refresh();
+    // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
+    const html = this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `);
+    // (the structures, for a paste into a document or on a slide here: other programs get their SMILES)
+    const drawings: CopiedCells['drawings'] = new Map();
+    rowList.forEach((r, i) => colList.forEach((c, j) => {
+      const st = s.cell(r, c)?.structure;
+      if (st) drawings.set(`${i},${j}`, { contents: st.contents, style: s.wb.drawingStyle, text: rows[i][j] });
+    }));
+    rememberCopiedCells({ id, text, html, drawings });
     try {
-      // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
-      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
+      await this.host.writeCells(own, text, html);
       const n = rowList.length * colList.length;
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
     } catch (e) {
@@ -2553,7 +2581,7 @@ export class SheetMode {
     if (num && !st?.align) css.push('text-align:right');
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
-      if (st?.wrap) css.push('white-space:pre-wrap'); else css.push('white-space:pre;overflow:hidden');
+      if (st?.wrap) css.push('white-space:pre-wrap;overflow-wrap:break-word'); else css.push('white-space:pre;overflow:hidden');
       if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
       if (st?.font) css.push(`font-family:${cssFamily(st.font)}, Calibri, Carlito, Arial, sans-serif`);
     } else {
@@ -2621,6 +2649,9 @@ export class SheetMode {
     if (isBlankDrawing(contents)) { this.host.flash('There is nothing to insert into the cell.'); return; }
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
+    // (only text drawn: its words, as pasting it gives)
+    const words = textOfDrawing(contents);
+    if (words && r + words.rows <= MAX_ROWS) { this.edit('Insert Text', (sh) => sh.paste({ row: r, col: c }, words)); v.focus(); return; }
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
     this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
@@ -2658,6 +2689,8 @@ export class SheetMode {
         block = null;
       }
     }
+    // (a text box copied from a slide is its words, not a structure)
+    if (!block && got.drawing) block = textOfDrawing(got.drawing);
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
       const rows = parsePasted(got.text);
       const width = maxOf(rows.map((x) => x.length));

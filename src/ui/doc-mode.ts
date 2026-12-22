@@ -91,6 +91,7 @@ import { showsContents, type ObjectPicture } from '../render/object-picture';
 import { newChartBox, sizedBox, withoutBook } from '../sheet/chart-box';
 import { chartBoxPng, chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { figures, type DocFile } from '../document/doc-file';
+import { cellsForDocument } from '../document/pasted-cells';
 import { outgrownFrame } from '../document/figures';
 import { docObjectLook, withObjectLook } from '../document/object-look';
 import type { TableData } from '../model';
@@ -2628,7 +2629,11 @@ export class DocumentMode {
       const room = f.layout().textW;
       let last = -1;
       grids.forEach((cells, i) => {
-        const t0 = tableFromCells(cells!, this.host.measure, N.size, { head: 0 });
+        // (a structure in cells copied from a spreadsheet here goes in its cell as the drawing)
+        const own = nextObjectId(f.t);
+        const drawn = cellsForDocument(cells!, own + 1, f.t.drawingStyle, (c, s) => figures.size(c, s));
+        const t0 = tableFromCells(drawn.rows, this.host.measure, N.size, { head: 0 });
+        for (const [k, w] of drawn.width) t0.cols[k] = Math.max(t0.cols[k], w);
         // as wide as its text needs, up to the width of the text
         const wide = t0.cols.reduce((a, b) => a + b, 0);
         const k = wide > room ? room / wide : 1;
@@ -2638,7 +2643,7 @@ export class DocumentMode {
           if (at !== undefined) { f.ed.replace(at + 1, at + 1, [{ ...f.ed.typingStyle(), text: '\n' }], undefined, null); f.ed.setCaret(at + 2, false); }
         }
         last = nextObjectId(f.t);
-        this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false);
+        this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false, drawn.objects);
       });
       // (rows left out to stay within the paste's limits are said; review of PR #1085)
       const cut = grids.map((g) => rowsLeftOutNote(g!)).filter(Boolean);
@@ -5841,11 +5846,11 @@ export class DocumentMode {
   }
 
   /** Put a table in the text as a paragraph of its own (after the caret's paragraph text), and type into its first cell. */
-  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true): void {
+  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true, inside: DocText['objects'] = {}): void {
     const f = this.file!;
     const ed = f.ed;
     const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'table', table } } } as DocText, kind);
+    ed.update({ ...f.t, objects: { ...f.t.objects, ...inside, [id]: { kind: 'table', table } } } as DocText, kind);
     const text = ed.text;
     const p = paraAt(text, ed.start);
     const r = paraRange(text, p);

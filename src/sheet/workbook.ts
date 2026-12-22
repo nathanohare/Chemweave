@@ -29,7 +29,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
-import { formatValue } from './numfmt';
+import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableCellLook } from './table-styles';
@@ -621,6 +621,16 @@ export class Sheet {
     if (c?.input) return c.input;
     const def = this.defAt(row, col);
     return def ? shiftFormula(def.formula, row - def.firstRow, 0) : undefined;
+  }
+
+  /**
+   * What a cell is edited as (the formula bar, the box in the cell, Find and Replace): its own
+   * input, but a number shown as a date, as an Excel file holds one, is the date, as in Excel.
+   */
+  editInput(row: number, col: number): string | undefined {
+    const input = this.effectiveInput(row, col);
+    if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
+    return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
