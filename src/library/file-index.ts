@@ -6,7 +6,7 @@
 
 import { PASSWORD_NOTE } from '../io/ooxml';
 import type { Found, Spot } from './structures';
-import { ENGINE_BROKE } from '../chem/client';
+import { ENGINE_BROKE, ENGINE_SKIPPED } from '../chem/client';
 import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
 
 export interface IndexedStructure {
@@ -108,8 +108,8 @@ export function indexEntry(f: { size: number; modified: number }, found: Found[]
   };
 }
 
-/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on. One kept back since it stopped on it before was not asked again: undefined too. */
-export type EngineSmiles = string | null | undefined | false;
+/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on, 0 for one not asked again since it stopped on it before. */
+export type EngineSmiles = string | null | undefined | false | 0;
 
 /**
  * The chemistry engine's SMILES for molfiles (EngineSmiles). Rejects when it answered none of them.
@@ -118,11 +118,10 @@ export type EngineSmiles = string | null | undefined | false;
 export async function engineSmiles(molblocks: string[], analyze: (mols: { molblock: string; map: number[] }[]) => Promise<{ results: { smiles: string; error?: string; engineFailed?: true }[] }>): Promise<EngineSmiles[]> {
   if (!molblocks.length) return [];
   const { results } = await analyze(molblocks.map((molblock) => ({ molblock, map: [] })));
-  // (the same structure twice in a file: the second is kept back because of the first, so the engine stopped on both)
-  const stopped = new Set(molblocks.filter((_, i) => results[i]?.engineFailed && results[i].error === ENGINE_BROKE));
-  return molblocks.map((molblock, i) => {
+  return molblocks.map((_, i) => {
     const r = results[i];
-    if (r?.engineFailed && (r.error === ENGINE_BROKE || stopped.has(molblock))) return false;
+    if (r?.engineFailed && r.error === ENGINE_BROKE) return false;
+    if (r?.engineFailed && r.error === ENGINE_SKIPPED) return 0;
     return !r || r.engineFailed ? undefined : r.error ? null : r.smiles || null;
   });
 }
@@ -151,6 +150,8 @@ export interface SearchDeps {
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** After each file: how many done, of how many, and the file. */
   progress?(done: number, total: number, path: string): void;
+  /** When the program (and with it the chemistry engine) was started, in ms: what the engine stopped on before that counts apart. */
+  since?: number;
   /** Stop when this says so (Stop pressed, the window closed). */
   stopped?(): boolean;
   /** Each hit as it is found. */
@@ -212,10 +213,12 @@ export async function searchFiles(files: { path: string; size: number; modified:
         const missed = found.filter((_, i) => smiles[i] === undefined).length;
         // (one it stopped on may be read another time, but one it stops on twice in a row does so each
         // time: asked at every search, it would restart the engine at every search)
-        const structures = smiles.filter((s) => s === false).length, was = ix.files[f.path];
-        if (structures) entry.broke = { structures, times: was && was.size === f.size && was.modified === f.modified ? (was.broke?.times ?? 0) + 1 : 1 };
-        // (nothing learned about it this time: what was known is kept)
-        else if (missed && was?.broke && was.size === f.size && was.modified === f.modified) entry.broke = was.broke;
+        // (one kept back was counted already when this file was read since the program started: one stop counts once)
+        const structures = smiles.filter((s) => s === false || s === 0).length;
+        const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
+        const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
+        if (structures) entry.broke = { structures, times: (known?.times ?? 0) + (again ? 1 : 0) };
+        else if (missed && known) entry.broke = known;
         if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {
         entry = { size: f.size, modified: f.modified, read: Date.now(), structures: [], error: e instanceof Error ? e.message : String(e) };

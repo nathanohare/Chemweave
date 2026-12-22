@@ -77,6 +77,9 @@ describe('a vapor pressure or density followed by a remark', () => {
     expect(readDensity(['1.2 g/cu cm /estimate/'], 'Example')).toBe(1.2);
     expect(readDensity(['1.2 g/cu cm /Example phosphate/'], 'Example')).toBeNull();
   });
+  it('is left out when the remark is about it, with a semicolon before or in the remark', () => {
+    for (const text of ['23 mm Hg at 20 °C; /30% aqueous solution/', '23 mm Hg at 20 °C; (37% solution)', '5 mm Hg at 25 °C /30% solution; technical grade/', '5 mm Hg at 25 °C /Example phosphate; anhydrous/']) expect(vp(text), text).toEqual([null, null]);
+  });
 });
 
 describe('a pair of solvents with a hyphen', () => {
@@ -84,6 +87,7 @@ describe('a pair of solvents with a hyphen', () => {
     const tips = (t: string) => explainPieces(t).filter((p) => p.tip).map((p) => p.text);
     expect(tips('DCM-MeOH')).toEqual(['DCM']);
     expect(tips('EtOAc-hexanes')).toEqual(['EtOAc']);
+    expect(tips('THF-H2O')).toEqual(['THF']);
     expect(tips('DMSO-d6')).toEqual(['DMSO-d6']);
     expect(explainPieces('EtOAc-hexanes').map((p) => p.text).join('')).toBe('EtOAc-hexanes');
   });
@@ -97,46 +101,46 @@ describe('the heading of an imported shift column', () => {
     expect(shiftOf('δ CDCl3')).toBe('1H');
   });
   it('is no proton\'s when it names another nucleus', () => {
-    for (const h of ['19F shift', 'δ 31P', '¹⁹F (ppm)', 'δF', 'Phosphorus shift']) expect(shiftOf(h), h).not.toBe('1H');
-    for (const h of ['shift', 'δ', '1H shift (15N-coupled)']) expect(shiftOf(h), h).toBe('1H');
+    for (const h of ['19F shift', 'δ 31P', '¹⁹F (ppm)', 'δF', 'Phosphorus shift', '31P{1H} (ppm)']) expect(shiftOf(h), h).not.toBe('1H');
+    for (const h of ['shift', 'δ', '1H shift (15N-coupled)', 'Proton shift (31P-decoupled)', 'δ N-H (ppm)', 'δ P (ppm)', 'shift (under nitrogen)', 'δ (3H, s)']) expect(shiftOf(h), h).toBe('1H');
   });
 });
 
 describe('a yield or a selectivity over a reaction arrow', () => {
   it('is no reagent with dots, a decimal comma or its name in brackets', () => {
-    for (const t of ['98% e.e.', '96% d.e.', '85,5%', '95:5 (dr)', '95:5 (d.r.)', 'dr (95:5)', '98% (ee)']) expect(isStepResult(t), t).toBe(true);
+    for (const t of ['98% e.e.', '96% d.e.', '85,5%', '95:5 (dr)', '95:5 (d.r.)', 'dr (95:5)', '98% (ee)', 'dr (>20:1)', '92% (95:5)', '85% yield (10:1)', '85% (dr)', 'dr 10:1 (5:1)']) expect(isStepResult(t), t).toBe(true);
     for (const t of ['95:5 (MeCN)', '10% HCl', '5% Pd/C', '1,2-DCE']) expect(isStepResult(t), t).toBe(false);
   });
 });
 
+const deps = (smiles: fileIndex.SearchDeps['smiles'], mols: string[]): fileIndex.SearchDeps => ({
+  read: async () => new Uint8Array(),
+  found: async () => mols.map((molblock) => ({ spot: { kind: 'drawing' as const }, atoms: [1], molblock })),
+  smiles,
+  contains: async (q, list) => list.map((s) => s.includes(q)),
+});
+
+/** A stand-in for the engine's worker: breaks on a molfile saying "breaks" while `bad`, refuses "refused". */
+const engine = () => {
+  const state = { bad: true };
+  const chem = new ChemClient('http://localhost/', () => {
+    const w: WorkerLike = {
+      onmessage: null, onerror: null, onmessageerror: null, terminate: () => {},
+      postMessage: (m: unknown) => {
+        const r = m as ChemRequest & { id: number; mols: { molblock: string }[] };
+        const say = (x: ChemResponse) => queueMicrotask(() => w.onmessage?.({ data: x } as MessageEvent));
+        if (r.type === 'init') say({ type: 'ready', ms: 1, version: 'test' });
+        else if (state.bad && r.mols.some((x) => x.molblock === 'breaks')) say({ type: 'error', id: r.id, message: 'memory access out of bounds', fatal: true });
+        else say({ type: 'analyze', id: r.id, ms: 0, results: r.mols.map((x) => (x.molblock === 'refused' ? { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: 'Could not read this structure (check valences).' } : { formula: '', exact: 0, mw: 0, charge: 0, smiles: x.molblock })) });
+      },
+    };
+    return w;
+  });
+  return { chem, state };
+};
+
 describe('Find Structure in Files after the chemistry engine stops', () => {
   const files = [{ path: '/f/a.cdxml', size: 10, modified: 1000 }];
-  const deps = (smiles: fileIndex.SearchDeps['smiles'], mols: string[]): fileIndex.SearchDeps => ({
-    read: async () => new Uint8Array(),
-    found: async () => mols.map((molblock) => ({ spot: { kind: 'drawing' as const }, atoms: [1], molblock })),
-    smiles,
-    contains: async (q, list) => list.map((s) => s.includes(q)),
-  });
-
-  /** A stand-in for the engine's worker: breaks on a molfile saying "breaks" while `bad`, refuses "refused". */
-  const engine = () => {
-    const state = { bad: true };
-    const chem = new ChemClient('http://localhost/', () => {
-      const w: WorkerLike = {
-        onmessage: null, onerror: null, onmessageerror: null, terminate: () => {},
-        postMessage: (m: unknown) => {
-          const r = m as ChemRequest & { id: number; mols: { molblock: string }[] };
-          const say = (x: ChemResponse) => queueMicrotask(() => w.onmessage?.({ data: x } as MessageEvent));
-          if (r.type === 'init') say({ type: 'ready', ms: 1, version: 'test' });
-          else if (state.bad && r.mols.some((x) => x.molblock === 'breaks')) say({ type: 'error', id: r.id, message: 'memory access out of bounds', fatal: true });
-          else say({ type: 'analyze', id: r.id, ms: 0, results: r.mols.map((x) => (x.molblock === 'refused' ? { formula: '', exact: 0, mw: 0, charge: 0, smiles: '', error: 'Could not read this structure (check valences).' } : { formula: '', exact: 0, mw: 0, charge: 0, smiles: x.molblock })) });
-        },
-      };
-      return w;
-    });
-    return { chem, state };
-  };
-
   const search = (e: ReturnType<typeof engine>, ix: fileIndex.FileIndex, mols: string[]) => fileIndex.searchFiles(files, 'CC', 'contains', ix, deps((mbs) => fileIndex.engineSmiles(mbs, (m) => e.chem.analyze(m)), mols));
 
   it('counts one stop once, however often the files are searched before the program is started again', async () => {
@@ -158,6 +162,16 @@ describe('Find Structure in Files after the chemistry engine stops', () => {
       }
       expect(read).toEqual([1, 1, 0]);
     }
+  });
+  it('remembers a structure it stops on in all the files that have it after two starts', async () => {
+    const files = ['/a', '/b', '/c'].map((path) => ({ path, size: 1, modified: 1 })), ix = fileIndex.emptyIndex(), read: number[] = [];
+    for (let start = 0; start < 3; start++) {
+      const e = engine();
+      await tick(3);
+      const since = Date.now();
+      for (let k = 0; k < 2; k++) read.push((await fileIndex.searchFiles(files, 'CC', 'contains', ix, { ...deps((mbs) => fileIndex.engineSmiles(mbs, (m) => e.chem.analyze(m)), ['CCO', 'breaks']), since })).read);
+    }
+    expect(read).toEqual([3, 3, 3, 0, 0, 0]);
   });
 });
 
@@ -274,6 +288,8 @@ describe('Cancel in Check NMR Data', () => {
       expect(state(p).solvent, cls).toBe('DMSO-d6');
       expect(state(p).results.get('1H')!.list.peaks.map((x) => x.value), cls).toEqual([3.7, 1.22]);
       expect(p.section().querySelector('.ck-box textarea'), cls).toBeNull();
+      p.press('.ck-edit');
+      expect(p.section().querySelector<HTMLTextAreaElement>('.ck-box textarea')!.value, cls).toBe(LIST);
       p.root.remove();
       localStorage.clear();
     }
@@ -304,5 +320,8 @@ describe('Import SI: the numbers of a spectrum\'s vertical axis', () => {
     expect(await cids([head, ...axis], '2', '12')).toEqual(['']);
     expect(await cids([head, ...axis, ['12', 300, 250]], '2', '12')).toEqual(['12']);
     expect(await cids([head, ['2', 45, 600]], '2', '12')).toEqual(['2']);
+    // (a label in the axis's own column, and one compound's label at each of three spectra)
+    expect(await cids([head, ['2', 45, 100], ...axis.slice(1, 4)], '2', '12')).toEqual(['2']);
+    expect(await cids([head, ['5', 500, 60], ['5', 500, 300], ['5', 500, 540]], '5')).toEqual(['5']);
   });
 });

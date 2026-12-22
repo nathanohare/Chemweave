@@ -9690,6 +9690,7 @@ const findHost = {
     found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
     smiles: (mbs) => engineSmiles(mbs, (mols) => chem.analyze(mols)),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
+    since: performance.timeOrigin,
   },
   index: {
     read: async () => parseIndex(await getText(keepStore(), INDEX_KEY)),

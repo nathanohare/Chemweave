@@ -186,6 +186,8 @@ export function isBulk(before: string, after: string): boolean {
 export const SLASH_REMARK = /\/\s*(?!(?:cu|cubic|c?m|c?m[23³]|dm[3³]?|cc|m?l|lit\w*|gal\w*|ft|mol)\b)(?:\d+(?:,\d+)*-)?[A-Za-z(][^/°]{0,200}\/(?=[\s.,;)]|$)/g;
 /** A remark that starts with a solution's strength: "/30% in water/", "/51% w/v aqueous technical/". */
 const STRENGTH = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//;
+/** Every one of them in a text. */
+const STRENGTHS = /\/ ?\d+(?:\.\d+)? ?% [^°]{0,200}\//g;
 /**
  * A solution's value said without slashes: "(14% aqueous solution, 20 °C)", "111 °C in solution", "at 20 °C in
  * water solution", "at 760 mm Hg (water)"; "(100% solution)" is the compound itself.
@@ -195,7 +197,7 @@ const IN_SOLUTION = /\(\s*(?!100 ?%)\d+(?:\.\d+)?(?: ?[-–] ?\d+(?:\.\d+)?)? ?%
 const OF_SOLUTION = /(?:^|[^%\d] ?|(?!100 ?%)\b\d+(?:\.\d+)? ?% ?)\b(?:solutions?|solns?)\.? ?:/i;
 const DISSOLVED = /\b(?:aq|aqueous|solns?|solutions?|slurry|emulsions?|mixtures?|in water)\b/i;
 /** Words with a salt's ending that name none: "/estimate/", "/approximate value/". */
-const NO_SALT = /^(?:(?:under|over)?estimate|approximate|intermediate|moderate|accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|definite|finite|website|despite|inside|outside|beside|provide|guide)$/;
+const NO_SALT = /^(?:(?:under|over)?estimate|(?:in)?adequate|approximate|intermediate|immediate|moderate|(?:in)?accurate|separate|appropriate|alternate|ultimate|calculate|evaluate|extrapolate|interpolate|saturate|evaporate|indicate|(?:du|tri)plicate|replicate|certificate|composite|opposite|(?:in)?definite|(?:in)?finite|website|despite|inside|outside|beside|provide|guide)$/;
 /**
  * Whether the remark after a value says it is another substance's: a solution's ("/Aqueous soln/"),
  * or another salt's of the compound called `name` ("/Thiabendazole hypophosphite/" in thiabendazole's
@@ -226,8 +228,14 @@ export const withoutSolutions = (text: string): string => text.split(';').filter
  * with a solution mostly goes on with it ("Vapor pressure of saturated solution: 0.901 kPa at 10 °C; 1.319 kPa at 15 °C").
  */
 export function ownPressure(text: string, name = ''): string {
-  const parts = text.split(';'), end = parts.findIndex((part) => solutionNamed(part) || anotherSubstance(part, name));
-  return (end < 0 ? parts : parts.slice(0, end)).join(';');
+  // (a semicolon inside a remark or brackets ends no part: "5 mm Hg /30% solution; technical grade/")
+  const inside = (m: string) => m.replaceAll(';', ',');
+  const whole = text.replace(STRENGTHS, inside).replace(SLASH_REMARK, inside).replace(/\([^()]{0,200}\)/g, inside).split(';');
+  let end = whole.findIndex((part) => solutionNamed(part) || anotherSubstance(part, name));
+  if (end < 0) return text;
+  // (a part that is only a remark is about the value before it: "23 mm Hg at 20 °C; /30% aqueous solution/")
+  if (end > 0 && !readVaporPressure(whole[end], true)) end--;
+  return whole.slice(0, end).join(';');
 }
 
 /** A commercial product named as what a flash point is of: "COMMERCIAL GRADE IS", "Commercial product may contain", "COMMERCIAL FORMULATIONS OF". */

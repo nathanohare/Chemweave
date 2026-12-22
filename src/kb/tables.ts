@@ -411,12 +411,13 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
  * ppm beside another word is not a shift, "TLV (ppm)" being a concentration; a column named just ppm is.
  */
 function headingShift(heading: string): '1H' | '13C' | null {
-  const h = heading.normalize('NFKC').trim(); // (¹³C as 13C)
+  // (¹³C as 13C; what was decoupled, the {1H} of 31P{1H}, is not whose shifts they are)
+  const h = heading.normalize('NFKC').replace(/\{[^{}]{0,20}\}/g, '').trim();
   const named = /shift|ppm|δ/i.test(h);
   const lead = /^(1h|13c)/i.exec(h) ?? (named ? /(?:^|[^\d.])(1H|13C)(?![A-Za-z0-9])/.exec(h) : null) ?? /δ[ _]?\(?([ch])\d{0,3}(?![a-z0-9])/i.exec(h) ?? /^([ch]) shift/i.exec(h) ?? /^([ch])\s*\(ppm\)/i.exec(h);
   if (lead) return /c$/i.test(lead[1]) ? '13C' : '1H';
-  // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift")
-  if (named && (/(?:^|[^\d.])(?:3H|6Li|7Li|10B|11B|1[457]N|15N|17O|19F|27Al|29Si|31P|51V|77Se|89Y|103Rh|11[79]Sn|125Te|129Xe|195Pt|199Hg|207Pb)(?![A-Za-z0-9])/.test(h) || /δ[ _]?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)\d{0,3}(?![A-Za-z0-9])/.test(h) || /\b(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b/i.test(h))) return null;
+  // (another nucleus's: "19F shift", "δ 31P", "δF", "Fluorine shift"; but "δ N-H" is a proton's, and the P of "δ P" can be a product's letter)
+  if (named && !/\bproton\b/i.test(h) && (/(?:^|[^\d.])(?:6Li|7Li|10B|11B|1[457]N|15N|17O|19F|27Al|29Si|31P|51V|77Se|89Y|103Rh|11[79]Sn|125Te|129Xe|195Pt|199Hg|207Pb)(?![A-Za-z0-9])/.test(h) || /δ_?\(?(?:F|P|N|B|Si|Se|Sn|Li|Pt)\d{0,3}(?![A-Za-z0-9]|[-–])/.test(h) || /^(?:fluorine|phosphorus|nitrogen|boron|silicon|selenium|tin|lithium|platinum)\b/i.test(h))) return null;
   // (not carbon monoxide's ppm, a concentration)
   if (named && /\bcarbon\b(?!\s+(?:mon|di|tetra|black))/i.test(h)) return '13C';
   // (ppm beside a deuterated solvent's name, "CDCl3 (ppm)", "(CD3)2SO", "d6-DMSO", "TFA-d", or plain DMSO's, heads a column of an impurity table)

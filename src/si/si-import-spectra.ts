@@ -466,18 +466,29 @@ function idOfLine(L: Line, ids: string[]): string {
 }
 
 /**
- * The numbers of a vertical axis among a page's lines: three or more, each alone on its line, one under another
- * (their right ends at one place, as an axis on the left has them, or their left ends).
+ * The numbers of a vertical axis among a page's lines: three or more, each alone on its line, one under another (their
+ * right ends, left ends or middles at one place) and as far apart as their values are, which labels are not.
  */
 function verticalAxis(lines: Line[]): Set<Line> {
-  const alone = lines.filter((L) => /^[-−]?\d+(?:\.\d+)?$/.test(linePlain(L)));
   const out = new Set<Line>();
-  for (const end of [(L: Line) => Math.max(...L.spans.map((s) => s.x1)), (L: Line) => Math.min(...L.spans.map((s) => s.x0))]) {
-    const sorted = alone.map((L) => ({ L, x: end(L) })).sort((a, b) => a.x - b.x);
+  const alone = lines.filter((L) => /^[-−]?\d+(?:\.\d+)?$/.test(linePlain(L))).slice(0, 1000).map((L) => {
+    const x0 = Math.min(...L.spans.map((s) => s.x0)), x1 = Math.max(...L.spans.map((s) => s.x1));
+    return { L, v: Number(linePlain(L).replace('−', '-')), y: L.base, x0, x1, mid: (x0 + x1) / 2 };
+  });
+  for (const side of ['x0', 'x1', 'mid'] as const) {
+    const sorted = [...alone].sort((a, b) => a[side] - b[side]);
     for (let from = 0, i = 1; i <= sorted.length; i++) {
-      if (i < sorted.length && sorted[i].x - sorted[i - 1].x <= 2) continue;
-      if (i - from >= 3) for (const { L } of sorted.slice(from, i)) out.add(L);
+      if (i < sorted.length && sorted[i][side] - sorted[i - 1][side] <= 2) continue;
+      const column = sorted.slice(from, i).sort((a, b) => a.y - b.y);
       from = i;
+      // (the scale two neighbors make, or two with one other number between them, and the others on it)
+      column.forEach((a, k) => {
+        for (const b of column.slice(k + 1, k + 3)) {
+          if (a.v === b.v || b.y - a.y < 4) continue;
+          const on = column.filter((c) => Math.abs(a.y + ((c.v - a.v) * (b.y - a.y)) / (b.v - a.v) - c.y) <= 1.5);
+          if (on.length >= 3) for (const { L } of on) out.add(L);
+        }
+      });
     }
   }
   return out;
