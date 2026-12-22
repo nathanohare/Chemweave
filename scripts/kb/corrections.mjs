@@ -44,11 +44,11 @@ export const CORRECTIONS = {
   156614043: { formula: 'CH2Cu2O5', mw: 221.11, smiles: 'O=C([O-])[O-].[Cu+2].[Cu+2].[OH-].[OH-]' }, // Copper carbonate hydroxide, Cu2CO3(OH)2
   18346908: { formula: 'Cu2O', mw: 143.09, smiles: '[Cu+].[Cu+].[O-2]' }, // Copper(I) oxide
   14809: { formula: 'O2Zn', mw: 97.38, smiles: '[O-][O-].[Zn+2]' }, // Zinc peroxide: zinc with hydrogen peroxide
-  86278622: { formula: 'Fe5H2Na2O24Si8', mw: 935.88, smiles: null }, // Crocidolite, Na2Fe5Si8O22(OH)2
   10219726: { formula: 'C10H10Fe', mw: 186.03, smiles: '[Fe+2].c1cc[cH-]c1.c1cc[cH-]c1' }, // Ferrocene
   26040: { formula: 'C5FeO5', mw: 195.89, smiles: '[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[C-]#[O+].[Fe]' }, // Iron pentacarbonyl
   // the triple salt that is sold, 2KHSO5·KHSO4·K2SO4 (307.37 for each KHSO5), not KHSO5 alone
-  23712892: { formula: 'H3K5O18S4', mw: 614.74, smiles: '[K+].[K+].[K+].[K+].[K+].OOS(=O)(=O)[O-].OOS(=O)(=O)[O-].OS(=O)(=O)[O-].[O-]S(=O)(=O)[O-]' }, // Oxone
+  // (its own PubChem record, potassium caroate: the name led to the one of KHSO5)
+  23712892: { cid: 15793144, formula: 'H3K5O18S4', mw: 614.74, smiles: '[K+].[K+].[K+].[K+].[K+].OOS(=O)(=O)[O-].OOS(=O)(=O)[O-].OS(=O)(=O)[O-].[O-]S(=O)(=O)[O-]' }, // Oxone
   20055408: { formula: 'C14H25N3O4S', mw: 331.43, smiles: 'C[C@@H](NC(=O)[C@@H](N)CC(=O)O)C(=O)NC1C(C)(C)SC1(C)C' }, // Alitame: two molecules with five of water
   // isomers added up: one molecule's formula and mass, and no structure, as the name covers them all
   26374: { formula: 'C9H18', mw: 126.24, smiles: null }, // 1-Propene, trimer: the nonenes
@@ -59,18 +59,17 @@ export const CORRECTIONS = {
   156614068: { formula: 'C18H24N2O6', mw: 364.40, smiles: null }, // Dinocap: dinitro(octyl)phenyl crotonates
   9920327: { formula: 'C48H72O14', mw: 873.09, smiles: null }, // Abamectin: by its main component, avermectin B1a (at least 80%), as it is sold and dosed
   22833307: { formula: 'C12H24', mw: 168.32, smiles: null }, // Propene tetramer: the dodecenes
-  // mixtures of different compounds, a polymer and a mineral of varying composition: no formula or mass of their own
+  // mixtures of different compounds, a polymer, minerals and an alloy of varying composition: no formula or mass of their own
   73422990: { formula: null, mw: null, smiles: null }, // 1,3-Dichloropropene with 1,2-dichloropropane
   24670: { formula: null, mw: null, smiles: null }, // Biphenyl with diphenyl ether
   60202781: { formula: null, mw: null, smiles: null }, // Pyrethrins
   127053480: { formula: null, mw: null, smiles: null }, // Virginiamycin
   56841539: { formula: null, mw: null, smiles: null }, // Aristolochic acids
   16212386: { formula: null, mw: null, smiles: null }, // Polymethylene polyphenyl isocyanate
+  86278622: { formula: null, mw: null, smiles: null }, // Crocidolite
+  91886646: { formula: null, mw: null, smiles: null }, // Ferrosilicon: 15 to 90% silicon
   61565: { formula: null, mw: null, smiles: null }, // Erionite
-  // no record of its own value: 174 °F and 345 °C are not one flash point
-  10442: { flash: null }, // 1,3-Propanediol
   25199732: { formula: 'Ni3S2', mw: 240.20, smiles: null }, // Nickel subsulfide: a metallic solid, drawn as NiS beside nickel
-  91886646: { formula: 'FeSi2', mw: 112.02, smiles: null }, // Ferrosilicon: an alloy
   24523: { formula: 'D2', mw: 4.03 }, // Deuterium
   // molar masses PubChem gives to three figures
   102446: { mw: 64.06 }, // sec-Butyllithium

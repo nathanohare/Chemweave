@@ -79,7 +79,7 @@ describe('records that held another structure', () => {
     const at = '../scripts/kb/corrections.mjs';
     const { CORRECTIONS } = await import(/* @vite-ignore */ at) as { CORRECTIONS: Record<string, Partial<CompoundRecord>> };
     for (const [cid, c] of Object.entries(CORRECTIONS)) {
-      const r = ALL.find((x) => x.cid === Number(cid))!;
+      const r = ALL.find((x) => x.cid === (c.cid ?? Number(cid)))!;
       expect(r, r.name).toMatchObject(c);
       // (a mixture has neither formula nor mass)
       if (!r.formula || !r.mw) { expect([r.formula, r.mw], r.name).toEqual([null, null]); continue; }

@@ -209,19 +209,46 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
-/** A commercial product named as what a value is of: "COMMERCIAL GRADE IS", "Commercial product may contain", "COMMERCIAL FORMULATIONS OF". */
-const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)\b/i;
-
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 
 /**
  * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
  * 88% solution: 42 °C" keeps the first, and "40 °C /Ammonium sulfide solution/" nothing.
- * A commercial product named before its value goes too ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C"), and a zero
- * written for the O of an open cup is no temperature ("252 °F 0C").
  */
-export const withoutSolutions = (text: string): string => text.replace(/([CF]) 0C\b/g, '$1 OC').split(';').filter((part) => !solutionNamed(part) && !COMMERCIAL.test(part.split(/\d/)[0]) && !anotherSubstance(part)).join(';');
+export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
+
+/** A commercial product named as what a flash point is of: "COMMERCIAL GRADE IS", "Commercial product may contain", "COMMERCIAL FORMULATIONS OF". */
+const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)\b/i;
+/**
+ * A pesticide or disinfectant as it is sold, mostly dissolved in a flammable solvent, wherever its clause names it:
+ * by its use ("/Select Max Herbicide/", "DOW GENERAL WEED KILLER"), by its kind ("emulsifiable concentrates",
+ * "4E", "5EC", "200-E", "Tordon 101 mixture"), or by a trade name PubChem's flash points use.
+ */
+const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicides?|weed killers?|growth regulator|emulsifiable|\d{1,3}(?:\.\d)?[- ]?EC?(?![\w.+-])|tordon|abate|prowl|isobac|mitc-fume|dursban)\b/i;
+/** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
+const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?[(/=] ?[(/]? ?(?:[<>~] ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
+/** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
+function unitsDisagree(part: string): boolean {
+  for (const [, a, u, b, c, v] of part.matchAll(TWO_UNITS)) {
+    const [from, to] = [u.toUpperCase(), v.toUpperCase()];
+    if (from !== to && [b, c].every((x) => x === undefined || Math.abs(toCelsius(a, from) - toCelsius(x, to)) > 5)) return true;
+  }
+  return false;
+}
+/**
+ * A flash point's text without the parts that are not the compound's own: a solution's (withoutSolutions), a
+ * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), and a
+ * reading whose °F and °C disagree. A zero written for the O of an open cup is no temperature ("252 °F 0C"),
+ * where the reading before it isn't 0 °C itself ("32 °F 0C").
+ */
+export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text)
+  .replace(/(\d(?:\.\d)?) ?° ?([CF]) 0C\b/g, (all, n: string, u: string, at: number, t: string) => {
+    const whole = /[-−]?\d{1,5}(?:\.\d{1,4})?$/.exec(t.slice(Math.max(0, at - 10), at + n.length))?.[0] ?? n;
+    return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
+  }))
+  .split(/;|, ?(?=(?:pure|commercial|technical)\b)/i)
+  .filter((part) => !COMMERCIAL.test(part.split(/\d/)[0]) && !PRODUCT.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
 const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;

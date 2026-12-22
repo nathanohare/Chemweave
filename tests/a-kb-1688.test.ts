@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { COMPOUND_RECORDS, constantsRow, type CompoundRecord } from '../src/kb/compounds';
 import { EXTRA_RECORDS } from '../src/kb/compounds-extra';
 import { readFlashPoint } from '../src/chem/bench';
-import { withoutSolutions } from '../src/chem/source-values';
+import { ownFlash, withoutSolutions } from '../src/chem/source-values';
 
 const ALL: CompoundRecord[] = [...COMPOUND_RECORDS, ...EXTRA_RECORDS];
 const byCid = (cid: number): CompoundRecord => ALL.find((r) => r.cid === cid)!;
@@ -18,7 +18,7 @@ beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdk
 describe('compound records', () => {
   it('Oxone is the triple salt that is sold, 2KHSO5·KHSO4·K2SO4', () => {
     // (K 5 × 39.098, H 3 × 1.008, O 18 × 15.999, S 4 × 32.06)
-    expect(is(23712892)).toEqual(['H3K5O18S4', 614.74]);
+    expect(is(15793144)).toEqual(['H3K5O18S4', 614.74]);
   });
   it('salts have no charge left over', () => {
     // lead tetraacetate, (NH4)6Mo7O24, Cu2CO3(OH)2, HCo(CO)4, ZnO2
@@ -34,20 +34,47 @@ describe('compound records', () => {
     // alitame: one molecule, not the hydrate's two with five of water
     expect(is(20055408)).toEqual(['C14H25N3O4S', 331.43]);
   });
-  it('a mixture of different compounds has no formula or molar mass, and its row still opens', () => {
-    for (const cid of [73422990, 24670, 60202781, 127053480, 56841539, 16212386, 61565]) expect(constantsRow(byCid(cid)), byCid(cid).name).toMatchObject({ formula: null, mw: null, smiles: null });
+  it('a mixture of different compounds, a mineral or an alloy has no formula or molar mass, and its row still opens', () => {
+    for (const cid of [73422990, 24670, 60202781, 127053480, 56841539, 16212386, 61565, 86278622, 91886646]) expect(constantsRow(byCid(cid)), byCid(cid).name).toMatchObject({ formula: null, mw: null, smiles: null });
   });
   it('a commercial product\'s flash point is not the compound\'s, in Physical Constants and the Analysis panel', () => {
     // (HSDB: diacetone alcohol 66 °C open cup, 8 °C for the commercial grade; vernolate "252 °F 0C", open cup, 122 °C)
     for (const [cid, c] of [[31256, 66], [25246088, 122]] as const) {
       const r = byCid(cid);
       expect(Number(constantsRow(r).flash), r.name).toBeCloseTo(c, 0);
-      expect(readFlashPoint([withoutSolutions(r.flash!.text)]), r.name).toBeCloseTo(c, 0);
+      expect(readFlashPoint([ownFlash(r.flash!.text)]), r.name).toBeCloseTo(c, 0);
     }
     // endrin and the 2,4-D salt are solids sold in flammable solvents; 1,3-propanediol's source gives two values that disagree
     for (const cid of [12358480, 16180, 10442]) expect(constantsRow(byCid(cid)).flash, byCid(cid).name).toBeNull();
     // a product named after the value leaves it, as the only one there is
-    expect(withoutSolutions('149 °C (OPEN CUP) /TECHNICAL PRODUCT/')).toBe('149 °C (OPEN CUP) /TECHNICAL PRODUCT/');
+    expect(ownFlash('149 °C (OPEN CUP) /TECHNICAL PRODUCT/')).toBe('149 °C (OPEN CUP) /TECHNICAL PRODUCT/');
+  });
+  it('a pesticide product\'s flash point is not the compound\'s, wherever its text names the product', () => {
+    // chlorpyrifos, clethodim, clomazone, dinoseb, fenpyroximate, hexachlorophene, methyl isothiocyanate,
+    // metolachlor, pendimethalin, picloram, quinoxyfen, temephos (HSDB: each text names the product)
+    for (const name of ['Chlorpyrifos', 'Clethodim', 'Clomazone', 'Dinoseb', 'Fenpyroximate', 'Hexachlorophene', 'Methyl isothiocyanate', 'Metolachlor', 'Pendimethalin', 'Picloram', 'Quinoxyfen', 'Temephos']) {
+      const r = ALL.find((x) => x.name === name)!, row = constantsRow(r);
+      expect([row.flash, readFlashPoint([ownFlash(r.flash!.text)])], name).toEqual([null, null]);
+      expect(JSON.stringify(row), name).toContain(JSON.stringify(r.flash!.text).slice(1, 12)); // (its text is still there to read)
+    }
+    // the compound's own, beside a product's or with a word that only looks like one
+    expect(readFlashPoint([ownFlash('Commercial grade: 8 °C (closed cup), pure compound: 66 °C (open cup)')])).toBe(66);
+    expect(readFlashPoint([ownFlash('Pure compound: 66 °C (open cup), commercial grade: 8 °C (closed cup)')])).toBe(66);
+    expect(readFlashPoint([ownFlash('88 °C (Tag Open Cup) /Technical terbufos/')])).toBe(88);
+    // a melting or boiling point of technical material is still read
+    expect(withoutSolutions('Technical grade decomposes, pure material boils at 210 °C')).toContain('210');
+  });
+  it('a flash point whose °F and °C disagree is not shown as either', () => {
+    // (1,3-propanediol, NFPA: 174 °F is 79 °C; 3-chloro-2-methyl-1-propene: 92 °F is 33 °C)
+    for (const t of ['174 °F/ 345 °C /closed cup/', '92 °F (-12 °C) (CLOSED CUP)', '53 °C (139 °F)']) expect(ownFlash(t), t).toBe('');
+    for (const name of ['1,3-Propanediol', '3-Chloro-2-methyl-1-propene', 'Borneol', 'Butyric anhydride', 'Ethyldiethanolamine', 'Dichlorodimethylsilane']) expect(constantsRow(ALL.find((r) => r.name === name)!).flash, name).toBeNull();
+    // rounded, a range, or two cups
+    for (const t of ['95 °F (35 °C) (closed cup)', '106-109 °F (41.11-42.78 °C)', '265-420 °F (129-216 °C)', '104 °F (40 °C) CLOSED CUP, 150 °F (66 °C) OPEN CUP']) expect(ownFlash(t), t).toBe(t);
+  });
+  it('a real zero before a C is not taken for an open cup', () => {
+    expect(readFlashPoint([ownFlash('Flash Point: CC 0C')])).toBe(0);
+    expect(ownFlash('32 °F 0C')).toBe('32 °F 0C');
+    expect(ownFlash('252 °F 0C')).toBe('252 °F OC');
   });
   it('lead compounds have their molar mass to two decimals', () => {
     // (Pb 207.2; basic lead acetate, lead phosphate and lead acetate: PubChem CID 5284406, 24009, 9317)
