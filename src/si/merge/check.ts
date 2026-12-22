@@ -97,7 +97,8 @@ function* notBefore(all: readonly Ver[]): Generator<Ver> {
   for (const v of all) {
     const e = v.entry;
     if (!e || v.undo || back.has(v) || e.restored !== undefined || e.deletions?.some((d) => d.decided && (d.of.includes(v.key) || d.with.includes(v.key)))) continue;
-    if (new Set(v.over.map((o) => o.value)).size < 2 && !(v.over.length && !v.over.some((o) => o.entry?.who === e.who) && stays(all, v, back, by))) continue;
+    // (a comment two people resolved is one: only who did differs)
+    if (new Set(v.over.map((o) => (o.reg.type === 'resolved' && o.value !== null ? flagIn(o.value) : o.value))).size < 2 && !(v.over.length && !v.over.some((o) => o.entry?.who === e.who) && stays(all, v, back, by))) continue;
     const named = new Set((e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).filter(([k]) => k === v.key).map(([, id]) => id));
     // (or shown in it as the text itself: references that are one)
     const texts = (e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).flatMap(([k, , t]) => (k === v.key && t ? [fieldsOf(t) ?? {}] : [])), isShown = (t: string): boolean => texts.length > 0 && t.startsWith('{') && ((l) => l.length > 0 && texts.some((x) => l.every(([k, y]) => JSON.stringify(x[k]) === JSON.stringify(y))))(Object.entries(fieldsOf(t) ?? {}).filter(([k, y]) => k !== 'id' && y !== ''));

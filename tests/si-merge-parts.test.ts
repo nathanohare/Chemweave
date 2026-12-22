@@ -121,6 +121,15 @@ describe('a thread or an ID table is one thing with parts', () => {
     const all = [...shared(s)].filter(([k]) => k.endsWith('.json')).map(([, x]) => dec(x)).join('');
     expect(['OLD FLAG', 'NEW FLAG', 'second'].map((t) => all.includes(t))).toEqual([true, true, true]);
   });
+  it('a comment two people resolved, changed by someone who has both, is merged', () => {
+    const flag = (comment: string) => ({ comment, by: 'X', at: '1' }), [a, b, c, s] = team('a', 'b', 'c', 's');
+    a.compound(C, (o) => { o.flags = { yield: flag('here') }; }); reply('first')(a); a.save(); sync(s, a, b, c);
+    for (const p of [a, b]) p.json(FLAGS, (o) => { o.threads[ON].resolved = { by: p.who, at: p.who, flag: flag('here') }; }).compound(C, (o) => { delete o.flags.yield; }).save();
+    sync(s, a, b, c);
+    c.json(FLAGS, (o) => { o.threads[ON].resolved.flag.comment = 'there'; }).save();
+    sync(s, a, b, c);
+    for (const p of [s, a, b, c]) expect([kinds(p), JSON.parse(dec(p.files.get(FLAGS))).threads[ON].resolved.flag.comment]).toEqual([[], 'there']);
+  });
   it('two different comments of one flag, both resolved, are not one', () => {
     const [a, b, s] = team('a', 'b', 's');
     a.compound(C, (o) => { o.flags = { yield: { comment: 'x', by: 'X', at: '1' } }; }); reply('first')(a); a.save(); sync(s, a, b);
