@@ -307,6 +307,9 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
   return stored;
 }
 
+/** The words Resonance Structures writes under the structures it draws: their grade, not a compound's number. */
+export const RESONANCE_WORDS: ReadonlySet<string> = new Set(['Major', 'Equivalent', 'Minor', 'Contributor', 'Hybrid']);
+
 /**
  * The compound numbers under each structure (labelsOf), less the short captions an arrow holds or
  * reads as its text (a condition such as H2, a yield): those are the arrow's, not a structure's
@@ -315,6 +318,11 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
  */
 export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item, Item[]> {
   const labels = labelsOf(items, new Set(), doc, bond);
+  // (nor what Resonance Structures writes under its own: Major, Minor, Hybrid)
+  for (const [s, ls] of labels) {
+    const kept = ls.filter((l) => l.caption === undefined || !RESONANCE_WORDS.has(plainText(doc.captions.get(l.caption)!.runs).trim()));
+    if (kept.length < ls.length) { if (kept.length) labels.set(s, kept); else labels.delete(s); }
+  }
   const away = arrowTexts(items, doc, bond);
   if (!away.size) return labels;
   for (const [s, ls] of labels) {

@@ -136,7 +136,8 @@ export function plainJSpaces(text: string): string {
 /** Every Unicode space as a plain one (no-break, en, em, thin, hair, figure, narrow no-break, ideographic …), and a zero-width
  *  space or word joiner as a space too, so the text keeps its length. */
 export function plainSpaces(text: string): string {
-  return text.replace(/[\s\u200b\u2060]/g, (c) => (c === '\n' || c === '\r' || c === '\t' ? c : ' '));
+  // (Unicode's own line and paragraph separators are line breaks)
+  return text.replace(/[\u2028\u2029]/g, '\n').replace(/[\s\u200b\u2060]/g, (c) => (c === '\n' || c === '\r' || c === '\t' ? c : ' '));
 }
 
 /** A shift's name, with the nucleus it is of or none, at the end of a text: "δ", "δF", "δ19F", "δ_{P}". */

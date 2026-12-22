@@ -7,7 +7,9 @@ import type { Doc, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
-import { angleOf, dist, fromAngle, normAngle, sub } from '../geom';
+import { angleOf, dist, fromAngle, inPolygon, normAngle, passParam, sub } from '../geom';
+import { doubleBondGap } from '../style';
+import { ringsThroughBond } from './rings-through-bond';
 import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, placedSign, signAt, SIGN_OUT, signReach, withoutCharge } from './mechanism';
 import { makePin } from './pins';
 import { carbonCharge } from '../render/carbon-charge';
@@ -53,7 +55,9 @@ function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
     // (a carbon with no label: its sign stands by itself)
     if (a.z !== 6 || a.label) return null;
     const { at: c, size } = carbonCharge(doc, a), h = 0.36 * size, box = { x1: c.x - h, y1: c.y - h, x2: c.x + h, y2: c.y + h };
-    return arrows.some((p) => dist(p, c) < 0.3 * L) ? box : null;
+    // (or one of its bonds runs through the sign, as where a double bond's second line is on that side)
+    const crossed = doc.neighbors(id).some((n) => Array.from({ length: 16 }, (_, i) => 0.05 * (i + 1)).some((k) => apart(box, { x1: a.x + (n.x - a.x) * k, y1: a.y + (n.y - a.y) * k, x2: a.x + (n.x - a.x) * k, y2: a.y + (n.y - a.y) * k }) < ((doc.bondBetween(id, n.id)?.order ?? 1) > 1 ? doubleBondGap(doc.style) + 0.02 * L : 0.04 * L)));
+    return crossed || arrows.some((p) => dist(p, c) < 0.3 * L) ? box : null;
   }
   const at = (p: Vec): Rect => ({ x1: p.x, y1: p.y, x2: p.x, y2: p.y });
   const hit = shown(doc, a, 1.5 * L).some((s) => isElectrons(s) && dist(middle(s), a) < 1.5 * L && apart(charge, { x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 }) < 0.04 * L)
@@ -63,8 +67,9 @@ function strayCharge(doc: Doc, id: number, arrows: Vec[]): Rect | null {
   if (middle(charge).y > a.y) return charge;
   const own = boxes.find((b) => b.x1 <= a.x && b.x2 >= a.x && b.y1 <= a.y && b.y2 >= a.y);
   if (boxes.length < 2 || !own || own === charge) return null;
-  // (a bond on its way out under the sign)
-  const under = doc.neighbors(id).some((n) => Array.from({ length: 12 }, (_, i) => 0.2 + 0.05 * i).some((k) => apart(charge, at({ x: a.x + (n.x - a.x) * k, y: a.y + (n.y - a.y) * k })) < 0.05 * L));
+  // (a bond on its way out under the sign, a double bond's lines out to either side)
+  const room = (n: number) => ((doc.bondBetween(id, n)?.order ?? 1) > 1 ? doubleBondGap(doc.style) + 0.02 * L : 0.05 * L);
+  const under = doc.neighbors(id).some((n) => Array.from({ length: 12 }, (_, i) => 0.2 + 0.05 * i).some((k) => apart(charge, at({ x: a.x + (n.x - a.x) * k, y: a.y + (n.y - a.y) * k })) < room(n.id)));
   return under || apart(own, charge) > 0.05 * L ? charge : null;
 }
 
@@ -92,6 +97,7 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   const round = doc.atomsNear(a, 2 * L).filter((o) => o.id !== id && atomDrawn(doc, o.id));
   const others = round.flatMap((o) => m.atomBoxes(o));
   const labeled = round.filter((o) => dist(o, a) < 1.8 * L && m.atomBoxes(o).length);
+  const rings = (doc.adj.get(id) ?? []).flatMap((b) => ringsThroughBond(doc, b)).map((ring) => ring.map((o) => sub(doc.atoms.get(o)!, a)));
   const corner = (t: number) => !label.length && bonds.length === 2 && bonds.reduce((sum, b) => { const g = normAngle(b - t); return sum + Math.min(g, 2 * Math.PI - g); }, 0) < 160 * DEG;
   let best = { x: a.x, y: a.y }, least = Infinity;
   for (const out of SIGN_OUT) for (let deg = -180; deg < 180; deg += 15) {
@@ -109,6 +115,10 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
     // (out past the rest of the label is what this is to put right)
     if (blocked(d)) bad += 1;
     if (others.some((b) => apart(b, box) < 0.12 * L)) bad += 0.8;
+    // (clear of a double bond's second line, which may be on either side)
+    for (const n of doc.neighbors(id)) if ((doc.bondBetween(id, n.id)?.order ?? 1) > 1) { const g = doubleBondGap(doc.style) + 0.02 * L; if (passParam(a, n, { x1: box.x1 - g, y1: box.y1 - g, x2: box.x2 + g, y2: box.y2 + g }) > 0) bad += 1; }
+    // (nor inside its ring, where it would seem to be the whole ring's)
+    if (rings.some((r) => inPolygon(sub(at, a), r))) bad += 0.8;
     // (tucked into the corner of the atom's letter, but not onto it)
     if (label.some((b) => Math.min(b.x2 - box.x1, box.x2 - b.x1, b.y2 - box.y1, box.y2 - b.y1) > 0.09 * L)) bad += 4;
     for (const b of bonds) { const t = normAngle(b - deg * DEG), off = Math.min(t, 2 * Math.PI - t); if (off < 40 * DEG) bad += 2 * (1 - off / (40 * DEG)) + 0.3; }

@@ -33,9 +33,11 @@ export interface SlideTextHooks {
   nothing(): void;
   /** Tell the person something in the status bar (an ion Raise Charge Digits left as typed, and why). */
   say(msg: string): void;
-  /** Text Direction, Columns or AutoFit on the picked text boxes; false when none is picked. */
+  /** Text Direction, Align Text, Columns or AutoFit on the picked text boxes; false when none is picked. */
   box(change: TextBoxChange): boolean;
   boxLook(): { dir: 'horz' | 'vert' | 'vert270'; cols: number; gap?: number; fit: 'grow' | 'shrink' | 'fixed'; ph: boolean } | null;
+  /** Where the picked text box's or shape's text is, up and down in it. */
+  alignLook?(): { at: 'top' | 'middle' | 'bottom'; grows?: boolean } | null;
 }
 
 const FORMATS: Record<string, TextFormat> = {
@@ -60,6 +62,9 @@ const FORMATS: Record<string, TextFormat> = {
   justify: { kind: 'align', j: 'justify' },
 };
 
+const ALIGN_TIP = 'Align Text: the text at the top, in the middle or at the bottom of the selected text boxes and shapes';
+const ALIGN_GROWS = 'This text box is as tall as its text. Set AutoFit to Shrink text on overflow or Do Not AutoFit to align its text';
+
 const r2 = (v: number) => String(Math.round(v * 100) / 100);
 
 export class SlideTextRibbon {
@@ -69,6 +74,7 @@ export class SlideTextRibbon {
   private line: HTMLSelectElement;
   private spacing: HTMLSelectElement;
   private dir: HTMLSelectElement;
+  private valign: HTMLSelectElement | null;
   private cols: HTMLSelectElement;
   private fit: HTMLSelectElement;
   private fontBox: FontBox | null = null;
@@ -86,6 +92,7 @@ export class SlideTextRibbon {
     this.line = q('[data-tx="line"]');
     this.spacing = q('[data-tx="spacing"]');
     this.dir = q('[data-tx="dir"]');
+    this.valign = root.querySelector<HTMLSelectElement>('[data-tx="valign"]');
     this.cols = q('[data-tx="cols"]');
     this.fit = q('[data-tx="fit"]');
     const run = (f: TextFormat) => {
@@ -174,6 +181,7 @@ export class SlideTextRibbon {
       this.refresh();
     };
     this.dir.addEventListener('change', () => boxRun({ kind: 'dir', dir: this.dir.value === 'horz' ? undefined : this.dir.value as 'vert' | 'vert270' }));
+    this.valign?.addEventListener('change', () => boxRun({ kind: 'align', at: this.valign!.value as 'top' | 'middle' | 'bottom' }));
     this.cols.addEventListener('change', async () => {
       if (this.cols.value !== 'more') { boxRun({ kind: 'cols', cols: Number(this.cols.value) || 1 }); return; }
       const got = await ask('Columns', [
@@ -228,6 +236,13 @@ export class SlideTextRibbon {
     this.spacing.value = [...this.spacing.options].some((o) => o.value === sp) ? sp : '';
     const box = this.hooks.boxLook();
     this.dir.value = box?.dir ?? 'horz';
+    if (this.valign) {
+      const at = this.hooks.alignLook?.() ?? null;
+      this.valign.value = at?.at ?? 'top';
+      // a box as tall as its text has no room to put it lower
+      this.valign.disabled = !!at?.grows;
+      this.valign.title = at?.grows ? ALIGN_GROWS : ALIGN_TIP;
+    }
     const cols = String(box?.cols ?? 1);
     this.cols.value = [...this.cols.options].some((o) => o.value === cols) ? cols : '';
     this.fit.value = box?.fit ?? 'grow';
