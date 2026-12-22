@@ -50,7 +50,8 @@ import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { searchDocument } from '../document/navigation';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
-import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
+import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
+import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
 import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
@@ -4691,10 +4692,18 @@ export class DocumentMode {
 
   // ---------------------------------------------------------------- commands
 
+  /** Why a command can't run now (its greyed button's and menu item's reason), null when it can, undefined when it has no check. */
+  cannotRun(cmd: string): string | null | undefined {
+    return whyNotInHeader(cmd, this.file);
+  }
+
   /** Run a command from the ribbon, the menus or a key. False when it doesn't apply here. */
   run(cmd: string): boolean {
     const f = this.file;
     if (!f) return false;
+    // (said before the header or footer is left: what is typed there goes on)
+    const why = this.cannotRun(cmd);
+    if (why) { this.host.flash(why, 7000); this.focus(); return true; }
     // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
@@ -7328,6 +7337,7 @@ export class DocumentMode {
         box.disabled = !tg.t.style && k !== 'header';
       }
     }
+    paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-doc]'), 'doc', (c) => this.cannotRun(c));
     press('table-painter', this.tables.painting);
     press('table-gridlines', this.view.gridlines);
     press('show-marks', this.view.showMarks);
