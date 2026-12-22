@@ -7,4 +7,3 @@ Fixed: Document: an SVG picture with its background removed, or sharpened, is st
 Fixed: Document: pictures and text boxes in a shape group or link anchored to the page in an OpenDocument (.odt) file are read, and a message says when other shapes there were left out.
 Fixed: Files: cropped photos in drawings no longer make Word and PowerPoint files several times larger, and are not worked on again at every save; they are kept at print quality.
 Fixed: Files: one cropped picture that can't be read no longer leaves the other cropped pictures in the drawing uncropped inside a Word or PowerPoint file.
-Fixed: Spreadsheet: a value kept from Excel for a formula Chemweave can't calculate is no longer saved out of date when the formula is in a loop with others and a cell they read has changed.
