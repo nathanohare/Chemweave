@@ -40,7 +40,7 @@ import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
-import { parseNoDoctype } from './xml';
+import { parseNoDoctype, xmlChars } from './xml';
 import { CARBONYL_AS_DRAWN, diatomicOrder, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -3138,7 +3138,7 @@ function scaled(scene: FScene, bond: number, yDown = false): FScene {
   };
 }
 
-const att = (v: string | number) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const att = (v: string | number) => xmlChars(String(v)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how
@@ -3278,7 +3278,7 @@ export function writeMrvFile(doc: Doc): WrittenChem {
   for (const t of scene.texts) {
     const lines = t.text.split('\n');
     const w = maxOf(lines.map((l) => l.length)) * 0.3 + 0.2, h = lines.length * 0.5 + 0.1;
-    out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${t.text.replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
+    out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${xmlChars(t.text).replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
   }
   out.push('</MDocument>', '</cml>');
   const notes = [...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft),

@@ -10,9 +10,9 @@ import { GEAR } from './ribbon-live';
 import { fixedText, minusText } from './minus-text';
 import { dragPress } from './drag-press';
 import { upgradeInfoIcons } from './info-tip';
-import { svgDataUrl } from '../io/xml';
+import { svgDataUrl, xmlChars } from '../io/xml';
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const esc = (s: string) => xmlChars(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 /** What one drawing shows. */
 export interface SpectrumData {

@@ -28,6 +28,7 @@ import { withoutBook } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
+import { xmlChars } from './xml';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from './cdx';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
@@ -1012,7 +1013,7 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
       return { svg: withoutDrawing(new TextDecoder().decode(fromDataUrl(o.src).bytes)), missed: 0 };
     } catch { /* goes inside an SVG below */ }
   }
-  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const esc = xmlChars(o.src).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`, missed: 0 };
 }
 

@@ -26,7 +26,7 @@ export interface EmfPlusHelpers {
   png(rgba: Uint8Array, w: number, h: number): Uint8Array;
   base64(bytes: Uint8Array): string;
   /** An EMF inside a picture, as SVG (null when it can't be drawn). */
-  metafile(bytes: Uint8Array): { svg: string; w: number; h: number } | null;
+  metafile(bytes: Uint8Array): { svg: string; frame: { x: number; y: number; w: number; h: number } } | null;
 }
 
 export interface EmfPlusOut {
@@ -37,8 +37,8 @@ export interface EmfPlusOut {
   images: number;
 }
 
-/** One picture held by an Object record. */
-type Img = { href: string; w: number; h: number; ref?: string };
+/** One picture held by an Object record: its size in pixels, and for a metafile where its area starts (a bitmap's starts at 0, 0). */
+type Img = { href: string; w: number; h: number; x?: number; y?: number; ref?: string };
 
 /** The record type numbers played ([MS-EMFPLUS] 2.1.1.1 RecordType). */
 const R = {
@@ -168,7 +168,7 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
       const mtype = dv.getUint32(8, true), size = dv.getUint32(12, true);
       if (mtype < 3 || 16 + size > d.length) return null;
       const got = help.metafile(d.subarray(16, 16 + size));
-      return got ? { href: `data:image/svg+xml;base64,${help.base64(new TextEncoder().encode(got.svg))}`, w: got.w, h: got.h } : null;
+      return got ? { href: `data:image/svg+xml;base64,${help.base64(new TextEncoder().encode(got.svg))}`, ...got.frame } : null;
     }
     return null;
   };
@@ -183,12 +183,13 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
     const img = pictures.get(id);
     if (!img) return;
     let [sx, sy, sw, sh] = src;
-    if (!(sw > 0 && sh > 0)) { sx = 0; sy = 0; sw = img.w; sh = img.h; }
+    const ix = img.x ?? 0, iy = img.y ?? 0;
+    if (!(sw > 0 && sh > 0)) { sx = ix; sy = iy; sw = img.w; sh = img.h; }
     // the picture's part to the unit square, the unit square to the place, then to the page
     const toUnit: M = [1 / sw, 0, 0, 1 / sh, -sx / sw, -sy / sh];
     const place: M = [p1[0] - p0[0], p1[1] - p0[1], p2[0] - p0[0], p2[1] - p0[1], p0[0], p0[1]];
     const m = mul(mul(toUnit, place), T());
-    const whole = sx <= 0 && sy <= 0 && sx + sw >= img.w && sy + sh >= img.h;
+    const whole = sx <= ix && sy <= iy && sx + sw >= ix + img.w && sy + sh >= iy + img.h;
     let crop = '';
     if (!whole) {
       const cid = `emfclip${++clipIds}`;
@@ -199,7 +200,7 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
     // image alone, without its place or clip); a small file drawing one big picture thousands of
     // times would otherwise copy it thousands of times)
     const pic = img.ref ? `<use href="#${img.ref}"/>`
-      : `<image width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}" id="${img.ref = `emfpimg${clipIdStart}_${++imageIds}`}"/>`;
+      : `<image${ix || iy ? ` x="${num(ix)}" y="${num(iy)}"` : ''} width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}" id="${img.ref = `emfpimg${clipIdStart}_${++imageIds}`}"/>`;
     const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}>${pic}</g>`;
     body.push(clip ? `<g clip-path="url(#${clip})">${el}</g>` : el);
     images++;

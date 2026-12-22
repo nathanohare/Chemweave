@@ -2,6 +2,7 @@
 // page of a PDF, a picture file itself, or an icon with the file's name for anything else
 // (and whenever the person asks for the icon).
 
+import { xmlChars } from '../io/xml';
 import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
 import type { Workbook } from '../sheet/workbook';
@@ -9,7 +10,7 @@ import type { Workbook } from '../sheet/workbook';
 /** A picture for a document: its data URL and its size in points (`px` its pixels, for bitmaps). */
 export interface ObjectPicture { src: string; w: number; h: number; px?: { w: number; h: number } }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const svgUrl = (svg: string) => dataUrl(new TextEncoder().encode(svg), 'image/svg+xml');
 
 /** The extension of a file name, in lower case. */

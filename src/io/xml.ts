@@ -58,6 +58,16 @@ export function wellFormed(text: string): string {
 }
 
 /**
+ * Text for an XML or SVG file without the characters XML 1.0 can't write at all, escaped or not (its Char
+ * production, section 2.2): one anywhere makes strict readers refuse the whole file. A vertical tab (a line
+ * break in text from some programs) becomes a space and the others go, or all become `instead`, for a text
+ * that gives a place for each of its characters.
+ */
+export function xmlChars(text: string, instead?: string): string {
+  return wellFormed(text).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, (c) => instead ?? (c === '\u000B' ? ' ' : ''));
+}
+
+/**
  * An SVG picture as a data: address for an <img>. encodeURIComponent throws on a lone surrogate half
  * (text pasted or read from a file can hold one), which left the picture out, so it is made U+FFFD first.
  */

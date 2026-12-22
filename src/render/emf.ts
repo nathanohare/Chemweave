@@ -18,7 +18,7 @@ const DEVICE_PX = DEVICE_MM * 10;
 const EMR = {
   HEADER: 1, POLYBEZIERTO: 5, SETWINDOWEXTEX: 9, SETWINDOWORGEX: 10, SETVIEWPORTEXTEX: 11, SETVIEWPORTORGEX: 12,
   EOF: 14, SETMAPMODE: 17, SETBKMODE: 18, SETPOLYFILLMODE: 19, SETTEXTALIGN: 22, SETTEXTCOLOR: 24, MOVETOEX: 27,
-  SELECTOBJECT: 37, CREATEBRUSHINDIRECT: 39, DELETEOBJECT: 40, LINETO: 54, BEGINPATH: 59, ENDPATH: 60,
+  SELECTOBJECT: 37, CREATEBRUSHINDIRECT: 39, DELETEOBJECT: 40, LINETO: 54, BEGINPATH: 59, ENDPATH: 60, SETMITERLIMIT: 58,
   CLOSEFIGURE: 61, FILLPATH: 62, STROKEPATH: 64, EXTCREATEFONTINDIRECTW: 82, EXTTEXTOUTW: 84, EXTCREATEPEN: 95,
   INTERSECTCLIPRECT: 30, EXTSELECTCLIPRGN: 75, ALPHABLEND: 114,
 } as const;
@@ -244,7 +244,12 @@ export function itemsToEmf(items: Item[], box: EmfBox, pictures?: (it: ImageItem
         pen(c, w, cap, join);
         stock('brush', NULL_BRUSH);
         path(it.segs);
+        // (an unsigned integer in the record, [MS-EMF] 2.3.11.21. Its note says GDI takes a FLOAT: a reader that takes these bits as
+        // one gets a number below 1, no limit at all, and keeps GDI's own, 10; a FLOAT's bits read as an integer would let any corner spike)
+        const own = it.stroke.join === 'miter' && it.stroke.miter;
+        if (own) rec(EMR.SETMITERLIMIT, Math.max(1, Math.round(own)));
         begin(EMR.STROKEPATH); bounds(); end();
+        if (own) rec(EMR.SETMITERLIMIT, 10);
       }
     } else {
       const c = colorRef(it.color);

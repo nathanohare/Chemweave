@@ -31,7 +31,7 @@ import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, linearSpan, radialSpan, type GradientBox, isDotPattern, patternAngles, patternSpacing, radialBands, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -2299,9 +2299,11 @@ export class Renderer {
     if ('picture' in ctx) {
       // a vector picture has no blur: the shadow is a grey box, lighter when soft
       if (look?.shadow) {
-        const d = PICTURE_SHADOWS[look.shadow].off;
+        // (it falls down and to the right of the page however the picture is turned or flipped, as on screen: the turn and flip drawShape set are undone for the offset)
+        const d = PICTURE_SHADOWS[look.shadow].off, a = -shapeTurn(s) * DEG, free = flipsFreely(s);
+        const dx = (Math.cos(a) - Math.sin(a)) * d, dy = (Math.sin(a) + Math.cos(a)) * d;
         ctx.fillStyle = look.shadow === 'soft' ? '#c9c9c9' : '#8c8c8c';
-        outline(d, d);
+        outline(free && s.flipH ? -dx : dx, free && s.flipV ? -dy : dy);
         ctx.fill();
       }
       // a chart or an equation drawn from its data at the size it has now, not its saved picture
@@ -3054,16 +3056,12 @@ export class Renderer {
         const from = shaded ? tint(c, 0.85) : c, to = shaded ? c : s.fill2 ?? '#ffffff';
         const radial = shaded ? s.kind === 'oval' : !!s.gradRadial;
         const angle = shaded ? 45 : s.gradAngle ?? 90;
+        // (where it runs, the same for the screen's gradient and for the bands that stand in for it)
+        const box: GradientBox = { x, y, w, h };
         if (typeof ctx.createLinearGradient === 'function') {
           let g: CanvasGradient;
-          if (radial && shaded) g = ctx.createRadialGradient(x + w * 0.35, y + h * 0.3, 0, x + w / 2, y + h / 2, Math.max(w, h) * 0.6);
-          else if (radial) g = ctx.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, Math.hypot(w, h) / 2);
-          else {
-            // across the shape at the angle, from edge to edge
-            const a = (angle * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
-            const half = (Math.abs(dx) * w + Math.abs(dy) * h) / 2, cx = x + w / 2, cy = y + h / 2;
-            g = ctx.createLinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
-          }
+          if (radial) { const r = radialSpan(box, shaded); g = ctx.createRadialGradient(r.fx, r.fy, 0, r.cx, r.cy, r.r); }
+          else { const l = linearSpan(box, angle); g = ctx.createLinearGradient(l.x0, l.y0, l.x1, l.y1); }
           g.addColorStop(0, alpha(from));
           g.addColorStop(1, alpha(to));
           ctx.fillStyle = g;
@@ -3071,10 +3069,11 @@ export class Renderer {
         } else {
           // pictures and copies: bands of colour, which every format can hold
           // (a translucent radial fill is drawn as separate rings, so the bands don't pile up at the middle)
-          const bands: { poly: Vec[]; color: string; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0) : gradientBands(outline(), angle, from, to);
-          for (const b of bands) {
-            const p = this.makePath();
-            for (const part of b.hole ? [b.poly, b.hole] : [b.poly]) {
+          const bands: { poly: Vec[]; color: string; step: number; hole?: Vec[] }[] = radial ? radialBands(outline(), from, to, 32, clear > 0, radialSpan(box, shaded)) : gradientBands(outline(), angle, from, to, 48, box);
+          for (let i = 0; i < bands.length;) {
+            const b = bands[i], p = this.makePath();
+            // (a band's pieces of every outline of the shape in one fill, so a hollow shape's hole stays empty)
+            for (; i < bands.length && bands[i].step === b.step; i++) for (const part of bands[i].hole ? [bands[i].poly, bands[i].hole!] : [bands[i].poly]) {
               p.moveTo(part[0].x, part[0].y);
               for (const v of part.slice(1)) p.lineTo(v.x, v.y);
               p.closePath();
