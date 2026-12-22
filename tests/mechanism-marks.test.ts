@@ -119,11 +119,12 @@ describe('lone pairs round an atom', () => {
     const ways = () => symbols(doc, 'LonePair').map((s) => norm(sub(mid(s), O)));
     ed.placeSymbol('LonePair', { kind: 'atom', id: o }, O);
     ed.placeSymbol('LonePair', { kind: 'atom', id: o }, O);
-    expect(steps(ways())).toEqual([120, 240]);
+    // (109° on an sp3 oxygen)
+    expect(steps(ways())).toEqual([109, 251]);
     ed.placeSymbol('LonePair', { kind: 'atom', id: o }, O);
     expect(steps(ways())).toEqual([90, 90, 180]);
     doc.undo();
-    expect(steps(ways())).toEqual([120, 240]);
+    expect(steps(ways())).toEqual([109, 251]);
   });
 
   it('put somewhere by hand stay there when another is clicked on', () => {
@@ -139,8 +140,9 @@ describe('a formal charge in a mechanism', () => {
   const run = (doc: Doc, ids: number[]) => doc.edit('signs', () => chargesByAtoms(doc, plainMeasure(doc), ids));
 
   it('goes by the atom that has it, not after its hydrogens', () => {
+    // (hydronium set to run right, OH3: by itself it is H3O, whose sign is by its O as it is)
     const { doc, m, hydronium, oxonium } = build((at, join) => {
-      const hydronium = at(0, 0, 8, { charge: 1 }), oxonium = at(6, 0, 8, { charge: 1 });
+      const hydronium = at(0, 0, 8, { charge: 1, just: 'right' }), oxonium = at(6, 0, 8, { charge: 1 });
       join(oxonium, at(5.13, -0.5));
       return { hydronium, oxonium };
     });
@@ -182,7 +184,7 @@ describe('a formal charge in a mechanism', () => {
     const { doc, c, h } = build((at, join) => {
       const c = at(0, 0, 6, { charge: 1 });
       for (const [x, y] of [[-0.87, -0.5], [0.87, -0.5], [0, 1]]) join(c, at(x, y));
-      return { c, h: at(6, 0, 8, { charge: 1 }) };
+      return { c, h: at(6, 0, 8, { charge: 1, just: 'right' }) };
     });
     run(doc, [c, h]);
     // nothing by the carbocation: its sign stays as it is drawn

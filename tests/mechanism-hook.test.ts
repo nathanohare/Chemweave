@@ -164,7 +164,7 @@ describe('the space beyond an arrow\'s head', () => {
 });
 
 describe('an arrow from a lone pair onto its atom\'s own bond', () => {
-  it('leaves the lone pair straight out, comes in square to the bond, and stays small', () => {
+  it('leaves the lone pair outward, comes in square to the bond, and stays small', () => {
     // an alkoxide on a carbon with three other bonds, and an enolate
     for (const enolate of [false, true]) for (let turn = 0; turn < 360; turn += 60) {
       const { doc, m, c, o, co } = build((at, join) => {
@@ -178,9 +178,34 @@ describe('an arrow from a lone pair onto its atom\'s own bond', () => {
       const size = 0.8 * doc.style.lineWidth * SMALL_HEAD.length, base = pts.findLast((p) => dist(p, r.head) >= size)!;
       const square = off(sub(r.head, base), sub(O, C));
       expect(Math.abs(square - 90)).toBeLessThan(25);
-      expect(off(sub(pts[4], pts[0]), sub(r.tail, O))).toBeLessThan(25);
+      // (a pair at 90° to the bond: the arrow may set off up to 45° toward the bond, for a rounder curve)
+      expect(off(sub(pts[4], pts[0]), sub(r.tail, O))).toBeLessThan(46);
       for (const p of pts) expect(distToSegment(p, C, O)).toBeLessThan(1.1 * L);
     }
+  });
+});
+
+describe('where the lone pair of an arrow into its atom\'s own bond goes', () => {
+  const ang = (d: Vec) => (Math.round(Math.atan2(d.y, d.x) / DEG) + 360) % 360;
+  const from = (z: number, bondsAt: number[], more: object) => {
+    const { doc, m, a, first } = build((at, join) => {
+      const a = at(0, 0, z, more);
+      const ids = bondsAt.map((t) => join(a, at(Math.cos(t * DEG), -Math.sin(t * DEG))));
+      return { a, first: ids[0] };
+    });
+    const r = pushArrow(doc, m, atom(a), bond(first), { addPair: true })!;
+    expect(r.pair).toBeTruthy();
+    return ang(sub(r.pair!.at, doc.atoms.get(a)!));
+  };
+  // (angles on the page, y down)
+  it('is at 90° to the single bond, on a nitro group\'s or an enolate\'s oxygen', () => {
+    for (let t = 0; t < 360; t += 30) {
+      const at = from(8, [t], { charge: -1 });
+      expect([(t + 90) % 360, (t + 270) % 360]).toContain(at);
+    }
+  });
+  it('straddles the corner of a carbanion\'s two bonds, outside them', () => {
+    for (const t of [30, 90, 150, 210, 270, 330]) expect(from(6, [t, t + 120], { charge: -1 })).toBe((t + 240) % 360);
   });
 });
 

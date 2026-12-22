@@ -3,23 +3,27 @@
 //
 // Standard orientation:
 //  1. A pair never sits on a bond, the rest of its atom's label, another atom's letters, or a symbol, arrow or caption.
-//  2. Pairs share the widest open space round the atom, evenly spaced: two 120° apart, three or more 90° apart.
+//  2. Pairs share the widest open space round the atom, evenly spaced: two 109° apart (120° on an sp2 atom, such as a carbonyl's oxygen), three or more 90° apart.
 //  3. Pairs that would be less than 90° apart there go to the next widest space as well (one on each side of a straight ether).
 //  4. A pair on its own goes straight above, below or beside its letter when that side is open, else in the middle of its space.
+//     That of an sp2 atom with two bonds (pyridine, an imine) is midway between them on the outside, 120° from each,
+//     and that of an sp one (a nitrile) straight on from its triple bond.
+//     Any pair within a few degrees of level or upright is drawn so.
 //  5. Pairs put somewhere by hand, or that an arrow starts from, stay, and the others are spaced about them.
+// (One drawn for an arrow is placed by pairStarts in mechanism.ts, which may set it at 90° to the bond the arrow goes to.)
 // The atom's charge is placed after its pairs (charge-signs.ts), in a corner they leave.
 
 import { isMetalAtom, outsideValence } from '../model';
 import type { Arrow, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
-import { angleOf, DEG, dist, fromAngle, norm, normAngle, perp, sub, type Rect, type Vec } from '../geom';
+import { angleOf, DEG, dist, fromAngle, normAngle, perp, type Rect, type Vec } from '../geom';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { electronsOf, type Electrons } from './atom-electrons';
 import { groupNumber } from './elements';
 import { makePin, shapeAxis } from './pins';
 import { atomLabelGraph } from './labels';
 import type { Measure } from '../editor/arrange';
-import { arrowPath, behindLabel, bondDirs, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, placedSign, symbolAt, symbolShown, unpairedOn, withoutCharge } from './mechanism';
+import { arrowPath, behindLabel, hybridPair, bondDirs, nearSide, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, pairWay, placedSign, symbolAt, symbolShown, unpairedOn, withoutCharge } from './mechanism';
 
 const FULL = 2 * Math.PI;
 /** How near a pair may come to a bond, to another part of its atom's label, and to another pair. */
@@ -71,8 +75,9 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
   }
   for (const c of doc.captions.values()) if (!c.hidden && dist(c, a) < 6 * L && plainText(c.runs).length <= 40) { const b = m.captionBox(c); if (near(b)) boxes.push(b); }
   for (const r of doc.arrows.values()) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, a) < 6 * L) for (const p of arrowPath(r, 24)) if (dist(p, a) < 1.2 * L) points.push(p);
-  const r = PAIR_SIZE / 2;
-  return (at) => boxes.some((b) => b.x1 < at.x + r && b.x2 > at.x - r && b.y1 < at.y + r && b.y2 > at.y - r) || points.some((p) => dist(p, at) < 1.2 * r);
+  // (far enough from a curved arrow's line for both dots to show clear of it)
+  const r = PAIR_SIZE / 2, clear = PAIR_HALF + 0.13 * L;
+  return (at) => boxes.some((b) => b.x1 < at.x + r && b.x2 > at.x - r && b.y1 < at.y + r && b.y2 > at.y - r) || points.some((p) => dist(p, at) < clear);
 }
 
 /**
@@ -82,12 +87,13 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
 export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: readonly Vec[] = [], skip: ReadonlySet<number> = new Set()): Vec[] {
   if (n <= 0) return [];
   const bare = withoutCharge(m), a = doc.atoms.get(id)!, all = n + fixed.length;
-  const ideal = all <= 2 ? 120 * DEG : all <= 4 ? APART : FULL / all;
+  const flat = (doc.adj.get(id) ?? []).some((b) => doc.bonds.get(b)!.order > 1);
+  const ideal = all <= 2 ? (flat ? 120 : 109) * DEG : all <= 4 ? APART : FULL / all;
   const walls = [
     ...bondDirs(doc, id).map((d) => ({ at: normAngle(angleOf(d)), off: OFF_BOND, pair: false })),
     ...labelParts(doc, bare, id).map((d) => ({ at: normAngle(angleOf(d)), off: OFF_LABEL, pair: false })),
     // (a radical's dot takes room as a pair does)
-    ...pairsOn(doc, id).filter((s) => s.symbol === 'Electron' && !skip.has(s.id)).map((s) => ({ at: normAngle(angleOf(sub(centre(s), a))), off: APART, pair: true })),
+    ...pairsOn(doc, id).filter((s) => s.symbol === 'Electron' && !skip.has(s.id)).map((s) => ({ at: normAngle(angleOf(pairWay(doc, m, id, s))), off: APART, pair: true })),
     ...fixed.map((d) => ({ at: normAngle(angleOf(d)), off: ideal, pair: true })),
   ].sort((x, y) => x.at - y.at);
   const lettered = m.atomBoxes(a).length > 0, blocked = behindLabel(doc, bare, id), hit = thingsNear(doc, m, id, skip);
@@ -121,10 +127,13 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
     };
     if (n <= 8) share(0, n, []);
     else best = top.map((_, i) => Math.floor(n / top.length) + (i < n % top.length ? 1 : 0));
-    ways = best.flatMap((k, i) => (k ? fill(top[i], k, ideal).at.map((x) => ({ at: top[i].from + x, alone: !top[i].a.pair && !top[i].b.pair && (k === 1 || (k === 2 && labeled && step(top[i]) < 112 * DEG)) })) : []));
+    ways = best.flatMap((k, i) => (k ? fill(top[i], k, ideal).at.map((x) => ({ at: top[i].from + x, alone: !top[i].a.pair && !top[i].b.pair && (k === 1 || (k === 2 && labeled && step(top[i]) < ideal - 8 * DEG)) })) : []));
   }
+  const bent = all === 1 ? hybridPair(doc, id) : null;
+  if (bent) ways = [{ at: angleOf(bent), alone: false }];
   const at: number[] = [];
-  const clearOf = (t: number, others: number[], ease: number) => walls.every((w) => between(t, w.at) > (w.pair ? 70 * DEG : OFF_BOND) * ease - 1e-6) && others.every((o) => between(t, o) > 70 * DEG * ease - 1e-6);
+  // (within a degree: a drawn angle is seldom exact)
+  const clearOf = (t: number, others: number[], ease: number) => walls.every((w) => between(t, w.at) > (w.pair ? 70 * DEG : OFF_BOND) * ease - DEG) && others.every((o) => between(t, o) > 70 * DEG * ease - DEG);
   const free = (t: number) => { const d = fromAngle(t); return !blocked(d) && !hit(symbolAt(doc, m, id, d, PAIR_SIZE)); };
   ways.forEach((w, i) => {
     const others = [...at, ...ways.slice(i + 1).map((x) => x.at)];
@@ -134,6 +143,7 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
       const sides = SIDES.filter((s) => (all === 1 || between(s, w.at) < 46 * DEG) && clearOf(s, others, 1) && free(s)).sort((x, y) => between(x, w.at) - between(y, w.at));
       if (sides.length) t = sides[0];
     }
+    if (lettered) { const s = nearSide(t); if (clearOf(s, others, 1) && free(s)) t = s; }
     if (!free(t)) {
       // the nearest way that is clear, giving up some of the room it would have only when it must
       search: for (const ease of [1, 0.8, 0.6]) for (let k = 1; k <= 36; k++) for (const sg of [1, -1]) {
@@ -149,19 +159,49 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
 /** Whether a curved arrow starts at this drawn pair. */
 export function arrowFromPair(doc: Doc, pair: Shape, arrows: Iterable<Arrow> = doc.arrows.values()): boolean {
   const c = centre(pair), L = doc.style.bondLength;
-  for (const r of arrows) if ((r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, c) < 0.35 * L) return true;
+  // (one from a bond starts there, however near the pair is)
+  for (const r of arrows) if (r.pin?.tail?.on !== 'bond' && (r.sweep || r.bez?.length) && arrowDrawn(doc, r) && dist(r.tail, c) < 0.35 * L) return true;
   return false;
 }
 
 /** The lone pairs drawn on an atom, and which of them stay where they are when more are drawn or some are taken away. */
 function drawnPairs(doc: Doc, m: Measure, id: number): { move: Shape[]; stay: Shape[] } {
-  const a = doc.atoms.get(id)!, own = pairsOn(doc, id).filter(isLonePair);
-  const way = (s: Shape) => norm(sub(centre(s), a)), skip = new Set(own.map((s) => s.id));
+  const own = pairsOn(doc, id).filter(isLonePair);
+  const way = (s: Shape) => pairWay(doc, m, id, s), skip = new Set(own.map((s) => s.id));
   const held = own.filter((s) => arrowFromPair(doc, s)), loose = own.filter((s) => !held.includes(s));
   // the loose ones are the program's to move only where they are as it would put them
   const dirs = pairDirs(doc, m, id, loose.length, held.map(way), skip);
   const placed = loose.length > 0 && matched(loose, dirs, way).every((x) => between(angleOf(x.dir), angleOf(way(x.pair))) < 4 * DEG);
   return placed ? { move: loose, stay: held } : { move: [], stay: own };
+}
+
+/** Is this lone pair where the program put it, with no arrow starting from it, so that it moves out of a new arrow's way? */
+export function pairMoves(doc: Doc, m: Measure, s: Shape): boolean {
+  const id = isLonePair(s) ? pairOwner(doc, s) : null;
+  return id !== null && drawnPairs(doc, m, id).move.includes(s);
+}
+
+/**
+ * Moves the lone pairs of these atoms that a new arrow runs over, or close by, to where they are clear of it: only
+ * `loose` ones (pairMoves, asked before the arrow was drawn). Inside an edit.
+ */
+export function pairsClearOf(doc: Doc, m: Measure, r: Arrow, loose: ReadonlySet<number>): void {
+  const line = arrowPath(r, 28), close = PAIR_HALF + 0.13 * doc.style.bondLength;
+  const hit = [...loose].map((id) => doc.shapes.get(id)!).filter((s) => s && !arrowFromPair(doc, s) && line.some((p) => dist(p, centre(s)) < close));
+  for (const id of new Set(hit.map((s) => pairOwner(doc, s)))) if (id !== null) {
+    const own = pairsOn(doc, id).filter(isLonePair), way = (s: Shape) => pairWay(doc, m, id, s);
+    const move = own.filter((s) => loose.has(s.id) && !arrowFromPair(doc, s)), stay = own.filter((s) => !move.includes(s));
+    const dirs = pairDirs(doc, m, id, move.length, stay.map(way), new Set(own.map((s) => s.id)));
+    for (const { pair, dir } of matched(move, dirs, way)) movePair(doc, m, id, pair, dir);
+  }
+}
+
+/** Moves a drawn lone pair to point `dir` from its atom, stuck there. */
+function movePair(doc: Doc, m: Measure, id: number, pair: Shape, dir: Vec): void {
+  const { at, box } = pairAt(doc, m, id, dir);
+  doc.updateShape(pair.id, box);
+  const pin = makePin(doc, 'atom', [id], at, shapeAxis(doc.shapes.get(pair.id)!));
+  if (pin) doc.updateShape(pair.id, { pin });
 }
 
 /** Each pair with the way nearest its own, each way used once. */
@@ -179,8 +219,8 @@ function matched(pairs: readonly Shape[], dirs: readonly Vec[], way: (s: Shape) 
  * one put by hand, or that an arrow starts from, stays.
  */
 export function morePairs(doc: Doc, m: Measure, id: number, more: number): { move: { pair: Shape; dir: Vec }[]; dirs: Vec[] } {
-  const a = doc.atoms.get(id)!, { move, stay } = drawnPairs(doc, m, id);
-  const way = (s: Shape) => norm(sub(centre(s), a));
+  const { move, stay } = drawnPairs(doc, m, id);
+  const way = (s: Shape) => pairWay(doc, m, id, s);
   const dirs = pairDirs(doc, m, id, move.length + more, stay.map(way), new Set([...move, ...stay].map((s) => s.id)));
   const moved = matched(move, dirs, way);
   return { move: moved, dirs: dirs.filter((d) => !moved.some((x) => x.dir === d)) };
@@ -222,11 +262,7 @@ export function pairAt(doc: Doc, m: Measure, id: number, dir: Vec): { at: Vec; b
 export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: Vec, as?: 'LonePair' | 'LonePairBar'): number[] {
   const plan = dir ? { move: [], dirs: [dir] } : morePairs(doc, m, id, more), own = pairsOn(doc, id).filter(isLonePair);
   const stick = (s: Shape, at: Vec) => { const pin = makePin(doc, 'atom', [id], at, shapeAxis(s)); if (pin) doc.updateShape(s.id, { pin }); };
-  for (const { pair, dir: way } of plan.move) {
-    const { at, box } = pairAt(doc, m, id, way);
-    doc.updateShape(pair.id, box);
-    stick(doc.shapes.get(pair.id)!, at);
-  }
+  for (const { pair, dir: way } of plan.move) movePair(doc, m, id, pair, way);
   // (bars where the atom's own, or all of its structure's, are bars)
   const look = as ?? pairLook(doc, id, own);
   return plan.dirs.map((way) => {

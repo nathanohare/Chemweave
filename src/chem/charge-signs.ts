@@ -85,15 +85,18 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   const byBond = (t: number) => pairs.length > 1 && [1, -1].some((sg) => { const next = (ways: number[]) => Math.min(...ways.map((w) => normAngle(sg * (w - t))), Infinity); return next(bonds) < next(pairs); });
   const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L && atomDrawn(doc, o.id)).flatMap((o) => m.atomBoxes(o));
   const labeled = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 1.8 * L && atomDrawn(doc, o.id) && m.atomBoxes(o).length);
+  const corner = (t: number) => !label.length && bonds.length === 2 && bonds.reduce((sum, b) => { const g = normAngle(b - t); return sum + Math.min(g, 2 * Math.PI - g); }, 0) < 160 * DEG;
   let best = { x: a.x, y: a.y }, least = Infinity;
   for (const out of SIGN_OUT) for (let deg = -180; deg < 180; deg += 15) {
     const d = fromAngle(deg * DEG), at = signAt(doc, m, id, d, size, out), h = size / 2;
     const box = { x1: at.x - h, y1: at.y - h, x2: at.x + h, y2: at.y + h };
     // up and to the right first, then up and to the left or straight up; level with the atom or below it only where nothing above is clear
     const rise = -Math.sin(deg * DEG);
-    let bad = 0.15 * Math.abs(Math.cos(2 * deg * DEG)) + (rise < -0.1 ? 1.6 : rise < 0.4 ? 0.8 : 0) + (Math.cos(deg * DEG) < -0.1 ? 0.25 : 0) + 1.5 * out;
+    let bad = 0.15 * Math.abs(Math.cos(2 * deg * DEG)) + (rise < -0.1 ? 1.6 : rise < 0.4 ? 0.8 : 0) * (label.length ? 1 : 0.4) + (Math.cos(deg * DEG) < -0.1 ? 0.25 : 0) + 1.5 * out;
     // (between two pairs rather than between a pair and a bond, whose charge it could be taken for)
     if (byBond(deg * DEG)) bad += 0.7;
+    // (outside a carbon's corner, as its lone pair is, not in the ring)
+    if (corner(deg * DEG)) bad += 3;
     // (out past the rest of the label is what this is to put right)
     if (blocked(d)) bad += 1;
     if (others.some((b) => apart(b, box) < 0.12 * L)) bad += 0.8;
