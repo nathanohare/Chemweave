@@ -8805,6 +8805,12 @@ export class Editor {
     // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down, a ribbon
     // fly-out menu (Align), a ribbon group dropped down from its button or the Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
     if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar, .rb-fly-menu, .rb-popped')) return;
+    // (and Delete and Backspace in any other pop-up on the page: Shape Styles, a color menu, Insert ▸ Shapes, Scheme
+    // Format, a pane's settings, a right-click menu; Esc there is the pop-up's own business, each closes on it)
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !inOwnDialogHost) {
+      const pop = target?.closest?.('[role="dialog"], [role="menu"]');
+      if (pop && !pop.contains(this.host)) return;
+    }
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }
@@ -8892,7 +8898,7 @@ export class Editor {
     }
     const place: KeyContext = hs?.kind === 'atom' ? 'atom' : hs?.kind === 'bond' ? 'bond' : 'space';
     for (const ctx of (this.slideKeys ? [place, 'slides', 'command'] : [place, 'command']) as KeyContext[]) {
-      const action = keymap.lookup(ctx, chord);
+      const action = keymap.lookup(ctx, chord, e);
       if (action && this.runAction(action, hs)) {
         e.preventDefault();
         this.inputTs = e.timeStamp;
@@ -9544,8 +9550,9 @@ export class Editor {
       else if (e.key === 'Escape') { e.preventDefault(); finish(true); }
       else if ((e.ctrlKey || e.metaKey) && (e.code === 'Equal' || e.key === '=' || e.key === '+')) {
         // Ctrl+Shift+= raises the selected characters, Ctrl+= lowers them; again puts them back
+        // (Ctrl++ raises too, from a key that types + on its own, as in a text box)
         e.preventDefault();
-        toggle(e.shiftKey ? 'sup' : 'sub');
+        toggle(e.shiftKey || e.key === '+' ? 'sup' : 'sub');
       } else if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[biu]$/i.test(e.key)) {
         // Ctrl+B, Ctrl+I, Ctrl+U on the selected characters (or what is typed next), as in a text box
         e.preventDefault();
@@ -10133,9 +10140,11 @@ export class Editor {
     };
     if (c) hide(c.id);
     const id = c?.id ?? null;
+    const r = this.r;
     const host = {
       host: this.host,
-      view: this.r.view,
+      // (read as it is used: a zoom or a view restored puts a new one in its place)
+      get view() { return r.view; },
       toScreen: (p: Vec) => this.r.toScreen(p),
       measure: (t: string, size: number, family: string, style: string) => measureText(t, size, family, style),
       defaultSize: base?.size ?? st.captionSize,
@@ -10484,9 +10493,11 @@ export class Editor {
     this.r.geoEdit = id;
     doc.dirtyRects.push(shapeBox(s));
     this.requestScene();
+    const r = this.r;
     const host = {
       host: this.host,
-      view: this.r.view,
+      // (read as it is used: a zoom or a view restored puts a new one in its place)
+      get view() { return r.view; },
       toScreen: (p: Vec) => this.r.toScreen(p),
       measure: (t: string, sz: number, family: string, style: string) => measureText(t, sz, family, style),
       defaultSize: size,
@@ -10587,9 +10598,11 @@ export class Editor {
     };
     this.r.tableEdit = { id, table: t0, part };
     repaint(t0);
+    const r = this.r;
     const host = {
       host: this.host,
-      view: this.r.view,
+      // (read as it is used: a zoom or a view restored puts a new one in its place)
+      get view() { return r.view; },
       toScreen: (p: Vec) => this.r.toScreen(p),
       measure: (t: string, sz: number, family: string, style: string) => measureText(t, sz, family, style),
       defaultSize: size,

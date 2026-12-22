@@ -3,7 +3,7 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
 import { readSpecies } from './species';
@@ -248,7 +248,8 @@ function elementAtom(t: string): { z: number; isotope: number } | null {
  * The structure with these choices made, as a Doc of its own with the same atom and bond ids as
  * the source (so a caller can tell which atoms came from where). An R group typed H at the end of
  * a plain bond can be left out when its neighbor gains an implicit hydrogen. On a metal, a
- * wedge, a hash or inside a chain the H stays drawn. An empty choice
+ * wedge, a hash or inside a chain, or with a charge, an unpaired electron or a mass number of its
+ * own, the H stays drawn. An empty choice
  * leaves the site as drawn.
  */
 export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonly GenericSite[], pick: GenericPick): Doc {
@@ -473,25 +474,42 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         for (const id of s.atoms) {
           if (!tmp.atoms.has(id)) continue;
           if (t !== 'H') { relabel(id, t); continue; }
+          const a = tmp.atoms.get(id)!;
+          // (a mass number the R group has, when it is one of hydrogen's: D or T)
+          const isotope = a.isotope === 2 || a.isotope === 3 ? a.isotope : 0;
+          // one with a charge, an unpaired electron or a mass of its own (the H+ beside an acetate, a
+          // hydride, H•, D) is more than a hydrogen its neighbor shows without it: it always stays drawn
+          const plain = !a.charge && !a.radical && !isotope;
           const bonds = [...(tmp.adj.get(id) ?? [])].map((bid) => tmp.bonds.get(bid)!);
           const b = bonds[0];
           const neighbor = b && tmp.atoms.get(b.a1 === id ? b.a2 : b.a1);
-          // A variable attachment with no substituent disappears. At an ordinary atom the
-          // bond can disappear only if its removal returns exactly one implicit hydrogen: never on
-          // a metal or tin (statedH: their hydrogens are written, not worked out), nor on an atom
-          // bonded to a metal, whose freed valence the metal bond can take instead (Pd–PHMe2 would
-          // become the phosphido Pd–PMe2; Doc.valenceSum)
-          const implicit = (a: Atom): boolean => {
+          // A variable attachment with no substituent disappears. At an ordinary atom the group
+          // can disappear only if the atom then has exactly one more implicit hydrogen, which is
+          // tried on the drawing itself (a ring N's hydrogen comes from its ring, a metal's
+          // neighbor's from what the metal bond takes): never on a metal or tin (statedH: their
+          // hydrogens are written, not worked out), nor where the freed valence goes to a metal bond
+          // instead (Pd–PHMe2 would become the phosphido Pd–PMe2; Doc.valenceSum)
+          const implicit = (a: Atom, bond: Bond): boolean => {
             if (a.multi || a.label || !hasImplicitH(a.z) || statedH(a.z) || isMetal(a.z)) return false;
-            if ([...(tmp.adj.get(a.id) ?? [])].some((bid) => { const bb = tmp.bonds.get(bid)!; return isMetalAtom(tmp.atoms.get(bb.a1 === a.id ? bb.a2 : bb.a1)); })) return false;
-            const used = tmp.valenceSum(a.id);
-            return implicitHydrogens(a.z, used - 1, a.charge) === implicitHydrogens(a.z, used, a.charge) + 1;
+            const hydrogens = () => implicitHydrogens(a.z, tmp.valenceSum(a.id), a.charge);
+            const before = hydrogens();
+            const { id: bondId, a1, a2, order, display, ...rest } = bond;
+            tmp.removeBond(bondId);
+            const after = hydrogens();
+            tmp.addBond(a1, a2, order, display, { ...rest, id: bondId });
+            return after === before + 1;
           };
-          if (bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor))) {
+          if (plain && bonds.length === 1 && b.display === 'solid' && b.order === 1 && neighbor && (neighbor.variable || implicit(neighbor, b))) {
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);
-          } else tmp.updateAtom(id, { z: 1, isotope: 0, label: null, ...fresh });
+          } else if (plain && !bonds.length && !tmp.centresOf.get(id)?.length && tmp.atoms.size > 1) {
+            // (bonded to nothing, there is no hydrogen to show: left as an atom it would add an H to the formula)
+            tmp.removeAtom(id);
+          } else if (isotope && !bonds.length && !a.charge && !a.radical) {
+            // (D or T bonded to nothing, drawn as choosing "D" draws it: a bare atom would take a hydrogen, HD)
+            relabel(id, isotope === 2 ? 'D' : 'T');
+          } else tmp.updateAtom(id, { z: 1, isotope, label: null, ...fresh });
         }
       } else if (tmp.atoms.has(s.atom)) {
         const e = elementAtom(String(v));

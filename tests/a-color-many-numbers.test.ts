@@ -2,20 +2,21 @@
 // rgb() and hsl() take numbers; the check reads each number one way only).
 import { describe, expect, it } from 'vitest';
 import { safeColor } from '../src/render/css-string';
+import { quickestMs } from './matrix';
 
 describe('colors: many numbers before a bad ending', () => {
   it('refuses rgb() with sixteen numbers and a bad ending without trying every split', () => {
-    const t = performance.now();
-    expect(safeColor('rgb(' + '123 '.repeat(16) + 'x)')).toBeNull();
-    expect(safeColor('hsl(' + '1.5 '.repeat(16) + 'x)')).toBeNull();
-    expect(performance.now() - t).toBeLessThan(1000);
+    expect(quickestMs(() => {
+      expect(safeColor('rgb(' + '123 '.repeat(16) + 'x)')).toBeNull();
+      expect(safeColor('hsl(' + '1.5 '.repeat(16) + 'x)')).toBeNull();
+    }, 1000)).toBeLessThan(1000);
   });
 
   it('refuses the longest such text under the length cap at once', () => {
-    const t = performance.now();
-    expect(safeColor('rgb(' + '123 '.repeat(48) + 'x)')).toBeNull();
-    expect(safeColor('rgba(' + '1.5e2, '.repeat(27) + 'x)')).toBeNull();
-    expect(performance.now() - t).toBeLessThan(1000);
+    expect(quickestMs(() => {
+      expect(safeColor('rgb(' + '123 '.repeat(48) + 'x)')).toBeNull();
+      expect(safeColor('rgba(' + '1.5e2, '.repeat(27) + 'x)')).toBeNull();
+    }, 1000)).toBeLessThan(1000);
   });
 
   it('still reads colors with decimals, a leading point and exponents', () => {

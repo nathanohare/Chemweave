@@ -45,6 +45,10 @@ describe('opening a project file in memory (web version)', () => {
     expect(p.sections.flatMap((s) => compoundsOf(s)).length).toBeGreaterThan(0);
   });
 
+  it('keeps "./project.json" before "/project.json", as the desktop app does', () => {
+    const folder = unpackToMemory(zipSync({ '/project.json': strToU8('{"title": "Other"}'), './project.json': strToU8('{"title": "Example"}') }), 'x.zip');
+    expect(new TextDecoder().decode(folder.files.get('project.json')!)).toBe('{"title": "Example"}');
+  });
   it('opens a zip of the project folder (the one folder inside with a project.json)', () => {
     const files = exampleFiles();
     const folder = unpackToMemory(zipOf({ ...files }, 'Example SI/'), 'Example SI.zip');
@@ -56,11 +60,33 @@ describe('opening a project file in memory (web version)', () => {
     const bytes = zipSync({ 'project.json': strToU8('{"title": "Example"}'), '../evil.txt': strToU8('x'), 'a/../../b.txt': strToU8('x'), 'sections/ok.txt': strToU8('ok') });
     const folder = unpackToMemory(bytes, 'Example.chemsi');
     expect([...folder.files.keys()].sort()).toEqual(['project.json', 'sections/ok.txt']);
-    expect(entryPath('/etc/passwd')).toBeNull();
-    expect(entryPath('C:/x.txt')).toBeNull();
+    // (a name from the top of a disk stays inside the project under a safe name, as the Windows app keeps it: maintainer, 2026-12-21)
+    expect(entryPath('/etc/passwd')).toBe('etc/passwd');
+    expect(entryPath('C:/x.txt')).toBe('C_/x.txt');
+    expect(entryPath('C:/../../x.txt')).toBeNull();
     expect(entryPath('a\\b.txt')).toBe('a/b.txt');
     expect(entryPath('folder/')).toBeNull();
     expect(entryPath('./x')).toBe('x'); // (stays in the folder: kept, as the desktop app keeps it)
+  });
+
+  it('keeps names from the top of a disk ("/x", "C:x") inside the project, none lost, and says the new ones', () => {
+    const bytes = zipSync({
+      '/notes.txt': strToU8('from the top'), 'notes.txt': strToU8('own'), 'C:data.csv': strToU8('drive'), 'C_data.csv': strToU8('own data'),
+      '/project.json': strToU8('{"title": "Other"}'), 'project.json': strToU8('{"title": "Example"}'), 'D:\\spectra\\a.txt': strToU8('spectrum'), '/../out.txt': strToU8('x'),
+    });
+    const folder = unpackToMemory(bytes, 'Example.chemsi');
+    const text = Object.fromEntries([...folder.files].map(([k, v]) => [k, new TextDecoder().decode(v)]));
+    expect(text['project.json']).toBe('{"title": "Example"}');
+    expect(text['C_data.csv']).toBe('own data');
+    expect(text['_C_data.csv']).toBe('drive');
+    expect(text['D_/spectra/a.txt']).toBe('spectrum');
+    expect([text['notes.txt'], text['_notes.txt']].sort()).toEqual(['from the top', 'own']);
+    expect(Object.keys(text)).toHaveLength(7);
+    expect(folder.renamed).toEqual(expect.arrayContaining(['C:data.csv → _C_data.csv', 'D:/spectra/a.txt → D_/spectra/a.txt', 'project.json → _project.json', 'notes.txt → _notes.txt']));
+    // (and a save keeps them all)
+    expect([...unpackToMemory(packMemory(folder), 'Example.chemsi').files.keys()].sort()).toEqual(Object.keys(text).sort());
+    // (a whole project named so opens)
+    expect(isProjectZip(zipSync({ '/My SI/project.json': strToU8('{}') }))).toBe(true);
   });
 
   it('refuses a file that is not a zip, or holds no project', () => {
@@ -116,12 +142,13 @@ describe('opening a project file in memory (web version)', () => {
       expect(folder.renamed.sort()).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`, `${prefix}SNAPSHOTS/mine.zip → ${prefix}_SNAPSHOTS/mine.zip`]);
       expect(Object.keys(unzipSync(packMemory(folder))).sort()).toEqual(['_Build/notes.txt', '_SNAPSHOTS/mine.zip', 'project.json', 'snapshots/x.zip']);
     }
-    // (a zip tool's entry for an empty build/ is a build folder too, as it is in the desktop app; one deeper down, or that would leave the project, isn't)
+    // (a zip tool's entry for an empty build/ is a build folder too, as it is in the desktop app; one deeper down, or that would leave the project, isn't; one named from the top, "/build/", is kept as build/)
     for (const prefix of ['', 'My SI/']) {
       expect(made(['project.json', 'build/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
       expect(made(['project.json', 'build/old/', 'Build/notes.txt'].map((n) => prefix + n)).renamed).toEqual([`${prefix}Build/notes.txt → ${prefix}_Build/notes.txt`]);
     }
-    for (const dir of ['sections/build/', '../build/', '/build/', 'build2/', 'Build/']) expect(made(['project.json', dir, 'Build/notes.txt']).renamed).toEqual([]);
+    expect(made(['project.json', '/build/', 'Build/notes.txt']).renamed).toEqual(['Build/notes.txt → _Build/notes.txt']);
+    for (const dir of ['sections/build/', '../build/', 'build2/', 'Build/']) expect(made(['project.json', dir, 'Build/notes.txt']).renamed).toEqual([]);
     // (alone, or deeper in the project, a Build/ keeps its name)
     const alone = made(['project.json', 'Build/notes.txt', 'sections/build/a.txt', 'sections/Build/b.txt']);
     expect(alone.renamed).toEqual([]);
@@ -129,6 +156,14 @@ describe('opening a project file in memory (web version)', () => {
     // (none lost when the new name is taken, or two are the person's own)
     const many = made(['project.json', 'build/undo.json', 'Build/a.txt', 'BUILD/a.txt', '_build/a.txt']);
     expect(Object.values(unzipSync(packMemory(many))).map((b) => new TextDecoder().decode(b)).sort()).toEqual(['BUILD/a.txt', 'Build/a.txt', '_build/a.txt', 'project.json']);
+  });
+
+  it('a file named from the top of a disk never takes the name of the project’s own', () => {
+    for (const other of ['/sections/a/text.md', '\\sections\\a\\text.md']) {
+      const folder = unpackToMemory(zipSync({ 'project.json': strToU8('{}'), [other]: strToU8('other'), 'sections/a/text.md': strToU8('own') }), 'SI.chemsi');
+      expect(new TextDecoder().decode(folder.files.get('sections/a/text.md')!), other).toBe('own');
+      expect([...folder.files.values()].map((b) => new TextDecoder().decode(b)), other).toContain('other');
+    }
   });
 
   it('refuses to pack a folder with no project.json', () => {
