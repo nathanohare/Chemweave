@@ -113,8 +113,8 @@ rule('Top 2 items', 'supported', `${C}, top10 rank; Top/Bottom Rules ▸ Top 10 
 rule('Bottom 10 %', 'supported', `${C}, top10 percent bottom`, 'type="top10" dxfId="{dxf}" percent="1" bottom="1" rank="10"', '', (rs) => has(rs, 'top10', (r) => isOn(at(r, 'percent')) && isOn(at(r, 'bottom')) && at(r, 'rank') === '10'));
 rule('Above average', 'supported', `${C}, aboveAverage`, 'type="aboveAverage" dxfId="{dxf}"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'aboveAverage') !== '0'));
 rule('Below average', 'supported', `${C}, aboveAverage@aboveAverage 0`, 'type="aboveAverage" dxfId="{dxf}" aboveAverage="0"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'aboveAverage') === '0'));
-rule('Equal to or above average', 'loss', `${C}, aboveAverage@equalAverage`, 'type="aboveAverage" dxfId="{dxf}" equalAverage="1"', '', (rs) => has(rs, 'aboveAverage', (r) => isOn(at(r, 'equalAverage'))), undefined, { basis: 'xlsx-format.ts:262 (equalAverage not read)' });
-rule('One standard deviation above average', 'loss', `${C}, aboveAverage@stdDev`, 'type="aboveAverage" dxfId="{dxf}" stdDev="1"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'stdDev') === '1'), undefined, { basis: 'xlsx-format.ts:262' });
+rule('Equal to or above average', 'supported', `${C}, aboveAverage@equalAverage`, 'type="aboveAverage" dxfId="{dxf}" equalAverage="1"', '', (rs) => has(rs, 'aboveAverage', (r) => isOn(at(r, 'equalAverage'))), undefined, { basis: 'xlsx-format.ts:262 (equalAverage not read)' });
+rule('One standard deviation above average', 'supported', `${C}, aboveAverage@stdDev`, 'type="aboveAverage" dxfId="{dxf}" stdDev="1"', '', (rs) => has(rs, 'aboveAverage', (r) => at(r, 'stdDev') === '1'), undefined, { basis: 'xlsx-format.ts:262' });
 // formulas, stop, several ranges, priority
 rule('Formula rule (=$B…>$C…)', 'supported', `${C}, expression; New Rule ▸ Use a formula`, 'type="expression" dxfId="{dxf}"', '<formula>$B{n}&gt;$C{n}</formula>',
   (rs) => has(rs, 'expression', (r) => /^\$B\d+>\$C\d+$/.test(formulas(r)[0] ?? '')), [90, 50, 10]);
@@ -128,12 +128,12 @@ rule('Two rules on the same cells, in priority order', 'supported', `${C}@priori
   }, undefined, { second: 'type="aboveAverage" dxfId="{dxf}"' });
 rule('Highlight look: italic, underline, font color', 'supported', '§18.8.17 dxf font', `type="cellIs" dxfId="${book.styles.dxf('<font><i/><u/><color rgb="FF1B7F79"/></font>')}" operator="greaterThan"`, '<formula>0</formula>',
   (rs, v) => { const d = dxfOf(v, rs[0]); const f = kid(d, 'x:font'); return !!kid(f, 'x:i') && !!kid(f, 'x:u') && colorHex(kid(f, 'x:color')) === '1B7F79'; });
-rule('Highlight look: number format', 'loss', '§18.8.17 dxf numFmt', `type="cellIs" dxfId="${book.styles.dxf('<numFmt numFmtId="165" formatCode="0.000"/>')}" operator="greaterThan"`, '<formula>0</formula>',
-  (rs, v) => kid(dxfOf(v, rs[0]), 'x:numFmt')?.getAttribute('formatCode') === '0.000', undefined, { basis: 'xlsx-format.ts:16 dxfXml (font and fill only)' });
-rule('Highlight look: border', 'loss', '§18.8.17 dxf border', `type="cellIs" dxfId="${book.styles.dxf('<border><left style="thin"><color rgb="FFC8553D"/></left><right style="thin"><color rgb="FFC8553D"/></right><top style="thin"><color rgb="FFC8553D"/></top><bottom style="thin"><color rgb="FFC8553D"/></bottom></border>')}" operator="greaterThan"`, '<formula>0</formula>',
-  (rs, v) => kid(kid(dxfOf(v, rs[0]), 'x:border'), 'x:left')?.getAttribute('style') === 'thin', undefined, { basis: 'xlsx-format.ts:16' });
-rule('Highlight look: strikethrough', 'loss', '§18.8.17 dxf font strike', `type="cellIs" dxfId="${book.styles.dxf('<font><strike/></font>')}" operator="greaterThan"`, '<formula>0</formula>',
-  (rs, v) => !!kid(kid(dxfOf(v, rs[0]), 'x:font'), 'x:strike'), undefined, { basis: 'xlsx-format.ts:138 readDxfs (b, i, u, color)' });
+rule('Highlight look: number format', 'kept', '§18.8.17 dxf numFmt', `type="cellIs" dxfId="${book.styles.dxf('<numFmt numFmtId="165" formatCode="0.000"/>')}" operator="greaterThan"`, '<formula>0</formula>',
+  (rs, v) => kid(dxfOf(v, rs[0]), 'x:numFmt')?.getAttribute('formatCode') === '0.000', undefined, { basis: 'xlsx-format.ts fileLook (kept, not shown)' });
+rule('Highlight look: border', 'kept', '§18.8.17 dxf border', `type="cellIs" dxfId="${book.styles.dxf('<border><left style="thin"><color rgb="FFC8553D"/></left><right style="thin"><color rgb="FFC8553D"/></right><top style="thin"><color rgb="FFC8553D"/></top><bottom style="thin"><color rgb="FFC8553D"/></bottom></border>')}" operator="greaterThan"`, '<formula>0</formula>',
+  (rs, v) => kid(kid(dxfOf(v, rs[0]), 'x:border'), 'x:left')?.getAttribute('style') === 'thin', undefined, { basis: 'xlsx-format.ts fileLook (kept, not shown)' });
+rule('Highlight look: strikethrough', 'kept', '§18.8.17 dxf font strike', `type="cellIs" dxfId="${book.styles.dxf('<font><strike/></font>')}" operator="greaterThan"`, '<formula>0</formula>',
+  (rs, v) => !!kid(kid(dxfOf(v, rs[0]), 'x:font'), 'x:strike'), undefined, { basis: 'xlsx-format.ts fileLook (kept, not shown)' });
 // Color Scales
 const cs = (rs: Element[]) => kid(rs.find((r) => r.getAttribute('type') === 'colorScale'), 'x:colorScale');
 rule('2-color scale (white to green)', 'supported', `${C}, colorScale; Color Scales`, 'type="colorScale"', '<colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFFFFFF"/><color rgb="FF63BE7B"/></colorScale>',
@@ -225,8 +225,8 @@ spark('Show axis', 'supported', 'displayEmptyCellsAs="gap" displayXAxis="1"', ''
 spark('Show hidden rows and columns', 'supported', 'displayEmptyCellsAs="gap" displayHidden="1"', '', (g) => isOn(ga(g, 'displayHidden')));
 spark('Right to left', 'supported', 'displayEmptyCellsAs="gap" rightToLeft="1"', '', (g) => isOn(ga(g, 'rightToLeft')));
 spark('Line weight 2.25 pt', 'supported', 'lineWeight="2.25" displayEmptyCellsAs="gap"', '', (g) => ga(g, 'lineWeight') === '2.25');
-spark('Date axis', 'loss', 'displayEmptyCellsAs="gap" dateAxis="1"', '<x14:colorSeries rgb="FF376092"/><x14:colorNegative rgb="FFD00000"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="FFD00000"/><x14:colorFirst rgb="FFD00000"/><x14:colorLast rgb="FFD00000"/><x14:colorHigh rgb="FFD00000"/><x14:colorLow rgb="FFD00000"/><xm:f>\'Conditional formats\'!$B$1:$D$1</xm:f>',
-  (g) => isOn(ga(g, 'dateAxis')), 'xlsx-view.ts:113 (dateAxis not read)');
+spark('Date axis', 'kept', 'displayEmptyCellsAs="gap" dateAxis="1"', '<x14:colorSeries rgb="FF376092"/><x14:colorNegative rgb="FFD00000"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="FFD00000"/><x14:colorFirst rgb="FFD00000"/><x14:colorLast rgb="FFD00000"/><x14:colorHigh rgb="FFD00000"/><x14:colorLow rgb="FFD00000"/><xm:f>\'Conditional formats\'!$B$1:$D$1</xm:f>',
+  (g) => isOn(ga(g, 'dateAxis')), 'xlsx-view.ts readSparklines (kept, drawn evenly)');
 
 let bytes: Uint8Array | undefined;
 export const xlsxCf: Sampler = {

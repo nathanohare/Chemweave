@@ -111,6 +111,7 @@ function cumulativeNames(f: string, old: boolean): string {
     const ch = f[i];
     if (ch === '"' || ch === "'") {
       let j = i + 1;
+      // bounded: to the end of the formula, one or two characters a step
       while (j < f.length && !(f[j] === ch && f[j + 1] !== ch)) j += f[j] === ch ? 2 : 1;
       out += f.slice(i, j + 1);
       i = j + 1;

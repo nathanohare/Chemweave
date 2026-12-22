@@ -2652,6 +2652,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const savedSheetOf = (_el: Element, si: number): ModelSheet | undefined => savedSheets[si];
   /** The workbook's saved structures, by the SMILES each was saved as: a cell copied in Excel is told by it. */
   const savedStructures = new Map<string, ModelCell>();
+  /** And the prints of the ChemDraw objects they were saved as. */
+  const savedCdx = new Set<string>();
+  for (const x of model?.sheets ?? []) for (const c of x.cells ?? []) if (c.structure && c.cdx) savedCdx.add(c.cdx);
   for (const x of model?.sheets ?? []) for (const c of x.cells ?? []) if (c.structure && typeof c.wrote === 'string' && c.wrote && !savedStructures.has(c.wrote)) savedStructures.set(c.wrote, c);
   /** Where Excel moved a sheet's columns and rows, from its hidden grid name. */
   const moverOf = (el: Element, ms: ModelSheet): Mover => {
@@ -3308,8 +3311,13 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // a structure saved here as a ChemDraw object: known by the cell named in its own data (which
         // Excel keeps), else by its VML shape's name, else by its ChemDraw data being one saved here,
         // else (a ChemDraw object over a structure cell, in a workbook with structures saved as objects) by where it is
-        if (!ms || !ms.cells.some((x) => x.cdx)) return true;
         const bin = o.parts.find((p) => p.rel.endsWith('/oleObject') || p.rel.endsWith('/package'));
+        if (!ms || !ms.cells.some((x) => x.cdx)) {
+          // (a structure cell copied in Excel to another sheet: its object goes with the structure put back in the copy)
+          if (!savedCdx.size || !bin || !o.at || !s.cell(o.at[1], o.at[0])?.structure) return true;
+          const copied = chemdrawCdx(bin.bytes);
+          return !copied || !savedCdx.has(bytesHash(copied));
+        }
         const cdx = bin ? chemdrawCdx(bin.bytes) : null;
         const print = cdx ? bytesHash(cdx) : null;
         const ref = (bin ? oleCellTag(bin.bytes) : null) ?? structureOleRef(o);
@@ -3329,9 +3337,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const over = chemdraw && home && s.cell(home[1], home[0])?.structure;
         if (!mc && !same && !over) return true;
         if (same) {
-          // (a copy of it made in Excel carries the same cell and data: left out, and said)
+          // (a copy of it made in Excel carries the same cell and data: left out, and said, unless its cell was copied with it and is a structure too)
           const key = ref ?? `${print}@${o.at?.join(',') ?? ''}`;
-          if (ownSeen.has(key)) ownCopies++;
+          if (ownSeen.has(key) && !over) ownCopies++;
           ownSeen.add(key);
           return false;
         }
