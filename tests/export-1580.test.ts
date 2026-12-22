@@ -50,7 +50,7 @@ describe('Numbers too wide for their column in the picture of an embedded workbo
   };
 
   it('are left on their lines with Wrap Text on when each line fits, and text wraps too', () => {
-    // (a date on two lines, each short enough: 1 March 2026 is day 46082 in Excel's calendar)
+    // (a date on two lines, each short enough, a line break between them: 1 March 2026 is day 46082 in Excel's calendar)
     expect(shown('46082', { numFmt: 'd mmmm yyyy', wrap: true }).map((x) => x.text)).toEqual(['1 March', '2026']);
     expect(shown('melting point', { wrap: true }).map((x) => x.text)).toEqual(['melting', 'point']);
     expect(shown('melting point', {}).map((x) => x.text)).toEqual(['melting point']);
@@ -109,8 +109,8 @@ describe('Numbers too wide for their column', () => {
 
   it('print as #### with Wrap Text on, unless the format breaks the line itself', () => {
     expect(printed(['12345678.9'], (s) => s.patchStyle(column(1), { numFmt: '#,##0.00', wrap: true }))).toEqual(['#########']);
-    // (a date on two lines, each short enough: 1 January 2026 is day 46023 in Excel's calendar)
-    expect(printed(['46023'], (s) => s.patchStyle(column(1), { numFmt: 'd mmmm yyyy', wrap: true }))).toEqual(['1 January 2026']);
+    // (a date on two lines, each short enough, a line break between them: 1 January 2026 is day 46023 in Excel's calendar)
+    expect(printed(['46023'], (s) => s.patchStyle(column(1), { numFmt: 'd mmmm yyyy', wrap: true }))).toEqual(['1 January2026']);
   });
 
   it('are never broken at the spaces between their digits', () => {

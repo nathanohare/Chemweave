@@ -40,15 +40,49 @@ export function generalNumber(n: number): string {
   return s === '-0' ? '0' : s;
 }
 
+/** A cell whose text is turned, in pixels: its size, a line's height, the font's size, the space at the sides, how the text is aligned, and how far in from the right and bottom it is cut. */
+export interface TurnedCell { w: number; h: number; line: number; size?: number; pad?: number; align?: string; valign?: string; cut?: number }
+
+/** Where text turned `rotate` degrees (255: its letters stacked) and `tw` wide on `rows` lines sits in its cell: the middle of the text, from the cell's top left corner. The grid, the printed page and the picture of an embedded workbook all use it. */
+export function turnedPlace(rotate: number, tw: number, rows: number, cell: TurnedCell): { x: number; y: number } {
+  const a = rotate === 255 ? 0 : (rotate * Math.PI) / 180, th = rows * cell.line, pad = cell.pad ?? 3;
+  const bw = Math.abs(tw * Math.cos(a)) + Math.abs(th * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(th * Math.cos(a));
+  return {
+    x: cell.align === 'left' ? pad + bw / 2 : cell.align === 'center' ? cell.w / 2 : cell.w - pad - bw / 2,
+    y: cell.valign === 'top' ? 2 + bh / 2 : cell.valign === 'middle' ? cell.h / 2 : cell.h - 2 - bh / 2,
+  };
+}
+
+/** Whether all of a turned text's letters are inside its cell where turnedPlace puts it (the empty room over and under the letters of a line may reach past the edge). */
+export function turnedInside(text: string, rotate: number, cell: TurnedCell, widthOf: (text: string) => number): boolean {
+  const right = cell.w - (cell.cut ?? 0) + 1e-6, bottom = cell.h - (cell.cut ?? 0) + 1e-6, size = cell.size ?? cell.line / 1.22;
+  const chars = [...text], stacked = rotate === 255, at = turnedPlace(rotate, stacked ? cell.line : widthOf(text), stacked ? chars.length : 1, cell);
+  // from the middle of a line: digits and signs reach 0.45 of the font's size up and 0.35 down, brackets, commas and the like 0.55 down
+  const up = 0.45 * size, down = (/^[\d.+\-−–%E#: ]*$/.test(text) ? 0.35 : 0.55) * size;
+  if (stacked) {
+    const half = Math.max(0, ...chars.map(widthOf)) / 2, mid = ((chars.length - 1) / 2) * cell.line;
+    return at.x - half >= -1e-6 && at.x + half <= right && at.y - mid - up >= -1e-6 && at.y + mid + down <= bottom;
+  }
+  const a = (rotate * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a), half = widthOf(text) / 2;
+  return [[-half, -up], [half, -up], [half, down], [-half, down]].every(([u, v]) => {
+    const x = at.x + u * cs + v * sn, y = at.y - u * sn + v * cs;
+    return x >= -1e-6 && x <= right && y >= -1e-6 && y <= bottom;
+  });
+}
+
 /**
- * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where the cell is
- * long enough for it, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
+ * A number in a cell whose text is turned (`rotate` in degrees, 255 for stacked letters): as it is shown where all of it is
+ * inside the cell, else shortened (General) or ### as in a narrow column, so a sign or a digit is never cut off.
  */
-export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: { w: number; h: number; line: number }, widthOf: (text: string) => number): string {
-  const a = (rotate * Math.PI) / 180, stacked = rotate === 255;
-  const room = stacked ? cell.h : Math.min(cell.w / Math.max(1e-6, Math.abs(Math.cos(a))), cell.h / Math.max(1e-6, Math.abs(Math.sin(a))));
-  const long = (t: string) => (stacked ? t.length * cell.line : widthOf(t));
-  return numberFitting(n, text, fmt, room, long);
+export function turnedNumber(n: number, text: string, fmt: string | undefined, rotate: number, cell: TurnedCell, widthOf: (text: string) => number): string {
+  const inside = (t: string) => turnedInside(t, rotate, cell, widthOf);
+  if (inside(text)) return text;
+  const less = !fmt || /^general$/i.test(fmt) ? generalFitting(n, inside) : null;
+  if (less !== null) return less;
+  // (as many # as go in: a longer row of them never fits where a shorter one doesn't, and none is longer than the cell's two sides)
+  let k = 1, over = 2 + Math.floor((Math.max(0, cell.w) + Math.max(0, cell.h)) / Math.max(1, rotate === 255 ? cell.line : widthOf('#')));
+  while (over - k > 1) { const m = (k + over) >> 1; if (inside('#'.repeat(m))) k = m; else over = m; }
+  return '#'.repeat(k);
 }
 
 /**

@@ -7,7 +7,7 @@ import { cssFamily } from './css-string';
 import { dataUrl, imageSize, pictureMime } from './images';
 import type { Value } from '../sheet/values';
 import type { CellStyle, Workbook } from '../sheet/workbook';
-import { formatValue, numberFitting, numberWrapping, turnedNumber, wrapWords } from '../sheet/numfmt';
+import { formatValue, numberFitting, numberWrapping, turnedNumber, turnedPlace, wrapWords } from '../sheet/numfmt';
 import { themeOf } from '../sheet/themes';
 import { cellMarks } from '../sheet/print-marks';
 import { documentMeasure } from '../text/font-measure';
@@ -194,15 +194,15 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
         // turned text stays in its cell: at an angle, or stacked a letter to a line (255)
         clipTo(left, right);
         text = text.replace(/\s*\n/g, ' ');
-        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, { w: cw, h: ch, line: lineH }, widthOf);
+        const cell = { w: cw, h: ch, line: lineH, size, pad, align, valign: st.valign };
+        if (typeof v === 'number') text = turnedNumber(v, text, st.numFmt, st.rotate, cell, widthOf);
         const stacked = st.rotate === 255;
         const rows1 = stacked ? [...text] : [text];
-        const a = stacked ? 0 : (st.rotate * Math.PI) / 180;
-        const tw = stacked ? lineH : widthOf(text), th = rows1.length * lineH;
-        const bw = Math.abs(tw * Math.cos(a)) + Math.abs(th * Math.sin(a)), bh = Math.abs(tw * Math.sin(a)) + Math.abs(th * Math.cos(a));
-        const cx = align === 'left' ? left + pad + bw / 2 : align === 'center' ? x : right - pad - bw / 2;
-        const cy = st.valign === 'top' ? top + 2 + bh / 2 : st.valign === 'middle' ? (top + bottom) / 2 : bottom - 2 - bh / 2;
-        const words = rows1.map((line, i) => `<text x="${cx}" y="${cy - th / 2 + i * lineH + lineH * 0.78}" ${face} text-anchor="middle"${look}${a ? ` transform="rotate(${-st.rotate!} ${cx} ${cy})"` : ''}>${esc(line)}</text>`);
+        const a = stacked ? 0 : st.rotate, tw = stacked ? lineH : widthOf(text), th = rows1.length * lineH;
+        const at = turnedPlace(st.rotate, tw, rows1.length, cell), cx = left + at.x, cy = top + at.y;
+        // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
+        const fit = typeof v === 'number' && !stacked && tw > 0 ? ` textLength="${tw.toFixed(2)}" lengthAdjust="spacingAndGlyphs"` : '';
+        const words = rows1.map((line, i) => `<text x="${cx}" y="${cy - th / 2 + i * lineH + lineH * 0.78}" ${face} text-anchor="middle"${look}${fit}${a ? ` transform="rotate(${-a} ${cx} ${cy})"` : ''}>${esc(line)}</text>`);
         texts.push(`<g ${clip}>${words.join('')}</g>`);
         continue;
       }
@@ -219,7 +219,7 @@ export function cellsPicture(book: Workbook, measure: Measure = plainMeasure): O
       // a number too wide for its column: fewer decimals (General), else #### as in Excel, never cut
       let fit = '';
       if (typeof v === 'number') {
-        const room = cw - 4 - (pad - 3);
+        const room = cw - 2 * pad;
         text = numberFitting(v, text, st?.numFmt, room, widthOf);
         // (nor cut where the picture is drawn in a wider font than was measured: the width it has is said)
         const tw = widthOf(text);
