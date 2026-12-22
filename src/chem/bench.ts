@@ -16,10 +16,8 @@ import { SAME_IN_BRACKETS, SLASH_REMARK, anotherSubstance, closedCup, isBulk, ow
 // for old WebKit.)
 const toNum = (s: string) => Number(s.replace('−', '-').replace(/,/g, ''));
 
-const TEMPERATURE = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*[−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/i;
-/** The same, for every temperature in a text. */
 // redos-ok: read from one source's value, a line or two of a record
-const TEMPERATURES = new RegExp(TEMPERATURE.source, 'gi');
+const TEMPERATURES = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*[−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(?:°|deg(?:rees?)?\s*)?\s*([CFK])\b/gi;
 const DENSITY = /(?:^|[^\d.,]|[^\d][.,])([−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|–|−|-|±|\+\s*\/?\s*[−-]|\+\s*or\s*[−-]|plus or minus)\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)?\s*(g(?:m|rams?)?\s*\/\s*(?:cu\s*-?\s*cm|cm3|cm³|ml|mL)|kg\s*\/\s*(?:m\s*\^?\s*3|m³|cu\s*m|L\b|l\b)|g\s*\/\s*(?:L|l|liter|litre)\b)/gi;
 // a temperature written after a density ("at 20 °C", "@ 25", "20 °C/4 °C", "at 20 deg C"): with
 // "at" or "@" before it, or a degree or C, F or K after it
@@ -76,7 +74,7 @@ export function readTemperature(texts: string[]): number | null {
   for (const raw of texts) {
     const t = withLeadingZero(raw);
     // (a range "-42 to -41 °C" or "40-42 °C": the first number)
-    const m = TEMPERATURE.exec(t);
+    const m = t.matchAll(TEMPERATURES).next().value;
     if (!m) continue;
     const v = toNum(m[1]);
     const u = m[2].toUpperCase();
