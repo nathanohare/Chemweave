@@ -112,7 +112,7 @@ export const CORRECTIONS = {
   20715017: { formula: null, mw: null, smiles: null }, // Iron sorbitex
   31339: { formula: null, mw: null, smiles: null }, // Sucrose acetate isobutyrate
   // a value of another compound, or of another form
-  46893156: { vp: null, mp: null, density: null }, // Emamectin: the benzoate's
+  46893156: { mw: 886.13, vp: null, mp: null, density: null }, // Emamectin: the benzoate's
   117971: { mp: null, flash: null }, // 1,5-Diisopropylnaphthalene: the 2,6 isomer's
   11192: { mw: 183.47, density: null }, // Zinc acetate: zinc sulfide's
   // molar masses PubChem gives to three figures or fewer
