@@ -5,7 +5,7 @@ Fixed: Files: a compressed metafile (.emz or .wmz) on a PowerPoint slide keeps i
 Fixed: Files: links in the shapes of a diagram are kept when a Word document is saved.
 Fixed: Files: a structure that came from a ChemDraw object in a Word document stays an object that opens in ChemDraw after it is turned, instead of becoming a picture.
 Fixed: Files: pictures in an RTF file saved as enhanced metafiles, as Windows bitmaps, or as Windows metafiles that hold one bitmap are read, instead of being left out.
-Fixed: Files: a table of contents, table of figures, index or table of authorities in an RTF file opens as a live one that keeps itself up to date, when everything it lists is a heading, caption or marked entry of the text. Any other stays as its lines.
+Fixed: Files: a table of contents, table of figures, index or table of authorities in an RTF file opens as a live one that keeps itself up to date, when everything it lists is a heading, caption or marked index entry of the text. Any other stays as its lines.
 Fixed: Files: index entries marked in an RTF file the way the format itself marks them are read, instead of being left out or shown as text.
 Fixed: Document: the alignment commands change a table column that came from an RTF or OpenDocument (.odt) file.
 Fixed: Files: an OpenDocument (.odt) file keeps the table of contents, instead of leaving it out. One that lists more than headings 1 to 3 opens as its lines.
