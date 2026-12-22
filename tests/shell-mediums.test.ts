@@ -17,7 +17,8 @@ import { captionReading, placeSpecies } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
 import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
-import { moveItemShape, plainMeasure, setRoleLimits } from '../src/chem/reaction';
+import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
+import { moveStructure } from '../src/chem/move-structure';
 import { StepCache } from '../src/chem/step-cache';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
@@ -30,7 +31,7 @@ import { foundInContents, libraryPart, numberedLeft, saltMolfile, structuresIn, 
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
-import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, queryNotes, readMolfile } from '../src/io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, molNoteSentences, queryNotes, readMolfile } from '../src/io/chem-formats';
 import { batchSummary } from '../src/io/batch-convert';
 import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
@@ -509,7 +510,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => {}, placeClear: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
-      moveWithBrackets: runnable(body('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape }),
+      moveStructure,
     });
     // (handled: Paste doesn't go on to put the file's lines in a text box)
     expect(await pasteReaction(rxn, { x: 0, y: 0 })).toBe(true);
@@ -528,7 +529,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
       flash: (m: string) => flashes.push(m), finishTyping: () => {}, renderer: { useStyle: () => {} },
       editor: { measure: () => plainMeasure(doc), cleanUpReaction: () => { throw new Error('Clean Up Reaction failed'); }, placeClear: () => {}, changed: () => {} },
       placingPage: () => null, selectPastedReaction: () => {}, keepPasteInside: async () => {},
-      moveWithBrackets: runnable(body('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape }),
+      moveStructure,
     });
     await pasteReaction(rxn, { x: 0, y: 0 });
     expect(doc.atoms.size).toBe(0);
@@ -629,7 +630,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
   ];
   const make = (copied: string[], flashes: string[]) => runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
     chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => rows, flash: (m: string) => flashes.push(m),
-    reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
+    reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
   });
   it('copies it as an RXN file', async () => {
     const copied: string[] = [], flashes: string[] = [];
@@ -648,7 +649,7 @@ describe('Copy Reaction as RXN takes a species whose SMILES was too deep to writ
     const plain = rows.map((r) => ({ ...r, tooDeep: undefined }));
     await runnable<(as: 'smiles' | 'rxn') => Promise<void>>(body('async function copyReaction('), 'copyReaction', {
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, pickedStep: () => ({}), stepSpecies: async () => plain, flash: (m: string) => flashes.push(m),
-      reactionSmiles, rxnBlock, copyText: async (t: string) => { copied.push(t); },
+      reactionSmiles, rxnBlock, molNoteSentences, copyText: async (t: string) => { copied.push(t); },
     })('smiles');
     expect(copied).toHaveLength(0);
     expect(flashes.join(' ')).not.toMatch(/too deeply nested/);

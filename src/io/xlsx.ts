@@ -93,7 +93,7 @@ export interface XlsxPictures {
    */
   picture(s: Structure, style: DocStyle, cell: { w: number; h: number; fill?: string; align?: CellStyle['align']; valign?: CellStyle['valign'] }): Promise<Uint8Array | null>;
   /** Heights of rows that grow to fit wrapped text, in pixels (the grid measures the text). */
-  rowHeights?(s: Sheet): Map<number, number>;
+  rowHeights?(s: Sheet, book: Workbook): Map<number, number>;
   /** Structures saved as ChemDraw objects (Settings ▸ General), not pictures. */
   chemdrawObjects?: boolean;
   /** A structure as ChemDraw's data (CDX) and its picture as an EMF, with its size in points, for a ChemDraw object. */
@@ -1078,7 +1078,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
 
     // sizes: set by hand, else grown to fit structures (and wrapped text, measured by the grid)
     const colW = (c: number) => (s.hiddenCols.has(c) ? 0 : s.colWidths.get(c) ?? DEFAULT_COL_W);
-    const auto = new Map<number, number>(deps.rowHeights?.(s) ?? []);
+    const auto = new Map<number, number>(deps.rowHeights?.(s, book) ?? []);
     // rows Excel fitted itself, unchanged since, go back at the height Excel showed them, marked as
     // set (customHeight): Excel fits rows without it again when it opens our save, and a row it
     // showed at 40 pt came back at the default height (laptop check 51)

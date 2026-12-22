@@ -21,6 +21,7 @@ import { recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, isSheetInk, ty
 import { PageInk, type InkPens, type PageInkHost, type PageInkTool, type PageLine } from '../src/ui/page-ink';
 import { defaultInkLooks, type Stroke } from '../src/design/ink';
 import * as rt from '../src/richtext';
+import type { Vec } from '../src/geom';
 
 const measure = (s: string, size: number) => s.length * size * 0.5;
 const layouter = () => new DocLayouter({ measure, drawingSize: () => ({ w: 200, h: 100 }) });
@@ -40,6 +41,25 @@ describe('ink on the pages of a document', () => {
     near(inkOnPages(d.t, lay(d.t))[0].pts, LINE.pts);
     const more = { ...d.t, runs: [{ text: 'A new line\nand another\n', size: 12 }, ...d.t.runs] } as DocText;
     near(inkOnPages(more, lay(more))[0].pts, LINE.pts);
+  });
+
+  it('keeps strokes shorter than a line of text at their own height, also when they are moved', () => {
+    const at = (x: number, y: number): Vec => ({ x, y });
+    // (the letter H: two short upright lines and a level one between them)
+    const H = [[at(200, 180), at(200, 190)], [at(200, 185), at(206, 185)], [at(206, 180), at(206, 190)]];
+    const d = addInk(doc('Text'), lay(doc('Text').t), ...H.map((pts): Stroke => ({ ...LINE, pts })))!;
+    inkOnPages(d.t, lay(d.t)).forEach((l, i) => near(l.pts, H[i]));
+    const moved = moveInk(d, lay(d.t), inkOnPages(d.t, lay(d.t)).map((l) => l.id), 30, 40);
+    inkOnPages(moved.t, lay(moved.t)).forEach((l, i) => near(l.pts, H[i].map((p) => at(p.x + 30, p.y + 40))));
+  });
+
+  it('keeps a shape with no text at its own height, and lets one with text grow to fit it', () => {
+    const height = (text: string) => {
+      const t = { ...doc('Text').t, runs: [{ text: '\uFFFC', obj: 1 }], objects: { 1: { kind: 'textbox', geo: 'rect', runs: text ? [{ text, size: 12 }] : [], w: 80, h: 6, float: { wrap: 'front', x: 10, y: 10 } } } } as unknown as DocText;
+      return lay(t).objects.find((o) => o.id === 1)!.h;
+    };
+    expect(height('')).toBe(6);
+    expect(height('Words')).toBeGreaterThan(12);
   });
 
   it('is kept on the second page of one long paragraph', () => {

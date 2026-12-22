@@ -3620,7 +3620,8 @@ export class DocumentMode {
     // (ink is clicked on its line, so what is under its box can still be clicked)
     const t = this.file.t, near = 4 / this.view.zoom;
     const hit = lay.objects.filter((o) => {
-      const ink = t.objects[o.id], m = isInkObject(ink) ? near : 0;
+      // (nor does a shape a point or two thin have to be hit to the pixel)
+      const ink = t.objects[o.id], m = isInkObject(ink) || (ink?.kind === 'textbox' && ink.geo && Math.min(o.w, o.h) < 2 * near) ? near : 0;
       if (p.x < o.x - m || p.x > o.x + o.w + m || p.y < o.y - m || p.y > o.y + o.h + m) return false;
       if (!isInkObject(ink)) return true;
       const l = inkObjectLine(ink, o);
@@ -3757,7 +3758,9 @@ export class DocumentMode {
           return;
         }
       }
-      if (o && Math.abs(p.x - (o.x + o.w)) <= hs && Math.abs(p.y - (o.y + o.h)) <= hs) {
+      // (from inside, no nearer than a third of it, so a small one can be dragged by its middle)
+      const corner = (d: number, size: number) => d <= hs && -d <= Math.min(hs, size / 3);
+      if (o && corner(p.x - (o.x + o.w), o.w) && corner(p.y - (o.y + o.h), o.h)) {
         const obj = f.t.objects[picked];
         // a shape: wider or narrower, taller or shorter
         if (obj.kind === 'textbox' && obj.geo) {

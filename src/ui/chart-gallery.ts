@@ -4,7 +4,7 @@
 // try another, and redraws when the selection changes.
 
 import { FloatBox } from './float-box';
-import { addInfo } from './info-tip';
+import { addInfo, setInfo } from './info-tip';
 import type { SheetView } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { CHART_NAMES, chartData, chartFromRange, type ChartKind } from '../sheet/chart';
@@ -40,6 +40,14 @@ export function chartTip(k: ChartKind): string {
   return `Insert Chart: ${CHART_NAMES[k]}`;
 }
 
+/** What the "i" by the pane's title says; `example`: nothing selected can be charted, so the pictures show example numbers. */
+function galleryTip(example: boolean): string {
+  const from = example
+    ? 'These charts use example numbers: select cells with numbers, with their header row, to chart those.'
+    : 'These charts are drawn from the cells selected, with their header row.';
+  return `${from} Click one to insert it. A template puts its own example data in the sheet at the selected cell, with its chart beside it.`;
+}
+
 /** A number for each workbook the gallery has drawn from, so another one is told apart by more than its sheet's name. */
 const bookIds = new WeakMap<object, number>();
 let lastBookId = 0;
@@ -52,18 +60,17 @@ const bookId = (wb: object | null | undefined): number => {
 export class ChartGallery {
   private box: FloatBox;
   private list: HTMLDivElement;
-  private note: HTMLParagraphElement;
+  /** The "i" by the title: how the pane works, and what its charts are drawn from now. */
+  private info: HTMLElement | null;
 
   constructor(private view: () => SheetView, private insert: (k: ChartKind) => void, private insertPreset?: (p: ChartPreset) => void) {
     this.box = new FloatBox('Charts', () => {});
     this.box.el.classList.add('chart-gallery');
     this.box.el.querySelector<HTMLElement>('.fb-pin')?.setAttribute('hidden', '');
-    addInfo(this.box.el.querySelector('.fb-title'), 'Each chart is drawn from the cells selected, with their header row. Click one to insert it. With no numbers selected, the charts use example numbers. A template puts its own example data in the sheet at the selected cell, with its chart beside it.');
-    this.note = document.createElement('p');
-    this.note.className = 'cg-note muted';
+    this.info = addInfo(this.box.el.querySelector('.fb-title'), galleryTip(false));
     this.list = document.createElement('div');
     this.list.className = 'cg-list';
-    this.box.body.append(this.note, this.list);
+    this.box.body.append(this.list);
   }
 
   get open(): boolean { return this.box.open; }
@@ -127,9 +134,7 @@ export class ChartGallery {
     const src = this.source();
     const v = this.view();
     const round = ++this.round;
-    // only the state is shown; how it works is behind the "i" on the title
-    this.note.textContent = src ? '' : 'Using example numbers.';
-    this.note.hidden = !!src;
+    if (this.info) setInfo(this.info, galleryTip(!src));
     this.list.replaceChildren();
     // (the buttons come up at once, empty; each chart is drawn into its own a moment after the one before)
     const todo: (() => void)[] = [];
