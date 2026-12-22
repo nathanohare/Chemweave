@@ -983,9 +983,7 @@ export class DocLayouter {
     for (let p = 0; p < n; p++) {
       const ps = paras[p];
       const lay = laid[p];
-      // (from the document's own paragraph: the settings cleaned for the layout don't carry it)
-      const gap = t.paras?.[p]?.leftOut;
-      if (gap && !gap.after) leftOut += gap.pages;
+      if (ps.leftOut && !ps.leftOut.after) leftOut += ps.leftOut.pages;
       // a new section: on a new page (in its page setup), or on this one below what is there
       const si = secOf[p] ?? 0;
       if (si !== sec) {
