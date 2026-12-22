@@ -276,7 +276,7 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNi
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { StructureChecks } from './chem/warnings';
+import { partAromatic, StructureChecks } from './chem/warnings';
 import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -3294,6 +3294,9 @@ async function show3dModel(): Promise<void> {
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
+  const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
+  if (notAromatic) { flash(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)

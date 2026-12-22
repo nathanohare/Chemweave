@@ -347,7 +347,7 @@ const looksPlain = (b: Bond) => !!b.plain && !b.circle;
  * ring, as some files draw toluene's CH3, which can only be single. A ring aromatic all the way around that has no
  * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
  */
-function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
+export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
   const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b));
   const out = new Map<number, string>();
   if (!drawn.length) return out;

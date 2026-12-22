@@ -2,6 +2,7 @@
 //
 // 3-D Model on rings drawn with a circle that no double bonds fit, on circled pyrroles whose nitrogen is typed with
 // its metal (NLi, NMgBr), and on aryl esters with a symmetric ring. Formulas worked out by hand.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Molecule, Resources } from 'openchemlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import { buildModel, drawnMolecule, searchModel, shapesOf } from '../src/chem/mo
 import { buildPose } from '../src/chem/pose3d';
 import { moleculeAt } from '../src/chem/torsion-scan';
 import { toMolfile } from '../src/chem/molfile';
+import { partAromatic } from '../src/chem/warnings';
 import { Doc, type Atom } from '../src/model';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -31,15 +33,18 @@ function ring(n: number, set: Record<number, Partial<Atom>>, circle = true): Doc
 const NMe = { z: 7, label: 'NMe' };
 
 describe('a ring drawn with a circle', () => {
-  it('that no double bonds fit is not read as a saturated ring', () => {
+  it('that no double bonds fit has a message instead of the saturated ring\'s model', () => {
+    const says = (doc: Doc) => [...partAromatic(doc, doc.bonds.values()).values()];
     // no source needed: five or seven neutral CH, and N,N'-dimethylimidazole less its charge, have an odd electron count
-    for (const [name, doc] of [['C5H5', ring(5, {})], ['C7H7', ring(7, {})], ['imidazolium without its charge', ring(5, { 0: NMe, 2: NMe })]] as const) {
-      expect([name, canon(input(doc, false)), built(input(doc))]).toEqual([name, null, null]);
-    }
-    // (with the charge that makes it one, it is)
-    expect(built(input(ring(5, { 0: { charge: -1 } })))).toEqual({ C: 5, H: 5 });
-    // (and the 1½ bonds of an old file's pyranose or cyclopentane, with no circle, stay single)
-    expect(canon(input(ring(5, {}, false), false))).toBe(canon('C1CCCC1'));
+    for (const doc of [ring(5, {}), ring(7, {}), ring(5, { 0: NMe, 2: NMe })]) expect(says(doc)[0]).toMatch(/^This ring is drawn aromatic but counts as single bonds/);
+    // (with its charge, or a metal's line to each of its carbons, it has a model as before)
+    const cp = ring(5, { 0: { charge: -1 } }), tl = ring(5, {});
+    tl.edit('Tl', () => { const m = tl.addAtom(0, 30, 81).id; for (const a of [...tl.atoms.keys()]) if (a !== m) tl.addBond(m, a, 1); });
+    expect([says(cp), built(input(cp))]).toEqual([[], { C: 5, H: 5 }]);
+    expect([says(tl), built(input(tl))]).toEqual([[], { C: 5, H: 5, Tl: 1 }]);
+    const main = readFileSync('src/main.ts', 'utf8'), body = main.slice(main.indexOf('async function show3dModel()'));
+    expect(body.indexOf('partAromatic(doc,')).toBeGreaterThan(0);
+    expect(body.indexOf('partAromatic(doc,')).toBeLessThan(body.indexOf('model3d.build('));
   });
 
   it('keeps the metal bonded to the nitrogen of a pyrrole typed NLi, NNa, NK or NMgBr', () => {
@@ -49,8 +54,13 @@ describe('a ring drawn with a circle', () => {
       expect([label, canon(input(doc, false))]).toEqual([label, canon(smiles)]);
       expect([label, built(input(doc))]).toEqual([label, { C: 4, H: 4, N: 1, ...formula }]);
     }
-    // (a pyridine's N has its double bond, so it gives the metal its lone pair: the ring stays pyridine)
-    expect(canon(input(ring(6, { 0: { z: 7, label: 'NLi' } }), false))?.split('.')).toContain(canon('n1ccccc1'));
+    // (and drawn as two atoms, with the N typed or not)
+    const drawn = (n: number, nitrogen: Partial<Atom>, z: number) => { const doc = ring(n, { 0: nitrogen }); doc.edit('m', () => doc.addBond([...doc.atoms.keys()][0], doc.addAtom(30, 0, z).id, 1)); return canon(input(doc, false)); };
+    // no source needed: N-lithiopyrrole as above, and pyridine giving palladium its lone pair
+    for (const nitrogen of [{ z: 7 }, { z: 7, label: 'N' }]) expect([drawn(5, nitrogen, 3), drawn(6, nitrogen, 46)]).toEqual([canon('[Li]n1cccc1'), canon('[Pd]<-n1ccccc1')]);
+    // (a six-membered ring whose N has a metal typed on it has no double bonds that fit: it gets the message)
+    const six = ring(6, { 0: { z: 7, label: 'NLi' } });
+    expect(partAromatic(six, six.bonds.values()).size).toBeGreaterThan(0);
   });
 });
 
