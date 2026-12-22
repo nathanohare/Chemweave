@@ -3,11 +3,10 @@
 import { deflateSync } from 'node:zlib';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { drPattern } from '../src/si/dr';
 import { MemoryFolder } from '../src/si/folder';
 import { planNmr, type LiveSiContext } from '../src/si/live-si';
 import { addManuscriptFile, manuscriptFiles } from '../src/si/ms-check';
-import { rowFields } from '../src/si/ms-parse';
+import { parseValues, rowFields } from '../src/si/ms-parse';
 import { SiProject, valuesOf, type Json } from '../src/si/project';
 import * as refs from '../src/si/renamed-refs';
 import { removeBox, editorData } from '../src/si/scheme-edit';
@@ -117,9 +116,9 @@ describe('an NMR report set by an assistant', () => {
 describe('values read from a manuscript or an SI', () => {
   it('an ee after a colon with an er beside it, a dr with mixed spaces, and a dash after an ion of charge 2', () => {
     expect(rowFields({ 'ee (er)': 'ee:76 (97:3)' })).toMatchObject({ ee: '76', er: '97:3' });
-    for (const dr of ['90 : 5:5', '90 :5 :5', '90:5 : 5']) expect(new RegExp(`^${drPattern(String.raw`\d+`, true)}$`).test(dr), dr).toBe(true);
+    for (const dr of ['90 : 5:5', '90 :5 :5', '90:5 : 5']) expect(String(rowFields({ dr }).dr).replaceAll(' ', ''), dr).toBe('90:5:5');
     // (in a sentence, a number after another space and colon is not its third part)
-    expect(new RegExp(drPattern(String.raw`\d+`)).exec('10:1 : 5 examples')![0]).toBe('10:1');
+    expect(String(parseValues('obtained with dr 10:1 : 5 examples').dr)).toBe('10:1');
     expect(adductIn('[M+2H] - found')).toBe('[M+2H]2+');
     expect(adductIn('[M+H] - found')).toBe('[M+H]+');
   });
