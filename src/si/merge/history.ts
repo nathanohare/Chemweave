@@ -94,9 +94,10 @@ export function restore(h: Pick<History, 'state'>, me: Author, count: number, bl
   addEntry(s, me, { ...back, restored: count ? s.entries[count - 1].id : '' });
   // (what is only to be checked is closed by saying that it is right, all at once; one of the others closed can bring up the next)
   const tried = new Set<string>();
-  for (;;) {
+  // bounded: three turns for each that waits now, and 100
+  for (let left = 100 + 3 * s.conflicts.filter((c) => c.state === 'open').length; ; left--) {
     const open = s.conflicts.filter((c) => c.state === 'open' && !tried.has(c.id)), checks = open.filter((c) => c.kind === 'check'), next = checks.length ? checks : open.slice(0, 1);
-    if (!next.length) return missing;
+    if (!next.length || !left) return missing;
     for (const c of next) tried.add(c.id);
     addEntry(s, me, { decisions: next.map((c) => decisionOn(s, c, c.kind === 'check' ? 'accept' : 'reject')) });
   }
