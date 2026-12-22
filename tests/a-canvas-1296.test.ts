@@ -190,7 +190,7 @@ describe('atom lists are said or refused', () => {
       doc: new Doc(), Doc, addMolfile, queryNotes, queryNoteText, molfileOrSmiles,
       chem: { ready: true, smilesToMol: async () => null },
       is3D: () => false, flatten3D: async () => ({ molblock: '', failed: false }), flattenNote: () => '',
-      cxLeftOutNote: () => null, ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
+      cxLeftOutNote: () => '', ownMolfile, nameToMolfile: async () => ({ error: 'no' }), engineDownText: () => '',
     });
   };
 

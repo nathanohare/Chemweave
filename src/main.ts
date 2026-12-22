@@ -369,7 +369,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawnLeftOut, drawingMolfileToKeep, drawingSpecies, engineMolfileOf, keptMolfileDoc, keptNumberedLeft, NUMBERED_LEFT_NOTE, molfileNote, molfileToSave, molNoteSentences, queryNotes, queryNoteText, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -414,7 +414,7 @@ import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
 import { type OrientPrefs, DEFAULT_ORIENT } from './orientation-prefs';
-import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, pagesToPrint, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
+import { type PageLook, type Side, DEFAULT_PAGE_LOOK, SIDES, SIDE_NAMES, pageExtent, extentRect, pageCount, pageKey, scrollBox, wallRect, wallsOf, setWall, usedPages, printedPages, fixedCount, crossesWalls, clampMove, insetWalls, wrapPieces } from './page-grid';
 import { paintPages, GRAY_ROOM_EXTRA } from './ui/page-grid-view';
 import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
@@ -427,7 +427,7 @@ import { freeSpace } from './editor/free-space';
 import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDrawings, MOST_PAGES, pdfDrawings, readForEditing, readHereQuietly, selectedPictures, type ImportHost, type PictureFile } from './ui/import-structures';
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
-import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
+import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
@@ -494,7 +494,7 @@ const iPadApp = isTauri() && /Mac/.test(navigator.platform) && navigator.maxTouc
 // download, and the iPad app leaves it out (the builds for both drop public/nmr).
 const nmrHere = (isTauri() && !iPadApp) || import.meta.env.DEV;
 // (one copy of the desktop app runs at a time, so a marker left by another stopped, however recent)
-const diagnostics = new Diagnostics({ store: keepStore(), markers: isTauri() && !iPadApp, oneCopy: true });
+const diagnostics = new Diagnostics({ store: keepStore(), ...logOptions({ app: isTauri(), iPad: iPadApp }) });
 // (shown once the page has finished setting up: an error while it starts can come before the notice can show)
 catchErrors(window, { diagnostics, show: (e) => setTimeout(() => { try { errorNotice(e); } catch { /* the page never finished starting */ } }, 0) });
 const lastClose = diagnostics.start().catch(() => null);
@@ -1730,7 +1730,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<'filled
     if (told) return 'refused';
     const c = mb ? molContents(mb, [], doc.style, ownMolfile(got.text, mb)) : null;
     if (c) drawing = structureDoc(c, doc.style);
-    if (c) leftOutNote = cxLeftOutNote(got.text);
+    if (c) leftOutNote = drawnLeftOut(got.text, mb!).join(' ');
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return 'refused'; }
   const here = sameDrawing('The structure');
@@ -2100,8 +2100,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       const notes = [];
       if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
       const c = mb ? molContents(mb, [], style(), own) : null;
-      const note = c ? cxLeftOutNote(p.text) : '';
-      if (note) notes.push(note);
+      if (c) notes.push(...drawnLeftOut(p.text, mb!));
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
@@ -2127,8 +2126,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
       const c = molContents(mb, [], style(), own);
-      const note = cxLeftOutNote(text);
-      if (note) notes.push(note);
+      notes.push(...drawnLeftOut(text, mb));
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
       if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
@@ -4482,26 +4480,28 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   // place of the one last edited, which chosenStructures() falls back to)
   const old = a.replace && editor.sel.atoms.size ? chosenStructures() : [];
   let ids: number[] = [];
+  // (query bonds and the like, which a drawing can't hold, counted as the structure is drawn)
+  const query: QueryCounts = {};
   if (old.length) {
     const atoms = old.flatMap((f) => [...f]);
     const xs = atoms.map((id) => doc.atoms.get(id)!.x), ys = atoms.map((id) => doc.atoms.get(id)!.y);
     const c = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     doc.edit('Assistant: Replace Structure', () => {
       for (const id of atoms) doc.removeAtom(id);
-      ids = addMolfile(doc, mb, c.x, c.y);
+      ids = addMolfile(doc, mb, c.x, c.y, { query });
     });
   } else {
     const c = pastePoint();
     doc.edit('Assistant: Draw Structure', () => {
-      ids = addMolfile(doc, mb, c.x, c.y);
+      ids = addMolfile(doc, mb, c.x, c.y, { query });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
   }
   selectNewAtoms(ids);
   await keepPasteInside();
-  // (a CXSMILES's polymer brackets and the like are not drawn: said, as pasting one says)
-  return (old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.') + proposalLeftOut(a.smiles);
+  // (a CXSMILES's polymer brackets, a query bond and the like are not drawn: said, as pasting one says)
+  return (old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.') + proposalLeftOut(a.smiles, query);
 }
 
 
@@ -4817,9 +4817,9 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   }
   // every species is read before any is placed: one that can't be read leaves the page as it was,
   // not the species before it pasted in a step of their own
-  // (an RXN file's atom lists and query bonds, which a drawing can't hold, counted from this one reading, and said)
+  // (an RXN file's atom lists and query bonds, or a reaction SMILES's any-bonds, which a drawing can't hold, counted from this one reading, and said)
   const query: QueryCounts = {};
-  const readable = (mb: string) => { try { const m = readMolfile(mb); if (m && rxnFile) countQueries(m, query); return !!m; } catch { return false; } };
+  const readable = (mb: string) => { try { const m = readMolfile(mb); if (m) countQueries(m, query); return !!m; } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
   // (on a quiet paste, text that only looks like a reaction SMILES, such as Menu>Edit>Settings, is left for a text box without a message)
@@ -11036,7 +11036,7 @@ function printSource(tab: Tab): PrintSource | null {
       const pg = canvasDoc.page;
       if (pg && !only && o.canvasLayout === 'pages') {
         const e = pageExtent(pg, canvasDoc.bounds());
-        const list = pagesToPrint(e, pagesInUse(pg), o.skipBlank);
+        const { list, note: limit } = printedPages(e, pagesInUse(pg), o.skipBlank);
         if (!list.length) return { error: 'There is nothing on the pages to print.' };
         // the paper: the page's named paper at its true size, else the page with half-inch margins
         const sheet = pg.name ? SHEETS[pg.name] : undefined;
@@ -11044,7 +11044,7 @@ function printSource(tab: Tab): PrintSource | null {
         // the page in the middle of the window (Print Current Page)
         const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
         const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
-        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: missedNote(missed) };
+        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: [limit, missedNote(missed)].filter(Boolean).join('; ') };
       }
       const b = pic.box;
       return { pages: [{ html: itemsToSvg(items, b, true), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed) };
@@ -16396,7 +16396,7 @@ async function saveWorkspace(choosePlace: boolean): Promise<void> {
   workspaceChoices.copyIn = r.copy === 'true';
   workspaceChoices.saveChanges = r.save === 'true';
   if (!path) {
-    const target = await saveFileDialog(ws.workspacePath ? baseName(ws.workspacePath) : `Workspace.${WORKSPACE.extension}`, WORKSPACE).catch(async (e) => { await showError(String(e)); return null; });
+    const target = await saveFileDialog(ws.workspaceNameOffered, WORKSPACE).catch(async (e) => { await showError(String(e)); return null; });
     if (!target || target.ref.kind !== 'path') return;
     path = target.ref.path;
   }

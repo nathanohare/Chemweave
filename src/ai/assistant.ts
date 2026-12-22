@@ -14,7 +14,8 @@
 import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
-import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
+import { cxSmiles, cxLeftOutNote, cxSmilesLeftOut } from '../chem/reaction-io';
+import { queryNoteText, type QueryCounts } from '../io/chem-formats';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
 export interface SendItem {
@@ -234,11 +235,22 @@ export function clearRequestLog(): void {
 }
 
 /**
- * What a proposed structure's CXSMILES has that the drawing leaves out (polymer brackets and other
- * S-groups, link nodes ...), as a sentence to add after "Drew the structure.", as pasting one says;
- * empty when nothing is left out.
+ * What a proposed structure has that the drawing leaves out, as sentences to add after "Drew the
+ * structure.", as pasting one says: its CXSMILES's polymer brackets and other S-groups, link nodes ...,
+ * and (`query`, counted as it was drawn) atom lists and any-bonds drawn as something plainer. Empty
+ * when nothing is left out.
  */
-export function proposalLeftOut(smiles: string): string {
-  const note = cxLeftOutNote(smiles);
-  return note ? ' ' + note : '';
+export function proposalLeftOut(smiles: string, query: QueryCounts = {}): string {
+  return [cxLeftOutNote(smiles), queryNoteText(query)].filter(Boolean).map((n) => ' ' + n).join('');
+}
+
+/**
+ * What accepting a proposed structure's CXSMILES would leave out of the drawing, for its card before
+ * Accept; empty when nothing, and where Accept copies the SMILES as it is (proposalTarget) rather than drawing it.
+ */
+export function proposalWillLeaveOut(smiles: string, mode: AssistantMode): string {
+  if (proposalTarget(mode) !== 'drawing') return '';
+  const cx = cxSmiles(smiles.trim());
+  const out = cx ? cxSmilesLeftOut(cx.extras) : [];
+  return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show them.` : '';
 }

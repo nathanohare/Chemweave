@@ -34,7 +34,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
+import { cxLeftOutNote, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1846,6 +1846,19 @@ export function queryNotes(s: QueryCounts): string[] {
 export function queryNoteText(s: QueryCounts): string {
   const told = queryNotes(s);
   return told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
+}
+
+/**
+ * What drawing a typed or pasted structure leaves out or narrows, as sentences: its CXSMILES's link nodes,
+ * S-groups ... (`text`), and the atom lists and query bonds of the molfile drawn for it (`molblock`),
+ * an any-bond drawn as a single bond among them. Empty when nothing is.
+ */
+export function drawnLeftOut(text: string, molblock: string): string[] {
+  const query: QueryCounts = {};
+  let m: FMol | null = null;
+  try { m = readMolfile(molblock); } catch { /* (not drawn either) */ }
+  if (m) countQueries(m, query);
+  return [cxLeftOutNote(text), queryNoteText(query)].filter(Boolean);
 }
 
 // ---------------------------------------------------------------- scene → drawing

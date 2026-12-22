@@ -466,6 +466,11 @@ export class Keeper {
     return (this.writing.get(t.id) ?? 0) > 0;
   }
 
+  /** Whether a save of the tab is under way: being written, waiting on a question, or its Save As window open. */
+  private isSaving(t: Tab): boolean {
+    return this.isWriting(t) || !!this.ws.saving?.(t);
+  }
+
   saved(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void {
     const p = this.prefs;
     // (a save whose stamp couldn't be taken stays unknown: the workspace has set it)
@@ -620,18 +625,29 @@ export class Keeper {
       }
       return true;
     };
-    if (busy()) return false;
+    // (nor while the tab is being saved: the save would go on writing the file for the tab taken away,
+    // over what was reloaded, and the new tab would take that for someone else's change)
+    const isSaving = () => this.isSaving(t);
+    const saving = () => {
+      if (!isSaving()) return false;
+      if (!auto) {
+        this.host.flash(`${t.name} was not reloaded: it is being saved.`, 6000);
+        this.told.delete(t.id);
+      }
+      return true;
+    };
+    if (busy() || saving()) return false;
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
     // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
     const asked = wasDirty ? this.ws.token(t) : 0;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
-    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
+    const still = () => this.ws.tabs.includes(t) && !isSaving() && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
     // (the stamp is taken before the bytes are read: a change made between the two then shows as a
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
-    if (busy()) return false;
+    if (busy() || saving()) return false;
     if (!still()) {
       if (!auto && this.ws.tabs.includes(t) && t.dirty) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
       return false;
@@ -640,6 +656,7 @@ export class Keeper {
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
     // (refused because a structure was started while the file was read: said, and offered again, as above)
     if (!n && busy()) { this.told.delete(t.id); return false; }
+    if (!n && saving()) return false;
     // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
     if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
       if (!auto) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
@@ -950,10 +967,17 @@ export class Keeper {
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
     tab = this.ws.mainOf?.(tab) ?? tab;
     if (!this.ws.tabs.includes(tab)) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+    // (nor while the tab is being saved, as for Reload: the save would go on for the tab taken away)
+    const refused = () => {
+      const why = this.ws.drawnOver?.(tab) ? 'finish the structure being drawn (Apply or Cancel) first, then restore it.'
+        : this.isSaving(tab) ? `${tab.name} is being saved. Restore it again once it is saved.` : '';
+      if (why) this.host.flash(`The version wasn’t restored: ${why}`, 6000);
+      return !!why;
+    };
+    if (refused()) return false;
     const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+    if (refused()) return false;
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
@@ -965,7 +989,7 @@ export class Keeper {
       // version, and each restore would add one, pushing out the oldest real version)
       const kept = await this.versions.list(key);
       if (!this.ws.tabs.includes(tab)) return false;
-      if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+      if (refused()) return false;
       // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
       // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
       this.ws.flushTab?.(tab);
@@ -988,7 +1012,7 @@ export class Keeper {
           ? { keep: p.versionsKeep, days: p.versionsDays }
           : { keep: Number.POSITIVE_INFINITY, days: 0 };
         // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
-        if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+        if (refused()) return false;
         await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
       }
     } catch (e) {
@@ -998,9 +1022,9 @@ export class Keeper {
     }
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
-    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => this.ws.token(tab) === mark });
-    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
-    else if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
+    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => !this.isSaving(tab) && this.ws.token(tab) === mark });
+    if (!t && this.ws.tabs.includes(tab) && refused()) return false;
+    if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
     if (t) this.host.flash(`Restored ${t === this.ws.active || (this.ws.active && this.ws.mainOf?.(this.ws.active) === t) ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }

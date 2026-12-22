@@ -87,6 +87,9 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
   return maps;
 }
 
+/** A CXSMILES's extras without its atoms' labels, $…$, which are their own words: "LN:" in one is no link node. */
+const withoutLabels = (extras: string): string => extras.replace(/(^|,)(\s*)\$[^$]*\$/g, '$1$2');
+
 /**
  * The CXSMILES extras a drawing has no place for, by name: polymer and other S-groups (Sg, SgD,
  * SgH), link nodes (LN), and atom values and lists that are query features (LO, $_AV:). Enhanced
@@ -94,10 +97,11 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  */
 export function cxSmilesLeftOut(extras: string): string[] {
   const out: string[] = [];
+  const fields = withoutLabels(extras);
   // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
-  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
-  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
+  if (/(^|,)\s*Sg[DH]?:/.test(fields)) out.push('S-groups (polymer brackets, data)');
+  if (/(^|,)\s*LN:/.test(fields)) out.push('link nodes');
+  if (/(^|,)\s*LO:/.test(fields)) out.push('ligand orders');
   if (/\$_AV:/.test(extras)) out.push('atom values');
   return out;
 }
@@ -146,13 +150,20 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
     f.ids.push(i - starts[k]);
   };
   // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas
+  // (atom labels and coordinates hold commas and colons of their own: named whole, never read as fields)
+  const unlabeled = withoutLabels(m[2]);
+  if (unlabeled !== m[2]) unmapped.add(/\$_AV:/.test(m[2]) ? 'atom values' : 'atom labels');
+  const fields = unlabeled.replace(/(^|,)(\s*)\([^)]*\)/g, '$1$2');
+  if (fields !== unlabeled) unmapped.add('coordinates');
   let field: string | null = null;
-  for (const tok of m[2].split(',')) {
+  for (const part of fields.split(',')) {
+    const tok = part.trim();
     const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
     if (f) { field = f[1]; add(field, +f[2]); continue; }
     if (field && /^\d+$/.test(tok)) { add(field, +tok); continue; }
     field = null;
-    if (tok) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
+    // (a number goes on with the field before it, "f:0.1,2.3": no field's name)
+    if (tok && !/^\d/.test(tok)) unmapped.add(/^[^:]*/.exec(tok)![0] || tok);
   }
   let k = 0;
   const back = (xs: string[]) => xs.map((x) => { const fs = own[k++]; return fs.length ? `${x} |${fs.map((f) => `${f.name}:${f.ids.join(',')}`).join(',')}|` : x; });

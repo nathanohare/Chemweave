@@ -7,7 +7,7 @@
 // turned the Assistant on once, having been told what goes where.
 
 import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, type AiPrefs, type AssistantLook } from '../ai/link';
-import { buildQuestion, clearRequestLog, logRequest, parseAnswer, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
+import { buildQuestion, clearRequestLog, logRequest, parseAnswer, proposalWillLeaveOut, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
 import { showDialog } from './dialog-host';
 import { dragPress } from './drag-press';
 
@@ -373,7 +373,7 @@ export class AssistantBar {
     try {
       const answer = await aiAsk(now, q);
       if (convo !== this.convo) { wait.remove(); return; }
-      this.answer(answer, tab, page, wait);
+      this.answer(answer, tab, page, mode, wait);
     } catch (e) {
       if (convo !== this.convo) { wait.remove(); return; }
       // (in the place of its Thinking… line: under its own question, however the answers are ordered)
@@ -382,12 +382,12 @@ export class AssistantBar {
     }
   }
 
-  /** The answer's words, then a card for each change it proposes. */
-  private answer(text: string, tab: object, page: readonly unknown[], wait?: HTMLElement): void {
+  /** The answer's words, then a card for each change it proposes. `mode`: what the question was asked in (another tab may be in front by now). */
+  private answer(text: string, tab: object, page: readonly unknown[], mode: AssistantMode, wait?: HTMLElement): void {
     const { prose, actions } = parseAnswer(text);
     const d = h('div', 'ai-it');
     for (const para of prose.split(/\n{2,}/).filter((x) => x.trim())) d.append(h('p', '', para.trim()));
-    for (const a of actions) d.append(this.card(a, tab, page));
+    for (const a of actions) d.append(this.card(a, tab, page, mode));
     if (!d.childNodes.length) d.append(h('p', 'ai-muted', '(No answer.)'));
     // in the place of its Thinking… line, so each answer sits under its own question
     if (wait?.isConnected) wait.replaceWith(d); else this.msgs.append(d);
@@ -408,7 +408,7 @@ export class AssistantBar {
     return a.length === b.length && a.every((x, i) => x === b[i]);
   }
 
-  private card(a: AssistantAction, tab: object, page: readonly unknown[]): HTMLElement {
+  private card(a: AssistantAction, tab: object, page: readonly unknown[], mode: AssistantMode): HTMLElement {
     const c = h('div', 'ai-prop');
     if (a.type === 'check') {
       c.append(h('b', '', 'Check'));
@@ -431,6 +431,9 @@ export class AssistantBar {
       c.append(head);
       if (a.name) c.append(h('div', '', a.name));
       c.append(h('code', 'ai-smiles', a.smiles));
+      // (what the drawing would leave out of it, said before Accept as well as after)
+      const lost = proposalWillLeaveOut(a.smiles, mode);
+      if (lost) c.append(h('div', 'ai-muted ai-left-out', lost));
     } else {
       head.append(h('b', '', a.replace ? 'Proposed: in place of the selected text' : 'Proposed: text to add'));
       c.append(head, h('div', 'ai-text', a.text));

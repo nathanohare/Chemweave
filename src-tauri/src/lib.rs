@@ -10,6 +10,7 @@ mod keep;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac_quit;
+mod network;
 mod ole;
 mod ole_pres;
 mod open_dialog;
@@ -623,7 +624,10 @@ static WAS_MAXIMISED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 
 #[cfg(test)]
 mod tests {
-    use super::{found, kept_inside, percent_decode, read_user_file, temp_beside, user_file_size, watches_maximised, windows_device_part, windows_device_path};
+    use super::{found, kept_inside, percent_decode, temp_beside, watches_maximised, windows_device_part, windows_device_path};
+    // (their tests make pipes and links, which only Unix has)
+    #[cfg(unix)]
+    use super::{read_user_file, user_file_size};
 
     /// Windows reports pipes and devices as files: they are known by their paths and names instead.
     #[test]
@@ -981,6 +985,7 @@ pub fn run() {
             write_binary_file,
             path_exists,
             path_found,
+            network::path_on_network,
             file_held,
             settings_path,
             settings_read,
