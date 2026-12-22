@@ -463,7 +463,7 @@ export function numberedListRange(paras: readonly ParaStyle[], a: number, b: num
   return [first, last];
 }
 
-/** Which of some pieces (paragraphs, runs), given where each starts in order, a place is in. */
+/** Which of some pieces (paragraphs, runs, a table's rows), given where each starts in order, a place is in. */
 export function lastStart(starts: number[], at: number): number {
   let lo = 0, hi = starts.length - 1;
   while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }

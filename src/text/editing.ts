@@ -292,7 +292,7 @@ export class TextEditing {
   /** A place past the anchors beside it, before (-1) or after (1). */
   private pastAnchors(at: number, way: -1 | 1): number {
     if (!this.isAnchor) return at;
-    for (const n = this.text.length; way < 0 ? at > 0 : at < n; at += way) {
+    for (const n = this.text.length; way < 0 ? at > 0 : at < n; at += way) { // bounded: once a character
       const from = way < 0 ? at - 1 : at, r = rt.sliceRuns(this.t.runs, from, from + 1)[0];
       if (!r || !this.isAnchor(r)) break;
     }

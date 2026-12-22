@@ -18,7 +18,7 @@ export function inkClipHtml(strokes: Stroke[]): string {
 /** The lines of ink in clipboard HTML, checked (any page or program can have written it); null when it holds none. */
 export function inkFromClip(html: string | null | undefined): Stroke[] | null {
   if (!html || html.length > MOST_TEXT || !html.includes(MARK)) return null;
-  const text = new RegExp(`${MARK}="([^"]*)"`).exec(html)?.[1];
+  const text = /data-chemweave-ink="([^"]*)"/.exec(html)?.[1];
   if (!text) return null;
   let list: unknown;
   try { list = JSON.parse(decodeURIComponent(text)); } catch { return null; }
