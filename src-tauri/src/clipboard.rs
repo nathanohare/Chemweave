@@ -125,9 +125,11 @@ mod win {
         });
         let made = object.as_ref().map(Option::is_some);
         let open = Open::new(owner);
+        let mut emptied = false;
         let result = (|| {
             open.as_ref().map_err(Clone::clone)?;
             if unsafe { EmptyClipboard() } == 0 { return Err("the clipboard couldn't be emptied (another program may be using it)".to_string()); }
+            emptied = true;
             for (name, data) in items {
                 if !crate::ole_pres::goes_beside_object(name, made) {
                     continue;
@@ -174,6 +176,11 @@ mod win {
             }
             Ok(())
         })();
+        // (a copy that failed part way leaves nothing: the formats already there, the text without the
+        // structure say, would be pasted as if they were the whole copy)
+        if result.is_err() && emptied {
+            unsafe { EmptyClipboard() };
+        }
         // (an object made but not handed to the clipboard is let go of here)
         if let Some(Some(h)) = object {
             unsafe { GlobalFree(h.0) };

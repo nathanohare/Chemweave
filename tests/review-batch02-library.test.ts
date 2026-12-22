@@ -97,7 +97,7 @@ describe('F642: an item listed twice gives one reference', () => {
 
 describe('F643: a collection Zotero no longer has stays gone', () => {
   it('is marked deleted, so the next save’s merge doesn’t bring it back', () => {
-    const had: LibraryData = { ...emptyLibrary(), collections: [{ id: 'z-C1', name: 'Old', kind: 'references', modified: 5 }] };
+    const had: LibraryData = { ...emptyLibrary(), collections: [{ id: 'z-C1', name: 'Old', kind: 'references', zotero: link.library, modified: 5 }] };
     const r = applyZotero(had, { collections: [], items: [] }, link, 1000).lib;
     expect(r.collections).toEqual([]);
     expect(mergeLibraries(had, r).collections).toEqual([]);

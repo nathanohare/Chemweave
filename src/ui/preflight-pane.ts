@@ -82,6 +82,10 @@ export class PreflightPane {
   last: PreflightResult | null = null;
   /** What the last check was of (host.whose() then). */
   private lastWho: unknown = undefined;
+  /** The last check, when it was of the figure at the front now (another drawing's or slide's asks for nothing here). */
+  get lastHere(): PreflightResult | null {
+    return !this.host.whose || this.host.whose() === this.lastWho ? this.last : null;
+  }
 
   constructor(private host: PreflightHost) {
     this.box = new FloatBox('Check Figure for Journal', () => {});

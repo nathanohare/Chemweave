@@ -103,8 +103,11 @@ export function zoteroLibrary(text: string): string | null {
 
 const ZOTERO_TYPES: Record<string, RefType> = { journalArticle: 'article', book: 'book', bookSection: 'chapter', thesis: 'thesis', webpage: 'web', blogPost: 'web' };
 
-/** A Zotero item as a library reference (`known`: the reference it was brought in as before, which keeps its id, PDF and own tags). */
-export function fromZotero(item: Json, collections: Map<string, string>, known?: LibReference): LibReference {
+/**
+ * A Zotero item as a library reference (`known`: the reference it was brought in as before, which keeps its id,
+ * PDF and own tags; `others`: collections brought in from another Zotero library, or from one that isn't known, which it stays in).
+ */
+export function fromZotero(item: Json, collections: Map<string, string>, known?: LibReference, others: ReadonlySet<string> = new Set()): LibReference {
   const d = (item.data ?? {}) as Json;
   const type = ZOTERO_TYPES[str(d.itemType)] ?? 'misc';
   const authors = (arr(d.creators) as Json[])
@@ -122,7 +125,7 @@ export function fromZotero(item: Json, collections: Map<string, string>, known?:
   const cols = arr(d.collections).map(str).map((k) => collections.get(k)).filter((x): x is string => !!x);
   // tags and collections added here stay; Zotero's are brought up to date (a tag taken off there
   // goes here too: the tags brought in last time are known, so the rest were added here)
-  const keptCols = (known?.collections ?? []).filter((c) => !c.startsWith('z-'));
+  const keptCols = (known?.collections ?? []).filter((c) => !c.startsWith('z-') || others.has(c));
   const wasZotero = known?.zotero?.tags;
   const keptTags = (known?.tags ?? []).filter((t) => !wasZotero || !wasZotero.includes(t) || zTags.includes(t));
   return cleanLibRef({
@@ -192,12 +195,29 @@ export const UNKNOWN_LIBRARY = 'unknown';
  * change, so edits made while Zotero was being read stay): items (not notes or the attachments
  * themselves) become references, Zotero's collections become collections. A reference brought in
  * before is updated in place (its PDF and the tags added here stay). `lastLibrary`: the Zotero
- * library synced last on this computer (null: none, or not known), when it is not the one linked now.
+ * library synced last on this computer (null: none, or not known): references that don't say their
+ * library are taken as its own. It never decides whose a collection is.
  */
 export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLink, now = Date.now(), lastLibrary: string | null = link.library): ZoteroSync {
   const cols = zoteroCollections(got.collections, now, link.library);
   const colIds = new Map(cols.map((c) => [c.id.slice(2), c.id]));
-  const byKey = new Map(lib.references.filter((r) => r.zotero?.key).map((r) => [r.zotero!.key, r]));
+  // (an item's key is its library's own: a reference from another library that has the same key is another
+  // paper. One brought in before the library was recorded is the library synced last's; with none known, its key decides)
+  const libraryOf = (r: LibReference): string => r.zotero!.library || (lastLibrary ?? '');
+  const byKey = new Map<string, LibReference>();
+  for (const r of lib.references) {
+    if (!r.zotero?.key) continue;
+    const from = libraryOf(r);
+    if (from === link.library || (!from && !byKey.has(r.zotero.key))) byKey.set(r.zotero.key, r);
+  }
+  // (only this Zotero library's collections can be gone from it: one synced before from another library is not gone
+  // because this one hasn't it. One brought in before the library was recorded is never deleted on a guess, whatever
+  // the references in it say (any can have been put there by hand): it is recorded as no known library's, so no later
+  // sync takes it for its own either, until one brings it in again.)
+  const mine = (c: LibCollection) => c.zotero === link.library;
+  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
+  /** The other libraries' collections, which stay: a reference of this one put in them stays in them. */
+  const others = new Set(lib.collections.filter((c) => c.id.startsWith('z-') && !mine(c) && !cols.some((x) => x.id === c.id)).map((c) => c.id));
   /** Zotero items already counted in this sync (paging can list an item twice when it changes between pages). */
   const counted = new Set<string>();
   let added = 0, updated = 0, version = link.version;
@@ -210,7 +230,7 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     const doi = known ? '' : fromZotero(item, colIds).doi.toLowerCase();
     const same = doi ? refs.find((x) => !x.zotero && x.doi.toLowerCase() === doi) : undefined;
     const was = known ?? same;
-    const r = fromZotero(item, colIds, was);
+    const r = fromZotero(item, colIds, was, others);
     r.zotero = { ...r.zotero!, key, version: Number(item.version) || 0, library: link.library };
     const at = was ? refs.indexOf(was) : -1;
     if (at >= 0) refs[at] = r;
@@ -222,25 +242,17 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     }
   }
   const known = new Map(lib.collections.map((c) => [c.id, c]));
-  // (only this Zotero library's: one synced before from another library is not gone because this one hasn't it.
-  // A collection brought in before the library was recorded is the library synced last's (none of its references
-  // another's): this one's when that is this one; else it is recorded as that library's now, so a later sync of
-  // this one never takes it for its own (an empty or parent-only collection can't be told apart otherwise).
-  // With no library known to have been synced last (Zotero disconnected, then another linked), one that
-  // none of its references names is recorded as no library's, so no sync ever takes it for its own.
-  const legacyOwner = (c: LibCollection): string | null => {
-    if (c.zotero || !c.id.startsWith('z-')) return null;
-    const ref = lib.references.find((r) => r.zotero && r.collections?.includes(c.id));
-    return ref ? ref.zotero!.library : lastLibrary ?? UNKNOWN_LIBRARY;
-  };
-  const mine = (c: LibCollection) => (c.zotero ? c.zotero === link.library : legacyOwner(c) === link.library);
-  const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
   const collections = lib.collections.filter((c) => !gone.includes(c)).map((c) => {
     const own = cols.find((x) => x.id === c.id);
     if (own) return own;
-    const owner = legacyOwner(c);
-    return owner ? { ...c, zotero: owner } : c;
+    // (a change like any other, just newer than the one kept on disk: at the same time as it, the save's merge
+    // would keep that one, without its library, and the next sync would take it for this library's)
+    return !c.zotero && c.id.startsWith('z-') ? { ...c, zotero: UNKNOWN_LIBRARY, modified: c.modified + 1 } : c;
   });
+  // (and so for the references that don't say their library: the one synced last, when it is another)
+  if (lastLibrary && lastLibrary !== link.library) {
+    refs.forEach((r, i) => { if (r.zotero && !r.zotero.library) refs[i] = { ...r, zotero: { ...r.zotero, library: lastLibrary }, modified: r.modified + 1 }; });
+  }
   for (const c of cols) if (!known.has(c.id)) collections.push(c);
   // collections Zotero no longer has are marked deleted, so the next save's merge doesn't bring them back
   const deleted = { ...lib.deleted };
