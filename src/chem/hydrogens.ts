@@ -1,6 +1,6 @@
 // Showing and hiding hydrogens: terminal methyls written out (CH3 or Me), and H atoms drawn as atoms.
 
-import type { Atom, Bond, Doc } from '../model';
+import type { Atom, Bond, Doc, Pin } from '../model';
 import { stereoAnchor } from './stereo';
 import { implicitHydrogens } from './elements';
 import { sprout } from './chemgeom';
@@ -98,6 +98,15 @@ export function methylState(doc: Doc, ids: Iterable<number>): 'none' | 'hidden' 
   return 'mixed';
 }
 
+/** Atoms an arrow or symbol is stuck to, or to a bond of. */
+export function heldAtoms(doc: Doc): Set<number> {
+  const held = new Set<number>();
+  const hold = (pin: Pin | undefined) => { if (pin) for (const id of pin.ref.slice(0, pin.on === 'atom' ? 1 : 2)) held.add(id); };
+  for (const r of doc.arrows.values()) { hold(r.pin?.tail); hold(r.pin?.head); }
+  for (const s of doc.shapes.values()) hold(s.pin);
+  return held;
+}
+
 /**
  * H atoms that can go without losing anything: on a carbon, by a plain single bond, with no
  * charge, isotope, atom-map number or colour of their own. Hydrogens on stereo (wedged or
@@ -110,6 +119,8 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
   // take the point and its hapto bond with it)
   const inPoint = new Set<number>();
   for (const a of doc.atoms.values()) for (const m of a.multi ?? []) inPoint.add(m);
+  // (nor one an arrow or symbol is stuck to, on the H or its bond: the C–H an elimination's arrows start and end on)
+  const held = heldAtoms(doc);
   for (const id of scope(doc, ids)) {
     const a = doc.atoms.get(id)!;
     // an H itself, or the H atoms on a selected atom
@@ -117,7 +128,7 @@ export function removableHydrogens(doc: Doc, ids: Iterable<number>): number[] {
     for (const h of hs) {
       const ha = doc.atoms.get(h)!;
       if (ha.label && ha.label !== 'H') continue;
-      if (ha.charge || ha.isotope || ha.color || ha.mapNo || inPoint.has(h) || doc.degree(h) !== 1) continue;
+      if (ha.charge || ha.isotope || ha.color || ha.mapNo || inPoint.has(h) || held.has(h) || doc.degree(h) !== 1) continue;
       const bid = [...(doc.adj.get(h) ?? [])][0];
       const b = doc.bonds.get(bid)!;
       if (b.order !== 1 || b.display !== 'solid') continue;

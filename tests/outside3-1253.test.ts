@@ -161,6 +161,8 @@ describe('Draw Next Intermediate ▸ the lone pairs and circled charges of a loc
       c = doc.addAtom(100 + 2 * L, 100, 6).id;
       br = doc.addAtom(100 + 3 * L, 100, 35).id;
       doc.addBond(c, br, 1);
+      // (the drawing shows a neutral atom's pairs, so the next one does too)
+      doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 100 + 3 * L - 1, y1: 100 - 0.3 * L - 1, x2: 100 + 3 * L + 1, y2: 100 - 0.3 * L + 1 });
     });
     pushTo(doc, { kind: 'atom', id: o }, { kind: 'gap', a1: o, a2: c });
     pushTo(doc, { kind: 'bond', id: doc.bondBetween(c, br)!.id }, { kind: 'atom', id: br });
