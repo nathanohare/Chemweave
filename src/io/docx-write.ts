@@ -2178,6 +2178,8 @@ class DocxWriter {
    * as PNG, and a photo turned by its Exif orientation upright. No place, so left out, for one that can't be made a PNG and for bytes of no known kind.
    */
   private async wordPicture(p: { mime: string; bytes: Uint8Array; ext?: string }): Promise<{ place: PicturePlace | null; bytes: Uint8Array }> {
+    // (a type that is given but is no picture's: left out, whatever its bytes start as)
+    if (!p.ext && p.mime && !/^(?:image\/|application\/octet-stream$)/i.test(p.mime)) return { place: null, bytes: p.bytes };
     const place = picturePart(p.mime, p.ext, p.bytes);
     if (!place || place.type === 'application/octet-stream' || (!place.byDefault && !p.ext && !sniffPicture(p.bytes))) return { place: null, bytes: p.bytes };
     if (!AS_PNG.has(place.type)) {
