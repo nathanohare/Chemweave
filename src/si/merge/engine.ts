@@ -178,6 +178,8 @@ function merge(key: string, kind: Kind, before: string | null, cur: string | nul
   if (kind === 'obj') return { value: cur ?? after };
   if (cur === null || after === null) return { value: cur, whole: true };
   if (kind === 'at') {
+    // (where in the Trash it is says nothing: put back by one is put back)
+    if (before !== null && inTrash(before) && inTrash(cur)) return { value: inTrash(after) ? cur : after };
     // (renamed by one and moved by the other: moved, under the name it was moved with)
     if (before !== null && dirOf(cur) === dirOf(before)) return { value: dirOf(after) === dirOf(before) ? cur : after };
     return { value: cur, whole: before === null || (dirOf(after) !== dirOf(before) && dirOf(after) !== dirOf(cur)) };
@@ -667,11 +669,13 @@ function ownDeletions(s: State, e: Entry): Change[] {
     left = left.filter((c) => ownerOf(c.key) !== id);
   }
   // (put somewhere by them now: that is where they have it, whatever of theirs waited about it)
+  const placed = new Set<string>();
   for (const c of left) {
     if (c.kind === 'at' && c.after !== null && mine.some((x) => x.kind === 'deleted' && x.changes!.some((y) => y.key === c.key && y.after === c.before))) s.conflicts = s.conflicts.filter((x) => !(mine.includes(x) && x.kind === 'value' && x.key === c.key));
     if (c.kind !== 'order' || !LISTS.test(c.key)) continue;
     const had = namesIn('order', c.before), put = namesIn('order', c.after).filter((id) => !had.includes(id));
     if (put.length) for (const x of mine) if (x.kind === 'order' && x.key !== c.key && LISTS.test(x.key) && x.ids!.some((id) => put.includes(id))) {
+      for (const id of x.ids!) if (put.includes(id)) placed.add(id);
       x.ids = x.ids!.filter((id) => !put.includes(id));
       x.other = JSON.stringify(listOf(x.other).filter((id) => !put.includes(id)));
       if (!x.ids.length) s.conflicts = s.conflicts.filter((y) => y !== x);
@@ -680,6 +684,7 @@ function ownDeletions(s: State, e: Entry): Change[] {
   // (put back by them, or moved, where a version of theirs waited that had it elsewhere: where the others have it)
   const again = new Set(left.filter((c) => c.kind === 'at' && c.before !== null && c.after !== null && inTrash(c.before) && !inTrash(c.after) && mine.some((x) => (x.kind === 'value' && x.key === c.key) || (x.kind === 'deleted' && x.changes!.some((y) => y.key === c.key)))).map((c) => ownerOf(c.key)));
   for (const x of mine) if (x.kind === 'order') for (const id of x.ids!) again.add(id);
+  for (const id of placed) again.add(id);
   if (again.size) left = left.map((ch) => {
     if (ch.kind !== 'order' || ch.before === null) return ch;
     const now = get(s, ch.key), had = namesIn('order', ch.before), there = namesIn('order', now);
@@ -708,8 +713,15 @@ function ownDeletions(s: State, e: Entry): Change[] {
     // (put back from the Trash: where the others have it, and moved from there to where they have it now)
     const back = new Set(left.filter((ch) => ch.kind === 'order' || ch.kind === 'tree').flatMap((ch) => namesIn(ch.kind, ch.after)).filter((id) => c.ids!.includes(id)));
     left = left.map((ch) => { const now = get(s, ch.key); return back.size && now !== null && ch.before !== null && lists.some((x) => x.key === ch.key) ? { ...ch, before: putBack({ ...ch, before: now }, ch.before, back) } : ch; });
-    const still = [...waiting.values()];
-    if (still.some((x) => x.kind === 'at' || x.after === null)) { const { ids } = namesOf(still); c.changes = [...still, ...lists]; c.ids = c.ids!.filter((id) => ids.has(id)); continue; }
+    let still = [...waiting.values()];
+    // (deleted by the others too since, and put back by them: it is back for everyone)
+    const ats = still.filter((x) => x.kind === 'at');
+    const isBack = ats.length > 0 && ats.every((x) => x.after !== null && !inTrash(x.after) && (x.before === null || inTrash(x.before)));
+    if (isBack) {
+      left.push(...still.filter((x) => x.kind === 'at' || x.before === null));
+      still = still.filter((x) => x.kind !== 'at' && x.before !== null);
+    }
+    if (!isBack && still.some((x) => x.kind === 'at' || x.after === null)) { const { ids } = namesOf(still); c.changes = [...still, ...lists]; c.ids = c.ids!.filter((id) => ids.has(id)); continue; }
     // (nothing is deleted any more: what they have otherwise than the others is an ordinary conflict)
     s.conflicts.splice(s.conflicts.indexOf(c), 1);
     for (const x of still) if (LISTS.test(x.key) && x.kind === 'order' && x.before !== null && x.after !== null) {
@@ -859,6 +871,8 @@ export function apply(s: State, raw: Entry): void {
   for (const c of changes) if (units.some((u) => u.owners.has(ownerOf(c.key)))) own.add(c);
   for (const u of [...s.units].reverse()) {
     if (u.undone || hasSeen(e, u.entry)) continue;
+    // (put back already, by the one who deleted it or someone else: it is no deletion any more)
+    if (!u.changes.some((c) => (c.kind === 'at' ? isDeleted(s.items, ownerOf(c.key)) : c.after === null && get(s, c.key) === null))) continue;
     if (changes.some((c) => !own.has(c) && c.before !== c.after && touches(s, u, c))) revive(s, u);
   }
   const later: (() => void)[] = [];

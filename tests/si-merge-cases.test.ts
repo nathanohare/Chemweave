@@ -543,3 +543,79 @@ describe('found by outside reviewers', () => {
     expect(readEntry({ ...a.h.state.entries[0], id: 'a.Infinity' })).toBeNull();
   });
 });
+
+describe('a compound brought back or moved by the one whose deletion or order waited', () => {
+  const scheme = 'k-730d7f01', children = (f: Files) => (read(f, scheme, 'scheme.json').children ?? []) as string[];
+  const into = (id: string) => (p: Person) => { p.json(p.path(S, 'section.json'), (o) => { o.compound_order = o.compound_order.filter((x: string) => x !== id); }).json(p.path(scheme, 'scheme.json'), (o) => { o.children = [...(o.children ?? []), id]; }); };
+  const forGood = (id: string) => (p: Person) => { trash(id)(p); emptyTrash(p); };
+  const back = (p: Person) => {
+    for (const [k, b] of [...p.files]) if (k.startsWith('trash/')) { p.files.delete(k); if (!k.endsWith('/entry.json')) p.files.set(`${p.path(S, 'section.json').replace(/section\.json$/, 'compounds/')}${k.split('/').slice(2).join('/')}`, b); }
+    p.json(p.path(S, 'section.json'), (o) => { o.compound_order.push(C); });
+  };
+  /** b deleted it for good; c, not knowing, had it in the Trash, put it back, and in the Trash again; b saw that. */
+  const both = (last: (p: Person) => unknown = () => undefined) => {
+    const base = fixture(), b = new Person('b', base), c = new Person('c', base), s = new Person('s', base);
+    trash(C, 'one')(c); c.save(); forGood(C)(b); b.save();
+    back(c); c.save(); last(c); trash(C, 'two')(c); c.save();
+    s.get(c, b); b.get(s);
+    expect(kinds(s)).toEqual(['deleted']);
+    expect(live(b.files)).toBe(false);
+    const e = b.h.state.entries.find((x) => x.who === 'b')!;
+    addEntry(b.h.state, b.me, { changes: undoing(b.h.state, 'b', e.changes).changes }); b.show();
+    expect(live(b.files)).toBe(true);
+    return { b, s };
+  };
+  it('is in the project for everyone, and goes where they put it next', () => {
+    const { b, s } = both();
+    s.get(b);
+    expect(kinds(s)).toEqual([]);
+    expect(live(shared(s))).toBe(true);
+    into(C)(b); b.save(); s.get(b);
+    expect(live(shared(s))).toBe(true);
+    expect(children(shared(s))).toContain(C);
+    expect(order(shared(s))).not.toContain(C);
+  });
+  it('what the other one changed in it before is a conflict, not lost', () => {
+    const { b, s } = both(y('77'));
+    s.get(b);
+    expect(live(shared(s))).toBe(true);
+    expect(yieldOf(shared(s))).toBe('77');
+    expect(yieldOf(b.files)).toBe('96');
+    expect(s.open.map((c) => [c.kind, /yield/.test(c.key)])).toEqual([['value', true]]);
+  });
+  it('is not deleted again by a change to what had already been put back', () => {
+    const base = fixture(), a = new Person('a', base), b = new Person('b', base), s = new Person('s', base);
+    trash(C)(a); a.save(); back(a); a.save(); into(C)(b); b.save();
+    s.get(a).get(b); a.get(s);
+    expect(kinds(s).filter((k) => k === 'deleted')).toEqual([]);
+    expect([live(shared(s)), live(a.files)]).toEqual([true, true]);
+    // and deleted once more, it is one deletion
+    a.json(a.path(scheme, 'scheme.json'), (o) => { o.children = o.children.filter((x: string) => x !== C); });
+    trash(C)(a); a.save(); s.get(a);
+    expect(live(shared(s))).toBe(false);
+  });
+  it('is put back from the Trash whichever entry of it the others had it in', () => {
+    const base = fixture(), a = new Person('a', base), b = new Person('b', base), c = new Person('c', base), s = new Person('s', base);
+    trash(C, 'one')(a); a.save(); b.get(a);
+    trash(C, 'two')(c); c.save(); emptyTrash(c); c.save();
+    back(b); b.save();
+    s.get(a).get(c).get(b);
+    expect(live(shared(s))).toBe(true);
+    expect(s.open.filter((x) => x.key.endsWith('@at') && x.kind === 'value')).toEqual([]);
+  });
+  it('is where they put it in a scheme that has it already', () => {
+    const base = fixture(), a = new Person('a', base), c = new Person('c', base), s = new Person('s', base);
+    // c puts it in the scheme while a has it in the Trash; a puts it back in the section
+    trash(C)(a); a.save(); s.get(a);
+    into(C)(c); into(C2)(c); c.save(); s.get(c);
+    back(a); a.save(); s.get(a); a.get(s);
+    expect(order(a.files)).toContain(C);
+    expect(children(shared(s)).slice(-2)).toEqual([C, C2]);
+    into(C)(a);
+    const mine = children(a.files);
+    a.save(); s.get(a);
+    expect(mine.slice(-2)).toEqual([C2, C]);
+    expect(children(shared(s))).toEqual(mine);
+    expect(kinds(s)).toEqual([]);
+  });
+});
