@@ -8,6 +8,7 @@ import type { ReadResult } from '../recognise/reader';
 import type { Checked } from '../recognise/check';
 import type { Pixels } from '../recognise/picture';
 import { recordPicture, pictureSvg } from '../render/picture';
+import type { Doc } from '../model';
 import { svgDataUrl } from '../io/xml';
 import { canvasPngUrl } from '../render/canvas-url';
 
@@ -75,6 +76,12 @@ export function pixelsPng(p: Pixels): string {
   const url = canvasPngUrl(pixelsCanvas(p));
   if (!url) throw new Error('This picture could not be prepared for the AI model (it may be too large)');
   return url.split(',')[1];
+}
+
+/** What was read, as a review window shows it (also Convert Ink with AI's); null when nothing is drawn. */
+export function resultPicture(doc: Doc, alt: string): HTMLImageElement | null {
+  const pic = recordPicture(doc, 4);
+  return pic && el('img', { className: 'import-structure', alt, draggable: false, src: svgDataUrl(pictureSvg(pic)) });
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -224,8 +231,8 @@ export function openReview(o: ReviewOptions): void {
     row.result = result;
     row.checked = checked;
     row.out.textContent = '';
-    const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
-    if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: svgDataUrl(pictureSvg(pic)) }));
+    const pic = checked.doc.atoms.size ? resultPicture(checked.doc, checked.smiles ?? 'Structure read') : null;
+    if (pic) row.out.append(pic);
     else row.out.textContent = 'Nothing read';
     // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
     if (row.smiles.value === boxThen && checked.smiles !== null) row.smiles.value = checked.smiles;

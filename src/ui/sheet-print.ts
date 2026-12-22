@@ -327,7 +327,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
     if (o.text && o.kind !== 'picture' && !isLine(o)) {
       const align = o.align && /^(left|center|right|justify)$/.test(o.align) ? o.align : o.kind === 'text' ? 'left' : 'center', valign = o.valign ?? (o.kind === 'text' ? 'top' : 'middle');
       inner += `<div style="position:absolute;inset:0;padding:3.6pt 7.2pt;box-sizing:border-box;display:flex;flex-direction:column;justify-content:${valign === 'top' ? 'flex-start' : valign === 'bottom' ? 'flex-end' : 'center'};text-align:${align};` +
-        `font:${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${Number(o.size ?? 11)}pt ${o.font ? `${esc(cssFamily(o.font))}, ` : ''}Calibri, Carlito, Arial, sans-serif;color:${safeColor(look.color) ?? '#000000'};white-space:pre-wrap;overflow:hidden${o.rot ? `;transform:rotate(${o.rot}deg)` : ''}">${esc(o.text)}</div>`;
+        `font:${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${Number(o.size ?? 11)}pt ${o.font ? `${esc(cssFamily(o.font))}, ` : ''}Calibri, Carlito, Arial, sans-serif;color:${safeColor(look.color) ?? '#000000'};white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden${o.rot ? `;transform:rotate(${o.rot}deg)` : ''}">${esc(o.text)}</div>`;
     }
     floats.push(`<div style="position:absolute;left:${at.x}px;top:${at.y}px;width:${o.w}px;height:${Math.max(1, o.h)}px">${inner}</div>`);
   }

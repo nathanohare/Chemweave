@@ -714,6 +714,8 @@ export async function embeddedForWord(doc: Doc, cdxml: string): Promise<{ cdxml:
 let lastPictureSize: { w: number; h: number } | null = null;
 /** And a small sample of what it shows (MARK × MARK pixels, on white), to tell it from another picture of the same size. */
 let lastPictureMark: Uint8ClampedArray | null = null;
+/** The size in points the last picture copied here is shown at (copyPictureItems): a browser hands its pixels back without their resolution. */
+let lastPictureShown: { w: number; h: number } | null = null;
 const MARK = 16;
 
 /** A picture shrunk to MARK × MARK pixels on white, or null where this browser can't do that. */
@@ -903,6 +905,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
  */
 export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLCanvasElement, dpi: number, saveCommand: string | null): Promise<string> {
   forgetCopy();
+  rememberCopiedPicture(canvas);
+  lastPictureShown = { w: box.x2 - box.x1, h: box.y2 - box.y1 };
   if (nativeClipboard) {
     await invoke('clipboard_write', packFormats([['CF_ENHMETAFILE', itemsToEmf(items, box)], ['CF_DIB', canvasDib(canvas, dpi)]]));
     return 'Copied as a picture. Paste into Word, PowerPoint or a slide here.';
@@ -1068,6 +1072,7 @@ export function forgetCopy(): void {
   lastTableText = null;
   lastPictureSize = null;
   lastPictureMark = null;
+  lastPictureShown = null;
 }
 
 /**
@@ -1172,7 +1177,12 @@ function webFormatOk(): boolean {
  * drawing. Where the picture can't be looked at, it is not taken for it.
  */
 export async function isOwnPicture(bytes: Uint8Array, mime: string): Promise<boolean> {
-  if (!lastCopy || !lastPictureSize || !lastPictureMark) return false;
+  return !!lastCopy && await isLastPicture(bytes, mime);
+}
+
+/** isOwnPicture, for the last picture copied here whether or not it was a drawing's. */
+async function isLastPicture(bytes: Uint8Array, mime: string): Promise<boolean> {
+  if (!lastPictureSize || !lastPictureMark) return false;
   const px = imageSize(bytes, mime);
   if (!px || px.w !== lastPictureSize.w || px.h !== lastPictureSize.h) return false;
   const want = lastPictureMark;
@@ -1247,6 +1257,9 @@ async function picturePasted(bytes: Uint8Array, mime: string): Promise<Pasted> {
   const copy = lastCopy;
   // (a picture of something copied here, shapes or text with no drawing inside it: pasted as what was copied, with no picture to offer instead)
   if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy) };
+  // (a chart or a crystal structure copied here as a picture: at the size it was copied at)
+  const size = lastPictureShown;
+  if (size && await isLastPicture(bytes, mime)) return { kind: 'picture', mime, bytes, size };
   return { kind: 'picture', mime, bytes };
 }
 
@@ -1255,7 +1268,8 @@ export type Pasted =
   /** `picture`: the picture the drawing was read from (one exported or copied from here), so a paste can offer to keep it as the picture. */
   | { kind: 'drawing'; doc: Doc; picture?: { mime: string; bytes: Uint8Array } }
   | { kind: 'text'; text: string; html?: string }
-  | { kind: 'picture'; mime: string; bytes: Uint8Array }
+  /** `size`: the size in points it was copied at here, when the picture itself no longer says. */
+  | { kind: 'picture'; mime: string; bytes: Uint8Array; size?: { w: number; h: number } }
   | { kind: 'table'; rows: PastedRows }
   | { kind: 'nothing' };
 

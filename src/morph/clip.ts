@@ -38,6 +38,8 @@ export interface Plan {
    * no step of their own, but part of the scheme as drawn (the Whole Scheme style shows them).
    */
   still?: number[];
+  /** The captions above or below the plan's arrows: their conditions. */
+  texts?: number[];
   /**
    * Turn steps whose two structures an equivalency sign actually joins (`signs[i]` for step i):
    * a structure split off on its own only because a sign is elsewhere on its side (A + B = B′)
@@ -286,16 +288,18 @@ export function planOf(doc: Doc, opts: { arrow?: number; atoms?: Set<number>; me
     if (signs.some(Boolean)) out.signs = signs;
     // the structures above and below the arrows taken, that no step takes (with `atoms`, only those picked)
     const used = new Set(arrows), taken = new Set(groups.flat().map((it) => it.ref));
-    const still = new Set<number>();
+    const still = new Set<number>(), texts = new Set<number>();
     for (const { arrow, roles } of read) {
       if (!used.has(arrow.id)) continue;
       for (const ref of [...roles.above, ...roles.below]) {
         const it = find(ref);
+        if (it?.caption !== undefined) texts.add(it.caption);
         if (it && it.atoms.length && !taken.has(it.ref) && !poses.has(it.ref) && wanted(it)) for (const a of it.atoms) still.add(a);
       }
     }
     if (still.size) out.still = [...still];
     if (Object.keys(brought).length) out.brought = brought;
+    if (texts.size) out.texts = [...texts];
     return out;
   };
 
@@ -657,9 +661,13 @@ export class Clip {
   constructor(readonly steps: Step[], readonly timing: Timing, gif = false, pad = 6) {
     this.rate = gif ? gifRate(timing.fps) : timing.fps;
     this.frames = timeline(steps.length, timing, this.rate);
-    // the canvas holds every frame: sample each step through its movement
+    // the canvas holds every frame: sample each step through its movement (an atom that goes round
+    // can reach furthest between two samples, so a step that turns is sampled every few degrees)
     const probes: FrameData[] = [];
-    for (const s of steps) for (const t of [0, 0.25, 0.5, 0.75, 1]) probes.push(frame(s.A, s.B, s.map, t, s.opt));
+    for (const s of steps) {
+      const n = s.opt.place || s.opt.turn || s.opt.flip || s.map.slides.length ? 24 : 4;
+      for (let k = 0; k <= n; k++) probes.push(frame(s.A, s.B, s.map, k / n, s.opt));
+    }
     this.box = probes.length ? framesBox(probes, pad) : { x1: 0, y1: 0, x2: 1, y2: 1 };
   }
 

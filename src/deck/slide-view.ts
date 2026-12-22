@@ -295,10 +295,21 @@ export function drawSlide(ctx: CanvasRenderingContext2D, p: SlidePage, doc: Doc)
   drawDrawing(ctx, doc);
 }
 
-/** Just the slide's drawing, without its page (for animated objects, drawn on their own). */
-export function drawDrawing(ctx: CanvasRenderingContext2D, doc: Doc): void {
-  const r = new Renderer(noCanvas, noCanvas);
-  r.showWarnings = false;
+const banded = new WeakMap<Doc, Renderer>();
+
+/**
+ * Just the slide's drawing, without its page (for animated objects, drawn on their own). With `band`
+ * (a text box's paragraphs one after another, each cut to its own band): only the lines of text whose
+ * ink can reach it are drawn, and the text is laid out once for all the calls with that `doc`.
+ */
+export function drawDrawing(ctx: CanvasRenderingContext2D, doc: Doc, band?: { y1: number; y2: number }): void {
+  let r = band && banded.get(doc);
+  if (!r) {
+    r = new Renderer(noCanvas, noCanvas);
+    r.showWarnings = false;
+    if (band) banded.set(doc, r);
+  }
+  r.lineBand = band ?? null;
   r.drawDocument(ctx, doc);
 }
 

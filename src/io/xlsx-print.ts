@@ -213,15 +213,31 @@ const solid = (c: string) => `<a:solidFill><a:srgbClr val="${hex6(c)}"/></a:soli
 const corner = (tag: string, c: Corner) => `<xdr:${tag}><xdr:col>${c.col}</xdr:col><xdr:colOff>${Math.round(c.colOff * PX)}</xdr:colOff><xdr:row>${c.row}</xdr:row><xdr:rowOff>${Math.round(c.rowOff * PX)}</xdr:rowOff></xdr:${tag}>`;
 
 /**
- * One object as a drawing anchor. `pic` is the relationship of a picture's image; `from` and
- * `to` are its corners in cells, `x`, `y` its place on the sheet in pixels.
+ * Is an object turned nearer to upright than to its own way round (from 45 up to 135 degrees, and from
+ * 225 up to 315)? Excel then anchors it by its box turned a quarter: as wide as the object is high, about
+ * the same center. ECMA-376 doesn't say so; LibreOffice's reader of Excel drawings takes the same angles.
  */
-export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: number; y: number }, pic?: string): string {
+export function quarterTurned(rot: number | undefined): boolean {
+  const a = (((rot ?? 0) % 180) + 180) % 180;
+  return a >= 45 && a < 135;
+}
+
+/**
+ * One object as a drawing anchor. `pic` is the relationship of a picture's image; `from` and
+ * `to` are its corners in cells, `x`, `y` its place on the sheet in pixels (those of the box turned a
+ * quarter, for an object quarterTurned). That box can start before the sheet's left or top edge, by `left` and `top`
+ * (0 or less), where an anchor can't: the anchor is against the edge then, and the object's own place (its xfrm) says
+ * where it is, for this program to read back (readObjects).
+ */
+export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: number; y: number; left?: number; top?: number }, pic?: string): string {
+  // (the object's own box, unturned, about the same center)
+  const box = quarterTurned(o.rot) ? { w: o.h, h: o.w } : { w: o.w, h: o.h };
+  const own = { x: at.x + (at.left ?? 0) + (box.w - o.w) / 2, y: at.y + (at.top ?? 0) + (box.h - o.h) / 2 };
   const look = objectLook(o);
   const placement = o.placement ?? (o.kind === 'picture' ? 'oneCell' : 'twoCell');
   const from: Corner = { col: o.at.col, colOff: o.at.dx, row: o.at.row, rowOff: o.at.dy };
   const flips = `${o.flipH ? ' flipH="1"' : ''}${o.flipV ? ' flipV="1"' : ''}`;
-  const xfrm = `<a:xfrm${o.rot ? ` rot="${Math.round(o.rot * 60000)}"` : ''}${flips}><a:off x="${Math.round(at.x * PX)}" y="${Math.round(at.y * PX)}"/><a:ext cx="${Math.round(o.w * PX)}" cy="${Math.round(o.h * PX)}"/></a:xfrm>`;
+  const xfrm = `<a:xfrm${o.rot ? ` rot="${Math.round(o.rot * 60000)}"` : ''}${flips}><a:off x="${Math.round(own.x * PX)}" y="${Math.round(own.y * PX)}"/><a:ext cx="${Math.round(o.w * PX)}" cy="${Math.round(o.h * PX)}"/></a:xfrm>`;
   const name = xmlAttr(o.name ?? defaultName(o, n));
   const descr = o.descr ? ` descr="${xmlAttr(o.descr)}"` : '';
   const ln = look.line === 'none' ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${Math.round(look.lineW * 12700)}">${solid(look.line)}${o.shape === 'arrow' ? '<a:tailEnd type="triangle"/>' : ''}</a:ln>`;
@@ -252,7 +268,7 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
       `<xdr:txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip" wrap="square" rtlCol="0" anchor="${anchor}"/><a:lstStyle/>${paras}</xdr:txBody></xdr:sp>`;
   }
   if (placement === 'absolute') {
-    return `<xdr:absoluteAnchor><xdr:pos x="${Math.round(at.x * PX)}" y="${Math.round(at.y * PX)}"/><xdr:ext cx="${Math.round(o.w * PX)}" cy="${Math.round(o.h * PX)}"/>${body}<xdr:clientData/></xdr:absoluteAnchor>`;
+    return `<xdr:absoluteAnchor><xdr:pos x="${Math.round(at.x * PX)}" y="${Math.round(at.y * PX)}"/><xdr:ext cx="${Math.round(box.w * PX)}" cy="${Math.round(box.h * PX)}"/>${body}<xdr:clientData/></xdr:absoluteAnchor>`;
   }
   return `<xdr:twoCellAnchor editAs="${placement}">${corner('from', from)}${corner('to', to)}${body}<xdr:clientData/></xdr:twoCellAnchor>`;
 }
@@ -368,9 +384,10 @@ export interface ReadAnchor {
 /**
  * The objects of a drawing part that are pictures, shapes, text boxes or lines (not charts, and
  * not our structures' pictures). `image` gives a picture's data: URL from its relationship;
- * `place` turns an anchor element into a corner and size. Counts what can't be shown.
+ * `place` turns an anchor element into a corner and size (`turned`: those of its box turned a quarter
+ * about its center, `left` and `top` how far that box starts before the sheet's edges, 0 or less). Counts what can't be shown.
  */
-export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (el: Element, at: () => ReadAnchor | null) => { ink: OfficeInk; at: SheetObject['at'][]; placement: ReadAnchor['placement'] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
+export function readObjects(dr: Document, image: (rid: string) => string | null, place: (anchor: Element, turned?: { left: number; top: number }) => ReadAnchor | null, theme: string[], skip: (name: string, el: Element) => boolean, ink?: (el: Element, at: () => ReadAnchor | null) => { ink: OfficeInk; at: SheetObject['at'][]; placement: ReadAnchor['placement'] } | null): { objects: SheetObject[]; skipped: number; reshaped: number } {
   const objects: SheetObject[] = [];
   let skipped = 0, reshaped = 0;
   for (const anchor of kids(dr.documentElement)) {
@@ -398,10 +415,20 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     const name = nv?.getAttribute('name') ?? '';
     if (skip(name, el)) continue;
     if (el.localName === 'grpSp') { skipped++; continue; }
-    const at = place(anchor);
-    if (!at) { skipped++; continue; }
+    const placed = place(anchor);
+    if (!placed) { skipped++; continue; }
     const spPr = kid(el, 'spPr');
     const xf = kid(spPr, 'xfrm');
+    const turn = Number(xf?.getAttribute('rot') ?? 0) / 60000, rot = Number.isFinite(turn) ? Math.round(turn * 100) / 100 : 0;
+    // (an object turned about 90 or 270 degrees is anchored by its box turned a quarter, quarterTurned; not one whose
+    // anchor is as big as the object itself, as this program's files had it before: Excel keeps the two in step)
+    const ext = kid(xf, 'ext'), size = (k: string) => Number(ext?.getAttribute(k) ?? NaN) / PX;
+    const near = (a: number, b: number) => Math.abs(a - b) < 1.5;
+    const asIs = near(size('cx'), placed.w) && near(size('cy'), placed.h) && !near(placed.w, placed.h);
+    // (where its turned box starts by its own place, when that is before the sheet's edge and the box still reaches the sheet)
+    const off = kid(xf, 'off'), w = size('cx'), h = size('cy');
+    const before = (k: string, own: number, box: number) => { const v = Number(off?.getAttribute(k) ?? NaN) / PX + (own - box) / 2; return v < 0 && v > -box ? v : 0; };
+    const at = quarterTurned(rot) && !asIs ? place(anchor, { left: before('x', w, h), top: before('y', h, w) }) ?? placed : placed;
     const o: SheetObject = {
       id: newObjectId(), kind: 'shape', at: { row: at.from.row, col: at.from.col, dx: Math.round(at.from.colOff), dy: Math.round(at.from.rowOff) },
       w: Math.max(1, Math.round(at.w)), h: Math.max(1, Math.round(at.h)),
@@ -409,8 +436,7 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
     if (name) o.name = name;
     const descr = nv?.getAttribute('descr');
     if (descr) o.descr = descr;
-    const rot = Number(xf?.getAttribute('rot') ?? 0) / 60000;
-    if (rot) o.rot = Math.round(rot * 100) / 100;
+    if (rot) o.rot = rot;
     if (isOn(xf?.getAttribute('flipV'))) o.flipV = true;
     if (isOn(xf?.getAttribute('flipH'))) o.flipH = true;
     if (at.placement !== (el.localName === 'pic' ? 'oneCell' : 'twoCell')) o.placement = at.placement;

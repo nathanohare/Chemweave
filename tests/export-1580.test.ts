@@ -55,6 +55,12 @@ describe('Numbers too wide for their column in the picture of an embedded workbo
     expect(shown('melting point', {}).map((x) => x.text)).toEqual(['melting point']);
   });
 
+  it('leave a word longer than a line to be broken inside, as the grid breaks it', () => {
+    const lines = shown('dichloromethane', { wrap: true }).map((x) => x.text);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.join('')).toBe('dichloromethane');
+  });
+
   it('are in the theme\'s body font where the cell has none', () => {
     expect(shown('12.5', {}, 'Georgia')[0].font).toContain('Georgia');
     expect(shown('12.5', { font: 'Arial' }, 'Georgia')[0].font).not.toContain('Georgia');
@@ -128,6 +134,15 @@ describe('Numbers too wide for their column', () => {
     vi.spyOn(priv(mode.view), 'drawLine').mockImplementation((...a: unknown[]) => { lines.push(String(a[0])); });
     priv(mode.view).drawText(0, 0, 0, 0, 64, 20, s.styleAt(0, 0), { r1: 0, c1: 0, r2: 5, c2: 5 }, (c: number) => c * 64);
     expect(lines).toEqual(['#########']);
+  });
+
+  it('make their row no taller with Wrap Text on, though a long word does', () => {
+    const { mode, wb } = rig();
+    const s = wb.sheets[0];
+    wb.edit('t', () => { ['12345678.9', 'dichloromethane', 'THF'].forEach((x, r) => s.setInput(r, 0, x)); s.patchStyle(column(3), { wrap: true }); s.patchStyle(column(1), { numFmt: '#,##0.00' }); });
+    const tall = (r: number): number => priv(mode.view).cellAutoHeight(s, r, 0, s.cell(r, 0));
+    expect(tall(0)).toBe(tall(2));
+    expect(tall(1)).toBeGreaterThan(tall(2));
   });
 });
 

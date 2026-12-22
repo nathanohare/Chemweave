@@ -140,7 +140,7 @@ export function cellsPicture(book: Workbook): ObjectPicture | null {
       // a number too wide for its cell is rounded or ####, as in the grid
       const text = typeof v === 'number' ? (st?.wrap ? numberWrapping : numberFitting)(v, full, st?.numFmt, cw - 6, widthOf) : full;
       // with Wrap Text on, on as many lines as it takes
-      const rowsOf = st?.wrap ? wrapWords(text, cw - 6, widthOf) : [text];
+      const rowsOf = st?.wrap ? wrapWords(text, cw - 6, widthOf, true) : [text];
       const step = size * 1.22, up = (rowsOf.length - 1) * step * (st?.valign === 'top' ? 0 : st?.valign === 'middle' ? 0.5 : 1);
       const look = `${st?.bold ? ' font-weight="bold"' : ''}${st?.italic ? ' font-style="italic"' : ''}${st?.underline ? ' text-decoration="underline"' : ''}`;
       // text runs on over empty cells beside it, as in Excel, up to the first filled one (numbers,

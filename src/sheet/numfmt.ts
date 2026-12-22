@@ -5,7 +5,7 @@
 import { CellError, Value, isError } from './values';
 import { roundTo } from './evaluate';
 import { unitOfFormat } from './units';
-import { serialParts } from './dates';
+import { readDateTime, serialParts } from './dates';
 
 export interface Shown {
   text: string;
@@ -91,14 +91,29 @@ export function numberWrapping(n: number, text: string, numFmt: string | undefin
   return lines.every((l) => widthOf(l) <= room) ? text : numberFitting(n, text, numFmt, room, widthOf);
 }
 
-/** Text broken between its words, and at its own line breaks, into lines that fit a width. */
-export function wrapWords(text: string, width: number, widthOf: (t: string) => number): string[] {
+/** How many of a word's letters fit a width: at least one (looking no further than the line is long). */
+function lettersFit(word: string, width: number, widthOf: (t: string) => number): number {
+  let fits = 0, over = 1;
+  while (over <= word.length && widthOf(word.slice(0, over)) <= width) { fits = over; over = Math.min(over * 2, Math.max(over + 1, word.length)); }
+  if (fits >= word.length) return word.length;
+  while (over - fits > 1) { const k = (fits + over) >> 1; if (widthOf(word.slice(0, k)) <= width) fits = k; else over = k; }
+  fits = Math.max(1, fits);
+  // (never between the two halves of one character)
+  if (/[\uD800-\uDBFF]/.test(word[fits - 1])) fits += fits > 1 ? -1 : 1;
+  return fits;
+}
+
+/** Text broken between its words, and at its own line breaks, into lines that fit a width; `inWords`: inside a word longer than a line too, as Excel breaks text. */
+export function wrapWords(text: string, width: number, widthOf: (t: string) => number, inWords = false): string[] {
   const out: string[] = [];
   for (const para of text.split('\n')) {
     let line = '';
     for (const word of (para.match(/\S*\s|\S+$/g) ?? [para])) {
-      if (line && widthOf(line + word) > width) { out.push(line.trimEnd()); line = word; }
-      else line += word;
+      if (line && widthOf(line + word) <= width) { line += word; continue; }
+      if (line) out.push(line.trimEnd());
+      line = word;
+      // (the space after a word may hang past the edge)
+      if (inWords) for (let n = lettersFit(line, width, widthOf); n < line.trimEnd().length; n = lettersFit(line, width, widthOf)) { out.push(line.slice(0, n)); line = line.slice(n); }
     }
     out.push(line.trimEnd());
   }
@@ -284,6 +299,26 @@ export const DAYS_1900_TO_1904 = 1462;
 export function holdsDate(code: string | undefined, v: number): boolean {
   const k = dateKind(code);
   return k === 'date' || (k === 'time' && v >= DAYS_1900_TO_1904 + 1);
+}
+
+/**
+ * A date or time as it is edited (the formula bar, the box in the cell, Find), as Excel writes
+ * it: 1/5/2025, 2:30:00 PM or 1/5/2025 2:30:00 PM whatever its format, or, where its format puts
+ * the year first, 2025-01-05. Always text that typing reads back as the same date (`readDateTime`),
+ * to the second. Null for a format that shows no date, and a number that is no date.
+ */
+export function dateToEdit(v: number, code: string | undefined): string | null {
+  const kind = dateKind(code);
+  if (!kind || !(v >= 0)) return null;
+  const p = serialParts(v), n2 = (n: number) => String(n).padStart(2, '0');
+  const yearFirst = kind === 'date' && /^\s*y/i.test(code!.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
+  const h = Math.floor(p.secs / 3600), rest = `${n2(Math.floor(p.secs / 60) % 60)}:${n2(p.secs % 60)}`;
+  const time = yearFirst ? `${n2(h)}:${rest}` : `${h % 12 || 12}:${rest} ${h < 12 ? 'AM' : 'PM'}`;
+  const date = yearFirst ? `${p.y}-${n2(p.m)}-${n2(p.d)}` : `${p.m}/${p.d}/${p.y}`;
+  // (under one day there is a time and no date: Excel's 0 January 1900 can't be typed)
+  const text = v < 1 && p.d === 0 ? time : p.secs ? `${date} ${time}` : date;
+  const back = readDateTime(text, true);
+  return back && Math.abs(back.value - v) < 0.6 / 86400 ? text : null;
 }
 
 /** Show a value in a format. Undefined or "General" shows it as Excel's General does. */

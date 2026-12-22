@@ -14,6 +14,7 @@ import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
+import { pivotAt } from '../sheet/pivot-sheet';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -27,7 +28,8 @@ import { MAX_CELLS, cutShort, deleteCount, lastLine, usedPart } from './sheet-li
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { UNITS, unitFormat } from '../sheet/units';
-import { isError, CellError, ChemistryEngineError, Value, maxOf } from '../sheet/values';
+import { isError, CellError, ChemistryEngineError, Value, maxOf, readTyped } from '../sheet/values';
+import { readDateTime } from '../sheet/dates';
 import { anyElement, holdsCompound, isotopeCell, listedPeaks, noAtoms, readsAsFormula, type IsotopeSource } from '../sheet/isotopes';
 import { isotopeTable, ISOTOPE_CHARTS, type IsotopeChartKind } from '../sheet/isotope-table';
 import { COMMON_ADDUCTS } from '../chem/hrms';
@@ -35,6 +37,7 @@ import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
+import { textOfDrawing } from '../sheet/drawing-text';
 import { StructurePictures } from './structure-pictures';
 import { canvasPngUrl } from '../render/canvas-url';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
@@ -72,7 +75,7 @@ import type { IssuePlace } from '../accessibility';
 import { SheetPage } from './sheet-page-ui';
 import { TILE_NAMES } from '../sheet/dashboard';
 import type { TableDef } from '../sheet/table-styles';
-import type { Contents, TextRun } from '../model';
+import { Doc, type Contents, type TextRun } from '../model';
 import { addQueryCounts, queryNoteText, type QueryCounts } from '../io/chem-formats';
 import { ACS_1996, type DocStyle } from '../style';
 import type { Tab } from '../workspace';
@@ -81,6 +84,7 @@ import { cellFavoriteLook, favoriteCellLook, type FavoriteLook } from '../favori
 import { objectLook, type SheetObject } from '../sheet/sheet-objects';
 import { isSheetInk, recolorSheetInk, sheetInkLine, sheetInkLook, sheetInkOf, turnedInk, type SheetInk } from '../sheet/sheet-ink';
 import { PageInk, type InkPens } from './page-ink';
+import { drawThings, type InkThing } from '../ai/ink-draw';
 import { SheetLook, themeColourGrid } from './sheet-look-ui';
 import { SheetOutline } from './sheet-outline-ui';
 import { SheetSparklines } from './sheet-sparkline-ui';
@@ -96,7 +100,7 @@ import { NOTHING_TO_COPY } from '../editor/can-run';
 import { typedSize, installFontGroups } from './font-group';
 import { stepSize } from '../text/format';
 import { askStructureFromName } from './structure-from-name';
-import { COPY_MARK } from '../io/table-clip';
+import { COPY_MARK, rememberCopiedCells, type CopiedCells } from '../io/table-clip';
 import { trimEndNewlines } from '../text/space-runs';
 
 
@@ -155,6 +159,8 @@ export interface SheetModeHost {
   pickPicture?(): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
   /** File > Print, for the Print button in Print Preview. */
   print?(): void;
+  /** Open the side panel, when it is folded away, with the Cell section showing (before one of its boxes is given the keys). */
+  openPanel?(): void;
 }
 
 const OWN_KIND = 'chem-illustrator-cells';
@@ -277,6 +283,7 @@ export class SheetMode {
       if (!wb) return;
       wb.recalc();
       this.view.refresh();
+      this.refreshBar();
       this.schedulePanel();
     };
     this.formatting = new SheetFormatting({
@@ -288,6 +295,7 @@ export class SheetMode {
       view: this.view,
       edit: (label, fn) => this.edit(label, fn),
       flash: (m, ms) => this.host.flash(m, ms),
+      openPanel: () => this.host.openPanel?.(),
     });
     this.chartGallery = new ChartGallery(() => this.view, (k) => this.run(`chart-${k}`), (p) => {
       if (this.view.sheet?.dashboard) { this.host.flash('Insert a chart template on a sheet: a dashboard shows charts of data kept on a sheet.', 5000); return; }
@@ -341,7 +349,7 @@ export class SheetMode {
     this.outline = new SheetOutline({ ...basic, edit: (label, fn, after) => this.edit(label, fn, after), table: (at) => (this.view.sheet ? this.tableAt(at) : null) });
     this.sparks = new SheetSparklines(basic);
     this.views = new SheetViews({ ...basic, formulaBar: () => { this.showFormulaBar(); this.showRibbonState(); } });
-    this.dashUi = new DashboardUi({ view: this.view, charts: this.charts, flash: (m, ms) => this.host.flash(m, ms) });
+    this.dashUi = new DashboardUi({ view: this.view, charts: this.charts, flash: (m, ms) => this.host.flash(m, ms), openPanel: () => this.host.openPanel?.() });
     this.wireFormulaBar();
     this.wireRibbon();
     if (this.host.ink) this.pageInk = this.inkOn(this.host.ink);
@@ -356,7 +364,7 @@ export class SheetMode {
   private inkOn(pens: InkPens): PageInk {
     const v = this.view, PT = 0.75;
     // (a line is measured in the pane it starts in, frozen or scrolled, all the way)
-    let pane: { row: number; col: number } | undefined, drawnIn = pane;
+    let pane: number | undefined, drawnIn = pane;
     const inks = (ids: number[], label: string, change: (o: SheetInk) => SheetObject | null) => {
       const which = new Set(ids);
       v.setObjects(label, (list) => list.flatMap((o) => { if (!which.has(o.id) || !isSheetInk(o)) return [o]; const got = change(o); return got ? [got] : []; }));
@@ -367,9 +375,9 @@ export class SheetMode {
       ready: () => this.canInk(),
       page: () => v.sheet,
       waiting: () => !!v.painter,
-      begin: (x, y, tool) => { v.commitEdit(); v.pickObject(null); v.focus(); pane = tool === 'eraser' ? undefined : v.paneCell(x, y); },
-      on: (x, y) => v.onCells(x, y) && v.objectPane(x, y) !== null,
-      pane: (x, y) => v.objectPane(x, y),
+      begin: (x, y, tool) => { v.commitEdit(); v.pickObject(null); v.focus(); pane = tool === 'eraser' ? undefined : v.paneAt(x, y); },
+      on: (x, y) => v.onCells(x, y),
+      pane: (x, y) => String(v.paneAt(x, y)),
       toPage: (x, y) => { const p = v.sheetPoint(x, y, pane); return { x: p.x * PT, y: p.y * PT }; },
       toClient: (p) => v.windowPoint(p.x / PT, p.y / PT),
       scale: () => v.zoom / PT,
@@ -380,7 +388,7 @@ export class SheetMode {
         return got.map((o) => o.id);
       },
       snap: (stroke, look) => {
-        const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => { const q = { x: p.x / PT, y: p.y / PT }; return drawnIn ? v.pointSeen(q, drawnIn) : q; })) : [];
+        const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => { const q = { x: p.x / PT, y: p.y / PT }; return drawnIn !== undefined ? v.pointSeen(q, drawnIn) : q; })) : [];
         if (cells.length) this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
         return cells.length > 0;
       },
@@ -391,6 +399,48 @@ export class SheetMode {
       preview: (p) => { if (!p) { drawnIn = pane; pane = undefined; } v.inkPreview = p; v.render(); },
       zoom: (k) => v.setZoom(v.zoom * k),
     }, pens);
+  }
+
+  /**
+   * Convert Ink with AI: each structure in the cell under its ink, each text as that cell's text; where
+   * that cell holds something or is hidden, the next empty one below. Nothing there is written over.
+   * False when one has no cell to go to: then nothing is changed.
+   */
+  convertInk(things: InkThing[], ink: number[]): boolean {
+    const v = this.view, s0 = v.sheet, gone = new Set(ink), cells: { row: number; col: number }[] = [];
+    if (!s0 || !this.canInk()) return false;
+    const z = v.zoom / 0.75, style = this.book!.drawingStyle;
+    for (const { box } of things) {
+      const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col);
+      let c = m?.c1 ?? col;
+      while (c < MAX_COLS - 1 && s0.hiddenCols.has(c)) c++; // bounded: MAX_COLS
+      let r = m?.r1 ?? row;
+      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || s0.hiddenCols.has(c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
+      while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
+      if (taken()) return false;
+      cells.push({ row: r, col: c });
+    }
+    this.edit('Convert Ink', (s) => {
+      things.forEach((thing, i) => {
+        const { row: r, col: c } = cells[i], { item, molblock, contents: made } = thing;
+        // (text changed by hand is still the cell's text while it is one line of text and nothing else)
+        const only = made && made.captions.length === 1 && !made.atoms.length && !made.arrows.length && !made.shapes.length ? made.captions[0].runs.map((x) => x.text).join('') : null, one = only !== null && !only.trim().includes('\n') ? only.trim() : null;
+        const text = made ? one : item.kind === 'text' ? item.text : null;
+        // (a number is a number; what the sheet would take for a formula or a date, such as compound 1-2, is kept as written)
+        // (and read as typing is, in the unit of the column's heading and the cell's own format)
+        if (text !== null) s.typeInput(r, c, text.startsWith("'") || readTyped(text).formula !== undefined || readDateTime(text.trim(), true) ? `'${text}` : text);
+        else if (made || (item.kind === 'structure' && molblock)) {
+          const doc = new Doc();
+          doc.style = { ...style };
+          doc.edit('Read', () => { drawThings(doc, [thing]); });
+          s.setStructure(r, c, doc.contents());
+        }
+      });
+      s.setObjects(s.objects.filter((o) => !gone.has(o.id)));
+    });
+    this.pageInk?.clear();
+    if (cells.length) v.selectCell(cells[0].row, cells[0].col);
+    return cells.length > 0;
   }
 
   /** The Draw tab's tool changed. */
@@ -416,6 +466,7 @@ export class SheetMode {
         this.view.refresh();
         this.pageInk?.update();
         this.host.changed();
+        this.refreshBar();
         this.schedulePanel();
       };
       wb.recalc();
@@ -571,6 +622,12 @@ export class SheetMode {
     }
   }
 
+  /** The active cell's contents changed (an answer about its structure came, or an edit): show them, but never over typing. */
+  private refreshBar(): void {
+    const at = document.activeElement;
+    if (!this.view.editing && at !== this.bar && at !== this.nameBox) this.showActive();
+  }
+
   /** The name box and formula bar show the active cell. */
   private showActive(): void {
     const s = this.view.sheet;
@@ -595,7 +652,7 @@ export class SheetMode {
       this.bar.readOnly = true;
       this.bar.title = '';
     } else {
-      this.bar.value = s.effectiveInput(r, c) ?? '';
+      this.bar.value = s.editInput(r, c) ?? '';
       this.bar.placeholder = '';
       this.bar.readOnly = false;
       this.bar.title = '';
@@ -673,7 +730,11 @@ export class SheetMode {
         const t = table();
         if (!t) return;
         const opt = box.dataset.tableOpt as keyof TableDef;
-        if (opt === 'totals') this.formatting.toggleTotals(t);
+        if (opt === 'totals') {
+          this.formatting.toggleTotals(t);
+          // (no room for the row, or the change refused: the box says what the table has)
+          box.checked = !!table()?.totals;
+        }
         else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
         else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
         this.view.focus();
@@ -1337,6 +1398,8 @@ export class SheetMode {
       return;
     }
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select two or more cells to merge.'); return; }
+    // (as in Excel, where Merge & Center is off in a table: a file with merged cells in one opens there as damaged)
+    if (s.tables.some((t) => rangesOverlap(t.range, R))) { this.host.flash('Cells in a table can\'t be merged. Use Table Design ▸ Convert to Range first.'); return; }
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
     const filled = s.keysIn(R).filter((k) => s.cells.get(k)?.input || s.cells.get(k)?.structure);
     if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
@@ -1607,6 +1670,7 @@ export class SheetMode {
 
   /** Ctrl+1: the number format box in the panel. */
   private focusFormat(): void {
+    this.host.openPanel?.();
     this.renderPanel();
     const box = this.panel.querySelector<HTMLInputElement>('.cp-format');
     box?.focus();
@@ -2350,7 +2414,14 @@ export class SheetMode {
       if (typeof v === 'string' && v && r === region.r1 && !this.hasHeader(s, region) && region.r2 === region.r1) { first = r; break; }
     }
     if (first < 0) first = region.r1 + (this.hasHeader(s, region) ? 1 : 0);
-    const header = first > 0 ? first - 1 : -1;
+    let header = first > 0 ? first - 1 : -1;
+    // compounds with no structure yet above the first one: the headings go in the header row over
+    // them (the table's, else the column's own heading), and those rows calculate too
+    const table = s.tableAt(first, col);
+    let top = first;
+    while (top - 1 > region.r1 && !this.cellText(s, top - 1, col)) top--;
+    if (table?.header && first > table.range.r1 + 1) top = table.range.r1 + 1;
+    if (top < first && typeof s.values.get(keyOf(top - 1, col)) === 'string') { first = top; header = top - 1; }
     const at = region.c2 + 1;
     const ref = cellName(first, col);
     const headStyle = header >= 0 ? s.styleAt(header, col) : undefined;
@@ -2513,9 +2584,17 @@ export class SheetMode {
     this.clip = { text, own, id, block, sheet: s, range: R, cut };
     v.copied = { sheet: s, range: R };
     v.refresh();
+    // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
+    const html = this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `);
+    // (the structures, for a paste into a document or on a slide here: other programs get their SMILES)
+    const drawings: CopiedCells['drawings'] = new Map();
+    rowList.forEach((r, i) => colList.forEach((c, j) => {
+      const st = s.cell(r, c)?.structure;
+      if (st) drawings.set(`${i},${j}`, { contents: st.contents, style: s.wb.drawingStyle, text: rows[i][j] });
+    }));
+    rememberCopiedCells({ id, text, html, drawings });
     try {
-      // (the table carries the copy's mark: what is on the clipboard later is this copy when the mark is the same)
-      await this.host.writeCells(own, text, this.htmlTable(s, R, false, whole ? undefined : { rows: rowList, cols: colList }).replace('<table ', `<table ${COPY_MARK}="${id}" `));
+      await this.host.writeCells(own, text, html);
       const n = rowList.length * colList.length;
       this.host.flash(`${cut ? 'Cut' : 'Copied'} ${n === 1 ? cellName(rowList[0], colList[0]) : `${rowList.length} × ${colList.length} cells`}${cut ? ': paste to move them' : ''}. Excel gets the values, and SMILES for structures.`);
     } catch (e) {
@@ -2609,7 +2688,7 @@ export class SheetMode {
     if (num && !st?.align) css.push('text-align:right');
     if (fit) {
       if (st?.valign === 'top' || st?.valign === 'middle') css.push(`vertical-align:${st.valign}`);
-      if (st?.wrap) css.push('white-space:pre-wrap'); else css.push('white-space:pre;overflow:hidden');
+      if (st?.wrap) css.push('white-space:pre-wrap;overflow-wrap:break-word'); else css.push('white-space:pre;overflow:hidden');
       if (st?.size) css.push(`font-size:${Number(st.size)}pt`);
       // (a cell with no font of its own is in the theme's body font, as in the grid)
       const family = st?.font ?? (s.wb.theme ? themeOf(s.wb.theme).minor : undefined);
@@ -2681,6 +2760,9 @@ export class SheetMode {
     if (isBlankDrawing(contents)) { this.host.flash('There is nothing to insert into the cell.'); return; }
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
+    // (only text drawn: its words, as pasting it gives)
+    const words = textOfDrawing(contents);
+    if (words && r + words.rows <= MAX_ROWS) { this.edit('Insert Text', (sh) => sh.paste({ row: r, col: c }, words)); v.focus(); return; }
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
     this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
@@ -2723,6 +2805,8 @@ export class SheetMode {
         block = null;
       }
     }
+    // (a text box copied from a slide is its words, not a structure)
+    if (!block && got.drawing) block = textOfDrawing(got.drawing);
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
       const rows = parsePasted(got.text);
       const width = maxOf(rows.map((x) => x.length));

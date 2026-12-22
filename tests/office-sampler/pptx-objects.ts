@@ -167,7 +167,7 @@ const cval = (d: Document | undefined, name: string) => at(d?.getElementsByTagNa
   const kinds: [string, string, Tag, string][] = [
     ['bar', 'Clustered Bar chart (horizontal)', 'supported', '§21.2.2.16 barDir bar'], ['stacked', 'Stacked Column chart', 'supported', '§21.2.2.77 grouping stacked'],
     ['line', 'Line with Markers chart', 'supported', '§21.2.2.97 lineChart'], ['pie', 'Pie chart', 'supported', '§21.2.2.141 pieChart'],
-    ['doughnut', 'Doughnut chart', 'loss', '§21.2.2.50 doughnutChart'], ['scatter', 'Scatter chart', 'supported', '§21.2.2.161 scatterChart'],
+    ['doughnut', 'Doughnut chart', 'supported', '§21.2.2.50 doughnutChart'], ['scatter', 'Scatter chart', 'supported', '§21.2.2.161 scatterChart'],
     ['area', 'Area chart', 'supported', '§21.2.2.5 areaChart'], ['radar', 'Radar chart', 'supported', '§21.2.2.153 radarChart'],
     ['combo', 'Combo chart: columns and a line', 'kept', '§21.2.2.145 plotArea with two chart groups; Change Chart Type ▸ Combo'], ['bar3d', '3-D Clustered Column chart', 'loss', '§21.2.2.15 bar3DChart'],
   ];
