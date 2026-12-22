@@ -1202,7 +1202,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // M←C⁻≡O⁺: M←C≡O with a neutral O is refused by every reader; review of the #1300 fix. A CO
       // with a bond to another atom too is an acyl, M–C(=O)–R, its metal bond an ordinary one
       // (labelDonates): read from its text, C=O, in a file and for the engine; outside review of PR #1232)
-      g = carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later, doc.degree(id));
+      // (written OC, the same acyl: its bonds meet the C, never the O)
+      g = !carbonyl ? atomLabelGraph(a, own - later, doc.degree(id)) : own ? labelGraph('CO', own - later) : CARBONYL_LIGAND;
       // (an N2 or O2 label given a charge, its own or an ate complex's, is the N–N or O–O chain the
       // charge goes on, as before: N≡N or O=O with a charged atom has a valence no atom has)
       const bonds = readingBonds(a.label, own - later, a.charge + (charged.get(id) ?? 0));
@@ -1538,6 +1539,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   writeLabelStereo(stereoLabels, atoms, bonds);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
+  else hydridesPastDonors(atoms, bonds);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
@@ -2054,6 +2056,34 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
   }
 }
 
+/** The metals the chemistry engine (RDKit) has a highest valence for, coordination bonds to the metal counted, past which it can't read a structure: beryllium, aluminum, gallium, indium, cesium, lead and bismuth. */
+const ENGINE_MOST: Readonly<Record<number, number>> = { 4: 2, 13: 3, 31: 3, 49: 3, 55: 1, 82: 4, 83: 5 };
+
+/**
+ * The same hydrides in the engine's molfile (PtH or RuH2 with drawn PPh3 labels): the engine counts
+ * each coordination bond toward the valence of the metal it goes to, so the valence written for the
+ * metal's hydrogens has those bonds added, or they would use it up and the hydride would be lost
+ * from the formula, mass and SMILES. No atoms are added, so the engine's atoms stay the drawing's.
+ */
+function hydridesPastDonors(atoms: MAtom[], bonds: MBond[]): void {
+  const at = new Map<number, { used: number; given: number }>();
+  for (const b of bonds) {
+    for (const k of [b.a, b.b]) {
+      const z = atoms[k].val === undefined ? undefined : elementNumber(atoms[k].sym);
+      if (z === undefined || z === 1 || hasImplicitH(z)) continue;
+      const n = at.get(k) ?? { used: 0, given: 0 };
+      if (b.order === 9) { if (b.b === k) n.given++; } else if (b.order !== 10) n.used += b.order === 4 ? 1.5 : b.order;
+      at.set(k, n);
+    }
+  }
+  for (const [k, { used, given }] of at) {
+    const val = atoms[k].val!;
+    // (14 is the highest valence a V2000 molfile can write: BIOVIA CTfile Formats, vvv; the engine refuses a
+    // structure with more than its own highest on a few metals, which then is read without the hydrogen, as before)
+    if (given && Math.round(val - used) > 0 && val + given <= (ENGINE_MOST[elementNumber(atoms[k].sym)!] ?? 14)) atoms[k] = { ...atoms[k], val: val + given };
+  }
+}
+
 /**
  * A file's metal hydride in a label that also has coordination bonds to the metal (the H of
  * HCo(CO)4, RuH2(PPh3)4 or PtHCl(PPh3)2): its hydrogens are written as atoms of the label's group,
@@ -2074,21 +2104,24 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
   for (let i = 0; i < n; i++) {
     const t = atoms[i];
     const z = elementNumber(t.sym);
-    // (a transition metal: a main-group one, Sn or Al, has a highest valence the hydrogens and the
-    // coordination bond together would pass in a reader that counts it)
-    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z) || maxValence(z) !== undefined) continue;
+    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z)) continue;
     const mine = byAtom.get(i) ?? [];
     if (!mine.some((b) => b.order === 9 && b.b === i)) continue;
     const used = mine.reduce((s, b) => s + (b.order === 9 || b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order), 0);
     const h = Math.round(t.val - used);
     // (at most eight, as the molfile reader takes)
     if (h <= 0 || h > 8) continue;
+    // (a few main-group metals have a highest valence in RDKit, which the hydrogens and the coordination bonds
+    // together would pass, and it would refuse the file: there the hydrogens stay the metal's valence)
+    const most = ENGINE_MOST[z];
+    if (most !== undefined && used + h + mine.filter((b) => b.order === 9 && b.b === i).length > most) continue;
     let sg = groupOf.get(i);
     const label = sg || map[i] < 0 ? undefined : labelOf(map[i]);
     if (!sg && label) { sg = { atoms: [i], label }; sgroups.push(sg); groupOf.set(i, sg); }
     if (!sg && map[i] >= 0) continue;
     const { val: _val, ...rest } = t;
-    atoms[i] = rest;
+    // (such a metal keeps its valence too, or RDKit would add hydrogens of its own up to one it knows)
+    if (most === undefined) atoms[i] = rest;
     // (each hydrogen where it is farthest from the metal's other bonds and the hydrogens placed
     // before it, so it lands on no ligand's bond in a format that shows it as an atom)
     const taken = mine.map((b) => { const o = atoms[b.a === i ? b.b : b.a]; return Math.atan2(o.y - t.y, o.x - t.x); });

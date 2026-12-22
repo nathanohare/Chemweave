@@ -176,7 +176,7 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
 export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   const out: string[] = [];
   // (only where its electrons can be told: not a metal's or a group's)
-  const room = pairs > 0 && electronsOf(doc, a.id) ? pairCount(doc, a.id) : pairs;
+  const room = pairs > 0 && electronsOf(doc, a.id, true) ? pairCount(doc, a.id) : pairs;
   if (pairs > room) out.push(`${SYMBOLS[a.z]} has ${pairs} lone pair${pairs > 1 ? 's' : ''} drawn (room for ${room || 'none'}).`);
   // a stereo label from ChemDraw's file that the rules don't agree with (the file's stays)
   const say = (what: string, d: { file: string; rules: string }) => out.push(`${what} says ${d.file}, but the structure is ${d.rules}. A group label may be read differently.`);

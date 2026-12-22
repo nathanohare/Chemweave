@@ -606,8 +606,8 @@ export class NmrPanel {
   /** Whether structure i is the one the Spectrum window, now open, shows. */
   private inWindow(i: number): boolean { return !!this.win?.visible && this.winItem === i; }
 
-  /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). */
-  attach(panel: HTMLElement, items: (Item | null)[]): void {
+  /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). `none`: nothing is selected, so an empty list is no new one on its way. */
+  attach(panel: HTMLElement, items: (Item | null)[], none = false): void {
     this.items = items;
     this.shown.clear();
     // (the Spectrum window lets go of the last selection's spectrum, so it can't be shown or exported
@@ -616,8 +616,8 @@ export class NmrPanel {
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;
-    // (the window goes on with its own structure, wherever it now is in the list; an empty list is a new one on its way)
-    if (this.win?.visible && items.length) this.followWindow(items);
+    // (the window goes on with its own structure, wherever it now is in the list; an empty list is a new one on its way, unless nothing is selected)
+    if (this.win?.visible && (items.length || none)) this.followWindow(items);
     const frags = [...panel.querySelectorAll<HTMLElement>(':scope > .frag')];
     if (this.host.unavailable) {
       const note = this.host.unavailable;
