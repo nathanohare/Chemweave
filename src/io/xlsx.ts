@@ -1778,7 +1778,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const vmlPath = `xl/drawings/vmlDrawing${vmlNo + 1}.vml`;
     const objects = [...(own.ole ?? []), ...made];
     const ole = !standIn && objects.length ? writeSheetOle(pkg, objects, path, vmlPath, (si + 1) * 1024 + 1 + (notes ? s.notes.size : 0), oleState) : null;
-    if (ole) anchors.push(...ole.anchors);
+    if (ole) pushAll(anchors, ole.anchors);
     let drawingXml = '';
     const sheetRels = path;
     if (anchors.length) {
@@ -1825,7 +1825,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const hyperlinks = linkXml.length ? `<hyperlinks>${linkXml.join('')}</hyperlinks>` : '';
     // printing: page setup, and the print area and titles as the workbook's names
     const page = pageSetupXml(own.pageSetup);
-    printTitleNames.push(...printNames(own.pageSetup, s.name, si));
+    pushAll(printTitleNames, printNames(own.pageSetup, s.name, si));
     const code = vba && own.codeName ? ` codeName="${xmlAttr(own.codeName)}"` : '';
     const outlinePr = outlinePrXml(s);
     const tabColor = own.excel?.tabColor ?? '';
@@ -3278,7 +3278,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         return false;
       });
       // (a dashboard holds no embedded objects: those Excel added go to the sheet beside it with the cells)
-      if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; oleObjects.push(...ole); }
+      if (ole.length) { const onDash = excelOn.get(s); if (onDash) onDash.ole = ole; else s.ole = ole; pushAll(oleObjects, ole); }
       if (commentsPath || threadedPath) {
         const notes = readNotes(commentsPath ? pkg.xml(commentsPath) : null, shownNotes(vmlPath ? pkg.text(vmlPath) : null), threadedPath ? pkg.xml(threadedPath) : null, personsDoc);
         // (a dashboard holds no notes: those Excel added go to the sheet beside it with the cells)

@@ -21,8 +21,9 @@ import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
-import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
+import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
+import { trimEndChars } from '../text/space-runs';
 
 export interface Species {
   /** The text read, without its charge ("BF4", "Cs2CO3", "DMAP"). */
@@ -72,11 +73,11 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   let t = plain(written);
   // superscript digits and signs at the end are the charge (SO₄²⁻), its sign typed on the line too (SO₄²−)
   if (/[⁰¹²³⁴⁵⁶⁷⁸⁹][+-]$/.test(t)) t = t.slice(0, -1) + (t.endsWith('+') ? '⁺' : '⁻');
-  const sup = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.exec(t);
-  if (sup) {
-    const q = chargeOf([...sup[0]].map((c) => SUP[c]).join(''));
+  const before = trimEndChars(t, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻');
+  if (before !== t) {
+    const q = chargeOf([...t.slice(before.length)].map((c) => SUP[c]).join(''));
     if (Number.isNaN(q)) return null;
-    t = t.slice(0, sup.index).trim();
+    t = before.trim();
     return { body: unbracket(t), charge: q };
   }
   t = t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (c) => SUP[c]);
@@ -85,14 +86,15 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   if (m) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: m[1], charge: q }; }
   // SO4 2−, BF4 ^−, PF6(−)
   // (a bracket round the charge only with its closing one; brackets in the formula itself are its own: B(C6F5)4 −)
-  m = /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
+  // (a run of thousands of signs is read again from each, and is no species)
+  m = t.length > 1000 ? null : /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
   // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
   if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
-  m = /^(.*?)([+-]+)$/.exec(t);
-  if (m && m[1]) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: unbracket(m[1]), charge: q }; }
+  const body = trimEndChars(t, '+-');
+  if (body && body !== t) { const q = chargeOf(t.slice(body.length)); return Number.isNaN(q) ? null : { body: unbracket(body), charge: q }; }
   return { body: unbracket(t), charge: 0 };
 }
 
@@ -561,7 +563,7 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
   if (!doc.arrows.size) return out;
   let items: Item[] | null = null;
   for (const r of doc.arrows.values()) {
-    if (!isStepArrow(doc, r)) continue;
+    if (!isShownStep(doc, r)) continue;
     // one pass over the drawing for all the arrows
     const t = arrowTexts(doc, m, r, items ??= schemeItems(doc, m));
     for (const c of [...t.above, ...t.below, ...t.results]) out.add(c.id);

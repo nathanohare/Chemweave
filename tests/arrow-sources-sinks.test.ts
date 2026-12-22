@@ -150,10 +150,12 @@ describe('electron sources', () => {
     }
   });
 
-  it('BH4− with its hydrogens not drawn says to draw them', () => {
+  it('BH4− with its hydrogens not drawn gives one of its bonds to them', () => {
     const doc = new Doc();
     const x = doc.edit('build', () => ({ b: doc.addAtom(150, 200, 5, { charge: -1 }).id, t: place(doc, { chain: [C, O], orders: [2] }, 150, 200 + 4 * L) }));
-    expect(dragged(doc, { atom: x.b }, { atom: x.t.at[0] }).said).toMatch(/draw the hydrogen first/);
+    const got = dragged(doc, { atom: x.b }, { atom: x.t.at[0] });
+    expect(got.said).toBe('');
+    expect(got.tail).toEqual(expect.arrayContaining([x.b, [...doc.atoms.values()].find((a) => a.z === 1)!.id]));
   });
 });
 
