@@ -6307,7 +6307,9 @@ const sheetFiles: SheetFileDeps = {
     }
     return new Uint8Array(await (await canvasPng(canvas)).arrayBuffer());
   },
-  rowHeights: (s) => sheetMode?.view.autoHeights(s) ?? new Map(),
+  // (in the drawing style and theme of the workbook being written, which may not be the one showing:
+  // a recovery copy or AutoSave of a tab behind another)
+  rowHeights: (s, book) => sheetMode?.view.autoHeightsIn(book, s, (st) => picturesFor(book.drawingStyle).box(st)) ?? new Map(),
   // structures as ChemDraw objects (Settings ▸ General): ChemDraw's data, and an EMF to show until opened
   // (the EMF with any photos in it, as for Word and PowerPoint objects: coordinators #866)
   chemdraw: async (s, style, notes) => {

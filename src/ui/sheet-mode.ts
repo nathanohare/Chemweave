@@ -222,7 +222,7 @@ export class SheetMode {
     // the shared Font group in the ribbon (done once for the page; main.ts usually has already)
     installFontGroups();
     this.chem = chem;
-    this.pictures = new StructurePictures(() => this.book?.drawingStyle ?? ({} as DocStyle));
+    this.pictures = new StructurePictures(() => this.book?.drawingStyle ?? ACS_1996);
     const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');

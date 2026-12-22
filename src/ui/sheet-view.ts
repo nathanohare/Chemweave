@@ -510,7 +510,7 @@ export class SheetView {
     let h = 0;
     if (c.structure) {
       // a structure in a column narrower than it shrinks, and needs less height
-      h = structureHeight(this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
+      h = structureHeight(this.boxAway ? this.boxAway(c.structure) : this.host.structureBox(c.structure), s.colWidths.get(col) ?? DEFAULT_COL_W);
     } else if (style?.wrap && c.input) {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
@@ -547,6 +547,21 @@ export class SheetView {
     // rows Excel fitted itself, where nothing here fits them
     for (const [r, px] of s.fittedRows) if (!out.has(r)) out.set(r, px);
     return out;
+  }
+
+  /** How autoHeightsIn measures structures while it works. */
+  private boxAway: ((s: Structure) => { w: number; h: number }) | null = null;
+
+  /**
+   * autoHeights for a sheet of any workbook, also one whose tab isn't showing (its file is written
+   * for a recovery copy while the person works in another tab): with that workbook's theme font, and
+   * its structures measured by `box`, never in the drawing style of the workbook showing, if any does.
+   */
+  autoHeightsIn(book: Workbook, s: Sheet, box: (st: Structure) => { w: number; h: number }): Map<number, number> {
+    const was = this.wb, wasBox = this.boxAway;
+    this.wb = book;
+    this.boxAway = box;
+    try { return this.autoHeights(s); } finally { this.wb = was; this.boxAway = wasBox; }
   }
 
   /** A border is being dragged (`col`: the column whose width changes, or -1 for a row, which changes nothing here): remember what the other cells need. */

@@ -138,6 +138,8 @@ export class Recovery {
   /** Each copied tab's token when it was copied. */
   private tokens = new Map<number, number>();
   private locks: string[] = [];
+  /** The tabs the last round of copies couldn't copy, and why (Keeper tells the person). */
+  failed: ReadonlyMap<number, unknown> = new Map();
   readonly started: number;
   private busy: Promise<unknown> = Promise.resolve();
   /**
@@ -180,7 +182,7 @@ export class Recovery {
       let n = 0;
       const live = new Set<number>();
       // one tab that can't be copied doesn't stop the others (its last copy, if any, stays)
-      let failed: unknown = null;
+      const failed = new Map<number, unknown>();
       for (const t of tabs) {
         if (!t.dirty) continue;
         live.add(t.id);
@@ -208,9 +210,10 @@ export class Recovery {
           this.tokens.set(t.id, token);
           n++;
         } catch (e) {
-          failed ??= e;
+          failed.set(t.id, e);
         }
       }
+      this.failed = failed;
       for (const [id, c] of [...this.tabs]) {
         if (live.has(id)) continue;
         await this.store.remove(this.key(c.file));
@@ -219,7 +222,7 @@ export class Recovery {
       }
       await this.writeManifest();
       // (said after the others are copied and the list is written)
-      if (failed !== null) throw failed;
+      if (failed.size) throw failed.values().next().value;
       return n;
     });
   }
