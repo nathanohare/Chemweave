@@ -4,6 +4,8 @@
 // It can also be opened as a new issue on GitHub (the person's own browser, to check and submit),
 // put in an email, or copied as plain text.
 
+import { graphemes } from './text/graphemes';
+
 export const REPO_URL = 'https://github.com/nathanohare/Chemweave';
 /**
  * The feedback relay's address (a Cloudflare Worker, see feedback-relay/README.md). Empty turns
@@ -65,8 +67,6 @@ function firstWords(s: string, max = 60): string {
   return `${(sp > 30 ? cut.slice(0, sp) : cut).trimEnd()}…`;
 }
 
-let graphemes: Intl.Segmenter | null | undefined;
-
 /**
  * The first `n` UTF-16 code units of `s` or fewer, never cut in the middle of a character: where
  * the browser can tell (Intl.Segmenter), not inside a character made of several, such as a family
@@ -77,8 +77,7 @@ export function cutAt(s: string, n: number): string {
   if (s.length <= n) return s;
   const t = s.slice(0, n);
   const half = /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t;
-  if (graphemes === undefined) graphemes = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-  const at = graphemes?.segment(s).containing(n)?.index;
+  const at = graphemes()?.segment(s).containing(n)?.index;
   // (a single character longer than `n`: cut as before, between whole code points)
   return at === undefined || at === 0 ? half : s.slice(0, at);
 }
