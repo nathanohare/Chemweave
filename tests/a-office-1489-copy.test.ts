@@ -27,6 +27,7 @@ vi.mock('../src/render/picture', async (orig) => ({
 import { Doc } from '../src/model';
 import { stereoTags } from '../src/chem/stereo';
 import { LiveStereo, type StereoRunner } from '../src/chem/live-stereo';
+import { drawingInPicture } from '../src/io/picture-drawing';
 import * as clipboard from '../src/io/clipboard';
 const { copyDrawing, copyDrawingTold, copySvg, forgetCopy, setSmilesMaker, unpackFormats } = clipboard;
 
@@ -83,17 +84,16 @@ describe('a copy of the drawing in the window', () => {
     let meanwhile = () => {};
     setStereoEngine(async (jobs) => { meanwhile(); return run(jobs); });
     const { doc } = alanine();
-    doc.edit('hidden', () => doc.addCaption({ x: 0, y: 0, runs: [{ text: 'hidden here' }], justify: 'left', hidden: true }));
+    doc.edit('hidden', () => doc.addAtom(200, 100, 6, { hidden: true }));
+    // (the other tab's drawing: sulfur, one of the two hidden)
     const other = new Doc();
-    other.bulk(() => {
-      other.addCaption({ x: 0, y: 0, runs: [{ text: 'another tab' }], justify: 'left', hidden: true });
-      other.addCaption({ x: 0, y: 40, runs: [{ text: 'another tab' }], justify: 'left' });
-    });
+    other.bulk(() => { other.addAtom(0, 0, 16, { hidden: true }); other.addAtom(40, 0, 16); });
     meanwhile = () => { meanwhile = () => {}; doc.swap(other); };
     await copyDrawing(doc, null);
-    const text = unpackFormats(writes[0]).map(([, d]) => new TextDecoder().decode(d).replace(/\0/g, '')).join('');
-    expect(text).toContain('(S)');
-    expect(text).not.toContain('another tab');
+    // (the drawing inside the metafile: what the picture shows of it)
+    const text = drawingInPicture(unpackFormats(writes[0]).find(([k]) => k === 'CF_ENHMETAFILE')![1])!;
+    expect(text).toContain('Element="7"');
+    expect(text).not.toContain('Element="16"');
   });
 
   it('as SVG that had to wait does not replace one made after it', async () => {
