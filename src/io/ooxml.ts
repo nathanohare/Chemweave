@@ -34,7 +34,9 @@ export function emuOf(v: string | number | null | undefined): number {
   const t = (v ?? '0').trim();
   // (a leading plus is allowed: xsd:long and xsd:decimal, which these lengths are of, take one)
   const m = /^([+-]?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/.exec(t);
-  return fin(m ? Math.round(Number(m[1]) * PER_UNIT[m[2]]) : Number(t));
+  if (m) return fin(Math.round(Number(m[1]) * PER_UNIT[m[2]]));
+  // (not every way JavaScript writes a number: 0x1F and 1e5 are no xsd:long; a decimal one, which some programs write, is still read)
+  return t === '' || /^[+-]?\d+(?:\.\d+)?$/.test(t) ? fin(Number(t)) : NaN;
 }
 
 export const NS = {

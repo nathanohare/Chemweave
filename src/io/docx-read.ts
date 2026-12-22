@@ -75,8 +75,8 @@ import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { elementXml, readKeptParts, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
-import { GEOS, GEO_BY_ID, freeformId } from '../design/geo';
-import { wordShapePaths } from './word-shape-path';
+import { GEOS, GEO_BY_ID, compoundPathId, freeformId } from '../design/geo';
+import { wordOutlines, wordShapePaths } from './word-shape-path';
 import { chordLocal } from '../objects';
 import { maxOf, minOf } from './min-max';
 import { presetColorHex } from '../css-colors';
@@ -169,7 +169,6 @@ const WARN = {
   damagedCommentTimes: 'The exact (UTC) times and lasting IDs of this file\'s comments were damaged and were left out; the comments, their replies and Resolved marks were read.',
   damagedHeaders: 'A header or footer of this file was damaged and was left out; the text was read.',
   damagedFonts: 'The font list of this file was damaged and was left out (the fonts it names are used as the system has them); the text was read.',
-  cellMarks: 'Index entries and marked citations inside tables drawn as figures were left out (those in tables in the text are kept).',
   notes: 'Footnotes and endnotes inside table cells were left out.',
   cmtWhole: 'Comments on text in a table or a footnote were kept on the whole table or on the note\'s number.',
   cmtMoved: 'Comments on an empty paragraph were kept on the text next to it.',
@@ -179,7 +178,6 @@ const WARN = {
   fills: 'Some fills on Word text boxes and shapes are not supported, so they came in unfilled.',
   boxes: 'Some Word shapes came in as boxes.',
   upright: 'Rotated or flipped text boxes and shapes in this file were automatically aligned upright.',
-  nestedTurn: 'A group inside a Word group has its own turn or flip, which was left out: what is in it came in where and as it was before that turn.',
   pathsCut: 'Some Word shapes have more detail than can be kept here, so part of their outline was left out.',
   pathsThinned: 'Some Word shapes have more detail than can be kept here, so their outlines were kept with less detail.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
@@ -3368,9 +3366,8 @@ class DocxReader {
     const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null;
     if (xe || /^TA\b/i.test(ins)) {
       const ta = xe ? null : parseTa(ins);
-      // (a table drawn as a figure keeps no marks: its cells are written back without them, and no index lists them)
-      if (ctx.cell) { if (xe || ta) this.warn('cellMarks'); return; }
-      const pc = this.piece(ctx);
+      // (a table drawn as a figure keeps no marks in its cells: they go on its paragraph, which the index and the table of authorities read)
+      const pc = ctx.cell ? this.figureMarks : this.piece(ctx);
       if (xe) (pc.xe ??= []).push(xe);
       if (ta) (pc.ta ??= []).push(ta);
       return;
@@ -3870,7 +3867,8 @@ class DocxReader {
       let geo = groupTurn ? this.shapeGeo(spPr, name) : flippedArrow(this.shapeGeo(spPr, name), own);
       // (a preset the library has no shape for: a plain box, as a shape with no text is, and said so)
       const prst = kid(spPr, 'prstGeom')?.getAttribute('prst');
-      if (!geo && prst && prst !== 'rect') this.warn('boxes');
+      // (nor one with no geometry at all)
+      if (!geo && !kid(spPr, 'custGeom') && prst !== 'rect') this.warn('boxes');
       // a shape of its own geometry (one outline, not turned): that outline, flipped with its group, and
       // turned with it when the group's turn leaves the box as it is (half turns); a box can't be turned
       // by a quarter or less, so the outline then stays upright in it, and that is said
@@ -3887,7 +3885,8 @@ class DocxReader {
         // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)
         const paths = own.rot ? null : wordShapePaths(spPr, shown.w, shown.h, emu, sideways ? { ...groupTurn, rot: 0 } : groupTurn);
         if (paths?.cut) this.warn(paths.thinnedOnly ? 'pathsThinned' : 'pathsCut');
-        if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
+        const one = paths ? wordOutlines(paths) : [];
+        if (one.length === 1 && one[0].closed) geo = compoundPathId(one[0].all, { x1: 0, y1: 0, x2: shown.w, y2: shown.h });
         else if (!(paths?.cut && !paths.length)) this.warn('boxes');
       }
       // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
@@ -3925,8 +3924,8 @@ class DocxReader {
 
   /**
    * What a Word shape's style (wps:style) gives it where it has no fill or line of its own: the fill's colour (a:fillRef; none for
-   * index 0, ECMA-376 Part 1, 20.1.4.2.10), `fillLost` when it asks for one this reader can't give (an index of 1001 or more is the
-   * theme's background fill list, bgFillStyleLst, which isn't read here, or a colour that isn't one), and the line's colour (a:lnRef;
+   * index 0, ECMA-376 Part 1, 20.1.4.2.10; an index of 1001 or
+   * more is one of the theme's background fills: backgroundFill), `fillLost` when it asks for one this reader can't give, and the line's colour (a:lnRef;
    * null for index 0, no line, undefined when the style says nothing: no reference, or one with no index, which is no reference).
    */
   private shapeStyle(wsp: Element, spPr: Element | null): { fill: string | null; fillLost: boolean; line: string | null | undefined } {
@@ -3934,10 +3933,34 @@ class DocxReader {
     const fi = styleIdx(fillRef), li = styleIdx(lnRef);
     const ownFill = ['solidFill', 'gradFill', 'pattFill', 'blipFill', 'noFill', 'grpFill'].some((n) => kid(spPr, n));
     let fill: string | null = null;
-    if (!ownFill && fi !== null && fi > 0 && fi < 1001) fill = this.colourOf(kids(fillRef)[0]);
-    const fillLost = !ownFill && fi !== null && fi > 0 && !fill;
+    // (index 1000 is no fill too, as 0 is)
+    const asks = !ownFill && fi !== null && fi > 0 && fi !== 1000 && !(fi > 1000 && this.backgroundFills()[fi - 1001]?.localName === 'noFill');
+    if (asks) fill = fi < 1000 ? this.colourOf(kids(fillRef)[0]) : this.backgroundFill(fi, kids(fillRef)[0]);
+    const fillLost = asks && !fill;
     const line = li === null ? undefined : li === 0 ? null : this.colourOf(kids(lnRef)[0]) ?? '#000000';
     return { fill, fillLost, line };
+  }
+
+  /** The theme's background fills (a:bgFillStyleLst), in order. */
+  private backgroundFills(): Element[] {
+    return this.bgFills ??= (() => {
+      const th = this.optionalXml(this.pkg.relOfType(this.main, DOCX_REL.theme), 'damagedTheme');
+      return kids(th?.getElementsByTagNameNS('*', 'bgFillStyleLst')[0]);
+    })();
+  }
+  private bgFills: Element[] | null = null;
+
+  /**
+   * The colour of the theme's background fill a style reference's index of 1001 or more names (ECMA-376 Part 1, 20.1.4.2.10
+   * fillRef: 1001 is the first): a solid fill's, or a gradient's first, with `ref`, the reference's own colour, where it says
+   * phClr (the placeholder colour, 20.1.10.54 ST_SchemeColorVal). Null for a picture or pattern, or one that isn't there.
+   */
+  private backgroundFill(idx: number, ref: Element | undefined): string | null {
+    const f = this.backgroundFills()[idx - 1001];
+    const c = f?.localName === 'solidFill' ? kids(f)[0] : f?.localName === 'gradFill' ? kids(kid(f, 'gsLst', 'gs'))[0] : undefined;
+    if (c?.localName !== 'schemeClr' || c.getAttribute('val') !== 'phClr') return this.colourOf(c);
+    const own = this.colourOf(ref);
+    return own && applyColorMods(own.slice(1), kids(c)).toLowerCase();
   }
 
   /**
@@ -3975,15 +3998,17 @@ class DocxReader {
     const dash = kid(ln, 'prstDash')?.getAttribute('val');
     const dashed = !!dash && dash !== 'solid';
     const shadow = readLook(spPr)?.shadow;
-    for (const p of paths) {
-      const xs = p.pts.map((q) => q.x), ys = p.pts.map((q) => q.y);
+    for (const p of wordOutlines(paths)) {
+      const every = p.all.flat();
+      const xs = every.map((q) => q.x), ys = every.map((q) => q.y);
       const box = { x1: minOf(xs), y1: minOf(ys), x2: maxOf(xs), y2: maxOf(ys) };
       const tail = p.pts[0], head = p.pts[p.pts.length - 1];
       const loop = Math.hypot(head.x - tail.x, head.y - tail.y) < 0.5;
-      if (p.closed || loop) {
+      const closed = p.closed;
+      if (closed || loop) {
         // a freeform shape (an open one that ends where it starts: its outline only)
-        if (box.x2 - box.x1 < 0.01 || box.y2 - box.y1 < 0.01) continue;
-        const closed = p.closed;
+        // (one with no height or no width is no shape here: said, as in a group of cy="0")
+        if (box.x2 - box.x1 < 0.01 || box.y2 - box.y1 < 0.01) { if (closed && (box.x2 - box.x1 > 0.01 || box.y2 - box.y1 > 0.01)) this.warn('shapes'); continue; }
         const fill = closed && p.filled ? this.solidFillOf(spPr) ?? (kid(spPr, 'gradFill') ? gradOf(kid(spPr, 'gradFill'))?.fill : undefined) ?? styleFill ?? undefined : undefined;
         // (one kept for its outline is unfilled, and said so; one left out for having nothing else to show is said to be left out)
         if (closed && p.filled && !fill && asksFill) this.warn(lineClr ? 'fills' : 'shapes');
@@ -3991,7 +4016,7 @@ class DocxReader {
         const look: FigureLook = { ...(lineClr ? { frame: round(width) } : {}), ...(lineClr && lineClr !== '#000000' ? { frameColor: lineClr } : {}), ...(shadow ? { shadow } : {}) };
         const fl = place(look);
         if (!fl.inline) { fl.x = round(fl.x + box.x1); fl.y = round(fl.y + box.y1); }
-        this.emitObject(ctx, { kind: 'textbox', geo: freeformId(p.pts, box, closed), runs: [], w: round(box.x2 - box.x1), h: round(box.y2 - box.y1), float: fl, ...(fill ? { fill } : {}), ...(look.frame || look.shadow ? { look } : {}) }, r);
+        this.emitObject(ctx, { kind: 'textbox', geo: closed ? compoundPathId(p.all, box) : freeformId(p.pts, box, false), runs: [], w: round(box.x2 - box.x1), h: round(box.y2 - box.y1), float: fl, ...(fill ? { fill } : {}), ...(look.frame || look.shadow ? { look } : {}) }, r);
         continue;
       }
       if (!lineClr) continue;
@@ -4040,8 +4065,6 @@ class DocxReader {
     const g = this.newGroup();
     const pics = groupPictures(group);
     if (pics.skipped) this.warn('shapes');
-    // (a group inside it turned or flipped on its own: only the outermost group's turn is applied, so what is in it came in as it was before that turn)
-    if (pics.nestedTurn) this.warn('nestedTurn');
     // (written back as one group while its pictures stay together in this paragraph: audit G2-14)
     const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
     // the group's own space to points on the page, at the size it is shown
@@ -4050,28 +4073,33 @@ class DocxReader {
     // the group turned or flipped as a whole (its own a:xfrm): each picture's middle flipped and
     // turned round the group's middle, and the picture turned and flipped with it
     const gt = xfrmTurn(kid(group, 'grpSpPr', 'xfrm'));
-    const turned = !!(gt.rot || gt.flipH || gt.flipV);
-    const a = ((gt.rot ?? 0) * Math.PI) / 180;
     // (the middle it turns about: of the size the group is drawn at, which is its children's where it has none of its own on a side, not the size it is shown at)
-    const midW = (root.ext.w * kx) / 2, midH = (root.ext.h * ky) / 2;
+    const whole = gt.rot || gt.flipH || gt.flipV ? [{ x: root.ext.w / 2, y: root.ext.h / 2, turn: gt }] : [];
+    // where a member's top left goes, in points, and the turn it takes with it: its middle flipped and turned about the middle of
+    // each turned group it is in, the innermost first
+    const placed = ({ x, y, w, h, turns }: { x: number; y: number; w: number; h: number; turns: GroupTurn[] }): { x: number; y: number; turn?: Turn } => {
+      let cx = (x + w / 2) * kx, cy = (y + h / 2) * ky;
+      let turn: Turn | undefined;
+      for (const g of [...turns, ...whole]) {
+        const a = ((g.turn.rot ?? 0) * Math.PI) / 180, mx = g.x * kx, my = g.y * ky;
+        const dx = g.turn.flipH ? mx - cx : cx - mx, dy = g.turn.flipV ? my - cy : cy - my;
+        cx = mx + dx * Math.cos(a) - dy * Math.sin(a);
+        cy = my + dx * Math.sin(a) + dy * Math.cos(a);
+        turn = turn ? turnInGroup(turn, g.turn) : g.turn;
+      }
+      return { x: cx - (w * kx) / 2, y: cy - (h * ky) / 2, turn };
+    };
+    let left = false;
     const onePicture = (found: (typeof pics.found)[number]): void => {
       const { pic, w, h } = found;
-      let { x, y } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
-      if (size.w <= 0 || size.h <= 0) return;
-      if (turned) {
-        let dx = (x + w / 2) * kx - midW, dy = (y + h / 2) * ky - midH;
-        if (gt.flipH) dx = -dx;
-        if (gt.flipV) dy = -dy;
-        const cx = midW + dx * Math.cos(a) - dy * Math.sin(a), cy = midH + dx * Math.sin(a) + dy * Math.cos(a);
-        x = kx > 0 ? (cx - (w * kx) / 2) / kx : x;
-        y = ky > 0 ? (cy - (h * ky) / 2) / ky : y;
-      }
+      if (size.w <= 0 || size.h <= 0) { if (w > 0 || h > 0) left = true; return; }
+      const at = placed(found);
       // (each picture where the group puts it, its own border drawn round it; the group's effects,
       // what of them its border doesn't take, kept clear of by the text)
       const look = this.lookOn(kid(pic, 'spPr'));
       const [pl, pt] = lookExtent(look ?? undefined);
-      const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
+      const fl: Float = { ...base, x: round(base.x + at.x - pl), y: round(base.y + at.y - pt), group: g };
       delete fl.name;
       delete fl.effect;
       // (a group aligned on the page, centered or on the right: each picture at its own place in
@@ -4088,23 +4116,15 @@ class DocxReader {
       if (pane.hidden) fl.hidden = true;
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
       const name = this.model?.floats?.[Number(pr?.getAttribute('id'))]?.was ?? pr?.getAttribute('name') ?? '';
-      this.wordPicture(pic, name, descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
+      this.wordPicture(pic, name, descr ? { alt: descr } : {}, size, r, ctx, look, fl, at.turn);
     };
-    let left = false;
     const oneShape = (found: (typeof pics.shapes)[number]): void => {
-      const { sp, x, y, w, h } = found;
+      const { sp, w, h } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
       // where it goes in the group, in points (worked out in points, so a group with no height or width, all its
       // connectors in a line, still puts each where its turn has it)
-      let at = { x: x * kx, y: y * ky };
-      // (its middle moved where the group's turn and flips put it, as a picture's above; its outline turned with it in wordShape)
-      if (turned) {
-        let dx = (x + w / 2) * kx - midW, dy = (y + h / 2) * ky - midH;
-        if (gt.flipH) dx = -dx;
-        if (gt.flipV) dy = -dy;
-        const cx = midW + dx * Math.cos(a) - dy * Math.sin(a), cy = midH + dx * Math.sin(a) + dy * Math.cos(a);
-        at = { x: cx - (w * kx) / 2, y: cy - (h * ky) / 2 };
-      }
+      // (its outline turned with it in wordShape)
+      const at = placed(found);
       // (a straight line or connector may have no width or no height: read as a line still)
       if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; return; }
       const place = (look: FigureLook | null): Float => {
@@ -4121,7 +4141,7 @@ class DocxReader {
         return fl;
       };
       // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
-      if (!this.wordShape(sp, '', size, place, r, ctx, true, turned ? gt : undefined)) left = true;
+      if (!this.wordShape(sp, '', size, place, r, ctx, true, at.turn)) left = true;
     };
     // (pictures and shapes in the order the group draws them: in an inline group, which has no place in the stack, the order they are put in the text is what puts one in front of another)
     if (rh === null) {
@@ -4455,6 +4475,9 @@ class DocxReader {
     return cap ? Number(cap[1]) : null;
   }
 
+  /** The index entries and marked citations met in the cells of a table drawn as a figure, for its paragraph. */
+  private figureMarks: Pick<ParaStyle, 'xe' | 'ta'> = {};
+
   /** How many tables are being read inside one another (MAX_TABLE_NESTING). */
   private tableDepth = 0;
 
@@ -4471,6 +4494,7 @@ class DocxReader {
     // comes back as its drawing, and a table inside a cell as a drawn table
     const ourId = this.ourTableId(tbl);
     if (!(ourId !== null && this.model?.tables?.[ourId])) { this.textTable(tbl); return; }
+    this.figureMarks = {};
     const rows = this.rowsOf(tbl);
     const page = { ...this.takePage(), ...(this.startsPage(tbl) ? { pageBreak: true } : {}) };
     const revs = this.rowRevs(rows);
@@ -4664,7 +4688,7 @@ class DocxReader {
     const np = mergeP(this.docDefaults.p, this.chain('paragraph', this.defaultPara).p);
     this.used.add(this.defaultPara);
     this.out.push({
-      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, pageBreak: carry.pageBreak || page.pageBreak, colBreak: carry.colBreak || page.colBreak, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
+      ps: cleanPara({ align: jc === 'left' ? undefined : jc, spaceBefore: np.before, spaceAfter: np.after, ...carry, ...this.figureMarks, pageBreak: carry.pageBreak || page.pageBreak, colBreak: carry.colBreak || page.colBreak, marks: this.tableMarks(carry.marks), section: carry.section ?? this.takeBreak(), ...(this.ccBlock ? { cc: this.ccBlock } : {}) }),
       runs: ctx.pieces[0].runs, mark: this.runStyle(normal), style: 'Normal', contextual: false, table: true, ...this.takeCellNums(),
     });
   }
@@ -5278,7 +5302,7 @@ class DocxReader {
     this.part = part;
     this.link = link;
     this.pendingMarks = marks;
-    const paras = got.paras.map((q) => { const { marks: _m, ...rest } = q; return rest; });
+    const paras = got.paras;
     return { runs: got.runs, ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}) };
   }
 
@@ -5402,6 +5426,8 @@ class DocxReader {
               break;
             }
             case 'drawing': case 'object': rich = true; break;
+            // a bookmark somebody named: kept on its paragraph, which the three places have not
+            case 'bookmarkStart': if (!(this.a(c, 'name') ?? '_').startsWith('_')) rich = true; break;
             // a tracked insertion or deletion (ECMA-376 Part 1, 17.13.5.18 ins, 17.13.5.14 del): the three places hold plain text only, so the header is kept as Word's paragraphs, where the change shows
             case 'ins': case 'del': case 'moveFrom': case 'moveTo': rich = true; visit(c); break;
             default: visit(c);
@@ -5836,7 +5862,8 @@ function ownMark(a: (el: Element | null | undefined, name?: string) => string | 
 }
 
 function keepUsedMarks(t: DocText): void {
-  if (!t.paras.some((p) => p?.marks)) return;
+  const bodies = [t.hf, ...t.paras.map((p) => p?.section?.hf)].flatMap((hf) => Object.values(hf?.bodies ?? {})).filter((b) => !!b);
+  if (!t.paras.some((p) => p?.marks) && !bodies.some((b) => b.paras?.some((p) => p?.marks))) return;
   const used = new Set<string>();
   const note = (runs: TextRun[]) => { for (const r of runs) if (r.link?.startsWith('#')) used.add(r.link.slice(1).toLowerCase()); };
   note(t.runs);
@@ -5845,13 +5872,16 @@ function keepUsedMarks(t: DocText): void {
     if (o.kind === 'note' || o.kind === 'textbox') note(o.runs);
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) note(c.runs);
   }
-  t.paras = t.paras.map((p) => {
+  for (const b of bodies) note(b.runs);
+  const usedOnly = (p: ParaStyle): ParaStyle => {
     if (!p?.marks) return p;
     // (a cover page's own mark stays: it says the page is one, which Remove Current Cover Page and a new cover need)
     const marks = p.marks.filter((m) => !m.startsWith('_') || m === COVER_MARK || m === COVER_FIRST_OFF_MARK || m === COVER_END_MARK || used.has(m.toLowerCase()));
     const { marks: _m, ...rest } = p;
     return marks.length ? { ...rest, marks } : rest;
-  });
+  };
+  t.paras = t.paras.map(usedOnly);
+  for (const b of bodies) if (b.paras) b.paras = b.paras.map(usedOnly);
 }
 
 /**
@@ -5929,9 +5959,11 @@ function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: {
   const off = kid(xf, 'off'), ext = kid(xf, 'ext'), chOff = kid(xf, 'chOff'), chExt = kid(xf, 'chExt');
   const e0 = { w: n(ext, 'cx'), h: n(ext, 'cy') };
   const ch = chExt ? { w: n(chExt, 'cx'), h: n(chExt, 'cy') } : e0;
-  // (a group's size missing on one side, or none, where its children have one: they keep their own size on that side, as a group
-  // with no a:ext at all does, rather than all collapsing to nothing; one with no children's size either has none to give)
-  const e = { w: e0.w > 0 ? e0.w : Math.max(0, ch.w), h: e0.h > 0 ? e0.h : Math.max(0, ch.h) };
+  // (a group's size missing on one side, or one that can't be read, where its children have one: they keep their own size on that
+  // side, as a group with no a:ext at all does. One given as 0 is a size: Word scales what is in the group to it, so a group of
+  // cy="0" shows its shapes 0 pt high, seen in Word 16 with a file built for it)
+  const none = (k: string) => emuOf(ext?.getAttribute(k) ?? 'none') === 0;
+  const e = { w: e0.w > 0 || none('cx') ? e0.w : Math.max(0, ch.w), h: e0.h > 0 || none('cy') ? e0.h : Math.max(0, ch.h) };
   // (a place missing, on a side, is taken from the other one, as pptx-read's groups have it: a group with no children's place
   // has its children where it is, one with no place of its own sits where its children's place says; with neither, at 0)
   const at = (el: Element | null, k: string) => { const v = el?.getAttribute(k); if (v == null) return null; const e = emuOf(v); return Number.isFinite(e) ? e : null; };
@@ -5940,22 +5972,28 @@ function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: {
   return { off: { x: ox, y: oy }, ext: e, chOff: { x: cx, y: cy }, chExt: chExt ? ch : e };
 }
 
+/** The turn and flips of a group inside a Word group, about its middle (in the outer group's units). */
+interface GroupTurn { x: number; y: number; turn: Turn }
+
+/** A picture's or shape's place in a Word group, before any turn, and the turns of the groups inside that group it is in, the innermost first. */
+interface GroupMember { x: number; y: number; w: number; h: number; order: number; turns: GroupTurn[] }
+
 /**
  * The pictures in a Word group (wpg:wgp), with groups inside it, each placed in the outer group's
  * own units (EMU, from its top left), and its shapes and text boxes (wps:wsp) placed the same way.
- * `skipped`: anything else was in it (a chart, ink, a graphic frame).
+ * A group inside it that is turned or flipped on its own is scaled first and then turned about its
+ * middle, as a shape is (ECMA-376 Part 1, 20.1.7.6 xfrm): `turns` has those, for the caller to apply
+ * in points. `skipped`: anything else was in it (a chart, ink, a graphic frame).
  */
-export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number; order: number }[]; shapes: { sp: Element; x: number; y: number; w: number; h: number; order: number }[]; skipped: boolean; nestedTurn: boolean } {
-  const found: { pic: Element; x: number; y: number; w: number; h: number; order: number }[] = [];
-  const shapes: { sp: Element; x: number; y: number; w: number; h: number; order: number }[] = [];
+export function groupPictures(group: Element): { found: (GroupMember & { pic: Element })[]; shapes: (GroupMember & { sp: Element })[]; skipped: boolean } {
+  const found: (GroupMember & { pic: Element })[] = [];
+  const shapes: (GroupMember & { sp: Element })[] = [];
   let skipped = false;
-  // a group inside the group that is turned or flipped on its own (its a:xfrm rot, flipH, flipV): not applied to what is in it, only the outermost group's is
-  let nestedTurn = false;
   // each picture's and shape's place in the group's drawing order (the order of its children: a later one is in front of an earlier one)
   let order = 0;
   // a point in a group's children's units to the outer group's (an affine map per axis: v·k + d)
   type Map1 = { kx: number; dx: number; ky: number; dy: number };
-  const walk = (g: Element, sp: ReturnType<typeof groupSpace>, outer: Map1, depth: number) => {
+  const walk = (g: Element, sp: ReturnType<typeof groupSpace>, outer: Map1, depth: number, turns: GroupTurn[]) => {
     const kx = sp.chExt.w ? sp.ext.w / sp.chExt.w : 1, ky = sp.chExt.h ? sp.ext.h / sp.chExt.h : 1;
     // children's units to this group's parent's, then on out
     const m: Map1 = {
@@ -5970,21 +6008,22 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
         const off = kid(xf, 'off'), ext = kid(xf, 'ext');
         const x = emuOf(off?.getAttribute('x')) || 0, y = emuOf(off?.getAttribute('y')) || 0;
         const w = emuOf(ext?.getAttribute('cx')) || 0, h = emuOf(ext?.getAttribute('cy')) || 0;
-        const at = { x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky };
+        const at = { x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky, turns };
         if (n === 'pic') found.push({ pic: c, ...at, order: order++ });
         else shapes.push({ sp: c, ...at, order: order++ });
       } else if (n === 'grpSp' && depth < 20) {
-        const t = xfrmTurn(kid(c, 'grpSpPr', 'xfrm'));
-        if (t.rot || t.flipH || t.flipV) nestedTurn = true;
-        walk(c, groupSpace(kid(c, 'grpSpPr', 'xfrm')), m, depth + 1);
+        const xf = kid(c, 'grpSpPr', 'xfrm'), inner = groupSpace(xf), turn = xfrmTurn(xf);
+        const own = turn.rot || turn.flipH || turn.flipV
+          ? [{ x: (inner.off.x + inner.ext.w / 2) * m.kx + m.dx, y: (inner.off.y + inner.ext.h / 2) * m.ky + m.dy, turn }] : [];
+        walk(c, inner, m, depth + 1, own.length ? [...own, ...turns] : turns);
       }
       else skipped = true;
     }
   };
   // (the outer group itself sits at 0,0 of the figure: its own off is where Word puts the figure)
   const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
-  walk(group, { ...root, off: { x: 0, y: 0 } }, { kx: 1, dx: 0, ky: 1, dy: 0 }, 0);
-  return { found, shapes, skipped, nestedTurn };
+  walk(group, { ...root, off: { x: 0, y: 0 } }, { kx: 1, dx: 0, ky: 1, dy: 0 }, 0, []);
+  return { found, shapes, skipped };
 }
 
 /** Whether a choice of contents is a Word group of nothing but pictures, shapes and text boxes (read from the group itself). */

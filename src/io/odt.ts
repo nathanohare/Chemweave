@@ -21,7 +21,7 @@ import type { BorderLine, Contents, Justify, ParaBorders, ParaStyle, PictureFx, 
 import type { DocStyle } from '../style';
 import { PAGE_SWITCHES, fieldText, pageSwitchFormat } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
+import { BOX_PAD, COMPOUND, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NamedStyle, type NumberPlace, type PageNumFormat, type Float, FLOAT_GAP, floatGaps, withFloat } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
@@ -33,7 +33,7 @@ import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
 import { TOC_INDENT, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
-import { DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
+import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf, pushAll } from './min-max';
 import { linePoints, lineTimes } from '../text/line-spacing';
@@ -78,7 +78,7 @@ function textMarked(start: Element): string {
   return '';
 }
 /** A sequence's name that a formula can say. */
-const SEQ_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SEQ_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 const MIME = 'application/vnd.oasis.opendocument.text';
 /** The gray of a text box's shadow: black as see-through as each of the two is (SHADOWS), on white, which tells them apart when read. */
 const SHADOW_GRAY = { soft: '#a6a6a6', hard: '#808080' };
@@ -421,7 +421,9 @@ class OdtReader {
     try { meta = parse('meta.xml'); } catch { meta = null; }
     if (!meta && this.part('meta.xml')) this.warnings.add(DAMAGED_META);
     const title = meta?.getElementsByTagNameNS(NS.dc, 'title')[0]?.textContent?.trim();
-    return { doc: this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+    const doc = this.b.finish({ page, hf, ...(title ? { props: { title } } : {}), ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) });
+    this.captions.settle(doc);
+    return { doc, warnings: [...this.warnings] };
   }
 
   /** The tables of contents whose lines aren't all headings of the text as read (levels past the third, lines of marks or of other styles): a live one would lose those. */
@@ -1110,6 +1112,9 @@ class OdtReader {
     if (p.breakAfter) this.b.pendingBreak = true;
   }
 
+  /** The references to caption numbers (text:sequence-ref) and the numbers they name. */
+  private captions = new CaptionRefs();
+
   /** The bookmarks met in the paragraph being read. */
   private marks: string[] = [];
   /** The same names, to tell a name met before in the paragraph without walking the list (a paragraph can hold very many). */
@@ -1222,14 +1227,24 @@ class OdtReader {
           this.holdObject({ kind: 'field', code, ...(own ? { instr: `${code === 'page' ? 'PAGE' : 'NUMPAGES'} \\* ${PAGE_SWITCHES[format!]}` } : {}) }, out, look, cell, link);
           break;
         }
-        // a caption number that counts on by one in plain numbers (text:sequence, ODF 1.3 Part 3) and shows what it would here: live again; any other keeps the text it showed
+        // a caption number that counts on by one in plain numbers (text:sequence, ODF 1.3 Part 3, 7.4) and shows what it would here: live again;
+        // any other (a formula of its own, a chapter's number before it, one in a table's title) keeps the text it showed
         case 'sequence': {
-          const name = attr(c, 'text', 'name') ?? '', formula = (attr(c, 'text', 'formula') ?? '').replace(/\s/g, '');
-          if (SEQ_NAME.test(name) && (attr(c, 'style', 'num-format') ?? '1') === '1' && /^\d+$/.test((c.textContent ?? '').trim()) && (!formula || formula === `ooow:${name}+1`) && Number(c.textContent) === (this.sequences.get(name) ?? 0) + 1) {
+          const name = attr(c, 'text', 'name') ?? '', formula = (attr(c, 'text', 'formula') ?? '').replace(/\s/g, ''), to = attr(c, 'text', 'ref-name');
+          if (!this.inCaption && SEQ_NAME.test(name) && (attr(c, 'style', 'num-format') ?? '1') === '1' && /^\d+$/.test((c.textContent ?? '').trim()) && (!formula || formula === `ooow:${name}+1`) && Number(c.textContent) === (this.sequences.get(name) ?? 0) + 1) {
             this.sequences.set(name, (this.sequences.get(name) ?? 0) + 1);
-            this.holdObject({ kind: 'seq', name }, out, look, cell, link);
+            const seq: DocObject = { kind: 'seq', name };
+            if (to) this.captions.number(to, seq);
+            this.holdObject(seq, out, look, cell, link);
           }
           else this.inline(c, look, out, link, cell);
+          break;
+        }
+        // and a reference to one (text:sequence-ref): live where it shows the caption's label and number, or a compound's number
+        case 'sequence-ref': {
+          const to = attr(c, 'text', 'ref-name'), as = attr(c, 'text', 'reference-format');
+          if (!to || this.inCaption || (as !== 'category-and-value' && as !== 'value')) { this.inline(c, look, out, link, cell); break; }
+          this.holdObject(this.captions.add(to, [{ text: c.textContent ?? '' }]).obj, out, look, cell, link);
           break;
         }
         // an index entry at a point (text:alphabetical-index-mark, ODF 1.3 Part 3): its paragraph's, as Word's XE field is
@@ -2171,22 +2186,41 @@ class OdtWriter {
     return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
   }
 
+  /** The caption numbers written live, by their objects. */
+  private liveSeqs = new Set<number>();
+
+  /**
+   * A caption's number (text:sequence, ODF 1.3 Part 3, 7.4) or a reference to one (text:sequence-ref) as a live field with the text it shows; null when it is written
+   * as its text. A number is live when it is the one a program that counts the live ones written before it would show; a reference can come before its number
+   * is written, so it is written live here and as its text once all are known (settledRefs).
+   */
+  private captionField(id: number, shown: string): string | null {
+    if (this.prefix) return null;
+    const o = this.t.objects[id];
+    if (o?.kind === 'seq') {
+      const n = (this.sequences.get(o.name) ?? 0) + 1;
+      if (o.switches || o.hidden || !SEQ_NAME.test(o.name) || shown !== String(n)) return null;
+      this.sequences.set(o.name, n);
+      this.liveSeqs.add(id);
+      return `<text:sequence text:name="${o.name}" text:ref-name="seq${id}" text:formula="ooow:${o.name}+1" style:num-format="1">${n}</text:sequence>`;
+    }
+    const to = o?.kind === 'ref' ? this.t.objects[o.target] : undefined;
+    if (o?.kind !== 'ref' || to?.kind !== 'seq' || !shown.trim()) return null;
+    // (a compound's number is shown alone, a figure's or table's with its label)
+    return `<text:sequence-ref text:ref-name="seq${o.target}" text:reference-format="${to.name === COMPOUND ? 'value' : 'category-and-value'}">${esc(shown)}</text:sequence-ref>`;
+  }
+
+  /** The text written, with each reference to a caption number that was not written live as its text. */
+  private settledRefs(body: string): string {
+    return body.replace(/<text:sequence-ref text:ref-name="seq(\d+)" [^<>]*>([^<]*)<\/text:sequence-ref>/g, (all, id: string, shown: string) => (this.liveSeqs.has(Number(id)) ? all : shown));
+  }
+
   private async object(r: TextRun): Promise<string> {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
     const z = this.zOf.get(r.obj!);
     // (a caption number that is shown as nothing is written as nothing: its count is in the numbers written after it, and a zero width space would be text)
     if (o.kind === 'seq' && o.hidden) return '';
-    // a caption number that counts on by one stays live (text:sequence): one the program that opens it would count otherwise goes as its text
-    if (o.kind === 'seq' && !o.switches && !this.prefix && SEQ_NAME.test(o.name)) {
-      const text = this.fields.get(r.obj!), n = (this.sequences.get(o.name) ?? 0) + 1;
-      if (text === String(n)) {
-        this.sequences.set(o.name, n);
-        const field = `<text:sequence text:name="${o.name}" text:formula="ooow:${o.name}+1" style:num-format="1">${n}</text:sequence>`;
-        const name = this.textStyle(r), inner = name ? `<text:span text:style-name="${name}">${field}</text:span>` : field;
-        return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
-      }
-    }
     // (a header's page number made for the writing has no text worked out: the first page's)
     // (and any other field in a header or footer: what it shows on the first page, as a body's fields show theirs)
     const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' ? hfFieldText(o, this.t, '1', this.pageTotal, this.pageOf, this.fieldCache, 0, this.fields) : undefined);
@@ -2206,6 +2240,12 @@ class OdtWriter {
         const tag = o.code === 'page' ? 'page-number' : 'page-count';
         const field = `<text:${tag}${o.code === 'page' ? ' text:select-page="current"' : ''}${numFmt}>${esc(text)}</text:${tag}>`;
         const inner = name ? `<text:span text:style-name="${name}">${field}</text:span>` : field;
+        return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
+      }
+      const caption = this.captionField(r.obj!, shown);
+      if (caption) {
+        const name = this.textStyle(r);
+        const inner = name ? `<text:span text:style-name="${name}">${caption}</text:span>` : caption;
         return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
       }
       return this.span({ ...r, obj: undefined, text: shown });
@@ -2552,7 +2592,7 @@ class OdtWriter {
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
-    return this.sequenceDecls + out + lists.close();
+    return this.sequenceDecls + this.settledRefs(out + lists.close());
   }
 
   /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5). */

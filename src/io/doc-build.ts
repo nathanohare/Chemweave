@@ -4,7 +4,7 @@
 
 import * as rt from '../richtext';
 import type { ParaStyle, TextRun } from '../model';
-import { OBJECT_CHAR, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
+import { OBJECT_CHAR, fieldTexts, newDocument, styleOf, usedObjects, type DocObject, type DocText, type NamedStyle, type SectionBreak } from '../document/document';
 
 /** The longest custom mark a note can have (Word takes ten characters at most). */
 export const MAX_NOTE_MARK = 10;
@@ -34,6 +34,77 @@ export function cutRunsEnd(runs: TextRun[], count: number): number {
     left -= n;
   }
   return count - left;
+}
+
+/** The text a cross-reference shows, spaces of any kind and those round it apart. */
+const refWords = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** What a cross-reference showed in the file. */
+interface RefText { name: string; runs: TextRun[]; split?: boolean }
+
+/**
+ * The cross-references to caption numbers met in an RTF or OpenDocument file. One can come before the caption it names, so each is
+ * put in the text as an object, with the name it goes to and the text it showed, and settled once the whole text is read: a live
+ * reference where the caption is there and a reference to its label and number shows that same text here; else the text it
+ * showed (one to a whole caption, or to its page), as it was.
+ */
+export class CaptionRefs {
+  private numbers = new Map<string, DocObject>();
+  private refs = new Map<DocObject, RefText>();
+
+  /** A caption number with a name references give (the first of a name counts). */
+  number(name: string, seq: DocObject): void {
+    if (!this.numbers.has(name)) this.numbers.set(name, seq);
+  }
+
+  /** A reference to a name: the object to put in the text for it, and where the text it shows is gathered, each piece in its own look. */
+  add(name: string, runs: TextRun[]): { obj: DocObject; shown: RefText } {
+    const obj: DocObject = { kind: 'ref', target: -1 }, shown: RefText = { name, runs };
+    this.refs.set(obj, shown);
+    return { obj, shown };
+  }
+
+  /** What a reference shows goes on past something that can't be in it: it stays the text it showed. */
+  split(shown: { runs: TextRun[] }): void {
+    (shown as RefText).split = true;
+  }
+
+  settle(doc: DocText): void {
+    if (!this.refs.size) return;
+    const seqIds = new Map<DocObject, number>();
+    for (const [id, o] of Object.entries(doc.objects)) if (o.kind === 'seq') seqIds.set(o, Number(id));
+    const mine: [number, RefText][] = [];
+    for (const [id, o] of Object.entries(doc.objects)) {
+      const ref = this.refs.get(o);
+      if (!ref) continue;
+      const seq = this.numbers.get(ref.name);
+      doc.objects[Number(id)] = { kind: 'ref', target: (seq && seqIds.get(seq)) ?? -1 };
+      mine.push([Number(id), ref]);
+    }
+    const now = fieldTexts(doc);
+    const plain = new Map<number, TextRun[]>();
+    for (const [id, ref] of mine) {
+      const o = doc.objects[id];
+      // (one with a tracked change in a part of it can't be one object)
+      const whole = !ref.split && ref.runs.every((r) => r.rev === ref.runs[0].rev);
+      if (whole && o.kind === 'ref' && o.target >= 0 && refWords(now.get(id) ?? '') === refWords(ref.runs.map((r) => r.text).join(''))) continue;
+      plain.set(id, ref.runs);
+      delete doc.objects[id];
+    }
+    if (!plain.size) return;
+    const words = (runs: TextRun[]): TextRun[] => (runs.some((r) => r.obj !== undefined && plain.has(r.obj)) ? runs.flatMap((r) => {
+      if (r.obj === undefined || !plain.has(r.obj)) return [r];
+      // (the first piece in the object's own look, with its link)
+      const { obj, ...look } = r;
+      return plain.get(obj!)!.map((x, i) => (i ? x : { ...look, ...x }));
+    }) : runs);
+    doc.runs = words(doc.runs);
+    for (const o of Object.values(doc.objects)) {
+      if (o.kind === 'note' || o.kind === 'textbox') o.runs = words(o.runs);
+      if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) c.runs = words(c.runs);
+    }
+    for (const hf of [doc.hf, ...doc.paras.map((p) => p.section?.hf)]) for (const b of Object.values(hf?.bodies ?? {})) if (b) b.runs = words(b.runs);
+  }
 }
 
 export class DocBuilder {

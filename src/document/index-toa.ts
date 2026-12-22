@@ -377,6 +377,15 @@ export function paragraphsWith(t: Pick<DocText, 'runs'>, find: string): number[]
 /** Text in a field's quotes: quotes and backslashes escaped (and, in an entry, colons, which split levels). */
 const quoted = (s: string, colons = false) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, colons ? '\\:' : ':')}"`;
 
+/** The paragraphs of a table's first cell with the index entries and marked citations of the table's own paragraph, which Word and RTF files have no paragraph for. */
+export function withTableMarks(paras: ParaStyle[], of: Pick<ParaStyle, 'xe' | 'ta'> | undefined): ParaStyle[] {
+  if (!paras.length || (!of?.xe?.length && !of?.ta?.length)) return paras;
+  const first = { ...paras[0] };
+  if (of.xe?.length) first.xe = [...of.xe, ...(first.xe ?? [])];
+  if (of.ta?.length) first.ta = [...of.ta, ...(first.ta ?? [])];
+  return [first, ...paras.slice(1)];
+}
+
 /** An index entry as Word's XE field instruction. */
 export function xeInstr(m: IndexMark): string {
   const entry = m.main.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') + (m.sub ? ':' + m.sub.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/:/g, '\\:') : '');

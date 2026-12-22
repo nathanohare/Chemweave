@@ -54,7 +54,7 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
+import { addBookmark, bookmarkInner, bookmarkPara, bookmarksOf, docPlaces, placeLink, placeName, removeBookmark } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
@@ -1853,6 +1853,7 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const kind = got.what as GoToKind;
     this.goToKind = kind;
+    if (kind === 'bookmark' && bookmarkInner(f.t, got.n.trim()) && this.goToPlace(`#${got.n.trim()}`)) return;
     const at = goToOffset(kind, kind === 'bookmark' ? got.n : got.n.replace('−', '-'), f.t, f.layout(), f.ed.start);
     const name = GO_TO_KINDS.find(([k]) => k === kind)?.[1].toLowerCase() ?? kind;
     if (at === null) { this.host.flash(kind === 'bookmark' ? `There is no bookmark called ${got.n.trim()}.` : `There is no such ${name} in this document.`); return; }
@@ -3447,6 +3448,9 @@ export class DocumentMode {
     if (f.box) this.stopBox();
     const at = paraRange(f.ed.text, para).start;
     f.ed.setCaret(at);
+    // (one in a table's cell, a text box or a note: the caret goes to its paragraph there, as in Word)
+    const inner = this.reading ? null : bookmarkInner(f.t, link.slice(1));
+    if (inner && (inner.cell ? this.startCell(inner.id, inner.cell.r, inner.cell.c, 'start') : this.startBox(inner.id))) this.ed.setCaret(paraRange(this.ed.text, inner.para).start);
     this.revealCaret();
     this.focus();
     return true;
@@ -3464,7 +3468,7 @@ export class DocumentMode {
     if (f.box) { this.host.flash('Bookmarks go in the body of the document: click outside the text box or table first.'); return; }
     const marks = bookmarksOf(f.t).filter((b) => !b.name.startsWith('_'));
     const para = paraAt(f.ed.text, f.ed.start);
-    const here = marks.find((b) => b.para === para);
+    const here = marks.find((b) => b.para === para && !b.hf);
     const got = await ask('Bookmark', [
       { name: 'name', label: 'Bookmark name', value: here?.name ?? '', placeholder: 'Results', suggestions: marks.map((b) => b.name),
         help: 'Names the paragraph the cursor is in, so a link (Insert ▸ Link ▸ Place in this document) can go to it. Type a name already used to go to it or delete it.' },
