@@ -34,6 +34,8 @@ export function chargeDigitAt(formula: string): number | undefined {
   if (z === undefined) return metal || /^(?:B|Si|P|Ge|As|Se|Te|I)\(/.test(head) ? at : undefined;
   // hydrogens and carbons can be many, and so can any atoms of an organic formula: there only a
   // number that no such compound has is split (C2O42−, C4H4O62−, not C10H22+ or C30H52O26−)
+  // (and the boranes BnHn 2−, B12H12 2−: ch. 6 of Greenwood and Earnshaw)
+  if (z === 1 && charge === 2 && head === `B${count}H` && formula.at(-1) !== '+') return at;
   if (z === 1 || z === 6) return undefined;
   const carbons = countOf(head, 6);
   return carbons && Number(digits) <= 3 * carbons ? undefined : at;

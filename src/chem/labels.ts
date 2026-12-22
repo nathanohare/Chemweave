@@ -3620,10 +3620,11 @@ function typedChainIon(label: string, ext: number): MiniGraph | undefined {
  * Whether a label with a charge, typed or beside it, that takes no bond is an ion with no structure of ordinary bonds:
  * a dihalogen's, Cl2 −, whose two atoms share three electrons, or Cl2 +. Left unread, not read as HCl beside Cl⁻.
  * So too a metal's oxo ion that can't have its charge (oxoMetalate), CrO4 −: not read as hydroxides. And
- * a cluster or a metal's hydride typed with its charge on the line, Sn94−, C602− or ReH92−, bonded or not:
- * neither 94 atoms nor nine with hydrogens.
+ * a cluster, borane or metal's hydride typed with its charge on the line, Sn94−, C602−, B12H122− or ReH92−,
+ * bonded or not: neither 94 atoms nor nine with hydrogens.
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
+  if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   const count = /^([A-Z][a-z]?)(H?)\d\d+[-−+]$/.exec(label.trim());
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
