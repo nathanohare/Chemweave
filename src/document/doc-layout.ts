@@ -626,7 +626,7 @@ export class DocLayouter {
     }
     // the bibliography's entries (worked out once: every bibliography in the text shows them)
     const hasBib = Object.values(t.objects).some((o) => o.kind === 'bib');
-    const entries = hasBib ? bibliography(t, left) : [];
+    const entries = hasBib ? bibliography(t, this.goneOf(t)) : [];
     // the contents' headings, for each depth asked for, and their page numbers from the last layout
     const tocs = new Map<number, TocEntry[]>();
     for (const o of Object.values(t.objects)) if (o.kind === 'toc' && !tocs.has(o.levels)) tocs.set(o.levels, tocEntries(t, o.levels));
