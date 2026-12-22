@@ -254,9 +254,9 @@ describe('OpenDocument', () => {
     expect([brackets2, legal2]).toEqual([brackets, legal]);
     expect(levels(check)[0]).toContain('text:bullet-char="✓"');
     expect(levels(brackets)[0]).toBe('text:level="1" style:num-prefix="(" style:num-suffix=")" style:num-format="1"');
-    expect(levels(brackets)[1]).toBe('text:level="2" style:num-prefix="(" style:num-suffix=")" style:num-format="a"');
+    expect(levels(brackets)[1]).toBe('text:level="2" style:num-prefix="(" style:num-suffix=")" style:num-format="a" style:num-letter-sync="true"');
     expect(levels(legal)[1]).toBe('text:level="2" style:num-format="1" text:display-levels="2"');
-    expect(levels(usual)[1]).toBe('text:level="2" style:num-suffix="." style:num-format="a"');
+    expect(levels(usual)[1]).toBe('text:level="2" style:num-suffix="." style:num-format="a" style:num-letter-sync="true"');
     expect(levels(roman)[0]).toBe('text:level="1" style:num-suffix=")" style:num-format="I"');
     expect(readOdt(out).doc.paras.map((p) => p.list)).toEqual(['bullet', 'bullet', 'bullet', undefined, 'number', 'number', undefined, 'number', 'number', undefined, 'number', undefined, 'number']);
   });
