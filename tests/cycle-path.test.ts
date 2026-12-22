@@ -11,6 +11,8 @@ import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { cleanUpCycle, makeSmart, readSmart, refitSmart } from '../src/chem/smart-scheme';
 import { cycleCurves, fitEllipse, smoothLoop } from '../src/chem/cycle-path';
 import { bezAt, bezPoints } from '../src/objects';
+import { arrowMid } from '../src/objects';
+import { blankCycle } from '../src/chem/cycles';
 import type { Selection } from '../src/editor/arrange';
 
 const sel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
@@ -67,6 +69,38 @@ describe('the smooth loop through the species', () => {
 });
 
 describe('a cycle Smart Scheme when a species is moved', () => {
+  it('does not adopt a caption near a temporary arrow during insertion', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    const c = doc.edit('Text', () => doc.addCaption({ x: 3 * L, y: -L, runs: [{ text: 'Example' }], justify: 'center' }));
+    const made = buildCycle(doc, plainMeasure(doc), blankCycle(3), { names: 'none', reagentArrows: false }, { x: 600, y: 600 });
+    expect(doc.captions.get(c.id)).toMatchObject({ x: 3 * L, y: -L });
+    expect(made.captions).not.toContain(c.id);
+    for (const id of made.arrows) {
+      const step = doc.arrows.get(id)!.step!;
+      expect([...step.above, ...step.below]).not.toContain(`c${c.id}`);
+    }
+  });
+
+  it.each([false, true])('keeps the winding of a two-species loop (counterclockwise %s)', (anticlockwise) => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    const made = buildCycle(doc, m, blankCycle(2), { names: 'none', reagentArrows: false, anticlockwise }, { x: 300, y: 300 });
+    const s = sel();
+    for (const id of made.captions) s.captions.add(id);
+    for (const id of made.arrows) s.arrows.add(id);
+    expect(doc.edit('Smart Scheme', () => makeSmart(doc, m, s, { layout: 'cycle', anticlockwise }))).not.toBeNull();
+    doc.beforeCommit = (before) => refitSmart(doc, before, m);
+    const side = (id: number) => {
+      const r = doc.arrows.get(id)!, p = arrowMid(r);
+      return Math.sign(cross({ x: r.head.x - r.tail.x, y: r.head.y - r.tail.y }, { x: p.x - r.tail.x, y: p.y - r.tail.y }));
+    };
+    const was = made.arrows.map(side);
+    expect(was).toHaveLength(2);
+    expect(was.every((v) => v !== 0)).toBe(true);
+    const c = doc.captions.get(made.captions[0])!;
+    doc.edit('Move', () => doc.updateCaption(c.id, { x: c.x + 10 }));
+    expect(made.arrows.map(side)).toEqual(was);
+  });
+
   it('keeps every arrow on one smooth path through all the species', () => {
     const { doc, m, id } = suzuki();
     const read = readSmart(doc, m, id)!;

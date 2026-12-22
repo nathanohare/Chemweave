@@ -107,6 +107,21 @@ describe('the comparison', () => {
     return d;
   };
 
+  it('compares orbital heights and the sources of the dashed links', async () => {
+    // Arbitrary relative drawing positions for a custom diagram, with no measured energies.
+    const diagram = async (energy: number, from: string) => {
+      const d = new Doc();
+      await addFigure(d, 'mo', { levels: [
+        { column: 'left', label: 'A', energy: 0.5 },
+        { column: 'middle', label: 'B', energy, from },
+      ] });
+      return drawnObjects(d);
+    };
+    const a = await diagram(0.25, 'A');
+    expect(compareObjects(a, await diagram(0.35, 'A')).summary.changed).toBe(1);
+    expect(compareObjects(a, await diagram(0.25, '')).summary.changed).toBe(1);
+  });
+
   it('does not take a lost object at the top left for a move of the whole copy', async () => {
     const r = compareObjects(await drawnObjects(scene()), await drawnObjects(scene({ lose: true })));
     expect(r.shift).toEqual({ dx: 0, dy: 0 });

@@ -146,7 +146,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
         if (f.enterSubmits) {
           ta.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !ta.value.trimEnd().includes('\n')) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !ta.value.trim().includes('\n')) {
               e.preventDefault();
               ta.form?.requestSubmit();
             }
