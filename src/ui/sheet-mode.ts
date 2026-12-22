@@ -376,6 +376,11 @@ export class SheetMode {
         if (got.length) v.setObjects(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, ...got]);
         return got.map((o) => o.id);
       },
+      snap: (stroke, look) => {
+        const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => ({ x: p.x / PT, y: p.y / PT }))) : [];
+        if (cells.length) this.edit('Highlight', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
+        return cells.length > 0;
+      },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),
       move: (ids, dx, dy) => inks(ids, 'Move', (o) => ({ ...o, at: v.anchorMoved(o, dx / PT, dy / PT) })),
       recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch, (dx, dy) => v.anchorMoved(o, dx, dy))),

@@ -104,6 +104,7 @@ import {
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
+import { alongStroke, cellsUnder, structureUnder, textUnder, type InkCell, type InkText } from '../design/ink-snap';
 import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
@@ -619,6 +620,8 @@ export class Editor {
     /** A stylus always draws ink, whatever tool is picked (Draw ▸ Pen Always Draws Ink); mouse and finger keep the tool. */
     penInk: false,
   };
+  /** The Highlighter colors the text, atoms and bonds it is drawn over (Snap to Text). */
+  inkSnap = false;
   /** How the Pen and the Highlighter draw (Draw tab), each with its own color, thickness and transparency. */
   inkLooks: InkLooks = defaultInkLooks();
   /** The one of the two picked last: what a stylus draws with while it always draws ink. */
@@ -1017,9 +1020,47 @@ export class Editor {
   private inkUp(d: Drag): void {
     if (d.mode === 'ink-erase') { this.doc.commit(); this.changed(); return; }
     const pen = d.inkPen ?? 'pen', look = this.inkLooks[pen];
+    if (pen === 'highlighter' && this.inkSnap && this.snapInk(d.path!, look)) { this.changed(); return; }
     const s = inkShape({ tool: pen, color: look.color, width: look.width, transparency: look.transparency, pts: thinLine(d.path!, this.tol(0.15)) });
     if (s) this.doc.edit(pen === 'highlighter' ? 'Highlighter' : 'Pen', () => { addInk(this.doc, s); });
     this.changed();
+  }
+
+  /** Snap to Text: a Highlighter stroke over text (of a text box or a table) or over atoms and bonds colors those, in one step; false where it is over neither. */
+  private snapInk(path: Vec[], look: InkLook): boolean {
+    const doc = this.doc, held = figureHeld(doc).locked, stroke = alongStroke(path, this.tol(1));
+    const at = (o: Vec, rot?: number) => stroke.map((p) => { const q = rot ? turnAbout(p, o, -rot) : p; return { x: q.x - o.x, y: q.y - o.y }; });
+    const color = (runs: TextRun[], t: InkText) => rt.applyStyle(runs, t.start, t.end, { highlight: look.color });
+    let best: { t: InkText; go: () => void } | null = null;
+    for (const c of doc.captions.values()) {
+      if (isHidden(c) || held.captions.has(c.id) || !c.runs.some((r) => r.text)) continue;
+      const t = textUnder(this.r.captionLayout(c), at(c, c.rot));
+      if (t && t.share >= (best?.t.share ?? 0)) best = { t, go: () => doc.updateCaption(c.id, { runs: color(c.runs, t) }) };
+    }
+    for (const s of doc.shapes.values()) {
+      const table = s.table;
+      if (!table || !this.shapePickable(s.id)) continue;
+      const lay = this.r.tableLayout(table), cells = new Map<string, InkCell & { part: TablePart }>();
+      const got = cellsUnder(at({ x: s.x1, y: s.y1 }), (p) => {
+        const part = partAt(table, lay, p);
+        if (!part) return null;
+        const key = JSON.stringify(part), text = part === 'title' ? lay.title : part === 'notes' ? lay.notes : lay.cells[part.r]?.[part.c];
+        if (text && !cells.has(key)) cells.set(key, { part, ...text });
+        return cells.get(key) ?? null;
+      });
+      if (!got) continue;
+      const go = () => this.updateTable(s.id, got.reduce((t, { cell: { part }, t: on }) => { const was = partRuns(t, part); return setPart(t, part, { runs: color(was.runs, on), paras: was.paras }); }, table));
+      best = { t: got[0].t, go };
+    }
+    if (best) { doc.edit('Highlight', best.go); return true; }
+    // (Lock Structures is against moving them by mistake, not against this)
+    const hit = structureUnder(doc, stroke, look.width, doc.style.bondLength, (id) => atomPickable(doc, id));
+    if (!hit) return false;
+    doc.edit('Highlight', () => {
+      for (const id of hit.atoms) doc.updateAtom(id, { highlight: look.color });
+      for (const id of hit.bonds) doc.updateBond(id, { highlight: look.color });
+    });
+    return true;
   }
 
   /** Take the lines of ink under any of these points (not hidden or locked ones), inside the step already begun. */

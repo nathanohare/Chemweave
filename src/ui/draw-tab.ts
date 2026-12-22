@@ -1,12 +1,15 @@
 // The Draw tab's Ink group, the same in every mode: the color, thickness and transparency of the
 // pen in use (the Pen and the Highlighter each keep their own), and of the ink selected.
 
-import { HIGHLIGHT_COLORS, INK_WIDTHS, PEN_COLORS, type InkLook, type InkPen } from '../design/ink';
+import { HIGHLIGHT_COLORS, INK_WIDTHS, PEN_COLORS, SNAP_TIP, type InkLook, type InkPen } from '../design/ink';
 
 export interface InkOptionsHost {
   /** The pen the options are for now (the one picked, the one the selected ink was drawn with, or the last used), and how it draws. */
   now(): { pen: InkPen; look: InkLook };
   set(pen: InkPen, patch: Partial<InkLook>): void;
+  /** Snap to Text: whether the Highlighter colors the text, cells, atoms and bonds it is drawn over, instead of drawing a line. */
+  snap(): boolean;
+  setSnap(on: boolean): void;
 }
 
 const NAMES: Record<string, string> = {
@@ -39,12 +42,19 @@ export function inkOptions(row: HTMLElement, host: InkOptionsHost): () => void {
   const width = field('Thickness', 'width'), clear = field('Transparency', 'transparency');
   width.s.addEventListener('change', () => host.set(host.now().pen, { width: Number(width.s.value) }));
   clear.s.addEventListener('change', () => host.set(host.now().pen, { transparency: Number(clear.s.value) }));
+  const snap = document.createElement('button');
+  snap.type = 'button';
+  snap.className = 'ink-snap';
+  snap.innerHTML = '<span class="hl-ab" aria-hidden="true">ab</span>';
+  snap.title = SNAP_TIP;
+  snap.setAttribute('aria-label', 'Snap to Text');
+  snap.addEventListener('click', () => host.setSnap(!host.snap()));
   row.append(swatches, width.l, clear.l);
 
   let shown = '';
   const show = () => {
     const { pen, look } = host.now();
-    const key = JSON.stringify([pen, look]);
+    const on = host.snap(), key = JSON.stringify([pen, look, on]);
     if (key === shown) return;
     shown = key;
     const presets = pen === 'highlighter' ? HIGHLIGHT_COLORS : PEN_COLORS;
@@ -61,7 +71,9 @@ export function inkOptions(row: HTMLElement, host: InkOptionsHost): () => void {
       b.setAttribute('aria-pressed', String(c === look.color));
       b.addEventListener('click', () => host.set(pen, { color: c }));
       return b;
-    }), more);
+    }), more, ...(pen === 'highlighter' ? [snap] : []));
+    snap.setAttribute('aria-pressed', String(on));
+    snap.style.setProperty('--hl', look.color);
     if (focus) swatches.querySelector<HTMLElement>(`[data-color="${focus}"]`)?.focus();
     more.value = look.color;
     more.classList.toggle('on', !presets.includes(look.color));

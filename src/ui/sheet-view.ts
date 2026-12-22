@@ -941,6 +941,29 @@ export class SheetView {
     return { row, col, dx: Math.max(0, (sheetX - this.cols.pos(col)) / this.zoom), dy: Math.max(0, (sheetY - this.rows.pos(row)) / this.zoom) };
   }
 
+  /** The cells with something in them that a line on the sheet is over (its points evenly apart, in the sheet's own pixels), merged ones whole; none where less than half of it is over such cells. */
+  cellsUnder(stroke: { x: number; y: number }[]): Range[] {
+    const s = this.sheet, by = new Map<string, { area: Range; n: number }>();
+    if (!s) return [];
+    for (const p of stroke) {
+      const { row, col } = this.anchorAt(p.x * this.zoom, p.y * this.zoom), area = s.mergeAt(row, col) ?? { r1: row, c1: col, r2: row, c2: col };
+      const key = `${area.r1},${area.c1}`, had = by.get(key);
+      if (had) had.n++; else by.set(key, { area, n: 1 });
+    }
+    let len = 0, on = 0;
+    for (let i = 1; i < stroke.length; i++) len += Math.hypot(stroke[i].x - stroke[i - 1].x, stroke[i].y - stroke[i - 1].y);
+    const out: Range[] = [];
+    for (const { area, n } of by.values()) {
+      const cell = s.cell(area.r1, area.c1);
+      if (!cell?.structure && !s.shownText(area.r1, area.c1)) continue;
+      on += n;
+      // (a corner only brushed past is not one it was drawn over)
+      const w = this.cols.pos(area.c2 + 1) - this.cols.pos(area.c1), h = this.rows.pos(area.r2 + 1) - this.rows.pos(area.r1);
+      if ((n / stroke.length) * len * this.zoom >= Math.min(w, h, len * this.zoom) * 0.3) out.push(area);
+    }
+    return on * 2 >= stroke.length ? out : [];
+  }
+
   /** A new chart moved down below any chart it would cover. */
   clearOfCharts(c: Chart, sheet = this.sheet!, widths?: Map<number, number>): Chart {
     // (another sheet than the one showing: by its own columns and rows, not this one's; with the

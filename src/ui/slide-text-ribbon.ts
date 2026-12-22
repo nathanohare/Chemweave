@@ -9,6 +9,7 @@ import type { TextFormat } from '../text/format';
 import type { TextBoxChange } from '../editor/editor';
 import { ask } from './ask';
 import { FontBox } from './font-box';
+import { FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
 
 
 export interface TextLook {
@@ -71,6 +72,7 @@ export class SlideTextRibbon {
   private cols: HTMLSelectElement;
   private fit: HTMLSelectElement;
   private fontBox: FontBox | null = null;
+  private highlighter = FIRST_HIGHLIGHT;
   /** The controls marked unavailable here while no text is selected (and only those are unmarked again). */
   private idleOff = new WeakSet<HTMLElement>();
   /** The Font or Size box that Esc was pressed in, until it is typed in or entered again. */
@@ -128,6 +130,15 @@ export class SlideTextRibbon {
       const black = this.colour.value.toLowerCase() === '#000000';
       run({ kind: 'style', patch: { color: black && (!base || base.toLowerCase() === '#000000') ? undefined : this.colour.value } });
     });
+    // Text Highlight Color: the color under the letters, or off again; ▾ picks another
+    const hl = q<HTMLButtonElement>('[data-tx="highlight"]'), more = q<HTMLButtonElement>('[data-tx="highlight-menu"]');
+    const highlight = (c: string | undefined) => {
+      if (c) { this.highlighter = c; hl.querySelector<HTMLElement>('.hl-bar')!.style.background = c; }
+      run({ kind: 'style', patch: { highlight: c } });
+    };
+    for (const b of [hl, more]) b.addEventListener('mousedown', (e) => e.preventDefault());
+    hl.addEventListener('click', () => highlight(hooks.look()?.style.highlight === this.highlighter ? undefined : this.highlighter));
+    more.addEventListener('click', () => showHighlightMenu(more, { now: hooks.look()?.style.highlight, other: this.highlighter }, highlight));
     this.line.addEventListener('change', () => { const v = parseFloat(this.line.value); if (v > 0) run({ kind: 'line', v }); });
     // the Font group's corner button: Change Case, spacing and kerning, and text effects
     const launch = root.querySelector<HTMLButtonElement>('[data-tx="font-box"]');
@@ -199,6 +210,7 @@ export class SlideTextRibbon {
     for (const k of ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike'] as const) press(k, !!look && !!s[k]);
     for (const j of ['left', 'center', 'right'] as const) press(`align-${j}`, look?.align === j);
     press('justify', look?.align === 'justify');
+    this.root.querySelector('[data-tx="highlight"]')?.setAttribute('aria-pressed', String(!!s.highlight));
     press('bullets', look?.list === 'bullet');
     press('numbering', look?.list === 'number');
     const active = this.root.ownerDocument.activeElement;
