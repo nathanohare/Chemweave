@@ -131,7 +131,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // (the label's own charge, mass number and unpaired electrons on the atoms the molfile writer
     // and Expand Label give them to; the hydrogens counted with that charge)
     const own = g.atoms.map((m) => ({ ...m }));
-    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0, labelChargeOnRing(doc, a) ? 0 : undefined);
+    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0, labelChargeOnRing(doc, a) ? 0 : undefined, bonds);
     // (a charged first atom's hydrogens, NHMe with a +, are the valence rule's, as Expand Label
     // draws them, not the text's; an abbreviation's SMILES fixes its own)
     const fixed = !!(a.group || NICKNAMES[a.label!]);
