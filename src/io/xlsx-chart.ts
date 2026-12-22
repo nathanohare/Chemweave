@@ -8,7 +8,7 @@ import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { percentAxis, percentStacked, textRuns } from '../render/chart-draw';
 
@@ -94,10 +94,11 @@ function richText(text: string, sizePt: number, bold = false, own?: readonly Tit
 
 const titleXml = (text: string | undefined, sizePt: number, bold = false, own?: readonly TitleRun[]) => (text ? `<c:title>${richText(text, sizePt, bold, own)}<c:overlay val="0"/></c:title>` : '');
 
-function numRef(f: string | undefined, values: number[], /** The cells' number formats, where the data has them. */ fmts?: (string | undefined)[]): string {
+function numRef(f: string | undefined, values: number[], /** The cells' number formats, where the data has them (one for all of them, or one each). */ fmts?: string | (string | undefined)[]): string {
   // (one format for the cache and the cells' own beside the points that differ: c:pt's formatCode, ECMA-376 Part 1, 21.2.2)
-  const code = fmts?.find((x) => x) ?? 'General';
-  const pts = values.map((x, i) => (Number.isFinite(x) ? `<c:pt idx="${i}"${fmts && (fmts[i] ?? 'General') !== code ? ` formatCode="${xml(fmts[i] ?? 'General')}"` : ''}><c:v>${x}</c:v></c:pt>` : '')).join('');
+  const each = typeof fmts === 'string' ? undefined : fmts;
+  const code = typeof fmts === 'string' ? fmts : fmts?.find((x) => x) ?? 'General';
+  const pts = values.map((x, i) => (Number.isFinite(x) ? `<c:pt idx="${i}"${each && (each[i] ?? 'General') !== code ? ` formatCode="${xml(each[i] ?? 'General')}"` : ''}><c:v>${x}</c:v></c:pt>` : '')).join('');
   const cache = `<c:numCache><c:formatCode>${xml(code)}</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
   return f ? `<c:numRef><c:f>${xml(ref(f))}</c:f>${cache}</c:numRef>` : `<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numLit>`;
 }
@@ -218,7 +219,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const isNumber = (t: string, x: number) => Number.isFinite(x) && t.trim() !== '' && Math.abs(Number(t) - x) <= 1e-9 * Math.max(1, Math.abs(x));
   const catNumbers = s.x && d ? d.cats.every((t, j) => t === '' || isNumber(t, xs[j])) : false;
   // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
-  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs, s.labelX ? d?.fmts : undefined) : strRef(s.x, d?.cats ?? [])) : '';
+  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, catTexts(d), d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs, scatter && s.labelX ? d?.fmts : d?.catFmt) : strRef(s.x, d ? catTexts(d) : [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
   if (bubble) {
     const sizes = `<c:bubbleSize>${numRef(s.size, d?.sizes ?? ys.map(() => 1))}</c:bubbleSize>`;
@@ -244,12 +245,13 @@ function cappedLabels(data: SeriesData[]): SeriesData[] {
   for (const d of data) {
     total += d.name.length;
     for (const x of d.cats) total += x.length;
+    for (const x of d.texts ?? []) total += x.length;
     for (const l of d.levels ?? []) for (const x of l) total += x.length;
   }
   if (total <= MAX_LEVEL_CHARS) return data;
   let used = 0;
   const fit = (t: string): string => { if (used + t.length > MAX_LEVEL_CHARS) return ''; used += t.length; return t; };
-  return data.map((d) => ({ ...d, name: fit(d.name), cats: d.cats.map(fit), ...(d.levels ? { levels: d.levels.map((l) => l.map(fit)) } : {}) }));
+  return data.map((d) => ({ ...d, name: fit(d.name), cats: d.cats.map(fit), ...(d.texts ? { texts: d.texts.map(fit) } : {}), ...(d.levels ? { levels: d.levels.map((l) => l.map(fit)) } : {}) }));
 }
 
 /** The chart part of a chart, with a copy of its numbers. */
@@ -354,7 +356,7 @@ export function chartExXml(c: Chart, data: SeriesData[]): string {
     const d = data[i];
     const ys = d?.ys ?? [];
     const pts = ys.map((y, j) => (Number.isFinite(y) ? `<cx:pt idx="${j}">${y}</cx:pt>` : '')).join('');
-    const cats = s.x && !hist ? `<cx:strDim type="cat"><cx:f>${xml(ref(s.x))}</cx:f><cx:lvl ptCount="${d?.cats.length ?? 0}">${(d?.cats ?? []).map((t, j) => `<cx:pt idx="${j}">${xml(t)}</cx:pt>`).join('')}</cx:lvl></cx:strDim>` : '';
+    const cats = s.x && !hist ? `<cx:strDim type="cat"><cx:f>${xml(ref(s.x))}</cx:f><cx:lvl ptCount="${d?.cats.length ?? 0}">${(d ? catTexts(d) : []).map((t, j) => `<cx:pt idx="${j}">${xml(t)}</cx:pt>`).join('')}</cx:lvl></cx:strDim>` : '';
     return `<cx:data id="${i}">${cats}<cx:numDim type="val"><cx:f>${xml(ref(s.y))}</cx:f><cx:lvl ptCount="${ys.length}" formatCode="General">${pts}</cx:lvl></cx:numDim></cx:data>`;
   }).join('');
   const o = c.boxes ?? {}, b = c.bins ?? {};

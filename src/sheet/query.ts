@@ -181,13 +181,20 @@ export function jsonPaths(data: unknown, max = 40): string[] {
 
 function atPath(data: unknown, path: string): unknown {
   if (!path) return data;
-  let v = data;
-  for (const k of path.split('.')) {
+  if (!data || typeof data !== 'object') return undefined;
+  // a key can have dots of its own ("run.1"): each start of the path that ends at a dot is tried as
+  // a key, the shortest first
+  // bounded: each turn goes on to the path's next dot, and the last one returns
+  for (let dot = path.indexOf('.'); ; dot = path.indexOf('.', dot + 1)) {
+    const k = dot < 0 ? path : path.slice(0, dot);
     // (an own key only: a path "constructor" is not the object's constructor)
-    if (!v || typeof v !== 'object' || !Object.prototype.hasOwnProperty.call(v, k)) return undefined;
-    v = (v as Record<string, unknown>)[k];
+    if (Object.prototype.hasOwnProperty.call(data, k)) {
+      const v = (data as Record<string, unknown>)[k];
+      const got = dot < 0 ? v : atPath(v, path.slice(dot + 1));
+      if (got !== undefined) return got;
+    }
+    if (dot < 0) return undefined;
   }
-  return v;
 }
 
 const jsonValue = (v: unknown): Value => {
@@ -245,7 +252,10 @@ export function htmlTables(html: string): { name: string; table: QTable }[] {
         while (grid[r][c] !== undefined) c++;
         const text = (cell.textContent ?? '').replace(/\s+/g, ' ').trim();
         const cs = Math.max(1, Math.min(50, Number(cell.getAttribute('colspan')) || 1));
-        const rs = Math.max(1, Math.min(500, Number(cell.getAttribute('rowspan')) || 1));
+        // (a rowspan stops at the end of the cell's own thead, tbody or tfoot, and 0 goes on to it, as in a browser)
+        const want = Math.min(500, cell.getAttribute('rowspan')?.trim() === '0' ? 500 : Number(cell.getAttribute('rowspan')) || 1);
+        let rs = 1;
+        while (rs < want && trs[r + rs]?.parentElement === tr.parentElement) rs++;
         for (let dr = 0; dr < rs; dr++) {
           grid[r + dr] ??= [];
           for (let dc = 0; dc < cs; dc++) grid[r + dr][c + dc] = text === '' ? null : text;
@@ -442,6 +452,13 @@ function uniqueNames(names: string[]): string[] {
 
 const textOf = (v: Value): string => (v === null ? '' : isError(v) ? v.code : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : typeof v === 'number' ? numberText(v) : v);
 
+/**
+ * What someone typed to find or compare with, read as a column's type (an error when it can't be).
+ * A number typed for a whole-number column keeps its decimals, and a day typed with a time for a
+ * date column keeps the time: rounded, "greater than 89.5" would leave 90 out.
+ */
+const typedAs = (text: string, type: ColType): Value => convert(text, type === 'whole' ? 'number' : type === 'date' ? 'datetime' : type);
+
 function passes(v: Value, test: FilterTest, value: string | undefined, type: ColType): boolean {
   if (test === 'blank') return isBlank(v);
   if (test === 'notBlank') return !isBlank(v);
@@ -457,7 +474,7 @@ function passes(v: Value, test: FilterTest, value: string | undefined, type: Col
   // compared as the column's type: 5 > 10 is false for numbers, true for text
   let w: Value = want;
   if (type !== 'text' && type !== 'any') {
-    const c = convert(want, type);
+    const c = typedAs(want, type);
     // words that aren't a number (or date) can't equal one or be above or below it
     if (isError(c)) return test === 'notEquals';
     w = c;
@@ -564,15 +581,28 @@ function applyStep(t: QTable, s: QueryStep): QTable {
       return { cols, types: [...keep.map((i) => t.types[i]), 'text', vt.size === 1 ? [...vt][0] : 'any'], rows };
     }
     case 'replace': {
-      const i = colIndex(t, s.col);
+      const i = colIndex(t, s.col), type = t.types[i];
+      const plain = type === 'text' || type === 'any';
+      // the text to find as the column's own values are (a date, 50%, true), as the filter compares it
+      const find: Value = plain || s.find === '' ? null : typedAs(s.find, type);
+      const whole = (v: Value): boolean => {
+        if (isBlank(v)) return s.find === '';
+        if (!isBlank(find) && !isError(find) && !isError(v)) return compareValues(v, find) === 0;
+        // (TRUE and FALSE whatever their case)
+        return typeof v === 'boolean' ? textOf(v) === s.find.trim().toUpperCase() : textOf(v) === s.find;
+      };
+      // what a number or TRUE/FALSE in a column of text, or of no type, becomes: one of its own kind when that is what was typed
+      const typed = readTyped(s.with);
+      const kept = !typed.formula && /^[0#.,E+%]*$/.test(typed.format ?? '') ? typed.value : s.with;
       const rows = t.rows.map((r) => {
         const v = r[i];
         let nv: Value = v;
-        if (t.types[i] === 'text' || t.types[i] === 'any' || typeof v === 'string') {
-          // text: every place the text is found; anything else: the whole value
-          if (typeof v === 'string' && s.find !== '') nv = v.split(s.find).join(s.with);
-          else if (isBlank(v) && s.find === '') nv = s.with === '' ? null : s.with;
-        } else if (textOf(v) === s.find || (isBlank(v) && s.find === '')) nv = convert(s.with === '' ? null : s.with, t.types[i]);
+        // text: every place the text is found; anything else: the whole value
+        if (typeof v === 'string' && v !== '' && s.find !== '') nv = v.split(s.find).join(s.with);
+        else if (whole(v)) {
+          if (!plain && typeof v !== 'string') nv = convert(s.with === '' ? null : s.with, type);
+          else nv = s.with === '' ? null : !isBlank(v) && typeof kept === typeof v ? kept : s.with;
+        }
         if (nv === v) return r;
         const out = r.slice();
         out[i] = nv;
@@ -616,11 +646,18 @@ function pick(t: QTable, keep: number[]): QTable {
 
 /** The source described in a line, for the Queries & Connections list. */
 export function sourceText(src: QuerySource): string {
+  // (an address without its name and password, and what follows its ?, where keys are)
+  // (a password with a / ? # or @ of its own isn't an address any more: all up to the last @ goes)
+  const reads = (url: string) => { try { return !!new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`); } catch { return false; } };
+  const web = (url: string) => {
+    const [, start, rest, more] = (reads(url) ? /^([a-z]+:\/\/)?(?:[^/?#]*@)?([^?#]*)([?#]?)/i : /^([a-z]+:\/\/)?(?:.*@)?([^?#]*)([?#]?)/i).exec(url)!;
+    return `${start ?? ''}${rest}${more ? '?…' : ''}`;
+  };
   const file = (f: string) => f.replace(/^.*[\\/]/, '');
   switch (src.kind) {
-    case 'text': return `Text/CSV: ${file(src.file)}`;
-    case 'json': return `JSON: ${src.url ?? file(src.file ?? '')}${src.path ? ` (${src.path})` : ''}`;
-    case 'web': return `Web: ${src.url} (table ${src.table + 1})`;
+    case 'text': return `Text/CSV: ${/^https?:/i.test(src.file) ? web(src.file) : file(src.file)}`;
+    case 'json': return `JSON: ${src.url ? web(src.url) : file(src.file ?? '')}${src.path ? ` (${src.path})` : ''}`;
+    case 'web': return `Web: ${web(src.url)} (table ${src.table + 1})`;
     case 'workbook': return `Workbook: ${file(src.file)} (${src.item})`;
   }
 }

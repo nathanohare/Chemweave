@@ -258,23 +258,36 @@ export class SheetSparklines {
     const w = new ToolWindow('Edit Sparklines');
     w.home = s;
     w.bind(() => this.view.wb, wb, s);
-    const data = w.ref('Data Range', absText(all, src !== s ? src.name : null));
-    const place = w.ref('Location Range', absText(where, null));
+    const dataWas = absText(all, src !== s ? src.name : null), placeWas = absText(where, null);
+    const data = w.ref('Data Range', dataWas);
+    const place = w.ref('Location Range', placeWas);
     w.actions('Apply', () => {
+      // (the group as it is now, its look may have changed while this window was open)
+      const now = s.sparklines.find((x) => x.id === g.id);
+      if (!now) return 'These sparklines are no longer on the sheet. Close this window.';
+      if (data.value.trim() === dataWas && place.value.trim() === placeWas) return undefined;
       const d = readRef(wb, data.value, s);
       const p = readRef(wb, place.value, s);
       if (!d || !p) return 'Give the data and the location as blocks of cells.';
       if (p.sheet !== s) return 'Put the sparklines on this sheet.';
       const made = makeSparklines(g.kind, d.range, p.range, d.sheet !== s ? d.sheet.name : undefined);
       if (typeof made === 'string') return made;
+      // cells of the group's block without a sparkline (cleared one by one) stay without: the same ones
+      // counted along the block when it keeps its length, else those still in it
+      const has = new Set(now.items.map((it) => `${it.row},${it.col}`));
+      const old: string[] = [];
+      for (let r = where.r1; r <= where.r2; r++) for (let c = where.c1; c <= where.c2; c++) old.push(`${r},${c}`);
+      const gap = (at: string | undefined) => at !== undefined && old.includes(at) && !has.has(at);
+      const items = made.items.filter((it, i) => !gap(made.items.length === old.length ? old[i] : `${it.row},${it.col}`));
+      if (!items.length) return 'None of these cells has a sparkline of this group: choose others.';
       if (!wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
       this.view.commitEdit();
       // on the sheet the group is on, whichever sheet is showing now
       wb.edit('Edit Sparklines', () => {
         // a cell holds one sparkline: the cells the group now has are taken from any other group
-        const taken = new Set(made.items.map((it) => `${it.row},${it.col}`));
+        const taken = new Set(items.map((it) => `${it.row},${it.col}`));
         s.setSparklines(s.sparklines
-          .map((x) => (x.id === g.id ? { ...g, items: made.items } : { ...x, items: x.items.filter((it) => !taken.has(`${it.row},${it.col}`)) }))
+          .map((x) => (x.id === g.id ? { ...x, items } : { ...x, items: x.items.filter((it) => !taken.has(`${it.row},${it.col}`)) }))
           .filter((x) => x.items.length));
       }, { sheet: s, sel: p.range });
       this.view.refresh();
