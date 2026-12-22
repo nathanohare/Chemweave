@@ -21,7 +21,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { listsAll, parseToc, tocEntries } from '../document/toc';
+import { listItems, listsAll, parseToc, tocEntries } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx } from './picture-xml';
@@ -385,7 +385,12 @@ interface WStyle { id: string; type: string; name: string; basedOn?: string; nex
 interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** Its number's or bullet's font, bold and italic (w:lvl/w:rPr). */ font?: string; r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
-interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ lines?: string[]; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+/**
+ * A table of contents that may list more than headings 1 to 3: which it is (counted from 0), its levels here, whether it lists a part of the
+ * text only, whether it asks for other styles or marked entries, whether its lines have Word's styles (toc 1 to toc 9) and one is past the third level, and its lines as Word last wrote them.
+ */
+interface ContentsLines { at: number; levels: number; part: boolean; others: boolean; styled: boolean; deep: boolean; lines: string[] }
+interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ list?: ContentsLines; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -605,18 +610,23 @@ class DocxReader {
     this.pkg = new PackageReader(bytes);
   }
 
-  /** How many tables of contents were met, and those read as live ones that ask for more than headings 1 to 3: which, their levels here, whether they list a part of the text only, and their lines. */
+  /** How many tables of contents were met, and those read as live ones that may ask for more than headings 1 to 3. */
   private contentsMet = 0;
-  private contents: { at: number; levels: number; part: boolean; lines: string[] }[] = [];
+  private contents: ContentsLines[] = [];
 
   /**
-   * The tables of contents a live one would lose lines of: those that ask for other styles (TOC \t), marked entries (\f) or levels past the
-   * third and show a line that is no heading here, and those of one part of the text (\b). One of headings 1 to 3 only is live whatever its lines
-   * say, as headings may have changed since Word last updated it.
+   * The tables of contents a live one would lose lines of: those that ask for other styles (TOC \t) or marked entries (\f) and show a
+   * line that is no heading here, those with a line of a level past the third (its style, toc 4 to toc 9, or no heading where the lines have no such styles), and those of one part of the text
+   * (\b). Any other is live whatever its lines say, as headings may have changed since Word last updated it.
    */
   contentsKept(doc: DocText): Set<number> {
-    const items = [1, 2, 3].map((n) => (this.contents.some((c) => c.levels === n) ? tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
-    return new Set(this.contents.filter((c) => (c.part ? c.lines.some((l) => l.trim()) : !listsAll(c.lines, items[c.levels - 1]))).map((c) => c.at));
+    const known = new Map<number, ReadonlySet<string>>();
+    const items = (n: number): ReadonlySet<string> => {
+      const got = known.get(n) ?? listItems(tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]));
+      known.set(n, got);
+      return got;
+    };
+    return new Set(this.contents.filter((c) => (c.part ? c.lines.some((l) => l.trim()) : c.deep || ((c.others || !c.styled) && !listsAll(c.lines, items(c.levels))))).map((c) => c.at));
   }
 
   /** The reference manager whose bibliography the document has (EndNote, Mendeley, Zotero), or null. */
@@ -2214,6 +2224,12 @@ class DocxReader {
   /** The style of the paragraph being read. */
   private paraStyleNow = '';
 
+  /** The level of the contents' line being read (Word's built-in "toc 1" to "toc 9", by its name, whatever the id in another language); 0 for any other style. */
+  private tocLevel(): number {
+    const name = this.wstyles.get(`paragraph:${this.paraStyleNow}`)?.name ?? this.paraStyleNow;
+    return Number(/^toc\s*([1-9])$/i.exec(name)?.[1] ?? /^toc\s*([1-9])$/i.exec(this.paraStyleNow)?.[1] ?? 0);
+  }
+
   /**
    * A line of a table of contents as Word last wrote it: the first text of each level gives how
    * that level looks (Word writes its entries with their own formatting, which shows until the
@@ -2221,9 +2237,7 @@ class DocxReader {
    */
   private tocLook(text: string, r: RProps, para: RProps): void {
     const f = [...this.fields].reverse().find((x) => x.tocId !== undefined);
-    // (Word's built-in "toc 1" to "toc 9", by its name, whatever the id in another language)
-    const name = this.wstyles.get(`paragraph:${this.paraStyleNow}`)?.name ?? this.paraStyleNow;
-    const level = Number(/^toc\s*([1-9])$/i.exec(name)?.[1] ?? /^toc\s*([1-9])$/i.exec(this.paraStyleNow)?.[1] ?? 0);
+    const level = this.tocLevel();
     const o = f ? this.objects[f.tocId!] : undefined;
     const seen = `${f?.tocId}:${level}`;
     if (!level || o?.kind !== 'toc' || !text.trim() || r.hidden || this.tocSeen.has(seen)) return;
@@ -2268,7 +2282,7 @@ class DocxReader {
     // a kept bibliography's paragraph: its text goes to the bibliography's entries
     if (this.capture) this.capture.paras.push([]);
     const inToc = this.fields.some((f) => f.toc) || !!this.capture;
-    for (const f of this.fields) f.lines?.push('');
+    for (const f of this.fields) f.list?.lines.push('');
     this.displayMath = false;
     if (this.cmtNext.length) { ctx.pend = this.cmtNext.map((id) => ({ id, piece: ctx.pieces[0], at: 0, moved: true })); this.cmtNext = []; }
     this.inline(kids(el), ctx);
@@ -2566,7 +2580,7 @@ class DocxReader {
       else if (shown && /\S/.test(text)) top.visSeen = true;
     }
     if (this.swallowing()) {
-      if (shown) for (const f of this.fields) if (f.lines) f.lines[f.lines.length - 1] += text;
+      if (shown) for (const { list } of this.fields) if (list) { list.lines[list.lines.length - 1] += text; if (text.trim()) { list.styled ||= this.tocLevel() > 0; list.deep ||= this.tocLevel() > 3; } }
       this.tocLook(text, r, ctx.base);
       return;
     }
@@ -3495,7 +3509,9 @@ class DocxReader {
         if (toc.kind === 'toc') {
           f.tocId = id;
           const part = /\\b\b/i.test(ins);
-          if (part || /\\[ft]\b/i.test(ins) || Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(ins)?.[1] ?? 0) > 3) this.contents.push({ at, levels: toc.levels, part, lines: (f.lines = ['']) });
+          // (with no range of levels Word lists every one)
+          const others = /\\[ft]\b/i.test(ins), deepest = Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(ins)?.[1] ?? 9);
+          if (part || others || deepest > 3) this.contents.push((f.list = { at, levels: toc.levels, part, others, styled: false, deep: false, lines: [''] }));
         }
       }
       return;

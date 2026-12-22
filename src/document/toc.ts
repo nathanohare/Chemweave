@@ -177,14 +177,19 @@ const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013][a-z]{0
 const HEAD_NUMBER = /^\d[\d.]{0,20}[.)]?(?=\s|$)/;
 const lettersOf = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** What a list here would show, as listsAll compares it: made once for all the lists of a file that show the same. */
+export function listItems(items: string[]): ReadonlySet<string> {
+  const have = new Set(items.map(lettersOf));
+  have.delete('');
+  return have;
+}
+
 /**
- * Whether every line a file's contents, index or other list shows is one of `items`, what this program would list (a heading's, caption's or
+ * Whether every line a file's contents, index or other list shows is one of `items` (listItems), what this program would list (a heading's, caption's or
  * entry's text, with its number or without): only then can a live list take the lines' place with nothing in them lost. Page numbers, a heading's
  * number, spaces and signs don't count.
  */
-export function listsAll(lines: string[], items: string[]): boolean {
-  const have = new Set(items.map(lettersOf));
-  have.delete('');
+export function listsAll(lines: string[], have: ReadonlySet<string>): boolean {
   return lines.every((line) => {
     if (!line.trim()) return true;
     const parts = line.split(/[\t,]|\. /).map((x) => x.trim()).filter(Boolean);

@@ -33,7 +33,7 @@ import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, listsAll, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, listItems, listsAll, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
@@ -742,7 +742,7 @@ class RtfReader {
     if (!this.listFields.length) return out;
     const paras = splitParagraphs(doc.runs), inList = new Set<number>();
     for (const l of this.listFields) for (let p = l.from; p < l.to; p++) inList.add(p);
-    const shown = fieldTexts(doc), none = () => '', known = new Map<string, string[]>();
+    const shown = fieldTexts(doc), none = () => '', known = new Map<string, ReadonlySet<string>>();
     const itemsOf = (o: ListLines['o']): string[] => {
       const entries = (es: ReturnType<typeof tocEntries>) => es.flatMap((e) => (inList.has(e.para) ? [] : [e.text, `${e.num ?? ''} ${e.text}`]));
       const items = (es: ListItem[]) => es.flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text, `${e.text} ${e.see ?? ''}`]));
@@ -751,7 +751,7 @@ class RtfReader {
     for (const { at, o, from, to } of this.listFields) {
       const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
       let items = known.get(key);
-      if (!items) known.set(key, (items = itemsOf(o)));
+      if (!items) known.set(key, (items = listItems(itemsOf(o))));
       if (listsAll(paras.slice(from, to).map((rs) => rt.plainText(rs)), items)) out.add(at);
     }
     return out;

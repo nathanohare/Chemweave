@@ -9,4 +9,4 @@ Fixed: Document: pictures and text boxes in a shape group or link anchored to th
 Fixed: Files: cropped photos in drawings no longer make Word and PowerPoint files several times larger, and are not worked on again at every save; they are kept at print quality.
 Fixed: Files: one cropped picture that can't be read no longer leaves the other cropped pictures in the drawing uncropped inside a Word or PowerPoint file.
 Fixed: Files: a picture whose brightness or contrast Word or PowerPoint worked in, with the original kept as an HD Photo, no longer comes in with them applied twice.
-Fixed: Sheet: a value kept from Excel for a formula Chemweave can't work out is no longer saved out of date when the formula is in a loop with others and a cell they read has changed.
+Fixed: Spreadsheet: a value kept from Excel for a formula Chemweave can't work out is no longer saved out of date when the formula is in a loop with others and a cell they read has changed.

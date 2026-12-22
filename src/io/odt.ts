@@ -31,7 +31,7 @@ import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidPara
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
-import { TOC_INDENT, listsAll, tocEntries } from '../document/toc';
+import { TOC_INDENT, listItems, listsAll, tocEntries } from '../document/toc';
 import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { CaptionRefs, DocBuilder, MAX_NOTE_MARK, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
@@ -60,8 +60,8 @@ const MAX_ENTRY = 1000;
 function textMarked(start: Element): string {
   const id = attr(start, 'text', 'id');
   let out = '', n: Node | null = start;
-  // bounded: each pass goes on to the next node of the paragraph, and it ends at the paragraph's last one, or once the text is too long for an entry
-  while (n && out.length <= MAX_ENTRY) {
+  // bounded: each pass goes on to the next node of the paragraph, and it ends at the paragraph's last one, once the text is too long for an entry, or after more nodes than that has
+  for (let nodes = 0; n && out.length <= MAX_ENTRY && nodes < 2 * MAX_ENTRY; nodes++) {
     let next: Node | null = n === start ? null : n.nodeType === 1 && /^(note|annotation|frame)$/.test((n as Element).localName) ? null : n.firstChild;
     for (let up: Node | null = n; !next && up; up = up.parentNode) {
       if (up.nodeType === 1 && isPara(up as Element)) return '';
@@ -398,6 +398,7 @@ class OdtReader {
     // (one that fails to parse is no document: the same said)
     if (!stylesDoc && this.part('styles.xml')) this.warnings.add(DAMAGED_STYLES);
     for (const d of [stylesDoc, content]) if (d) this.readStyles(d);
+    for (const e of Array.from(body.getElementsByTagNameNS(NS.text, 'alphabetical-index-mark-end'))) this.endedMarks.add(attr(e, 'text', 'id'));
     // (of settings.xml only this is read: a file made from a Word document can have its tab stops from the margin)
     const settings = this.part('settings.xml');
     if (settings && /config:name="TabsRelativeToIndent"[^>]*>\s*false/.test(strFromU8(settings))) this.tabsFromIndent = false;
@@ -432,7 +433,7 @@ class OdtReader {
 
   /** The tables of contents whose lines aren't all headings of the text as read (levels past the third, lines of marks or of other styles): a live one would lose those. */
   contentsKept(doc: DocText): Set<number> {
-    const items = [1, 2, 3].map((n) => (this.contents.some((c) => c.levels === n) ? tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
+    const items = [1, 2, 3].map((n) => listItems(this.contents.some((c) => c.levels === n) ? tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
     return new Set(this.contents.filter((c) => !listsAll(c.lines, items[c.levels - 1])).map((c) => c.at));
   }
 
@@ -1024,6 +1025,8 @@ class OdtReader {
   }
 
   /** An index entry of the paragraph being read: its text, under its keys (a second key's joined to the text with a comma, as Word's third level is: parseXe). */
+  /** The index entries round some text that end somewhere in the file: the rest are not looked for. */
+  private endedMarks = new Set<string | null>();
   private indexEntry(mark: Element, text: string): void {
     const term = text.replace(/\s+/g, ' ').trim();
     if (!term) return;
@@ -1272,14 +1275,14 @@ class OdtReader {
         case 'sequence-ref': {
           const to = attr(c, 'text', 'ref-name'), as = attr(c, 'text', 'reference-format');
           if (!to || this.inCaption || (as !== 'category-and-value' && as !== 'value')) { this.inline(c, look, out, link, cell); break; }
-          this.holdObject(this.captions.add(to, [{ text: c.textContent ?? '' }]).obj, out, look, cell, link);
+          this.holdObject(this.captions.add(to, [{ text: bodyText(c).map(([t]) => t).join('') }]).obj, out, look, cell, link);
           break;
         }
         // an index entry at a point (text:alphabetical-index-mark, ODF 1.3 Part 3): its paragraph's, as Word's XE field is
         // (8.1.10; text:key1 and text:key2 are the entries it goes under, text:string-value the text shown: 19.827, 19.828, 19.877)
         case 'alphabetical-index-mark': this.indexEntry(c, attr(c, 'text', 'string-value') ?? ''); break;
         // (one round some text, which is what it shows: 8.1.8 and 8.1.9, both in the same paragraph)
-        case 'alphabetical-index-mark-start': this.indexEntry(c, textMarked(c)); break;
+        case 'alphabetical-index-mark-start': this.indexEntry(c, this.endedMarks.has(attr(c, 'text', 'id')) ? textMarked(c) : ''); break;
         case 'alphabetical-index-mark-end': break;
         // a bookmark (text:bookmark, or where one starts: ODF 1.3 Part 3, 6.2.1) is a bookmark of its paragraph, where links to it (#name) go
         case 'bookmark': case 'bookmark-start': { const name = attr(c, 'text', 'name'); if (name && !this.markSet.has(name)) { this.markSet.add(name); this.marks.push(name); } break; }
@@ -2604,11 +2607,12 @@ class OdtWriter {
       out += lists.enter(ps, p);
       // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
       if (tb?.kind === 'bib') {
-        const name = this.paraStyle(ps, 'Standard');
-        // (the paragraph's bookmarks go at the start of the first entry)
+        // (the paragraph's bookmarks, and the page or section it begins, go at the start of the first entry)
         const entries = await this.bibEntries(only[0]);
+        const { pageBreak: _page, section: _section, ...rest } = ps;
+        const name = this.paraStyle(ps, 'Standard'), after = entries.length > 1 ? this.paraStyle(rest, 'Standard') : name;
         let marks = this.bookmarksXml(ps);
-        for (const e of entries) { out += `<text:p text:style-name="${name}">${marks}${e}</text:p>`; marks = ''; }
+        for (const [k, e] of entries.entries()) { out += `<text:p text:style-name="${k ? after : name}">${marks}${e}</text:p>`; marks = ''; }
         // (a bibliography with no entries: its bookmarks are on an empty paragraph, not recorded and then lost)
         if (marks) out += `<text:p text:style-name="${name}">${marks}</text:p>`;
         continue;

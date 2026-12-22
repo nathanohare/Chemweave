@@ -479,7 +479,7 @@ export class DocProofingUI {
         btn.title = `Put “${w}” in place of “${word}”`;
         btn.addEventListener('mousedown', (e) => e.preventDefault());
         btn.addEventListener('click', () => {
-          if (this.host.file() !== f || f.textEd !== ed || readsAs(f, start, end).trim() !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
+          if (this.host.file() !== f || f.textEd !== ed || readRuns(ed.t.runs, start, end, ed.isAnchor).trim() !== word) { this.host.flash('The text has changed: look the word up again.'); return; }
           // (letters tracked as deleted in it stay so, to be accepted or rejected)
           ed.fix(keepDeleted(ed.t.runs, [{ start, end, text: w }]), 'Thesaurus');
           box.close();
