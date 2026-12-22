@@ -1729,8 +1729,10 @@ export class Player {
   flyTo(key: number, go = false): void {
     const keys = this.deck.slides[this.i]?.canvas?.keys;
     if (!keys?.[key]) return;
-    // (without going on to the next slide, though this one's time may be up: it does when the view gets there)
+    // (without going on to the next slide, though this one's time may be up)
     if (this.moving) this.finish(false);
+    // (and that time starts again, or the show would leave the slide as soon as the view gets there)
+    if (this.timeUp) this.startClock();
     const from = this.away ?? this.keyAfter(this.done);
     if (go) {
       // the first time the show gets to that keyframe

@@ -102,6 +102,8 @@ export class Presenter {
   private fullscreenHandler = () => {
     if (!this.root || document.fullscreenElement === this.root) return;
     document.removeEventListener('fullscreenchange', this.fullscreenHandler);
+    // (full screen that ended because a link opened in another tab or window: the show is still there to come back to)
+    if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
     this.onKey(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
   };
   private hideCursorTimer = 0;

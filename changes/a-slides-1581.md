@@ -1,7 +1,7 @@
 Fixed: Slides: Ctrl+Z and Ctrl+Y undo and redo in the Slide Sorter and in Notes Page view.
 Fixed: Slides: a slide dragged to a new place in the Slide Sorter or the slide list is the one selected afterwards, so Delete or Copy takes it and not another slide.
 Fixed: Slides, Canvas, Design and Document: after Undo or Redo, the Chart Pane shows the chart's type, data and settings as they are on the page, so the next change there no longer brings back what was undone.
-Fixed: Slides, Design and Canvas: dragging a corner of a group sizes everything in it together, in one step for Undo, instead of only one shape. A group with a structure or picture keeps its proportions; others do with Shift.
+Fixed: Slides, Design and Canvas: dragging a corner of a group sizes everything in it together, in one step for Undo, instead of only one shape. A group with a structure in it keeps its proportions; others do with Shift.
 Fixed: Copy and paste: text copied from a document and pasted on a slide, a design or a canvas now says when a structure, equation or picture in it was not pasted, and how to bring it over.
 Fixed: Design: arrows in the Choosing a Purification and Troubleshooting a Reaction flowcharts, and the No arrow in Optimizing a Reaction, no longer run back through a decision diamond.
 Fixed: Slides and Design: text typed in the heading row of a new table is white and bold while you type, as it is afterwards.

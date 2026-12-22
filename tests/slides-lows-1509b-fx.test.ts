@@ -135,3 +135,21 @@ describe('A glow', () => {
     }
   });
 });
+
+describe('The bevel of a round shape', () => {
+  const areaOf = (rings: Vec[][]) => rings.reduce((t, r) => t + r.reduce((a, u, i) => { const v = r[(i + 1) % r.length]; return a + (u.x * v.y - v.x * u.y) / 2; }, 0), 0);
+  it('has every ring, light and dark, wherever the shape is', () => {
+    for (const geo of ['ellipse', 'roundRect', 'fcConnector', 'fcTerminator']) {
+      for (let i = 0; i < 25; i++) {
+        const x = i * 7.31, y = i * 3.77;
+        const s = box({ geo: geo as Shape['geo'], x1: x, y1: y, x2: x + 100, y2: y + 60, bevel: { kind: 'circle', w: 12 } as Shape['bevel'] });
+        const polys = shapePolygons(s), over = shapeFx(s, polys, '#0000ff').over;
+        // (a Circle bevel fades in six rings, each half light and half dark)
+        expect(over.length, `${geo} at ${x}, ${y}`).toBe(12);
+        const whole = Math.abs(areaOf(regionOf(polysMP(polys)))), flat = Math.abs(areaOf(regionOf(offsetArea(polysMP(polys), -12))));
+        const rings = over.reduce((t, q) => t + Math.abs(areaOf(q.region)), 0);
+        expect(Math.abs(rings - (whole - flat)) / whole, `${geo} at ${x}, ${y}`).toBeLessThan(0.01);
+      }
+    }
+  });
+});

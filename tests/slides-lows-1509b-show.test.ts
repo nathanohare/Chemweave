@@ -246,6 +246,16 @@ describe('A timed canvas slide', () => {
     expect(p.lookingAway).toBe(0);
   });
 
+  it('stays on the slide when that flight ends, for its time again', () => {
+    const { p } = inLastMove();
+    p.flyTo(0);
+    vi.advanceTimersByTime(100);
+    // (the flight cut short: the slide's time, up before it, has begun again)
+    p.flyTo(1);
+    expect(p.i).toBe(1);
+    expect((p as unknown as { timeUp: boolean }).timeUp).toBe(false);
+  });
+
   it('goes back from itself, not from the next slide, when Back is pressed during its last move', () => {
     const { p } = inLastMove();
     p.prev();

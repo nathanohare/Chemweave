@@ -60,6 +60,18 @@ afterEach(() => {
 });
 
 describe('the Esc that leaves full screen in a browser', () => {
+  it('is told from a link opened in another tab, which leaves full screen too', async () => {
+    const screen = fullScreen();
+    const p = new Presenter();
+    await p.start(deckOf(2));
+    const away = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    screen.esc();
+    expect(p.running).toBe(true);
+    away.mockRestore();
+    key('Escape');
+    expect(p.running).toBe(false);
+  });
+
   it('ends the show', async () => {
     const screen = fullScreen();
     const p = new Presenter();
