@@ -61,6 +61,16 @@ describe('the Print screen', () => {
     s.el.querySelector<HTMLElement>('[title="Next Page"], [aria-label="Next Page"]')!.click();
     await wait();
     expect(top).toHaveBeenCalledWith(0, 0);
+    // page 2 of the odd pages is page 3: another page in the same place
+    for (let i = 0; i < 2; i++) { s.el.querySelector<HTMLElement>('[title="Previous Page"], [aria-label="Previous Page"]')!.click(); await wait(); }
+    top.mockClear();
+    choose(s, 'Color', 'gray');
+    await wait();
+    expect(top).not.toHaveBeenCalled();
+    choose(s, 'Odd/Even', 'odd');
+    await wait();
+    expect(s.el.querySelector<HTMLInputElement>('.ps-page-no')!.value).toBe('2');
+    expect(top).toHaveBeenCalledWith(0, 0);
     s.close?.();
   });
 
