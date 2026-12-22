@@ -394,6 +394,8 @@ describe('Where ODT text boxes are anchored', () => {
     const text = (body: string) => { const { doc, warnings } = readOdt(odtOf(body)); return [rt.plainText(doc.runs), warnings.length]; };
     expect(text(`${at(2)}<text:p>One</text:p><text:p>Still<text:soft-page-break/> one</text:p><text:p>Two</text:p><text:p>Two</text:p>`)).toEqual(['One\nStill one\n\ufffcTwo\nTwo', 0]);
     expect(text(`${at(3)}<text:p>One</text:p><text:soft-page-break/><text:p>Two</text:p><text:soft-page-break/><text:p>Three</text:p>`)).toEqual(['One\nTwo\n\ufffcThree', 0]);
+    // (one after another on the same page, each before a paragraph)
+    expect(text(`${at(1)}<text:p>One</text:p>${at(1)}<text:p>Two</text:p>${at(1)}<text:p>Three</text:p>`)).toEqual(['\ufffcOne\n\ufffcTwo\n\ufffcThree', 0]);
     // (a file that doesn't say where its pages end)
     expect(text(`${at(2)}<text:p>One</text:p><text:p>Two</text:p>`)).toEqual(['One\nTwo\n\ufffc', 1]);
   });
