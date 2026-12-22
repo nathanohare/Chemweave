@@ -740,7 +740,7 @@ Rest the mouse on an abbreviation or condensed label (OTBS, NHBoc, CO2Me, CH2OH)
 - Every number can be typed over. With **Change widths and font sizes with it** checked, changing the bond length scales the rest in proportion.
 - **Save** (beside the name) keeps your settings as one of your custom styles, under that name, in every mode. **Delete** removes one of your own.
 - When there are structures already, choose **Redraw the structures already there in the new style** or **Keep their formatting; only new structures use it**.
-- Check **Use this style for new canvases** to make every new canvas start in it.
+- Check **Use this style for new canvases** to make every new canvas start in it. If you changed any of its numbers, the changed style is kept in the list under a name of its own, such as **ACS Document 1996 (custom)**, and the style you started from stays as it was. Change that copy again and the copy itself changes, unless another kind of tab starts in it or another open tab is in it: then a further copy is kept.
 
 Press **Apply**. One Undo puts everything back.
 

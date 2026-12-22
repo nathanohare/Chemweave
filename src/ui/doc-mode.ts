@@ -133,6 +133,7 @@ import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
 import { dragPress } from './drag-press';
+import { popTop } from './popup-host';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
@@ -2148,7 +2149,7 @@ export class DocumentMode {
     document.body.append(menu);
     const r = anchor.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(r.left - 60, window.innerWidth - menu.offsetWidth - 4))}px`;
-    menu.style.top = `${r.bottom + 4}px`;
+    menu.style.top = `${popTop(r, menu.offsetHeight)}px`;
     this.menu = menu;
     document.addEventListener('pointerdown', this.closeMenuOutside, true);
   }

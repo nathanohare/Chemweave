@@ -299,6 +299,8 @@ export class RibbonLive {
     // (fixed, so the ribbon's own scrolling doesn't clip it)
     const r = this.bar!.getBoundingClientRect();
     pal.style.top = `${r.bottom + 2}px`;
+    // (its list scrolls: no taller than the room left under the ribbon)
+    pal.style.maxHeight = `${Math.max(120, Math.min(360, innerHeight - r.bottom - 10))}px`;
     document.body.append(pal);
     this.palette = pal;
     find.focus();
@@ -443,6 +445,10 @@ export class RibbonLive {
 
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || !this.editing) return;
+    // (one pressed in a window over the ribbon is that window's)
+    if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
+    // (left customizing when the mode or tab changed: ended, and the key goes where it was meant for)
+    if (!this.ribbonShown()) { this.stop(); return; }
     e.preventDefault();
     e.stopPropagation();
     // (the Commands list first, as a drop-down list takes Esc before its window)

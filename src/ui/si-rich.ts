@@ -7,7 +7,7 @@
 
 import { startsAsCdxml } from '../io/cdxml-sniff';
 import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
-import { popupHost } from './popup-host';
+import { popTop, popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
 import { WORD_ENDS } from '../text/chemtext';
@@ -624,9 +624,10 @@ export class SiRichBox {
       menu.append(b);
     });
     const r = sel.getRangeAt(0).getBoundingClientRect();
-    menu.style.left = `${r.left}px`;
-    menu.style.top = `${r.bottom + 4}px`;
     popupHost(this.el).append(menu);
+    // (added first, to be measured: inside the window's right edge and bottom)
+    menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${popTop(r, menu.offsetHeight)}px`;
   }
 
   private closeMenu(): void {

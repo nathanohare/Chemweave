@@ -109,11 +109,13 @@ function mountDownwardFontPicker(host: HTMLElement, hiddenInput: HTMLInputElemen
     }
     popupHost(btn).append(box);
     const r = btn.getBoundingClientRect();
-    const availBelow = Math.max(120, window.innerHeight - r.bottom - 12);
+    // (below the button, or over it where there is more room and the list wouldn't fit below)
+    const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+    const up = below < Math.min(250, box.offsetHeight) && above > below;
     box.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, 210) - 8))}px`;
-    box.style.top = `${r.bottom + 2}px`;
     box.style.minWidth = `${Math.max(r.width, 200)}px`;
-    box.style.maxHeight = `${Math.min(250, availBelow)}px`;
+    box.style.maxHeight = `${Math.min(250, Math.max(120, up ? above : below))}px`;
+    box.style.top = `${up ? Math.max(4, r.top - 2 - box.offsetHeight) : r.bottom + 2}px`;
     pop = box;
     btn.setAttribute('aria-expanded', 'true');
     box.querySelector<HTMLElement>('.current')?.scrollIntoView({ block: 'nearest' });

@@ -270,7 +270,8 @@ export class DesignLibrary {
   /** The pictures were left until the library shows (it starts hidden: Design mode, Insert > Shapes). */
   private stale = false;
 
-  constructor(private el: HTMLElement, private pick: (id: string) => void) {
+  /** `drawn` hears each time the pictures are drawn (the icons load late, and a menu grows with them). */
+  constructor(private el: HTMLElement, private pick: (id: string) => void, private drawn: () => void = () => {}) {
     el.classList.add('design-lib');
     const head = document.createElement('div');
     head.className = 'dl-head';
@@ -362,6 +363,7 @@ export class DesignLibrary {
     if (this.el.closest('[hidden]')) { this.stale = true; return; }
     this.stale = false;
     this.body.replaceChildren(...(this.tab === 'icons' ? this.iconParts() : this.shapeParts()));
+    this.drawn();
   }
 
   /**

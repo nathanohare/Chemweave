@@ -214,7 +214,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     if (!got) return;
     const t = Date.now();
     // (made once, as above)
-    let madeId: string | undefined;
+    let madeId: string | undefined, inside = false;
     lib.change((l) => {
       const id = got.pick;
       if (!id) {
@@ -230,19 +230,22 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
           deleted: { ...l.deleted, ...Object.fromEntries([...gone].map((g) => [g, t])) },
         };
       }
-      // (never inside itself or one of its own)
-      const parent = got.parent && got.parent !== KEEP && !collectionAndInside(l, id).has(got.parent) ? got.parent : undefined;
+      // (never inside itself or one of its own: such a choice leaves it where it is, and is said below)
+      const parent = got.parent && got.parent !== KEEP ? got.parent : undefined;
+      const keep = got.parent === KEEP || (!!parent && collectionAndInside(l, id).has(parent));
+      inside = keep && !!parent;
       return {
         ...l, collections: l.collections.map((c) => {
           if (c.id !== id) return c;
           const next = { ...c, name: got.name.trim() || c.name, modified: t };
           // a rename leaves the collection where it is; only a parent picked moves it (or the top)
-          if (got.parent !== KEEP) { if (parent) next.parent = parent; else delete next.parent; }
+          if (!keep) { if (parent) next.parent = parent; else delete next.parent; }
           return next;
         }),
       };
     });
     ctx.refresh();
+    if (inside) ctx.flash('A collection can’t go inside itself or one inside it, so it stays where it is.');
   };
 
   const attachPdf = async () => {
