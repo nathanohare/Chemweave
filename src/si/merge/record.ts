@@ -490,7 +490,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   for (const v of stays) {
     left.add(v.key);
     for (const x of all) if (holdersIn(x.key).has(v.key)) left.add(x.key);
-    if (v.reg.type === 'file') { const names = new Writer(s, view); for (const x of all) names.changes.set(x.key, { key: x.key, after: x.value, over: [] }); for (const k of naming(names, view, v.reg.file, (c) => c.after !== null)) left.add(k); }
+    if (v.reg.type === 'file') { const names = new Writer(s, view); for (const x of all) names.changes.set(x.key, { key: x.key, after: x.undo ? (view.shown(x.key)?.value ?? null) : x.value, over: [] }); for (const k of naming(names, view, v.reg.file, (c) => c.after !== null)) left.add(k); }
   }
   const going = new Set([...goes].map((g) => g.key)), under = (k: string): boolean => [...holdersIn(k)].some((h) => h !== k && going.has(h));
   for (const v of all) {
@@ -513,7 +513,7 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
     }
     if (reg.type === 'in' && before(v)?.value && !before(v)!.group) {
       const up = placeOf(before(v)!.value!).up;
-      if (view.shown(key) !== v || (up && view.where(up) === 'gone' && !which.some((c) => c.key === `${up}@in`))) { stuck.add(key); continue; }
+      if (view.shown(key) !== v || (up && view.where(up) !== 'live' && !which.some((c) => c.key === `${up}@in`))) { stuck.add(key); continue; }
       w.write(key, before(v)!.value, { over: loose(s, key).filter((x) => x === v || x.entry?.who === who).map(idOf), weak: true });
       continue;
     }
@@ -543,7 +543,7 @@ export function restoring(s: State, who: string, was: State, blobs: Blobs): Draf
     if (r.type !== 'in' && r.owner && to.where(r.owner) === 'gone') continue;
     if (r.file && r.type !== 'file' && to.form(r.file) === null) continue;
     if (r.type === 'pos' && (value === null || (r.file && to.val(r.of!) === null))) continue;
-    if (r.part && r.type !== 'row' && r.type !== 'col' && value === null && ((r.type === 'cell' && (to.val(`${r.item}@r/${r.part}`) === null || to.val(`${r.item}@c/${r.col}`) === null)) || (r.type !== 'para' && r.type !== 'pos' && to.val(r.item) === null))) continue;
+    if (r.part && r.type !== 'row' && r.type !== 'col' && ((r.type === 'cell' && (to.val(`${r.item}@r/${r.part}`) === null || to.val(`${r.item}@c/${r.col}`) === null)) || (r.type !== 'para' && r.type !== 'pos' && to.val(r.item) === null))) continue;
     if (view.shown(key)?.value === value && all.shown(key)?.value === value && view.heads(key).length < 2) continue;
     if ((view.shown(key)?.value ?? null) === value && (all.shown(key)?.value ?? null) === value) continue;
     const lost = hashesIn(r.type === 'file' ? value : null).filter(([, h]) => !blobs.has(h));
