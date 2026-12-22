@@ -10,7 +10,6 @@ Fixed: Copy and paste: a reaction SMILES with a query bond, such as an any-bond 
 Fixed: Smart Scheme, Energy Diagram and Diagram: a SMILES with a query bond, such as an any-bond (~), pasted into a species box or pasted or typed as a structure, says the bond was drawn as a single bond.
 Fixed: Command line, MCP server and Convert Files: a SMILES with a query bond, such as an any-bond (~), says the bond was drawn as a single bond; so do the command line's and MCP server's Newman projections and torsion charts.
 Fixed: Copy and paste, command line, MCP server and Convert Files: a * in a CXSMILES is drawn as R, as in a plain SMILES, instead of as the text “NOT [H]”.
-Fixed: Copy and paste: an atom label with “LN:”, “LO:” or “Sg:” in its text is no longer reported as a link node, ligand order or S-group left out of a CXSMILES.
 Fixed: Windows app: a drawing copied for Word and PowerPoint as an object pastes as its SMILES into the text box of a comment on a spreadsheet cell or in an SI Project.
 Fixed: Windows app: a drawing copied for Word and PowerPoint as an object pastes as its SMILES into the selected cell of the chart pane, instead of into the page behind it.
 Fixed: Desktop app: logs written beside the error log while it couldn't be read are added to it and taken away once it can be, instead of piling up.
