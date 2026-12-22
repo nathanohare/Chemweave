@@ -331,6 +331,21 @@ it('going back on a save that moved values leaves one where it is when its old p
   expect(textsOf(a.files).slice(1)).toEqual([['Toluene', '7', '91'], ['Benzene', '85', '30']]);
 });
 
+it('what was typed in a column or row that two people then delete is all in the question, and there again if it stays', () => {
+  const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', '']);
+  for (const [cut, at] of [[(t: Table) => deleteColumn(t, 2), [2, 2]], [(t: Table) => deleteRow(t, 1), [1, 1]]] as const) for (const order of orders(0, 1, 2)) for (const choice of ['accept', 'reject'] as const) {
+    const [a, b, c, s] = team(files, 'a', 'b', 'c', 's'), all = ['44', '55', '66'];
+    // (two in one cell, and one of somebody who knows of neither)
+    edit(a, type(1, 2, '55')); edit(b, type(1, 2, '44')); edit(b, cut); edit(c, type(at[0], at[1], '66'));
+    a.get(b); edit(a, cut);
+    for (const i of order) s.get([a, b, c][i]);
+    sync(s, a, b, c);
+    for (const p of [s, a, b, c]) for (const x of all) expect(JSON.stringify([textsOf(shared(p)), p.open])).toContain(x);
+    for (let q = b.open.find((x) => x.id.endsWith('|deleted')); q; q = b.open.find((x) => x.id.endsWith('|deleted'))) { b.decide(q, choice); sync(s, a, b, c); }
+    for (const p of [s, a, b, c]) expect([all.filter((x) => JSON.stringify([textsOf(shared(p)), p.open]).includes(x)), lostIn(p.h.state)]).toEqual([choice === 'accept' ? [] : all, []]);
+  }
+});
+
 it('IDs of a table that was changed in Chemweave before it was shared count, also after more changes', () => {
   for (const before of [(t: Table) => insertRow(t, 3), type(2, 1, '9')]) {
     const [x] = team(withTable(['Substrate', 'Yield'], ['Toluene', ''], ['Benzene', '']), 'x');

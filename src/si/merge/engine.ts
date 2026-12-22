@@ -1102,14 +1102,16 @@ function keptIn(g: Group): Ver | undefined {
   for (const left = [...(own?.undo?.over ?? own?.over ?? d.over)]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else pushAll(left, v.over); }
   return best;
 }
-/** A row's or column's cells as text. */
+/** A row's or column's cells as text, with what waits in one of them. */
 function lineText(view: View, r: Reg, typed: readonly Ver[] = []): string {
   const g = view.grid(r.item), i = (r.type === 'row' ? g.rows : g.cols).findIndex((k) => regOf(k)!.part === r.part);
   // (`typed`: also what they typed where they deleted the other way since, which is there for others while that waits)
   const more = typed.filter((v) => v.reg.type === 'cell' && view.val(v.key) === v.value && !(r.type === 'row' ? g.cols.includes(`${r.item}@c/${v.reg.col}`) : g.rows.includes(`${r.item}@r/${v.reg.part}`))).map((v) => v.value!);
-  if (i >= 0) return JSON.stringify(listFrom([...(r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i])), ...more].filter((x) => x !== '-')));
+  const others = (key: string): string[] => view.heads(key).filter((v) => !isBlank(v.value) && v.value !== view.val(key)).map((v) => v.value!);
+  const waits = (r.type === 'row' ? g.cols : g.rows).flatMap((k) => { const at = regOf(k)!.part!; return others(r.type === 'row' ? `${r.item}@x/${r.part}/${at}` : `${r.item}@x/${at}/${r.part}`); });
+  if (i >= 0) return JSON.stringify(listFrom([...(r.type === 'row' ? g.cells[i] : g.cells.map((x) => x[i])), ...more, ...waits].filter((x) => x !== '-')));
   const p = view.s.file(r.file)?.parts.get(r.item)?.cell ?? [];
-  return JSON.stringify(listFrom(p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return v === null || v === '-' ? [] : [v]; })));
+  return JSON.stringify(listFrom(p.filter((k) => { const c = regOf(k)!; return (r.type === 'row' ? c.part : c.col) === r.part; }).flatMap((k) => { const v = view.val(k); return [...(v === null || v === '-' ? [] : [v]), ...others(k)]; })));
 }
 /** What lists and texts call something that was deleted: a folder's ID, or a file's name without its ending. */
 function namesOf(v: Ver): string[] {

@@ -134,6 +134,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
   for (const c of s.conflicts) if (c.state === 'open') {
     // (only the side that waits, and whoever else says exactly that: the other one has to be there itself)
     wait(c, c.other);
+    // (and what is in a row or column that is asked about)
+    if (c.kind === 'part' && c.id.endsWith('|deleted')) wait(c, c.base);
     for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) for (const x of s.versions(key)) if (x.value === v.value) waiting.add(x); wait(c, text ?? v?.value); }
     if (own) for (const [key, entry, text] of c.reject) wait(c, text ?? (entry === null ? null : s.version(key, entry)?.value), beside);
   }
