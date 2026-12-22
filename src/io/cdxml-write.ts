@@ -9,11 +9,11 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, isChartFrame, joinValence, otherIsMetal, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, isStepArrowAmong, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { givenPairs, headDonations } from '../chem/given-pairs';
-import { laterJoinValence } from '../chem/later-joins';
+import { laterAtom, laterJoinValence } from '../chem/later-joins';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, shapeTurn, shapeMid } from '../objects';
@@ -1305,9 +1305,17 @@ class CdxmlWriter {
     n.removeAttribute('Element');
     n.setAttribute('NodeType', toks.length === 1 && toks[0].kind === 'nick' && toks[0].count <= 1 ? 'Nickname' : 'Fragment');
     // (less a bond at a later atom, as the molfile writer has it: the NH3 of H3NPtCl joined at its Pt)
-    const first = ext - (a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id)));
-    const inner = a.group ? g : givenPairs(g, label, { files: true, ext: first }) ?? g;
-    n.insertBefore(this.innerFragment(a, inner, donations), n.firstChild);
+    const later = new Map<number, number>();
+    const first = ext - (a.group ? 0 : laterJoinValence(this.doc, a.id, label, ext, (b) => !donations.has(b.id), later));
+    const read = first === ext ? g : labelGraph(label, first) ?? g;
+    const inner = a.group ? g : givenPairs(read, label, { files: true, ext: first, later }) ?? read;
+    // (each line to the atom of the label it meets, the Pt of H2OPtCl, not its first)
+    const joins = (b: Bond) => {
+      const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
+      const k = at && later.size && !outsideValence(b) && !donations.has(b.id) ? laterAtom(label, ext, first, at, joinValence(b), otherIsMetal(this.doc, b, a.id)) : null;
+      return k !== null && later.has(k) ? k : 0;
+    };
+    n.insertBefore(this.innerFragment(a, inner, donations, joins), n.firstChild);
   }
 
   /**
@@ -1403,7 +1411,7 @@ class CdxmlWriter {
   }
 
   /** The atoms an abbreviation stands for, joined to the outside through connection points. */
-  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>): Element {
+  private innerFragment(a: Atom, g: MiniGraph, donations: ReadonlySet<number>, joins: (b: Bond) => number = () => 0): Element {
     const doc = this.doc;
     const donors = new Set(g.bonds.filter((b) => b.order === 9).map((b) => b.a));
     const f = this.el('fragment', { id: this.id() });
@@ -1441,7 +1449,7 @@ class CdxmlWriter {
     ext.forEach((x, i) => {
       const bond = neighbors[i] && doc.bondBetween(a.id, neighbors[i].id);
       if (bond && donations.has(bond.id)) f.appendChild(this.el('b', { id: this.id(), B: ids[0], E: x, Order: 'dative' }));
-      else f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[0] }));
+      else f.appendChild(this.el('b', { id: this.id(), B: x, E: ids[bond ? joins(bond) : 0] ?? ids[0] }));
     });
     return f;
   }

@@ -37,6 +37,10 @@ describe('the facts of a salt grouped with its counterion', () => {
     expect(holder(salt(chloride, sodium))).toBe(11);
     expect(holder(salt(sodium, chloride))).toBe(11);
   });
+  it('are the heavier cation\'s of a mixed salt, whichever is first', () => {
+    const potassium: [number, number][] = [[19, 1]], oxide: [number, number][] = [[8, -2]];
+    for (const ions of [[sodium, potassium, oxide], [potassium, sodium, oxide], [oxide, sodium, potassium]]) expect(holder(salt(...ions))).toBe(19);
+  });
   it('are a larger anion\'s, not its sodium\'s', () => {
     const acetateLike: [number, number][] = [[8, -1], [6, 0], [6, 0]];
     expect(holder(salt(sodium, acetateLike))).toBe(8);

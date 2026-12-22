@@ -7,8 +7,8 @@ import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
-import { laterJoinValence } from './later-joins';
-import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
+import { laterAtom, laterJoinValence } from './later-joins';
+import { CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, isGenericLabel, kekulize, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn, puckeredSixRing } from './ring-views';
@@ -781,11 +781,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     // (a dative bond takes none of the atom's valence, any other its order)
     const takes = dative.has(b.id) || ateLater.has(b.id) ? 0 : joinValence(b), toM = otherIsMetal(doc, b, id);
-    const atomAt = (ext: number, others: number) => (L && i ? labelAtomAt(L.label, ext, i, takes, toM, others) : null);
-    let k = L ? atomAt(L.ext, L.ext - takes) : null;
-    // (the label was read without this bond, which can start it from its other end: Ph3PPdCl from its P,
-    // not its Cl. The atom is then the one of that reading)
-    if (L && k && L.read !== L.ext) k = atomAt(L.read, L.read) ?? k;
+    // (in the label as it was read, without this bond)
+    const k = L && i ? laterAtom(L.label, L.ext, L.read, i, takes, toM) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
@@ -1232,6 +1229,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     }
     // (the bonds the label makes to the rest, dative ones left out)
     let own = 0, later = 0;
+    const laterAt = new Map<number, number>();
     if (a.label) {
       // (nor an ate complex's bond to a later atom of this label, the O of CH2O on AlCl3: that atom's
       // lone pair given, read as for a dative bond, its + charge put on that atom below)
@@ -1240,7 +1238,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       // (a bond drawn to a later atom of the label, the =O at the P of C(O)P(CH3)2, is that atom's;
       // outside review of PR #1203)
-      later = !a.group && !carbonyl ? laterJoinValence(doc, id, a.label, own, (b) => !dative.has(b.id)) : 0;
+      later = !a.group && !carbonyl ? laterJoinValence(doc, id, a.label, own, (b) => !dative.has(b.id), laterAt) : 0;
       // (in a file, a CO whose bond to the metal is written as a coordination bond, as the engine's
       // M←C⁻≡O⁺: M←C≡O with a neutral O is refused by every reader; review of the #1300 fix. A CO
       // with a bond to another atom too is an acyl, M–C(=O)–R, its metal bond an ordinary one
@@ -1252,8 +1250,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
       // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
       // drawn one is, and the giving atom keeps its own hydrogens)
-      // (a bond at a later atom is not the first atom's: the NH3 of H3NPtCl joined at its Pt gives its pair)
-      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files, ext: own - later }) ?? g;
+      // (a bond at a later atom is that atom's, not the first's: the NH3 of H3NPtCl joined at its Pt gives
+      // its pair, and the P of Ph3PPdCl joined at the P has none to give)
+      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files, ext: own - later, later: laterAt }) ?? g;
       if (!g) unknown.push(a.label);
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)

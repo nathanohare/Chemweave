@@ -3,7 +3,8 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, isMetalAtom, outsideValence, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, outsideValence, type Atom, type Bond, type Shape } from '../model';
+import { minOf } from '../io/min-max';
 import { rGroupsOf } from './rgroup';
 import { toMolfile, type MolExport } from './molfile';
 import { anyGroupNames, isElementList } from './labels';
@@ -458,9 +459,12 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
 /**
  * A variant's molfile for telling which variants are the same structure: with its and/or stereo
  * groups, so the two enantiomers R1 and R2 swapped give at a racemic (and) center are one racemate.
+ * `flag`: the source's chiral flag (Rac, Rel), which each copy is drawn with (drawCopies) and says the same.
  */
-export function variantMolfile(v: Doc): MolExport {
-  return toMolfile(v, v.atoms.keys(), '', { enhanced: true });
+export function variantMolfile(v: Doc, flag?: Shape): MolExport {
+  const flagOwners = new Map<number, Shape>();
+  if (flag) for (const id of v.atoms.keys()) flagOwners.set(minOf(v.fragmentOf(id)), flag);
+  return toMolfile(v, v.atoms.keys(), '', { enhanced: true, flagOwners });
 }
 
 /**

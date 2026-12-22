@@ -11,6 +11,7 @@ import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { tokenize } from '../chem/labels';
+import { repeatGroups } from '../chem/polymer';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
 import { writeMark } from '../chem/label-marks';
@@ -632,7 +633,8 @@ export const captionText = (c: Caption): string => c.runs.map((r) => r.text).joi
 
 /**
  * The structure as far as its projection cares: its atoms (ids, elements, labels, charges,
- * isotopes) and bonds (orders and wedges, which way round), not where they are drawn.
+ * isotopes) and bonds (orders and wedges, which way round), not where they are drawn; and its
+ * numbered repeat groups, whose units the projection is worked out with (no groups, no more key).
  */
 export function structureKey(doc: Doc, ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
@@ -643,7 +645,9 @@ export function structureKey(doc: Doc, ids: Iterable<number>): string {
     const b = doc.bonds.get(bid);
     if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}:${b.display}`);
   }
-  return atoms.join(',') + '|' + bonds.sort().join(',');
+  const groups = repeatGroups(doc).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => inSet.has(id)))
+    .map((g) => `${g.count}*${[...g.inner].sort((p, q) => p - q).join('+')}`);
+  return atoms.join(',') + '|' + bonds.sort().join(',') + (groups.length ? '|' + groups.sort().join(',') : '');
 }
 
 /**
@@ -687,6 +691,8 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
   const stale: number[] = [];
   let bondsTouched = false;
   for (const k of before.keys()) if (k[0] === 'b') { bondsTouched = true; break; }
+  // (a bracket or its label changed: the structure it is on may have more or fewer units)
+  const bracketTouched = [...before].some(([k, was]) => k[0] === 's' && [was, doc.shapes.get(Number(k.slice(1)))].some((x) => !!x && typeof x === 'object' && (x as Shape).kind === 'bracket'));
   for (const s of [...doc.shapes.values()]) {
     const d = s.newman;
     if (!d?.link) continue;
@@ -696,7 +702,7 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
       doc.updateShape(s.id, { newman: { ...d, mark: undefined } });
       continue;
     }
-    if (!bondsTouched && !link.atoms.some((id) => before.has('a' + id)) && !before.has('a' + link.front) && !before.has('a' + link.back)) continue;
+    if (!bondsTouched && !bracketTouched && !link.atoms.some((id) => before.has('a' + id)) && !before.has('a' + link.front) && !before.has('a' + link.back)) continue;
     const f = doc.atoms.get(link.front), b = doc.atoms.get(link.back);
     const joined = f && b && (doc.adj.get(f.id) ?? []).some((bid) => { const x = doc.bonds.get(bid); return !!x && (x.a1 === b.id || x.a2 === b.id) && x.order === 1; });
     if (!joined) { doc.updateShape(s.id, { newman: { ...d, link: undefined } }); continue; }
@@ -716,7 +722,7 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
       const id = Number(k.slice(1));
       return [was, doc.bonds.get(id)].some((x) => !!x && typeof x === 'object' && 'a1' in x && 'a2' in x && (frag.has((x as { a1: number }).a1) || frag.has((x as { a2: number }).a2)));
     });
-    if (touched && structureKey(doc, frag) !== link.key) stale.push(s.id);
+    if ((touched || bracketTouched) && structureKey(doc, frag) !== link.key) stale.push(s.id);
   }
   return stale;
 }

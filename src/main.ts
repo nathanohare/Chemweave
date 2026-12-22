@@ -19017,7 +19017,9 @@ async function expandGeneric(): Promise<void> {
   let keep = variants.map((_, i) => i).filter((i) => variants[i].atoms.size);
   let unchecked = 0, failed = false;
   if (got.dedupe === 'true') {
-    const mols = variants.map(variantMolfile);
+    // (with the chiral flag each copy is drawn with: a racemate marked Rac is one too)
+    const flag = structureFlag(doc, ids);
+    const mols = variants.map((v) => variantMolfile(v, flag));
     // (only the SMILES are needed, not the analysis's properties)
     const res = await chem.smiles(mols.map((m) => ({ molblock: m.molblock }))).catch(() => null);
     if (here.left()) return;

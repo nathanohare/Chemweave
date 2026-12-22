@@ -13,12 +13,14 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { Doc } from '../src/model';
 import { bracketsAround } from '../src/objects';
-import { addChiralFlag } from '../src/chem/chiral-flag';
+import { addChiralFlag, structureFlag } from '../src/chem/chiral-flag';
 import { respond } from '../src/worker/chem-respond';
 import * as expand from '../src/chem/expand';
 import * as markush from '../src/chem/markush';
 import * as polymer from '../src/chem/polymer';
 import { haptoJoins, drawnOutMolfile, savedMolfile, toMolfile } from '../src/chem/molfile';
+import { POINTS } from '../src/editor/arrange';
+import { refitNewman, structureKey } from '../src/design/newman';
 import { labelTip } from '../src/chem/label-tip';
 import { structureKeys } from '../src/chem/compound-numbers';
 import { readMolfile } from '../src/io/chem-formats';
@@ -82,6 +84,38 @@ describe('Expand Label on a metal\'s label', () => {
     }
   });
 
+  /** Expanded where it is: the label's formula before and after, bonds between two P or two S, and the closest two atoms. */
+  const expanded = (label: string) => {
+    const { d, id } = betweenMethyls(label);
+    const before = formula(d);
+    d.edit('Expand Label', () => { expand.expandInPlace(d, id, layOut(expand.inPlaceSmiles(d, d.atoms.get(id)!)!)); });
+    const at = [...d.atoms.values()], z = (n: number) => d.atoms.get(n)!.z;
+    return {
+      before, after: formula(d), onMetal: d.degree(id),
+      chained: [...d.bonds.values()].filter((b) => z(b.a1) === z(b.a2) && z(b.a1) > 14).length,
+      closest: Math.min(...at.flatMap((p, i) => at.slice(i + 1).map((q) => Math.hypot(p.x - q.x, p.y - q.y)))),
+    };
+  };
+  it('puts each PMe3, SMe2 or SMe of a metal on the metal, never one on another', () => {
+    // (formulas counted by hand from PMe3 C3H9P, SMe2 C2H6S, SMe CH3S and the two methyls C2H6)
+    for (const [label, whole, bonds] of [['Pd(PMe3)2', 'C8H24P2Pd', 4], ['RhCl(PMe3)2', 'C8H24ClP2Rh', 5], ['PtCl2(SMe2)2', 'C6H18Cl2PtS2', 6], ['Pd(SMe)2', 'C4H12PdS2', 4]] as const) {
+      expect(expanded(label), label).toMatchObject({ before: whole, after: whole, onMetal: bonds, chained: 0 });
+    }
+    // a chain with two bonds free on its atoms still links: zinc's (CH2)3
+    expect(formula(betweenMethyls('Zn(CH2)3').d)).toBe('C5H13Zn');
+  });
+  it('gives each NMe3 of a metal a coordination bond, not a fourth ordinary bond', () => {
+    const { d, id } = betweenMethyls('PtCl2(NMe3)2');
+    expect(expand.inPlaceSmiles(d, d.atoms.get(id)!)!.match(/<-\[N\]/g)).toHaveLength(2);
+  });
+  it('draws bulky ligands clear of each other', () => {
+    for (const label of ['RuCl2(PPh3)3', 'Pd(PPh3)2', 'Ti(OiPr)4', 'Mo(CO)3(PPh3)3']) {
+      const got = expanded(label);
+      expect(got.after, label).toBe(got.before);
+      expect(got.closest, label).toBeGreaterThan(L * 0.4);
+    }
+  });
+
   it('leaves a label with a side-on ligand or a metal hydride as it is', () => {
     for (const label of ['Pd(cod)', 'PdHCl']) { const { d, id } = betweenMethyls(label); expect(expand.inPlaceSmiles(d, d.atoms.get(id)!)).toBeNull(); }
   });
@@ -99,11 +133,50 @@ describe('Expand Label on a metal\'s label', () => {
 });
 
 describe('a label joined at its metal, with the ligand written first', () => {
-  const joined = (label: string, at: number) => {
+  const joined = (label: string, at: number, z = 6) => {
     const d = new Doc();
-    d.edit('d', () => { const a = d.addAtom(100, 100, 6, { label }); d.addBond(a.id, d.addAtom(120, 100).id, 1, 'solid', { beginAttach: at }); });
+    d.edit('d', () => { const a = d.addAtom(100, 100, 6, { label }); d.addBond(a.id, d.addAtom(120, 100, z).id, 1, 'solid', { beginAttach: at }); });
     return d;
   };
+  // Each ligand keeps the atoms it has free: H2O, NH3, PPh3 C18H15P, PMe3 C3H9P, SMe2 C2H6S; formulas counted
+  // by hand as those, the metal, its halides and the methyl CH3 (ligand classes: Hartwig, ch. 1-2, as above)
+  const first = [['H2OPtCl', 3, 'CH5ClOPt'], ['Cl2Pt(NH3)2', 3, 'CH9Cl2N2Pt'], ['(NH3)2PtCl2', 6, 'CH9Cl2N2Pt'], ['Cl2Pt(PPh3)2', 3, 'C37H33Cl2P2Pt'],
+    ['Cl2Pd(PMe3)2', 3, 'C7H21Cl2P2Pd'], ['Me2SAuCl', 4, 'C3H9AuClS'], ['H3NPtCl', 3, 'CH6ClNPt'], ['HOPtCl', 2, 'CH4ClOPt']] as const;
+  it('draws out H2OPtCl, Cl2Pt(NH3)2 and the like with every ligand on the metal', () => {
+    for (const [label, at, whole] of first) {
+      const d = joined(label, at), id = [...d.atoms.values()].find((a) => a.label)!.id;
+      expect(formula(d), label).toBe(whole);
+      const smiles = expand.oneBondSmiles(d, d.atoms.get(id)!)!;
+      d.edit('Expand Label', () => { expand.expandWithMolblock(d, id, layOut(expand.expandSmiles(d, id, smiles))); });
+      expect([...d.atoms.values()].some((a) => a.label === label), label).toBe(false);
+      expect(formula(d), label).toBe(whole);
+      // the metal holds the methyl and each ligand and halide written: none on another, none an oxo
+      const metal = [...d.atoms.values()].find((a) => a.z > 40)!;
+      const z = (n: number) => d.atoms.get(n)!.z;
+      expect(d.neighbors(metal.id).filter((a) => a.z === 1), label).toHaveLength(0);
+      expect([...d.bonds.values()].every((b) => z(b.a1) === 6 || z(b.a2) === 6 || b.a1 === metal.id || b.a2 === metal.id), label).toBe(true);
+      expect([...d.bonds.values()].some((b) => b.order === 2 && (b.a1 === metal.id || b.a2 === metal.id)), label).toBe(false);
+    }
+  });
+  it('keeps the ammonia of NH3PtCl whole when the atom it is joined to is a metal too', () => {
+    // NH3 + Pt + Cl + Pd, counted by hand
+    expect(formula(joined('NH3PtCl', 3, 46))).toBe('ClH3NPdPt');
+    expect(formula(joined('NH3Ag', 3, 46))).toBe('AgH3NPd');
+  });
+  it('gives a phosphine joined at its own P no hydrogen', () => {
+    // CH3 + P(C6H5)3 + Pd + Cl, the P bonded to the methyl, three phenyls and the Pd: no H on it
+    for (const [label, at] of [['Ph3PPdCl', 3], ['PdCl(PPh3)', 5]] as const) expect(formula(joined(label, at)), label).toBe('C19H18ClPPd');
+  });
+  it('joins the methyl to the metal in the label\'s atoms in a CDXML file', () => {
+    // (what ChemDraw opens: the water of H2OPtCl and the methyl both on the Pt)
+    const x = new DOMParser().parseFromString(writeCdxml(joined('H2OPtCl', 3)), 'text/xml');
+    const inner = x.querySelector('n > fragment')!;
+    const pt = inner.querySelector('n[Element="78"]')!.getAttribute('id'), out = inner.querySelector('n[NodeType="ExternalConnectionPoint"]')!.getAttribute('id');
+    const ends = [...inner.querySelectorAll('b')].map((b) => [b.getAttribute('B'), b.getAttribute('E')]);
+    expect(ends.filter((e) => e.includes(pt))).toHaveLength(3);
+    expect(ends.filter((e) => e.includes(out))).toEqual([[out, pt]]);
+    expect(inner.querySelector('n[Element="8"]')!.getAttribute('NumHydrogens')).toBe('2');
+  });
   it('counts H3NPtCl on a methyl as Pt, Cl, NH3 and CH3', () => {
     // CH3 + NH3 + Cl + Pt = CH6ClNPt, counted by hand: ammonia keeps its three hydrogens
     expect(formula(joined('H3NPtCl', 3))).toBe('CH6ClNPt');
@@ -203,6 +276,19 @@ function chain(text: string, y = 100, d = new Doc()): Doc {
   return d;
 }
 
+describe('a Newman projection linked to a structure with a numbered repeat group', () => {
+  it('is reported to be worked out again when only the number of units changes', () => {
+    const d = chain('4'), [front, back] = [...d.atoms.keys()];
+    const label = [...d.shapes.values()].find((s) => s.repeat)!.id;
+    const link = { atoms: [...d.atoms.keys()], front, back, key: structureKey(d, d.atoms.keys()) };
+    let id = 0;
+    d.edit('p', () => { id = d.addShape({ kind: 'oval', x1: 0, y1: 0, x2: 9, y2: 9, newman: { link } as never }).id; });
+    const change = (repeat: string) => { const was = { ...d.shapes.get(label)! }; let stale: number[] = []; d.edit('n', () => { d.updateShape(label, { repeat }); stale = refitNewman(d, new Map([['s' + label, was]])); }); return stale; };
+    expect(change('6')).toEqual([id]);
+    expect(change('4')).toEqual([]);
+  });
+});
+
 describe('a repeat group labeled 0', () => {
   it('is no polymer: no SMILES, formula or library entry is made of its one drawn unit', () => {
     const d = chain('0'), ids = [...d.atoms.keys()];
@@ -211,6 +297,8 @@ describe('a repeat group labeled 0', () => {
     expect(drawnOutMolfile(d, ids).repeatLeft).toBe(true);
     expect(polymer.leftUnitsProblem(groups, groups, new Set(ids), true)).toMatch(/labeled 0/);
     expect(foundIn(d, { kind: 'drawing' })).toEqual([]);
+    // the messages of Copy as SMILES, names and 3-D Model name it among the reasons
+    for (const t of [polymer.REPEAT_LEFT_SMILES, polymer.REPEAT_LEFT_NAME, polymer.REPEAT_LEFT_SHAPE]) expect(t).toContain('labeled 0');
     // a letter or a range is a polymer's length
     expect(['n', '10-20', '2,3'].map((t) => polymer.repeatCount(t))).toEqual([null, null, null]);
   });
@@ -281,7 +369,31 @@ describe('Expand Generic Structure at a racemic center', () => {
     const smiles = (d: Doc) => analyzed((markush as unknown as { variantMolfile(v: Doc): { molblock: string; map: number[] } }).variantMolfile(d)).smiles;
     expect(smiles(variant(1, 2, true))).toBe(smiles(variant(2, 1, true)));
     expect(smiles(variant(1, 2, false))).not.toBe(smiles(variant(2, 1, false)));
-    expect(main).toContain('variants.map(variantMolfile)');
+  });
+  it('takes them for one racemate when it is marked with the Rac flag, as each copy is drawn', () => {
+    // C(H)(F)(R1)(R2) flagged, made with R1, R2 = Me, Et and Et, Me: the same racemate (IUPAC P-91.2)
+    const { genericSites, buildVariant, drawCopies } = markush;
+    const variantMolfile = (markush as unknown as { variantMolfile(v: Doc, flag?: unknown): { molblock: string; map: number[] } }).variantMolfile;
+    const smiles = (flag: 'Racemic' | null) => {
+      const d = new Doc();
+      d.edit('d', () => {
+        const c = d.addAtom(100, 100).id;
+        d.addBond(c, d.addAtom(100, 100 - L, 9).id, 1, 'wedge');
+        d.addBond(c, d.addAtom(88, 107, 6, { label: 'R1' }).id); d.addBond(c, d.addAtom(112, 107, 6, { label: 'R2' }).id);
+        if (flag) addChiralFlag(d, d.atoms.keys(), flag);
+      });
+      const ids = [...d.atoms.keys()], sites = genericSites(d, ids);
+      const made = [['Me', 'Et'], ['Et', 'Me']].map((p) => buildVariant(d, ids, sites, p));
+      const mark = structureFlag(d, ids);
+      const got = made.map((v) => analyzed(variantMolfile(v, mark)).smiles as string);
+      d.edit('copies', () => { drawCopies(d, ids, made, { right: 200, top: 80 }, () => POINTS); });
+      return { got, flags: [...d.shapes.values()].filter((s) => s.symbol === 'Racemic').length };
+    };
+    const rac = smiles('Racemic'), none = smiles(null);
+    expect(rac.got[0]).toBe(rac.got[1]);
+    expect(rac.flags).toBe(3);
+    expect(none.got[0]).not.toBe(none.got[1]);
+    expect(main).toContain('variantMolfile(v, flag)');
   });
 });
 

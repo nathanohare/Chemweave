@@ -212,9 +212,9 @@ export interface RepeatExpansion {
 }
 
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its SMILES. */
-export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so it has no one SMILES (one unit\'s would be another compound).';
+export const REPEAT_LEFT_SMILES = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one SMILES (one unit\'s would be another compound).';
 /** Said when a structure with a numbered repeat group too large to draw out is asked for its name. */
-export const REPEAT_LEFT_NAME = 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so it has no one name (one unit\'s would be another compound).';
+export const REPEAT_LEFT_NAME = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one name (one unit\'s would be another compound).';
 /** Whether a structure has a numbered repeat group, only one of whose units is drawn. */
 export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly RepeatGroup[] = repeatGroups(doc)): boolean {
   const ids = new Set(atoms);
@@ -222,7 +222,7 @@ export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly 
 }
 
 /** Said when a 3-D model or a Newman projection is asked for of a structure with a numbered repeat group that can't be drawn out. */
-export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that can\'t be drawn out (too large to draw out, or with no one way to repeat it), so it has no one 3-D shape (one unit\'s would be another compound).';
+export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one 3-D shape (one unit\'s would be another compound).';
 
 /**
  * Whether a structure has a numbered repeat group that can't be drawn out (a count too big, or a
