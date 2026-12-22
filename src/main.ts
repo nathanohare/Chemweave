@@ -3122,8 +3122,8 @@ async function show3dModel(): Promise<void> {
       // (edits still being made go into the history first, so the rotation's step is the last one)
       settlePendingEdits();
       const stepBefore = doc.topStep;
-      let unshown = 0;
-      doc.edit('3-D Rotation', () => ({ unshown } = placeView(doc, ex.map, v.view)));
+      let unshown = 0, otherAxis: boolean | undefined;
+      doc.edit('3-D Rotation', () => ({ unshown, otherAxis } = placeView(doc, ex.map, v.view)));
       editor.changed();
       // (the rotation's own undo step: changes that join it later, a linked projection worked out again, don't count)
       const placed = doc.topStep, history = deckNow()?.historyLength;
@@ -3131,7 +3131,7 @@ async function show3dModel(): Promise<void> {
       // (an engine that stopped leaves the placed view as it is: nothing to compare it with)
       const before = await chem.molToSmiles(was).catch(() => null);
       const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '').molblock).catch(() => null);
-      if (unshown || (before && after && after !== before)) {
+      if (unshown || otherAxis || (before && after && after !== before)) {
         // only while the rotation is still the last change: never an edit made during the check (review F307),
         // and never an earlier step of the person's when the rotation made none (notes or text typed
         // meanwhile saved first, as Undo would save them and then take them back instead)
@@ -3140,8 +3140,8 @@ async function show3dModel(): Promise<void> {
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
-          flash(unclearStereoMessage(true, true), 7000);
-        } else flash(unclearStereoMessage(false, placed !== stepBefore), 7000);
+          flash(unclearStereoMessage(true, true, otherAxis), 7000);
+        } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
@@ -5109,7 +5109,7 @@ async function cleanUpStructures(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left()) return;
   const r = editor.cleanUp(seeds);
-  if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond.', 5000);
+  if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
 }
@@ -8153,6 +8153,11 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
   const r = editor.flip(axis, keep);
   const after = () => flipMolfile(doc, ids.filter((id) => doc.atoms.has(id)));
   const smiles = (mb: string) => chem.molToSmiles(mb);
+  // (said after the flip, and after it is done again below)
+  const axisLost = () => {
+    if (editor.lastFlipAxisLost) flash('Flipped, but the configuration of a chiral axis (Ra or Sa) may now be reversed: its wedge couldn\'t be turned over to keep it. Select the whole structure to flip it with its configuration.', 8000);
+    return editor.lastFlipAxisLost;
+  };
   if (keep) {
     if (r && editor.lastFlipHaworths && before) {
       // (redone only while the flip is still the last change, as the note's Undo button)
@@ -8174,29 +8179,31 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
         if (doc.topStep === step && deckNow()?.historyLength === history) return;
         editor.sel = sel;
         editor.flip(axis, true, false);
+        if (axisLost()) return;
         flash('Flipped as an ordinary ring, its bold edge turned hashed, so each stereocenter keeps its configuration.', 6000);
       });
     }
     flipped(r);
+    if (r) axisLost();
     return;
   }
   flipped(r, r === 'stereo' && before ? flipMadeOtherMolecule(before, after(), smiles) : undefined);
 }
 
 /** After a flip: nothing selected, or a plain flip that made the mirror image of a structure with wedges (`other`: whether the engine reads another molecule). */
-function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
+function flipped(r: boolean | 'stereo', other?: Promise<boolean | 'axis'>): void {
   if (!r) flash(WHY.flip);
   else if (r === 'stereo') {
     // the button undoes the flip only while it is still the last change (review F322)
     // (the flip's own undo step still the newest; changes joining it later don't count)
     const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
     const still = () => doc.contentsKey === key && doc.topStep === step && deckNow()?.historyLength === history;
-    const say = () => flash('Flipped: the stereocenters are now inverted (the enantiomer). To keep the configuration, undo and use Flip, Preserve Stereochemistry.', 7000, {
+    const say = (axis = false) => flash(`Flipped: ${axis ? 'the chiral axis (Ra or Sa) is now inverted' : 'the stereocenters are now inverted (the enantiomer)'}. To keep the configuration, undo and use Flip, Preserve Stereochemistry.`, 7000, {
       label: 'Undo',
       run: () => { if (still()) undo(); else flash('Not undone: something else has changed since the flip. Use Undo until the flip is taken back.', 6000); },
     });
     // (a meso structure flipped is the same molecule: nothing to say)
-    if (other) void other.then((yes) => { if (yes && still()) say(); });
+    if (other) void other.then((yes) => { if (yes && still()) say(yes === 'axis'); });
     else say();
   }
 }
