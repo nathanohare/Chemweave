@@ -336,7 +336,7 @@ export function ringCarbonCharge(a: Atom): number {
   for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
   const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
-  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open, g.bonds) === 0 ? a.charge : 0);
 }
 
 /**
@@ -2354,6 +2354,9 @@ export class Doc {
 
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
+
+  /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), not there before it. */
+  addedNow(kind: 'a' | 's', id: number): boolean { return this.tx?.before.get(kind + id) === null; }
 
   begin(label: string): void {
     if (this.tx) return; // nested: fold into the outer transaction

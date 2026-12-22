@@ -483,6 +483,7 @@ const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
 import { dragPress } from './ui/drag-press';
 import { withoutBom } from './text/bom';
+import { trimEndChars } from './text/space-runs';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -1881,12 +1882,12 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
     // on slides, structures can take the slide master's bond length; elsewhere they keep their size
     const deck = deckNow();
-    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, below the title
     const area = slideContentArea(), b = got.doc.bounds(), L = typicalBondLength(got.doc);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
+      if (k < 0.999) fitPasted(got.doc, doc.style, L * k, doc.textStyles);
     }
     // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
     // where the paste goes is taken first, as the window moves the pointer off the page)
@@ -1898,7 +1899,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const keep = pick === 'keep';
     const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
@@ -4837,12 +4838,12 @@ const liveHost: LiveHost = {
     try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
     if (isEmpty(src)) throw new Error('The drawing to add is empty.');
     const deck = deckNow();
-    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, as a paste is
     const area = slideContentArea(), b = src.bounds(), L = typicalBondLength(src);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(src, doc.style, L * k);
+      if (k < 0.999) fitPasted(src, doc.style, L * k, doc.textStyles);
     }
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
@@ -5293,6 +5294,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when it left some of the structures as drawn for that and laid out the rest. */
+const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
+
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
@@ -5303,7 +5307,8 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
-  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
+  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
+  else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
 
 /**
@@ -5327,9 +5332,11 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
   const r = editor.smartCleanScheme(seeds);
-  if (!r) flash('Nothing to clean up: the structures and the scheme are already tidy.');
-  else if (r === 'tidied') flash('Scheme tidied. Smart Clean again to fit each arrow to its own text.', 4000);
-  else if (r === 'fitted') flash('Each arrow fitted to its own text. Smart Clean again to make them all the same length.', 4000);
+  const held = editor.bracketsHeld ? SOME_HELD : '';
+  if (!r) flash(held || 'Nothing to clean up: the structures and the scheme are already tidy.', held ? 6000 : undefined);
+  else if (r === 'tidied') flash(`Scheme tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
+  else if (r === 'fitted') flash(`Each arrow fitted to its own text. ${held || 'Smart Clean again to make them all the same length.'}`, held ? 6000 : 4000);
+  else if (held) flash(held, 6000);
 }
 
 /** Arrow Type: make the selected arrows reaction, mechanism or plain arrows. */
@@ -5367,7 +5374,8 @@ async function cleanUpChoices(): Promise<void> {
   };
   const got = await askCleanUpOption(labels, preview);
   if (!got) return;
-  if (!editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror)) && editor.bracketsHeld) flash(BRACKETS_HELD, 5000);
+  const did = editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
+  if (editor.bracketsHeld) flash(did ? SOME_HELD : BRACKETS_HELD, did ? 6000 : 5000);
 }
 
 /**
@@ -8747,9 +8755,11 @@ function fitSoon(): void {
   if (fitQueued) return;
   fitQueued = requestAnimationFrame(() => { fitQueued = 0; fitTabs(); });
 }
-/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs and its tabs. */
+/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs. */
 const fitWatch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitSoon()) : null;
 function watchFit(el: Element | null): void { if (el) fitWatch?.observe(el); }
+/** A ribbon's tabs coming and going: its list of tabs has no box of its own (display: contents), so no change of size tells. */
+const tabsWatch = new MutationObserver(() => fitSoon());
 // (the window narrower or wider, the menu bar's or a ribbon's tabs wider or narrower, the fonts loaded: fitted again)
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
@@ -11856,7 +11866,7 @@ function cdxmlOnClipboard(text: string): Doc | null {
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
-  const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
+  const dec = (b: Uint8Array) => trimEndChars(new TextDecoder().decode(b), '\0');
   // (with what the paste says about a ChemDraw copy's element lists, read as plain labels or atoms)
   const drawingOf = (d: Doc): Pick<ClipboardCells, 'drawing' | 'drawingNote'> => {
     fitPasted(d, sheetStyle());
@@ -15416,7 +15426,13 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrow-symmetric-join': () => { const j = editor.pickedJoin(); if (!j || !editor.setJoinKind(j.id, j.join, 'symmetric')) flash(WHY.joinHandle); },
   'arrow-shape-u': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('u')) flash('The selected arrows are U-turns already.'); },
   'arrow-shape-loop': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('loop')) flash('The selected arrows are loops already.'); },
-  'arrow-reverse': () => { if (!editor.reverseArrows()) flash(WHY.curved); },
+  'arrow-reverse': async () => {
+    if (!editor.reverseNeedsPairs) { if (!editor.reverseArrows()) flash(WHY.curved); return; }
+    const here = sameDrawing('Reverse Direction');
+    const { stepPairs } = await import('./morph/step-pairs');
+    if (here.left()) return;
+    editor.reverseArrows((id) => stepPairs(doc, id, renderer));
+  },
   'arrow-smooth-path': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.tidyPaths('smooth')) flash('The selected arrows have no sharp corners.'); },
   'arrow-simplify-path': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.tidyPaths('simplify')) flash('The selected arrows can\'t be drawn with fewer bends.'); },
   'flip-arrow-bend': () => { if (!editor.flipArrowBend()) flash(WHY.curved); },
@@ -15937,7 +15953,7 @@ function placeOneRow(): void {
     const tablist = row.querySelector(':scope > .rb-tablist')!;
     // (its ribbon's tabs coming and going, an object's own among them, fit the row again)
     watchFit(row);
-    watchFit(tablist);
+    tabsWatch.observe(tablist, { subtree: true, childList: true, attributeFilter: ['hidden'] });
     if (qa.previousElementSibling !== tablist) tablist.after(qa);
     if (search.previousElementSibling !== (tabsInMenu ? tabsEl : qa) || search.parentElement !== row) qa.after(search);
   }
@@ -16516,7 +16532,7 @@ splitInsert.addEventListener('click', async () => {
     sheetMode?.putStructure(part.contents());
   } else {
     const deck = deckNow();
-    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     const here = sameDrawing('The structure', 'inserted');
     if (!(await labelsAllowPaste(part, 'inserted')) || here.left()) return;
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
@@ -22935,6 +22951,7 @@ const slideText = new SlideTextRibbon($('#ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 const designText = new SlideTextRibbon($('#design-ribbon'), {
   format: (f) => editor.formatText(f),
@@ -22944,6 +22961,7 @@ const designText = new SlideTextRibbon($('#design-ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 /** The text groups of the ribbon showing (Presentation or Design) follow the text being edited. */
 const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active.mode === 'design' ? designText : null);

@@ -790,6 +790,8 @@ describe('Copy as RXN keeps AND and OR groups', () => {
 });
 
 describe('Smart Scheme gallery height', () => {
+  // (loaded first, on its own time: on a busy machine the gallery's modules alone can take most of a test's 5 s)
+  beforeAll(async () => { await later('ui/smart-gallery'); }, 60000);
   it('Smart Scheme gallery height ▸ the gallery is fitted again when a taller tab is shown, keeping where it was scrolled to', async () => {
     const { showSmartGallery, closeSmartGallery } = await later('ui/smart-gallery');
     const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');

@@ -290,6 +290,26 @@ export const BULLETS = ['•', '–', '•', '–', '»'];
 /** The bullet a list level shows when the paragraph names none (levels 0 to 8; a level out of that range is read as the nearest). */
 export function defaultBullet(level: number): string { return BULLETS[Math.max(0, Math.min(8, level)) % BULLETS.length]; }
 
+/** Bullets of symbol fonts (Symbol and Wingdings, at U+F020 to U+F0FF; LibreOffice's OpenSymbol; Courier New's o), as the characters they show. */
+const SYMBOL_BULLETS = new Map([['\uf0b7', '•'], ['\uf0a7', '■'], ['\uf0d8', '➢'], ['\uf0fc', '✓'], ['\uf076', '◆'], ['\uf0a8', '◆'], ['\uf06f', '○'], ['o', '○'], ['\uf0ab', '★'], ['\uf02d', '–'], ['\ue00a', '•'], ['\ue00c', '■']]);
+/** Fonts whose letters are signs: a character's code in one is its place in the font (OpenSymbol and StarSymbol are not: they have Unicode's own characters). */
+const SIGN_FONTS = /^["']?(symbol|wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+/** Wingdings 2, Wingdings 3 and the like, whose signs are at other places than the ones known here. */
+const OTHER_SIGNS = /^["']?(wingdings ?[23]|webdings|marlett|zapf ?dingbats|monotype sorts)/i;
+/**
+ * The bullet a file's list level shows (its first character, in the font the level names, if any), as a character any font can show;
+ * undefined for none, and for a sign of a symbol font not known here, whose letter would be another sign.
+ */
+export function bulletIn(text: string | null | undefined, font?: string): string | undefined {
+  const ch = [...(text ?? '')][0];
+  if (!ch) return undefined;
+  if (font && OTHER_SIGNS.test(font.trim())) return undefined;
+  const sign = font && SIGN_FONTS.test(font.trim()) && ch.charCodeAt(0) < 0x100 ? String.fromCharCode(0xf000 + ch.charCodeAt(0)) : ch;
+  const got = SYMBOL_BULLETS.get(sign) ?? sign;
+  // (nor a character that shows nothing: a zero-width space, a soft hyphen)
+  return got.trim() && !/[\p{Cc}\p{Cf}\ue000-\uf8ff]/u.test(got) ? got : undefined;
+}
+
 /** How a level's numbers are written, by Word's names. */
 export type NumFormat = 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman';
 

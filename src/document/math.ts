@@ -9,6 +9,7 @@
 // shown as it was typed, so nothing is lost.
 
 import type { Measure } from '../text/layout';
+import { pushAll } from '../io/min-max';
 
 // ---------------------------------------------------------------- the equation as a tree
 
@@ -567,7 +568,7 @@ export class MathLayout {
       const b = unary ? this.text(k.s, size, false) : this.box(k, size);
       // a function name (sin, ln) is followed by a thin space
       const gap = k.t === 'sym' && k.style === 'up' && FUNCTIONS.has(k.s) && i < kids.length - 1 ? size / 6 : 0;
-      out.items.push(...shift(b, out.w, 0));
+      pushAll(out.items, shift(b, out.w, 0));
       out.w += b.w + gap;
       out.ascent = Math.max(out.ascent, b.ascent);
       out.descent = Math.max(out.descent, b.descent);
@@ -606,14 +607,14 @@ export class MathLayout {
     if (sup) {
       const b = this.box(sup, s);
       const y = -Math.max(0.42 * size, base.ascent - 0.32 * size);
-      out.items.push(...shift(b, x, y));
+      pushAll(out.items, shift(b, x, y));
       out.ascent = Math.max(out.ascent, -y + b.ascent);
       w = Math.max(w, x + b.w);
     }
     if (sub) {
       const b = this.box(sub, s);
       const y = Math.max(0.2 * size, base.descent - 0.06 * size, sup ? b.ascent * 0.4 : 0);
-      out.items.push(...shift(b, x, y));
+      pushAll(out.items, shift(b, x, y));
       out.descent = Math.max(out.descent, y + b.descent);
       w = Math.max(w, x + b.w);
     }
@@ -635,12 +636,12 @@ export class MathLayout {
       const ix = this.box(n.index, Math.max(size * 0.55, 5));
       lead = Math.max(0, ix.w - 0.3 * size);
       const y = top * 0.45 - ix.descent;
-      items.push(...shift(ix, lead + 0.3 * size - ix.w, y));
+      pushAll(items, shift(ix, lead + 0.3 * size - ix.w, y));
       ascent = Math.max(ascent, -y + ix.ascent);
     }
     const mid = (top + bottom) * 0.35;
     items.push({ k: 'path', d: [['M', lead, mid + 0.06 * size], ['L', lead + 0.12 * size, mid], ['L', lead + 0.3 * size, bottom], ['L', lead + sign, top], ['L', lead + sign + body.w + 0.08 * size, top]], width: th });
-    items.push(...shift(body, lead + sign + 0.04 * size, 0));
+    pushAll(items, shift(body, lead + sign + 0.04 * size, 0));
     return { w: lead + sign + body.w + 0.12 * size, ascent, descent: bottom + th, items };
   }
 
@@ -709,7 +710,7 @@ export class MathLayout {
       let x = 0;
       for (let j = 0; j < cols; j++) {
         const b = r[j];
-        if (b) items.push(...shift(b, x + (colW[j] - b.w) / 2, y));
+        if (b) pushAll(items, shift(b, x + (colW[j] - b.w) / 2, y));
         x += colW[j] + gapX;
       }
       y += rowD[i] + gapY;
@@ -725,10 +726,10 @@ export class MathLayout {
     const open = this.side(n.open, top, bottom, size), close = this.side(n.close, top, bottom, size);
     const items: MathItem[] = [];
     let x = 0;
-    if (n.open) { items.push(...open.items); x = open.w + 0.04 * size; }
-    items.push(...shift(body, x, 0));
+    if (n.open) { pushAll(items, open.items); x = open.w + 0.04 * size; }
+    pushAll(items, shift(body, x, 0));
     x += body.w;
-    if (n.close) { items.push(...shift(close, x + 0.04 * size, 0)); x += close.w + 0.08 * size; }
+    if (n.close) { pushAll(items, shift(close, x + 0.04 * size, 0)); x += close.w + 0.08 * size; }
     return { w: x, ascent: -top + th, descent: bottom + th, items };
   }
 
@@ -752,12 +753,12 @@ export class MathLayout {
     const out: MathBox = { w, ascent: body.ascent, descent: body.descent, items: shift(body, (w - body.w) / 2, 0) };
     if (ob) {
       const y = -body.ascent - gap - ob.descent;
-      out.items.push(...shift(ob, (w - ob.w) / 2, y));
+      pushAll(out.items, shift(ob, (w - ob.w) / 2, y));
       out.ascent = -y + ob.ascent;
     }
     if (ub) {
       const y = body.descent + gap + ub.ascent;
-      out.items.push(...shift(ub, (w - ub.w) / 2, y));
+      pushAll(out.items, shift(ub, (w - ub.w) / 2, y));
       out.descent = y + ub.descent;
     }
     return out;
@@ -813,8 +814,8 @@ export class MathLayout {
     const w = len + 2 * pad;
     const items: MathItem[] = [{ k: 'path', d, width: th }];
     let ascent = -y + 0.2 * size, descent = 0.22 * size;
-    if (ob) { const oy = y - 0.18 * size - ob.descent; items.push(...shift(ob, (w - ob.w) / 2, oy)); ascent = Math.max(ascent, -oy + ob.ascent); }
-    if (ub) { const uy = y + 0.18 * size + ub.ascent; items.push(...shift(ub, (w - ub.w) / 2, uy)); descent = Math.max(descent, uy + ub.descent); }
+    if (ob) { const oy = y - 0.18 * size - ob.descent; pushAll(items, shift(ob, (w - ob.w) / 2, oy)); ascent = Math.max(ascent, -oy + ob.ascent); }
+    if (ub) { const uy = y + 0.18 * size + ub.ascent; pushAll(items, shift(ub, (w - ub.w) / 2, uy)); descent = Math.max(descent, uy + ub.descent); }
     return { w, ascent, descent, items };
   }
 }
