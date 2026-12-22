@@ -2355,6 +2355,9 @@ export class Doc {
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
 
+  /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), not there before it. */
+  addedNow(kind: 'a' | 's', id: number): boolean { return this.tx?.before.get(kind + id) === null; }
+
   begin(label: string): void {
     if (this.tx) return; // nested: fold into the outer transaction
     this.tx = { label, before: new Map(), after: new Map() };

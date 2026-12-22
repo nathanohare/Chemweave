@@ -242,6 +242,11 @@ function runsSound(runs: unknown): boolean {
 /** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
 const noPin = (p: unknown): boolean => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
 
+/** A structure stored in an energy diagram has text for each repeat bracket's count, as a drawing's own has (a number there would stop the diagram drawing). */
+function soundRepeats(drawn: unknown): boolean {
+  return !obj(drawn) || !Array.isArray(drawn.shapes) || drawn.shapes.every((s) => !obj(s) || s.repeat === undefined || typeof s.repeat === 'string');
+}
+
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
 function inner(o: Obj, kind: string): boolean {
   if (!runsSound(o.runs ?? [])) return false;
@@ -264,7 +269,7 @@ function inner(o: Obj, kind: string): boolean {
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
-  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string')))) return false;
+  if (o.energy !== undefined && !(obj(o.energy) && Array.isArray(o.energy.paths) && o.energy.paths.every((p) => obj(p) && Array.isArray(p.points) && p.points.every((q) => obj(q) && typeof q.label === 'string' && soundRepeats(q.drawn))))) return false;
   return true;
 }
 
