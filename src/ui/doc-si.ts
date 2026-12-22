@@ -51,6 +51,8 @@ export interface DocSiHost {
   stopBox?(): void;
   /** In a table cell: its typing starts again from here, so what was typed so far is the document's step of Undo. */
   cellAgain?(): void;
+  /** The document changed under a cell, box, note or header typed into: its typing starts again from the text as it is now. */
+  typingAgain?(): void;
 }
 
 /**
@@ -246,8 +248,11 @@ export class DocSiUI {
       }
     }
     const up = updateSiFields(t, got.view);
+    const before = f.t;
     // (`linked`: the text the link was just made in; what it brings in joins that step, unless the text was typed in since: that step is the typing's)
     if (up.t !== f.t && !f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI')) return;
+    // (a cell, box or note typed into has its own copy of its text: it starts again from the text with the numbers and labels in it)
+    if (up.t !== before) this.host.typingAgain?.();
     if (!say && !up.missing.length) return;
     const parts = [made ? `${made} compound number${made === 1 ? '' : 's'} made` : '', changed.length ? `renumbered by first mention: ${changed.map((x) => `${x.from}→${x.to}`).join(', ')}` : '', up.changed ? `${up.changed} SI label${up.changed === 1 ? '' : 's'} updated` : '', up.missing.length ? `${up.missing.length} point${up.missing.length === 1 ? 's' : ''} at something no longer in the SI` : ''].filter(Boolean);
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
@@ -457,14 +462,14 @@ export class DocSiUI {
   }
 
   /** The SI field, or compound number linked to an SI compound, under a point (its object id), from the laid-out text. */
-  static fieldAt(lay: TextLayout, t: DocText, x: number, y: number): number | null {
+  static fieldAt(lay: TextLayout, t: DocText, x: number, y: number, gone?: DocFile['gone']): number | null {
     if (!t.siLink) return null;
     for (const l of lay.lines) {
       if (y < l.y - l.ascent || y > l.y + l.descent) continue;
       for (const g of l.pieces) {
         if (g.obj === undefined || x < g.x || x > g.x + g.w) continue;
         if (t.objects[g.obj]?.kind === 'si') return g.obj;
-        return isCompoundNumber(t, g.obj) && numberKey(t, g.obj) ? g.obj : null;
+        return isCompoundNumber(t, g.obj) && numberKey(t, g.obj, gone) ? g.obj : null;
       }
     }
     return null;

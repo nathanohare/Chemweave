@@ -95,8 +95,10 @@ export class DocIndexUI {
     if (!f) return;
     const o = await this.askForm({ kind: 'form', type }, 'Insert');
     if (!o || this.host.file() !== f) return;
+    const was = f.t;
     this.host.insertObject(o, type === 'check' ? 'Insert Check Box' : type === 'drop' ? 'Insert Drop-Down' : 'Insert Text Field');
-    f.ed.setCaret(f.ed.end);
+    // (turned away in a protected document: what was selected stays so)
+    if (f.t !== was) f.ed.setCaret(f.ed.end);
   }
 
   /** A form field's settings: its name, its entry (or ticked, or chosen item), the drop-down's items, and its help text. */
@@ -275,7 +277,7 @@ export class DocIndexUI {
   private insertBlock(f: DocFile, o: DocObject, title: string, kind: string, after = false): number | null {
     const ed = f.ed;
     const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: o } } as DocText, kind);
+    if (!ed.update({ ...f.t, objects: { ...f.t.objects, [id]: o } } as DocText, kind)) return null;
     const h = insertTitledBlock(ed, id, title, after);
     return h === null ? null : h + 1;
   }

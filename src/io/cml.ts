@@ -26,6 +26,7 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
+import { drawnHaptoKekule, type HaptoKekule } from '../chem/hapto-kekule';
 import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
@@ -321,6 +322,14 @@ function shapeWedgesRead(c: Contents, wedges: Map<number, { display: 'wedge' | '
   for (const b of c.bonds) { const w = d.bonds.get(b.id); if (w && wedges.has(b.id)) { b.display = w.display; b.a1 = w.a1; b.a2 = w.a2; } }
 }
 
+/** The ligands drawn with a line from a metal to each of their atoms, as Doc.valenceSum counts them (chem/hapto-kekule.ts); null when there is none. */
+function lineKekule(atoms: Atom[], bonds: Bond[]): HaptoKekule | null {
+  const metals = new Set(atoms.filter((a) => isMetalAtom(a)).map((a) => a.id));
+  if (!metals.size || bonds.filter((b) => metals.has(b.a1) || metals.has(b.a2)).length < 3) return null;
+  const here = new Set(atoms.filter((a) => !a.multi).map((a) => a.id));
+  return drawnHaptoKekule(shapeDoc({ captions: [], arrows: [], shapes: [], atoms: atoms.filter((a) => here.has(a.id)), bonds: bonds.filter((b) => here.has(b.a1) && here.has(b.a2)) }));
+}
+
 interface BondStat { sum: number; drawn: number; aromatic: boolean; /** Its N, O and S neighbours by aromatic bonds: two for an N-heterocyclic carbene's carbon. */ hetero: number; /** The bonds that count for a singlet: double bonds to metals (a Fischer carbene's) left out, single ones kept. */ own: number }
 const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, hetero: 0, own: 0 };
 
@@ -328,7 +337,8 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, hetero: 0, own: 
  * Each atom's bond orders that count toward its valence, its hydrogen atoms drawn, and whether it
  * has an aromatic bond, in one pass over the bonds. Counted as the drawing counts them
  * (Doc.valenceSum): not dative, hydrogen, ionic or partial bonds, and bonds to metals only as far
- * as the atom's next normal valence has room (PMe3 on a metal has no P–H, a bridging Cl no H).
+ * as the atom's next normal valence has room (PMe3 on a metal has no P–H, a bridging Cl no H);
+ * the lines from a metal to each atom of a ring or an allyl take none.
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   let around: Map<number, Bond[]> | undefined;
@@ -337,6 +347,7 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
     return around.get(id) ?? [];
   };
   const at = new Map(atoms.map((a) => [a.id, a]));
+  const lines = lineKekule(atoms, bonds);
   const acc = new Map<number, { own: number; toMetal: number; metalOne: number; drawn: number; aromatic: boolean; hetero: number; arom: number }>();
   const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, metalOne: 0, drawn: 0, aromatic: false, hetero: 0, arom: 0 }); return s; };
   for (const b of bonds) {
@@ -346,10 +357,11 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       const s = get(id), other = at.get(otherId);
       if (b.order === 1.5) { s.aromatic = true; if (other?.z === 7 || other?.z === 8 || other?.z === 16) s.hetero++; }
       // (a hydrogen or ionic bond to a drawn H isn't that atom's H: only bonds that count do)
-      if (outsideValence(b)) continue;
+      if (outsideValence(b) || lines?.spokes.has(b.id)) continue;
       if (other?.z === 1 && !other.label) s.drawn++;
-      if (isMetalAtom(other)) { s.toMetal += b.order; if (b.order < 2) s.metalOne += b.order; }
-      else { s.own += b.order; if (b.order === 1.5) s.arom++; }
+      const order = lines?.kekule.get(b.id) ?? b.order;
+      if (isMetalAtom(other)) { s.toMetal += order; if (order < 2) s.metalOne += order; }
+      else { s.own += order; if (b.order === 1.5) s.arom++; }
     }
   }
   // (each atom's bonds that count, for an ylide's carbanion next to its onium: chem/elements.ts, givesPairToMetal)
@@ -367,6 +379,7 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   for (const [id, s] of acc) {
     const a = at.get(id);
     let toMetal = s.toMetal;
+    if (lines?.anions.has(id)) s.own += 1;
     // (an uncharged O, S, Se or Te between two aromatic bonds gives a lone pair: they count as single, as Doc.valenceSum counts them)
     if (a && s.arom === 2 && !a.label && !a.charge && AROMATIC_CHALCOGENS.has(a.z)) s.own -= 1;
     if (toMetal && a && !a.label && !isMetalAtom(a)) {
