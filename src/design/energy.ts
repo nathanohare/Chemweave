@@ -1279,11 +1279,11 @@ function structureMark(q: EnergyPoint): number {
   for (const a of q.geom ?? []) say(a.el, a.x, a.y, a.z);
   if (q.view) say(q.view);
   if (q.flat) say(q.flat);
-  if (q.drawn) {
-    for (const a of q.drawn.atoms) say(a.x, a.y, a.z, a.label, a.s, a.charge);
-    for (const c of q.drawn.captions) say(c.x, c.y, c.wrap, c.runs.map((r) => [r.text, r.size]));
-    for (const r of q.drawn.arrows) say(r.tail, r.head, r.sweep);
-    for (const s of q.drawn.shapes) say(s.x1, s.y1, s.x2, s.y2);
+  if (q.drawn) { // (a stored drawing may hold only some of these lists)
+    for (const a of q.drawn.atoms ?? []) say(a.x, a.y, a.z, a.label, a.s, a.charge);
+    for (const c of q.drawn.captions ?? []) say(c.x, c.y, c.wrap, c.runs.map((r) => [r.text, r.size]));
+    for (const r of q.drawn.arrows ?? []) say(r.tail, r.head, r.sweep);
+    for (const s of q.drawn.shapes ?? []) say(s.x1, s.y1, s.x2, s.y2);
   }
   return h;
 }
