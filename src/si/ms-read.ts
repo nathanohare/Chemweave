@@ -19,6 +19,7 @@ import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
 import { pdfTask } from '../render/pdfjs';
+import { goesOnAsSentence } from './caption-sentence';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
@@ -28,7 +29,7 @@ import { pushAll } from '../io/min-max';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 9;
+export const READER_VERSION = 10;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -66,12 +67,10 @@ export interface ReadOptions {
 }
 
 const CAPTION = /^(Scheme|Table|Figure|Fig\.|Chart)\s*(S?\d+)\b/i;
-/** What follows the number in a sentence about a figure or table ("Figure S2 shows the…", "Table 1, entry 3, gave"), not in its caption. */
-const ABOUT_ONE = /^(?:\s+(?:shows?|lists?|gives?|summari[sz]es|illustrates|depicts|presents|displays|contains|compares|indicates|reveals|demonstrates|reports|describes|provides|outlines|includes|suggests|confirms|and|is|was|are|were|has)|,\s*entr(?:y|ies))\s/;
 /** A caption's label at the start of a paragraph or line, or null (none, or a sentence about the figure). */
 const captionStart = (text: string): RegExpExecArray | null => {
   const m = CAPTION.exec(text);
-  return m && !ABOUT_ONE.test(text.slice(m[0].length)) ? m : null;
+  return m && !goesOnAsSentence(text.slice(m[0].length)) ? m : null;
 };
 const BOLD_FONT = /(bold|black|heavy|semibold|demi|-bd\b|,bold)/i;
 const ITALIC_FONT = /(italic|oblique|-it\b|,italic|-bdit\b|-boldit)/i;

@@ -166,7 +166,7 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
 const short = (s: string): string => (s.length > 60 ? `${[...s.slice(0, 118)].slice(0, 59).join('').trimEnd()}…` : s);
 
 /** Pictures the compile can't place (compile-doc.ts pictureObject). */
-const NOT_PRINTED = /\.(?:tiff?|emf|wmf)$/i;
+const NOT_PRINTED = /\.(?:tiff?|emf|wmf|eps|heic|heif|avif)$/i;
 
 /** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {

@@ -16,6 +16,7 @@ import { pyFloat } from './pyjson';
 import { after, guarded, guardedAt, notAfter } from '../regex-behind';
 import { oneSpace, trimChars, trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
+import { goesOnAsSentence } from './caption-sentence';
 import { CELL_NOTE, drBeforeLabel, drPattern } from './dr';
 
 const NORM: Record<string, string> = {
@@ -747,12 +748,14 @@ export function tableRecords(table: Table): Rec[] {
 type Box = readonly number[];
 const overlapX = (a: Box, b: Box): number => Math.min(a[2], b[2]) - Math.max(a[0], b[0]);
 const centreInside = (inner: Box, outer: Box, slack = 0): boolean => { const cx = (inner[0] + inner[2]) / 2; return outer[0] - slack <= cx && cx <= outer[2] + slack; };
-const CAPTION_START = /^(scheme|table|figure|fig\.|chart)\s*S?\d/i;
+const CAPTION_START = /^(?:scheme|table|figure|fig\.|chart)\s*S?\d+/i;
+/** Whether a line is a caption, not a sentence about the figure (as ms-read.ts tells them apart). */
+const startsCaption = (text: string): boolean => { const m = CAPTION_START.exec(text); return !!m && !goesOnAsSentence(text.slice(m[0].length)); };
 
 /** Mark the lines of body-text paragraphs (body) so that they are not taken for figure labels. */
 export function markBody(lines: Line[]): void {
   const cy = (L: Line): number => (L.bbox[1] + L.bbox[3]) / 2;
-  const skip = (L: Line): boolean => !!L.footnote || !!L.in_table || CAPTION_START.test(L.text);
+  const skip = (L: Line): boolean => !!L.footnote || !!L.in_table || startsCaption(L.text);
   const nextRow = (L: Line, B: Line): boolean => { const size = Math.max(B.size ?? 10, 1); const d = Math.abs(cy(L) - cy(B)); return 0.5 * size <= d && d <= 2.0 * size && overlapX(L.bbox, B.bbox) > 0; };
   const sameRow = (L: Line, B: Line): boolean => { const size = Math.max(B.size ?? 10, 1); return Math.abs(cy(L) - cy(B)) < 0.5 * size && Math.min(Math.abs(L.bbox[0] - B.bbox[2]), Math.abs(B.bbox[0] - L.bbox[2])) < 2 * size; };
   const free = lines.filter((L) => !skip(L));
@@ -968,7 +971,7 @@ function underFigure(L: Line, above: Line[]): boolean {
   const near = above.filter((o) => o !== L && overlapX(o.bbox, L.bbox) > 0 && -0.3 * size <= L.bbox[1] - o.bbox[3] && L.bbox[1] - o.bbox[3] <= 3 * size);
   if (!near.length) return false;
   const o = near.reduce((m, x) => (x.bbox[3] > m.bbox[3] ? x : m));
-  if (o.footnote || o.in_table || CAPTION_START.test(o.text)) return true;
+  if (o.footnote || o.in_table || startsCaption(o.text)) return true;
   if (words(o.text).length > 10) return false;
   const a = annotateText(o.text);
   return !!(a.ids.length || hasValues(a));

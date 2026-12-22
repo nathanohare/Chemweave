@@ -45,6 +45,16 @@ describe('Import SI', () => {
     const c = readData('Colorless oil (45 mg, 90%). >20:1 dr. 97:3 er.');
     expect(c.values).toMatchObject({ dr: { value: '>20:1' }, ee: { value: '97:3 er' } });
     expect(c.unrecognised).toEqual([]);
+    // (one in running text is that text's: nothing is cut out of it)
+    const nmr = '1H NMR (400 MHz, CDCl3) of the 10:1 dr mixture: δ 7.26 (m, 5H), 3.61 (s, 3H).';
+    expect((readData(nmr).values.nmr as unknown as { text: string }[])[0].text).toBe(nmr);
+    const listed = '1H NMR (500 MHz, CDCl3), 10:1 dr, δ 7.45 (d, J = 8.0 Hz, 2H), 7.30 (s, 1H).';
+    expect((readData(listed).values.nmr as unknown as { text: string }[])[0].text).toBe(listed);
+    expect(I.isData('The crude 3:1 dr mixture was dissolved in MeOH and stirred for 2 h.')).toBe(false);
+    expect(readData('Colorless oil (45 mg, 90%). 10:1 dr, obtained as a mixture of rotamers.').unrecognised.join(' ')).toContain('mixture of rotamers');
+    // (a ratio with a label of its own is not the dr after it)
+    for (const own of ['er 97:3 dr 10:1', 'E/Z 95:5 dr 10:1', 'rr 93:7 d.r. 10:1', '12:30 dr 10:1']) expect(I.parseDr(own).value).toBe('10:1');
+    expect(readData('Colorless oil (45 mg, 90%). er 97:3 dr 10:1.').values).toMatchObject({ dr: { value: '10:1' }, ee: { value: '97:3 er' } });
     // (a time before a dr that has its own ratio after it is none)
     expect(I.parseDr('at 12:30:45 dr 5:1').value).toBe('5:1');
   });
@@ -57,6 +67,8 @@ describe('Import SI', () => {
     expect(ion('HRMS EI− m/z')).toBe('EI−');
     expect(ion('HREIMS m/z')).toBe('EI');
     expect(ion('HRMS EI-70 eV, m/z')).toBe('EI');
+    for (const dash of ['HREIMS– calcd', 'HREIMS–m/z']) expect(I.parseHrms(`${dash} 185.9904, found 185.9901.`)[0].ionization).toBe('EI');
+    expect(I.parseHrms('HRESIMS-calcd 185.9904, found 185.9901.')[0].ionization).toBe('ESI');
     const c = readData('HREIMS− m/z calcd for C6F6 185.9904, found 185.9901.');
     expect(c.values.hrms).toMatchObject({ ionization: 'EI−', adduct: '[M]−•' });
   });
@@ -108,6 +120,7 @@ describe('Manuscript Check', () => {
   it('takes a sentence about a table for no caption', () => {
     expect(whereOf(p('Table S2. Scope of the reaction') + table)).toContain('Table S2');
     expect(whereOf(p('Table S2 shows the scope of the reaction.') + table)).not.toContain('Table S2');
+    for (const said of ['showed the scope.', 'can be found below.', 'shows']) expect(whereOf(p(`Table S2 ${said}`) + table)).not.toContain('Table S2');
     // (the caption is found past the sentence)
     expect(whereOf(p('Table 1. Scope') + p('Table 2 lists the conditions.') + table)).toContain('Table 1');
   });

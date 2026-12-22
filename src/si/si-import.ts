@@ -24,6 +24,7 @@ import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { drBeforeLabel, drPattern } from './dr';
+import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -121,18 +122,7 @@ const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:gener
 const GP_LABEL = rx('^\\s*[-–—]?\\s*\\(?(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)?(?=[\\s:.,)–—-]|$)');
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
-// the verbs of a sentence about a figure; those that can be nouns in a caption ("plots of", "reports") only before an article
-const SENTENCE_VERB = /(?:^|[\s,)])(?:(?:shows?|showed|shown|is|are|was|were|has|have|had|depicts?|illustrates?|presents?|gives?|gave|summari[sz]es?|compares?|contains?|describes?|provides?|demonstrates?|indicates?|reveals?|confirms?|suggests?|supports?|represents?|includes?|can|may|should|will|must)(?![\p{L}\d-])|(?:lists?|plots?|reports?|displays?|details?|outlines?)\s+(?:the|an?|all|both|how|our|its|these|those|this|that)\s)/u;
-/**
- * Whether the text after a figure's or table's number goes on as a sentence ("Figure S2 shows the curve", "Figure S2a–c,
- * below, show …"): no caption. A caption can start in lower case too ("Figure S1 cyclic voltammogram of 2a") or with a
- * comma ("Figure S2, related to Figure 1"): a sentence has its verb near its start.
- */
-export const goesOnAsSentence = (rest: string): boolean => {
-  const said = rest.replace(/^\s?[–—-]\s?(?:S?\d{1,3}[a-z]?|[a-z])(?![\p{L}\d-])/u, '').replace(/^\s[a-z](?=\s)/, '').replace(/^\s*\([^()]{0,60}\)/, '');
-  if (!/^\s*(?:,\s*)?\p{Ll}/u.test(said)) return false;
-  return SENTENCE_VERB.test((/^[^.:;]{0,120}/.exec(said)?.[0] ?? '').split(/\s+/).slice(0, 9).join(' ') + ' ');
-};
+export { goesOnAsSentence };
 const CAPTION = rx('^(?:Scheme|Figure|Fig\\.|Table|Chart)\\s+S?\\d+[A-Za-z]?\\b', '', (m, t) => !goesOnAsSentence(t.slice(m.index + m[0].length)), false);
 
 /** A compound's name rather than a sentence or a heading. */
@@ -238,9 +228,9 @@ export const KEYS: [string, RegExp][] = [
     // (a percentage ee, or a ratio before er, does not go on from a word or a point)
     (m, t) => !/^[\d<≤>≥]/.test(m[0]) || notFollowing(WORD_POINT)(m, t), false)],
   ['yield', rx('\\b(?:[Ii]solated\\s+)?[Yy]ield\\s*:')],
-  // (the ratio first, "10:1 dr", or after it, "dr 10:1")
-  ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b|d\\.\\s?r\\.)', '',
-    (m, t) => (/^\D*r/.test(m[0]) ? notFollowing(WORD)(m, t) : ownDr(m, t)), false)],
+  // (the ratio first only as a sentence of its own, "10:1 dr.": in running text, "the 10:1 dr mixture", it would cut that text in two)
+  ['dr', rx('(?:d\\.\\s?r\\.|dr)(?=\\s*[=:>]|\\s+\\d|\\s*\\()|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s?(?=[.;]|$)|d\\.\\s?r\\.\\s?(?=[.;]|$|[A-Z\\d<>≥≤]))', '',
+    (m, t) => (/^\D*r/.test(m[0]) ? notFollowing(WORD)(m, t) : /(?:^|[.;]\s?)$/.test(t.slice(Math.max(0, m.index - 2), m.index)) && ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
   ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
 ];
@@ -403,8 +393,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = /^[+⁺\-−–⁻]$/.test(brackets) ? `EI (${brackets})` : `EI, ${value.ionization}`;
   } else if (head) {
     const inline = search(rx('(ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)'), head[0]);
-    // (a sign right after the name is the ion's: "HREIMS− m/z"; a dash apart from it, or before a word, is the sentence's)
-    if (inline) value.ionization = inline.group(1)! + (/^[-−–⁻](?=\s*(?:$|[,;:([]|m\s?\/|calc|found))/i.test(rest) ? '−' : '');
+    // (a sign right after the name is the ion's: "HREIMS− m/z"; a dash apart from it, a long one, or one that joins a word is the sentence's)
+    if (inline) value.ionization = inline.group(1)! + (/^(?:[−⁻](?=\s*(?:$|[,;:([]|m\s?\/|calc|found))|-(?=\s|$|[,;:(]))/i.test(rest) ? '−' : '');
   }
   const a = search(ADDUCT, text);
   if (a) value.adduct = adductIn(a[0]);
@@ -752,11 +742,8 @@ const DR_LABELLED = rx(`(?:d\\.\\s?r\\.|dr)\\s*[=:]?\\s*(?P<v>[>≥]?\\s*${drPat
 
 /** A dr with its label after it ("10:1 dr", "90:5:5 d.r."). */
 const DR_AFTER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b|d\\.\\s?r\\.)', '', ownDr, false);
-/** The dr a text gives, its label before the ratio or after it; the first of them. */
-const drIn = (text: string): ReturnType<typeof search> => {
-  const after = search(DR_AFTER, text), before = search(DR_LABELLED, text);
-  return after && (!before || after.index < before.index) ? after : before;
-};
+/** The dr a text gives: the ratio after its label ("er 97:3 dr 10:1" is 10:1), else the one before it. */
+const drIn = (text: string): ReturnType<typeof search> => search(DR_LABELLED, text) ?? search(DR_AFTER, text);
 
 export function parseDr(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
