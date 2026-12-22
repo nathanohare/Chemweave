@@ -11,6 +11,7 @@ export function guideSpot(mode: string, toolKind?: string): { page: string; anch
     fragment: 'text-periodic-table-and-fragmentation', arrow: 'arrows-mechanism-symbols-shapes-and-brackets',
     symbol: 'arrows-mechanism-symbols-shapes-and-brackets', shape: 'arrows-mechanism-symbols-shapes-and-brackets',
     bracket: 'arrows-mechanism-symbols-shapes-and-brackets', line: 'arrows-mechanism-symbols-shapes-and-brackets',
+    attach: 'arrows-mechanism-symbols-shapes-and-brackets', hdot: 'arrows-mechanism-symbols-shapes-and-brackets',
     mark: 'arrows-mechanism-symbols-shapes-and-brackets',
   };
   return { page: 'guide/drawing.md', anchor: (toolKind && tools[toolKind]) || '' };

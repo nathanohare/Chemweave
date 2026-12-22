@@ -249,7 +249,7 @@ export const COMMAND_NAMES: Record<string, string> = {
   'turn-ccw-1': 'Rotate 1° Counterclockwise', 'turn-cw-1': 'Rotate 1° Clockwise',
   'turn-ccw-15': 'Rotate 15° Counterclockwise', 'turn-cw-15': 'Rotate 15° Clockwise',
   'rotate-dialog': 'Rotate by an Angle…', scale: 'Scale…',
-  'attach-wavy': 'Attachment Point: Wavy Bond', 'attach-star': 'Attachment Point: Star', 'attach-numbered': 'Attachment Point: Numbered', 'attach-remove': 'Remove Attachment Point',
+  'attach-wavy': 'Attachment Point: Wavy Bond', 'attach-star': 'Attachment Point: Star', 'attach-numbered': 'Attachment Point: Numbered', 'attach-bead': 'Attachment Point: Polymer Bead', 'h-dot': 'H-Dot', 'h-dash': 'H-Dash', 'attach-remove': 'Remove Attachment Point',
   'turn-3d': '3-D Rotation…', 'flatten-3d': 'Flatten (forget 3-D depth)', 'newman-projection': 'Newman Projection…', 'edit-newman': 'Edit Newman Projection…', 'unlink-newman': 'Unlink from Structure', 'torsion-chart': 'Torsional Energy Chart…', 'edit-torsion': 'Edit Torsional Energy Chart…', 'copy-torsion-data': 'Copy Chart Data',
   'depth-shading': 'Depth Shading', 'depth-shading-settings': 'Depth Shading Settings…',
   'reaction-right': 'Reaction: Arrow and Copy to the Right', 'reaction-left': 'Reaction: Arrow and Copy to the Left',
