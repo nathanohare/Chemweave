@@ -140,7 +140,7 @@ import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
-import { relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
+import { relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
@@ -149,7 +149,7 @@ import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
-  arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
+  arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
   isElbow,
 } from '../objects';
@@ -7235,7 +7235,11 @@ export class Editor {
 
   /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
   private movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
-    return brackets.some((id) => !this.sel.shapes.has(id)) ? selectionBox(this.doc, { ...this.sel, shapes: new Set([...this.sel.shapes, ...brackets]) }, this.measure()) : this.selBox();
+    const shapes = new Set([...this.sel.shapes, ...brackets]);
+    let box = shapes.size > this.sel.shapes.size ? selectionBox(this.doc, { ...this.sel, shapes }, this.measure()) : this.selBox();
+    // (a pair drawn as one shape reaches to its other half)
+    for (const id of shapes) { const s = this.doc.shapes.get(id); if (s?.kind === 'bracket' && s.pair) { const p = paintedBox(s, this.doc.style.lineWidth); box = box ? unionRect(box, p) : p; } }
+    return box;
   }
 
   private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
@@ -7888,7 +7892,7 @@ export class Editor {
     const boxes = us.map((u) => u.box);
     const shape = inferGrid(boxes);
     if (!shape) return false;
-    return this.applyGrid(us, { kind: shape.kind, cols: shape.cols, gap: usualGap(boxes, this.doc.style.bondLength) }, 'Clean Up: Arrange');
+    return this.applyGrid(us, { kind: shape.kind, cols: shape.cols, gap: usualGap(boxes, this.doc.style.bondLength) }, 'Clean Up: Arrange', true);
   }
 
   /** Where Arrange in a Grid would move things, without moving them (for its preview). */
@@ -7903,9 +7907,20 @@ export class Editor {
     return gridOffsets(us.map((u) => u.box), { anchors, ...how });
   }
 
-  private applyGrid(us: ReturnType<typeof units>, how: GridHow, label: string): boolean {
+  /** Clean Up's arranging was left out, since it would have put atoms inside another structure's repeat brackets. */
+  private gridHeld = false;
+
+  /** `keep`: only where every pair of repeat brackets holds the same atoms after it. */
+  private applyGrid(us: ReturnType<typeof units>, how: GridHow, label: string, keep = false): boolean {
     const off = this.gridMoves(us, how);
     if (off.every((d) => Math.hypot(d.x, d.y) < 0.05)) return false;
+    const was = keep ? repeatReadings(this.doc) : null;
+    if (was?.size) {
+      const trial = new Doc();
+      trial.loadFrom(this.doc);
+      trial.bulk(() => us.forEach((u, i) => moveUnit(trial, u, off[i])));
+      if (!sameRepeats(trial, was)) { this.gridHeld = true; return false; }
+    }
     this.doc.edit(label, () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
@@ -8078,9 +8093,9 @@ export class Editor {
    * tried for ring systems that need untangling. Returns which way was used (and how many there
    * are), false when there was nothing to change (an already tidy structure is left as it is), or
    * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond or a chiral axis,
-   * or 'brackets' because none keeps its repeat brackets round the same atoms.
+   * or 'brackets' because none keeps its repeat brackets round the same atoms (`only`: none but the one on the page does).
    */
-  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string } {
+  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string; only?: true } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
@@ -8088,7 +8103,7 @@ export class Editor {
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
-    this.bracketsHeld = false;
+    this.bracketsHeld = this.gridHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
@@ -8104,7 +8119,7 @@ export class Editor {
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return this.bracketsHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
+      return this.bracketsHeld || this.gridHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -8121,7 +8136,7 @@ export class Editor {
     return { k: 0, of: options.length, label: options[0][0].label };
   }
 
-  private nextCleanUp(c: { version: number; options: CleanUpOption[][]; k: number }): false | { k: number; of: number; label: string } {
+  private nextCleanUp(c: { version: number; options: CleanUpOption[][]; k: number }): false | { k: number; of: number; label: string; only?: true } {
     const of = c.options.length;
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
@@ -8131,9 +8146,10 @@ export class Editor {
       const k = (from + n) % of;
       if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
-    if (c.k === from) this.bracketsHeld = was;
+    const only = c.k === from;
+    if (only) this.bracketsHeld = was;
     c.version = this.doc.version;
-    return { k: c.k, of, label: c.options[c.k][0].label };
+    return { k: c.k, of, label: c.options[c.k][0].label, ...(only ? { only } : {}) };
   }
 
   /**

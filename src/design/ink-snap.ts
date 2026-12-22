@@ -7,6 +7,7 @@ import type { Atom, Doc } from '../model';
 import { drawnLines } from '../objects';
 import { ASCENT, DESCENT, offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
 import { lineNear, thinLine } from './ink';
+import { pushAll } from '../io/min-max';
 
 /** More points than this along a stroke tell nothing more. */
 const MOST_POINTS = 2000;
@@ -173,13 +174,15 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
   const over = (p: Vec) => p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2 && lineNear(path, width, p, near);
   const atoms: number[] = [], bonds: number[] = [], ends: [Vec, Vec][] = [], labels: Rect[] = [];
   for (const a of doc.atoms.values()) {
+    // (the middle of a hapto ligand is a point nothing is drawn at)
+    if (a.multi) continue;
     // (a long label, such as OCH2CH2CH3, reaches far from its atom)
     if (a.x < x1 - 20 * bondLength || a.x > x2 + 20 * bondLength || a.y < y1 - 3 * bondLength || a.y > y2 + 3 * bondLength) continue;
     const on = a.label || a.z !== 6 ? boxes(a).filter((b) => some.some((p) => inRect(b, p))) : [];
     if ((!on.length && !over(a)) || !ok(a.id)) continue;
     atoms.push(a.id);
     ends.push([a, a]);
-    labels.push(...on);
+    pushAll(labels, on);
   }
   for (const b of doc.bonds.values()) {
     const a1 = doc.atoms.get(b.a1), a2 = doc.atoms.get(b.a2);
@@ -192,7 +195,7 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
       // (along it, not only across it)
       return n > 5 && alongBond(stroke, p, q, r) > 0.5;
     });
-    if (on.length && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push(...on); }
+    if (on.length && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); pushAll(ends, on); }
   }
   if (!ends.length) return null;
   const by = some.filter((p) => ends.some((e) => lineNear(e, width, p, near)) || labels.some((b) => inRect(b, p))).length;

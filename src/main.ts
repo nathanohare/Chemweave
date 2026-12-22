@@ -5296,6 +5296,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when Clean Up is pressed again and only the layout on the page keeps the repeat groups. */
+const NO_OTHER = 'No other layout keeps the same atoms inside the repeat brackets, so the structures stay as they are.';
+
 /** Said when it left some of the structures as drawn for that and laid out the rest. */
 const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
 
@@ -5309,6 +5312,7 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
+  else if (r.only) flash(NO_OTHER, 5000);
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
   else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
@@ -19399,7 +19403,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
-    nmrPanel.attach(panel, []);
+    nmrPanel.attach(panel, [], true);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;

@@ -242,9 +242,11 @@ function runsSound(runs: unknown): boolean {
 /** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
 const noPin = (p: unknown): boolean => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
 
-/** A structure stored in an energy diagram has text for each repeat bracket's count, as a drawing's own has (a number there would stop the diagram drawing). */
+/** A structure stored in an energy diagram has its lists of atoms and bonds, and text for each repeat bracket's count, as a drawing's own has (without them the diagram could not be drawn again). */
 function soundRepeats(drawn: unknown): boolean {
-  return !obj(drawn) || !Array.isArray(drawn.shapes) || drawn.shapes.every((s) => !obj(s) || s.repeat === undefined || typeof s.repeat === 'string');
+  if (!obj(drawn)) return true;
+  if (![drawn.atoms, drawn.bonds].every((l) => l === undefined || (Array.isArray(l) && l.every(obj)))) return false;
+  return !Array.isArray(drawn.shapes) || drawn.shapes.every((s) => !obj(s) || s.repeat === undefined || typeof s.repeat === 'string');
 }
 
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */

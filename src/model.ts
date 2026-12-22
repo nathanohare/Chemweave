@@ -2361,8 +2361,10 @@ export class Doc {
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
 
-  /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), not there before it. */
-  addedNow(kind: 'a' | 's', id: number): boolean { return this.tx?.before.get(kind + id) === null; }
+  /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), or in the step it joins (amend), not there before it. */
+  addedNow(kind: 'a' | 's', id: number): boolean { return !!this.tx && (this.tx.before.get(kind + id) === null || this.joins?.before.get(kind + id) === null); }
+  /** The step an amend under way joins. */
+  private joins: UndoEntry | undefined;
 
   begin(label: string): void {
     if (this.tx) return; // nested: fold into the outer transaction
@@ -2464,6 +2466,7 @@ export class Doc {
     const last = onto === undefined || top === onto ? top : undefined;
     this.begin(label);
     const tx = this.tx!;
+    this.joins = last;
     try {
       fn();
       if (tx.before.size) followPins(this, tx.before);
@@ -2471,6 +2474,7 @@ export class Doc {
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
     } finally {
       this.tx = null;
+      this.joins = undefined;
     }
     if (!tx.before.size) return;
     // a change made after an undo: what was undone can't be redone over it any more (as commit does)

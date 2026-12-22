@@ -200,7 +200,8 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const bracketsOf = repeatBracketsOf(doc);
   const own = new Set<number>();
   for (const u of us) for (const id of u.atoms.length ? bracketsOf(new Set(u.atoms)) : []) {
-    if (u.shapes.includes(id) || own.has(id)) continue;
+    // (empty brackets that were there before a structure just pasted inside them stay where they are)
+    if (u.shapes.includes(id) || own.has(id) || (!doc.addedNow('s', id) && u.atoms.every((a) => doc.addedNow('a', a)))) continue;
     own.add(id);
     u.shapes.push(id);
     // (a frame round its contents keeps its own box)
