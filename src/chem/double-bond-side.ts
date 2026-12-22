@@ -1,5 +1,6 @@
 import { Doc, type Atom, type Bond } from '../model';
 import { dot, norm, perp, sub } from '../geom';
+import { asDrawn } from './hybrid';
 import { ringsThroughBond } from './rings-through-bond';
 
 /**
@@ -23,6 +24,7 @@ export function chainSide(doc: Doc, p: Atom, q: Atom): number {
  * from atom `a`; none for a single bond, a circled one, or one between two rings (the drawing works that out).
  */
 export function lineOffsets(doc: Doc, b: Bond, a: Atom, gap: number): number[] | undefined {
+  b = asDrawn(b);
   if (b.order === 3) return [0, gap, -gap];
   if (b.order !== 2 && (b.order !== 1.5 || b.circle)) return undefined;
   const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
