@@ -683,7 +683,7 @@ export function noRoomForDouble(doc: Doc, t: Template, at: readonly (number | nu
     if (o === 2) doubles.push(k);
   });
   const ring = doubles.length > 1 ? ringBonds(t) : [];
-  return !takesBonds(a, Math.ceil(used - 1e-6) + Math.max(1, doubles.filter((k) => !ring[k]).length));
+  return !takesBonds(a, Math.ceil(used - 1e-6) + Math.max(1, doubles.filter((k) => !ring[k]).length), doc);
 }
 
 /** Whether each of the template's bonds is in a ring, its own or one it closes through the drawing (`links`). */

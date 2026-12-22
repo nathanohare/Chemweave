@@ -887,8 +887,10 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
     const old = !saved.startsWith(KEY_2) && structureKey(doc, frag, saved) === saved;
     const key = old ? structureKey(doc, frag, KEY_2, (id) => (before.get('a' + id) as Atom | null | undefined) ?? doc.atoms.get(id)) : saved;
     // (nor can it say how many units a numbered repeat group had: a bracket edited there draws it again)
-    if (structureKey(doc, frag) === key && !(old && bracketTouched && hasNumbered(doc, frag))) continue;
-    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key } } });
+    const same = structureKey(doc, frag) === key;
+    if (same && !(old && bracketTouched && hasNumbered(doc, frag))) continue;
+    // (its key is then no longer that of the structure as it is now, or the recalculation would find nothing to do)
+    if (old) doc.updateShape(s.id, { newman: { ...d, link: { ...link, key: same ? `${key}|?` : key } } });
     stale.push(s.id);
   }
   return stale;

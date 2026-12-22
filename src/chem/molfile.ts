@@ -746,7 +746,7 @@ const MAX_TWIN = 200;
  * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
-function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
+export function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);
   for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
@@ -996,9 +996,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (!a.label || a.group || isMetalAtom(a)) continue;
-    const mb = metalBonds(id);
-    if (!mb.length) continue;
-    const own = metalEnds(doc, id);
+    const own = metalEnds(doc, id), mb = metalBonds(id);
+    if (!mb.length && !own.size) continue;
     if (own.size) {
       for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives) { dative.add(bid); if (files) fileDonor.add(bid); } }
       continue;

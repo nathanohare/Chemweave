@@ -177,14 +177,18 @@ export function writeLabelStereo(labels: readonly LabelAtoms[], atoms: Place[], 
  * label: each centre's wedge or hash (`bonds`: 1 wedge, 6 hash from atom `a`, else 0 or 4) the way the
  * label's mark says, none at any other atom, and each double bond on the label's side. A centre with no
  * wedge, or a double bond marked cis or trans (3), isn't the label's, whose next save would claim an R/S
- * or E/Z the file never gave: only one writeLabelStereo itself can't show passes.
+ * or E/Z the file never gave: only one writeLabelStereo itself can't show passes. Nor is a double bond the
+ * file lays out cis or trans where the label says neither (`open`: the label's bonds that could be either,
+ * by the molfile writer's rule, which marks them 3): the label would lose the file's E or Z.
  */
-export function hasLabelStereo(g: MiniGraph, atoms: readonly Place[], bonds: readonly FlatBond[]): boolean {
+export function hasLabelStereo(g: MiniGraph, atoms: readonly Place[], bonds: readonly FlatBond[], open: readonly { a: number; b: number }[] = []): boolean {
   const label = { base: 0, g }, n = g.atoms.length;
   const nbrs = neighbours(atoms.length, bonds);
   const named = namedAtoms(label, nbrs);
   const wedges = bonds.filter((b) => b.order === 1 && b.stereo && b.a < n && b.b < n);
   if (wedges.some((b) => (b.stereo !== 1 && b.stereo !== 6) || !g.atoms[b.a].chiral)) return false;
+  const said = (a: number, b: number) => !!g.atoms[a].dbl?.some((d) => d.to === g.atoms[b].sid);
+  if (open.some(({ a, b }) => !said(a, b) && !said(b, a) && bonds.some((x) => ((x.a === a && x.b === b) || (x.a === b && x.b === a)) && x.order === 2 && x.stereo !== 3))) return false;
   return g.atoms.every((atom, k) => {
     if (atom.chiral) {
       const refs = centreRefs(label, k, atom.chiral, nbrs);

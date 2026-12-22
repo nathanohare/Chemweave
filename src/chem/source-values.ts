@@ -228,6 +228,11 @@ const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|f
 const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicides?|weed killers?|growth regulator|emulsifiable|\d{1,3}(?:\.\d)?[- ]?EC?(?![\w.+-])|tordon|abate|prowl|isobac|mitc-fume|dursban)\b/i;
 /** An ignition temperature written where a flash point should be: "Ignition temperature >300 °C", "Ignites in air at about 752 °F", "Autoignition: 867 °F"; or an explosion's: "explodes in air at 187C". */
 const IGNITION = /(?:\b|auto|self)[- ]?ignit(?:es|ion)\b|\bexplodes\b/i;
+/**
+ * A mixture's flash point: a remark that gives the compound's share of it, "(60% MEKP)", "/Chlorinated camphene 60%/"
+ * (under 90%: a grade of 95% is the compound), or "Combustible solution".
+ */
+const SHARE = /[(/] ?(?!anhydrous)(?:[a-z][a-z ]{0,40} )?[1-8]?\d ?%(?: [a-z][a-z ]{0,40})?[)/]|\bcombustible solution\b/i;
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?(?:[(/=] ?[(/]?|,) ?(?:(?:[<>~]|below|above|over|about) ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -241,7 +246,8 @@ function unitsDisagree(part: string): boolean {
 /**
  * A flash point's text without the parts that are not the compound's own: a solution's (withoutSolutions), a
  * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), an ignition temperature, its impurities', and a
- * reading whose °F and °C disagree. A °F written after the bracketed °C is put with its number ("76 (24 °C) °F"). A zero written for the O of an open cup is no temperature ("252 °F 0C"),
+ * mixture's (SHARE), and a reading whose °F and °C disagree. A product's name goes with the flash point after its comma ("Commercial
+ * grade, flash point 8 °C"), while "may contain impurities" after a comma is a remark on the reading before it. A °F written after the bracketed °C is put with its number ("76 (24 °C) °F"). A zero written for the O of an open cup is no temperature ("252 °F 0C"),
  * where the reading before it isn't 0 °C itself ("32 °F 0C").
  */
 export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text)
@@ -250,8 +256,10 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     const whole = /[-−]?\d{1,5}(?:\.\d{1,4})?$/.exec(t.slice(Math.max(0, at - 10), at + n.length))?.[0] ?? n;
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
-  .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
-  .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
+  .replace(/(\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)), ?(?=flash ?point\b)/gi, '$1 ')
+  .replace(/( ?° ?[CF]\)?) and (?=flash ?point\b)/gi, '$1; ')
+  .split(/;|[,.] ?(?=(?:(?:pure|commercial|technical|flash ?point|may contain)\b|(?:auto|self)?[- ]?ignit(?:es|ion)\b))/i)
+  .filter((part) => ![COMMERCIAL, IGNITION].some((re) => re.test(part.split(/\d/)[0])) && !PRODUCT.test(part) && !SHARE.test(part) && !/\bimpurities\b/i.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
 const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
