@@ -1,8 +1,11 @@
 // scripts/precheck.mjs: its options, the changed tests it adds, and when the fix-tests check runs.
 import { describe, expect, it } from 'vitest';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { addsFixed, batches, changedTests, HOSTILE, lastLine, LINT_TESTS, options, pathsOf, readingTests, readsAsText, staleBase } from '../scripts/precheck.mjs';
-import { lostFrozen } from '../scripts/frozen-check.mjs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { addsFixed, batches, changedTests, HOSTILE, lastLine, LINT_TESTS, options, pathsOf, readingTests, readsAsText, staleBase, vitestProgram } from '../scripts/precheck.mjs';
+import { lostFrozen, readFrozen } from '../scripts/frozen-check.mjs';
 
 describe('precheck', () => {
   it('takes origin/staging unless --base says otherwise', () => {
@@ -118,6 +121,23 @@ describe('precheck', () => {
     expect(batches(['a', 'b'])).toEqual([['a', 'b']]);
     expect(batches(['longer than the most'], 5)).toEqual([['longer than the most']]);
   });
+  it('runs only the repository\'s own tests, not the copies in worktrees kept inside it', () => {
+    // a folder laid out as a repository with an old worktree in it, listed with this repository's settings
+    const root = mkdtempSync(join(tmpdir(), 'precheck-copies-'));
+    try {
+      const copies = ['tests/x.test.ts', 'tests/decisions/1-y.test.ts', '.claude/worktrees/old/tests/x.test.ts', 'worktrees/old/tests/x.test.ts'];
+      for (const f of copies) {
+        mkdirSync(join(root, dirname(f)), { recursive: true });
+        writeFileSync(join(root, f), "import { it } from 'vitest'; it('x', () => {});\n");
+      }
+      const listed = (...filters: string[]) => {
+        const out = execFileSync(process.execPath, [vitestProgram(), 'list', ...filters, '--filesOnly', '--root', root, '--config', resolve('vitest.config.ts')], { encoding: 'utf8' });
+        return out.split('\n').map((l) => l.trim().replaceAll('\\', '/')).filter((l) => l.endsWith('.test.ts')).sort();
+      };
+      expect(listed('tests/x.test.ts')).toEqual(['tests/x.test.ts']);   // a path precheck passes
+      expect(listed()).toEqual(['tests/decisions/1-y.test.ts', 'tests/x.test.ts']);   // npm test
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
   it('ends by saying it was not the whole suite, passed or failed', () => {
     expect(lastLine([])).toMatch(/^Precheck: every check here passed\. .*not the whole suite/);
     expect(lastLine(['privacy check', 'change files'])).toMatch(/^Precheck: 2 failed: privacy check; change files\. .*not the whole suite/);
@@ -154,11 +174,22 @@ describe('frozen prints are only ever added to', () => {
     expect(lostFrozen(before, before.replace("'2.def', ", ''))).toEqual(['2.def']);
   });
   it('reads a value that holds brackets of its own', () => {
-    const sig = `frozen: ['["bullet",1,18,false,"•","","ctr"]'],`;
+    const sig = `const F = [{ frozen: ['["bullet",1,18,false,"•","","ctr"]'], }];`;
     expect(lostFrozen(sig, sig)).toEqual([]);
     expect(lostFrozen(sig, sig.replace('18', '20'))).toEqual(['["bullet",1,18,false,"•","","ctr"]']);
   });
   it('reads a value written over more than one line', () => {
-    expect(lostFrozen("frozen: [\n  'x1',\n  'x2',\n]", "frozen: ['x1']")).toEqual(['x2']);
+    expect(lostFrozen("const F = [{ frozen: [\n  'x1',\n  'x2',\n] }];", "const F = [{ frozen: ['x1'] }];")).toEqual(['x2']);
+  });
+  it('reads a list with a comment in it', () => {
+    const list = "const F = [{ frozen: [\n  'x1', // the build of 2026-12-21\n  /* with links: ['L'] */ 'x2',\n] }];";
+    expect(readFrozen(list)).toEqual({ values: ['x1', 'x2'], unread: [] });
+    expect(lostFrozen(list, list.replace("'x2'", "'x3'"))).toEqual(['x2']);
+    expect(lostFrozen("const F = [{ frozen: ['x1', 'x2'] }];", list)).toEqual([]);
+    expect(lostFrozen(list, "const F = [{ /* frozen: ['x1', 'x2'] */ }];")).toEqual(['x1', 'x2']);
+  });
+  it('says which lists it cannot read', () => {
+    expect(readFrozen("const F = [\n  { frozen: OLD },\n  { frozen: ['a', ...OLD] },\n  { frozen },\n  { frozen: ['b', `c`] as const },\n];")).toEqual({ values: ['a', 'b', 'c'], unread: [2, 3, 4] });
+    expect(readFrozen('interface Frozen { frozen: string[] }').unread).toEqual([]);
   });
 });

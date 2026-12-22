@@ -6,7 +6,8 @@
 // changed, so every setting can be taken off again later.
 
 import type { Doc, PictureFx, Recolor, Shape } from '../model';
-import { BG_TOL, PICTURE_SHAPES, makeFxCanvas, tidyFx } from '../render/picture-fx';
+import { BG_TOL, makeFxCanvas, pictureShapesWith, tidyFx } from '../render/picture-fx';
+import { titleCase } from './side-sections';
 import { loadImage } from '../render/images';
 import { addInfo, foldIntoInfo } from './info-tip';
 
@@ -258,7 +259,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     // ------------------------------------------------ crop
     head('Crop');
     const shape = document.createElement('select');
-    for (const p of PICTURE_SHAPES) shape.add(new Option(p.name, p.prst, false, p.prst === (fx.shape ?? 'rect')));
+    for (const p of pictureShapesWith(fx.shape)) shape.add(new Option(titleCase(p.name), p.prst, false, p.prst === (fx.shape ?? 'rect')));
     shape.addEventListener('change', () => { fx.shape = shape.value === 'rect' ? undefined : shape.value; draw(); });
     row(grid, 'Crop to shape', shape);
     const ratio = document.createElement('select');

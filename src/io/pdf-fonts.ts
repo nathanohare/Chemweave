@@ -85,11 +85,14 @@ export class TrueType {
       if (rank > bestRank) { best = sub; bestRank = rank; }
     }
     if (best < 0) return;
+    // (as many characters as Unicode has: a sound font maps each once, and a damaged or crafted one can
+    // name the same ones again in thousands of ranges)
+    let room = 0x110000;
     if (v.getUint16(best) === 12) {
-      for (let i = 0, n = v.getUint32(best + 12); i < n; i++) {
+      for (let i = 0, n = v.getUint32(best + 12); i < n && room > 0; i++) {
         const g = best + 16 + i * 12;
         const start = v.getUint32(g), end = v.getUint32(g + 4), gid = v.getUint32(g + 8);
-        for (let c = start; c <= end && c - start < 0x10000; c++) this.cmap.set(c, gid + c - start);
+        for (let c = start; c <= end && c - start < 0x10000 && room > 0; c++, room--) this.cmap.set(c, gid + c - start);
       }
       return;
     }
@@ -98,7 +101,8 @@ export class TrueType {
     for (let s = 0; s < segs; s++) {
       const end = v.getUint16(ends + s * 2), start = v.getUint16(starts + s * 2);
       const delta = v.getInt16(deltas + s * 2), ro = v.getUint16(offsets + s * 2);
-      for (let c = start; c <= end && c !== 0xffff; c++) {
+      // budget: room, above, for all the ranges together
+      for (let c = start; c <= end && c !== 0xffff && room > 0; c++, room--) {
         let gid: number;
         if (ro === 0) gid = (c + delta) & 0xffff;
         else {

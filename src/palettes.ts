@@ -63,6 +63,19 @@ export function withColour(p: Palette, c: string): Palette {
   return { ...p, colors: [...p.colors, k] };
 }
 
+/** A row with these colours added in their order, and how many of them it had no room for. */
+export function withColours(p: Palette, list: string[]): [Palette, number] {
+  let q = p;
+  const left = new Set<string>();
+  for (const x of list) {
+    const c = cleanColour(x);
+    if (!c) continue;
+    q = withColour(q, c);
+    if (!q.colors.includes(c)) left.add(c);
+  }
+  return [q, left.size];
+}
+
 /** A new row's name that isn't taken yet: "My colours", "My colours 2"… */
 export function freshName(list: Palette[], base = 'My colors'): string {
   const taken = new Set(list.map((p) => p.name));

@@ -6,7 +6,7 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isOxideBond, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
@@ -107,6 +107,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   const ids = [...new Set(atoms)].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
   const index = new Map(ids.map((id, i) => [id, i]));
   const nb: [number, number][][] = ids.map(() => []);
+  // (a sulfoxide or N-oxide drawn S→O is S⁺–O⁻, as the molfile writer has it: its donor and its oxygen)
+  const oxides: [number, number][] = [];
   // (a 1½ bond that can only be single, in no aromatic ring, is one here, as in a saved file: stereoSense;
   // not those of a Cp ring on a metal, whose carbons are flat)
   const single = drawnAsSingle(doc, ids.flatMap((id) => (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5)));
@@ -114,11 +116,12 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   ids.forEach((id, i) => {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      if (outsideValence(b)) continue;
+      if (outsideValence(b)) { if (b.a1 === id && index.has(b.a2) && isOxideBond(doc, b)) oxides.push([i, index.get(b.a2)!]); continue; }
       const j = index.get(b.a1 === id ? b.a2 : b.a1);
       if (j !== undefined) nb[i].push([j, single.has(bid) ? 1 : b.order]);
     }
   });
+  for (const [i, j] of oxides) { nb[i].push([j, 1]); nb[j].push([i, 1]); }
   // Each atom as the engine reads it: a label that is one atom with its hydrogens (CH, C, N+, SiH,
   // CHD, CD) is that atom, as the writer exports it, its hydrogens kept with their mass numbers (H,
   // D and T are different groups) and the atom's own mass number (a D label is ²H, a ¹³C set on a CH
@@ -187,6 +190,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     });
     for (const b of bonds) { nb[at(b.a)].push([at(b.b), b.order]); nb[at(b.b)].push([at(b.a), b.order]); }
   });
+  // (after their hydrogens, which are those of the uncharged atoms with the arrow left out)
+  for (const [i, j] of oxides) for (const [k, q] of [[i, 1], [j, -1]]) for (const n of new Set([read[k], nodes[k]])) n.charge += q;
   // A hydrogen drawn as an atom of its own on one ordinary bond (or a D in a label, OCD3) is one of
   // its neighbour's hydrogens, with its mass number, so CH2CH3 drawn with some of its H is Et. One on
   // a label told by its text stays a neighbour of it.
@@ -296,9 +301,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   };
   const partner = (i: number): boolean => {
     const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
-    if (blocks[i].some((block) => block.some(other))) return true;
+    // (a spiro atom: in the ring its two like branches are of, not its other one, whose center it is no partner of)
+    const own = blocks[i].length > 1 ? blocks[i].filter((block) => likePair(i, block)) : blocks[i];
+    if (own.some((block) => block.some(other))) return true;
     const seen = new Set(blocks[i]);
-    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    const todo = own.map((block) => ({ block, turns: 0 }));
     for (const { block, turns } of todo) for (const s of block) {
       if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
       const next = blocks[s].find((b) => b !== block)!;
@@ -315,7 +322,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
     const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
-    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    // (not a spiro atom, whose ring bonds are two in each of its ring systems: 8-methyl-1-oxaspiro[4.5]decane's C5)
+    if (blocks[i].some((block) => ringNbrs.filter((j) => block.includes(j)).length >= 3) && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
     out.add(ids[i]);
   }
   return out;
