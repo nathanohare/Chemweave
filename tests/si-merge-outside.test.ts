@@ -583,6 +583,15 @@ describe('unusual tables', () => {
     kept(s, 'TYPED');
     expect(s.open.length).toBeGreaterThan(0);
   });
+  it('a column that only a row someone deleted has something in stays, with what waits there', () => {
+    const [a, b, s] = team(fixture(), 'a', 'b', 's');
+    table(b, (o) => { o.rows.splice(2, 1); }).save(); table(a, (o) => { o.rows[2].push({ text: '' }, { text: 'FAR' }); }).save();
+    s.get(b, a); b.get(s);
+    table(b, (o) => { o.rows[1][1] = { text: 'TYPED' }; }).save();
+    s.get(b);
+    s.decide(s.open.find((c) => /@r\/2\|deleted$/.test(c.id))!, s.open.find((c) => /@r\/2\|deleted$/.test(c.id))!.other === null ? 'reject' : 'accept');
+    expect(tableOf(shared(s)).flat()).toEqual(expect.arrayContaining(['FAR', 'TYPED']));
+  });
   it('someone who deleted a table can still decide what waits in it', () => {
     for (const choice of ['accept', 'reject'] as const) {
       const [a, b, c, s] = team(fixture(), 'a', 'b', 'c', 's');
@@ -630,6 +639,18 @@ describe('comments of two people in one place', () => {
       expect(lostIn(s.h.state)).toEqual([]);
       expect(await says(s)).toEqual([choice === 'accept' ? 'MINE' : 'THEIRS']);
     }
+  });
+  it('an answer that waits in a comment someone deleted still waits after they make it again and take that back', async () => {
+    const x = new Person('x', fixture());
+    await app(x, async (p) => { await p.setFlag(p.compound(C), 'hrms', true, 'BEFORE'); await p.replyToFlag(p.allFlags()[0].anchor, 'FIRST'); });
+    const [a, b, s] = team(x.files, 'a', 'b', 's'), { anchor } = (await opened(a.files)).s.allFlags()[0];
+    await app(a, (p) => p.deleteFlag(anchor)); await app(b, (p) => p.replyToFlag(anchor, 'ANSWER'));
+    sync(s, [b, a]);
+    await app(a, (p) => p.setFlag(p.compound(C), 'hrms', true, 'AGAIN'));
+    const { stuck: _, ...u } = undoing(a.h.state, 'a', a.h.state.entries.at(-1)!); addEntry(a.h.state, a.me, u); a.show();
+    sync(s, [a]);
+    expect((await opened(shared(s))).s.allFlags().flatMap((f) => f.thread.replies.map((r) => r.text))).toContain('ANSWER');
+    expect(s.open.length).toBe(1);
   });
   it('taking back a comment that has answers leaves it, and says so', async () => {
     const [a, b, s] = team(fixture(), 'a', 'b', 's');

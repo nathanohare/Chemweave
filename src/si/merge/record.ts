@@ -242,6 +242,8 @@ export function changesOf(s: State, who: string, now: Items): Draft {
   };
   const table = (item: string, t: string): void => {
     const g = gridOf(t)!, cur = view.grid(item);
+    // (last columns with nothing at all in them are not in the file: they aren't taken out of it either)
+    while (cur.cols.length && view.val(cur.cols.at(-1)!) === '-' && cur.cells.every((r) => r.at(-1) === '-')) { cur.cols.pop(); for (const r of cur.cells) r.pop(); }
     if (view.val(`${item}@cols`) !== g.head) w.write(`${item}@cols`, g.head);
     // its columns
     const heads = now.get(item.replace(/rows$/, 'header_rows'))?.value;
@@ -335,7 +337,9 @@ function withThreads(w: Writer): void {
     const was = c.undo === undefined ? undefined : w.s.version(c.key, c.undo);
     // (someone else's comment that waits there is shown then, and what it has with it)
     if (!on || hasOther(w, c) || w.changes.has(on) || w.view.val(on) !== null || (was && (was.value === null || was.over.some((o) => o.value !== null)))) continue;
-    w.write(on, null); w.deletions.push({ of: [on], with: [c.key], ids: [] });
+    // (one they had deleted before, which waits for an answer, waits still)
+    const before = w.view.shown(on)?.group, waits = !!before?.contested && before.entry.who === w.view.who;
+    w.write(on, null); w.deletions.push({ of: [on], with: [c.key], ids: [], ...(waits ? { waits } : {}) });
   }
 }
 

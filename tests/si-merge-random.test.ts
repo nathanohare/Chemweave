@@ -110,7 +110,9 @@ class Run {
     make();
     // (a reference put back is put beside the ones they have)
     for (const id of refs()) if (!had.includes(id)) this.refs.set(id, new Set([...(this.refs.get(id) ?? []), ...had]));
-    const after = this.has(p), gone = [...before].filter((w) => !after.has(w));
+    const after = this.has(p), kept = words(dec(filesOf(p.h.state.items, p.blobs, p.files).files.get(FLAGS)));
+    // (answers that they had deleted, and that came back with the comment they take back, are there for everyone still)
+    const gone = [...before].filter((w) => !after.has(w) && !kept.includes(w));
     expect(gone.filter((w) => !about.has(w) && !this.removed.has(w)), `${what} touches only what it is about`).toEqual([]);
     for (const w of gone) this.removed.add(w);
     this.madeBy(p, before, after);
@@ -316,7 +318,9 @@ class Run {
     // (twice only when the one who added the second had the first, or took it out and that waits for an answer)
     const knew = (x: any, z: any): boolean => !!this.refs.get(x.id)?.has(z.id);
     const waits = (x: any): boolean => open.some((c) => c.id.endsWith(`|:references.json#/${x.id}`));
-    expect(refs.filter((x, i) => refs.some((z, j) => j < i && z.doi === x.doi && !knew(x, z) && !knew(z, x) && !waits(x) && !waits(z))), `${name}: a reference is there once`).toEqual([]);
+    // (or taken back by who added it, before the second was added, while someone else changed it: that brings it back)
+    const isBack = (x: any): boolean => s.versions(`:references.json#/${x.id}`).some((v) => !!v.undo);
+    expect(refs.filter((x, i) => refs.some((z, j) => j < i && z.doi === x.doi && !knew(x, z) && !knew(z, x) && !waits(x) && !waits(z) && !isBack(x) && !isBack(z))), `${name}: a reference is there once`).toEqual([]);
     // an answer nobody can see is as good as lost
     if (has(C)) { const t = JSON.parse(dec(f.get(FLAGS))).threads[ON]; if (t?.replies.length) expect(!!t.resolved || !!read(f, C).flags?.yield, `${name}: answers go with a comment`).toBe(true); }
     // each compound is in one list, of the section it is in
