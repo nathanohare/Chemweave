@@ -75,8 +75,7 @@ export const PX_PER_PT = 96 / 72;
 
 /**
  * Something worked out for each box, once (boxes are never changed in place). Of the large ones only the last
- * few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for: the
- * charts of a file together take no more memory than a few of them.
+ * few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for.
  */
 export class BoxCache<T extends object> {
   private made = new WeakMap<ChartBox, T>();
