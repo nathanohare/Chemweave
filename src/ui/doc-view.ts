@@ -14,11 +14,12 @@ import type { InkPreview } from './page-ink';
 import { isInkObject } from '../document/ink-objects';
 import { boxTextTop, drawInk, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
+import { plainSize } from '../document/hf-bodies';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
 import { rowSpanOf, spanOf } from '../table';
 import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
-import { selectionRects, selectionRectsNear } from '../text/layout';
+import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
@@ -697,12 +698,12 @@ export class DocView {
         if (!inPage(s.start, s.end)) continue;
         ctx.strokeStyle = s.color;
         ctx.lineWidth = 1.1 * px;
-        for (const r of rectsOn(lay, p, s.start, s.end)) squiggle(ctx, r, px);
+        for (const r of wavyLines({ ...lay.text, lines: lay.text.lines.slice(p.first, p.end) }, s.start, s.end)) squiggle(ctx, r, px);
       }
       for (const s of ov.cellSquiggles ?? []) {
         ctx.strokeStyle = s.color;
         ctx.lineWidth = 1.1 * px;
-        for (const r of inCell(t, lay, p.index, s, shows)) squiggle(ctx, r, px);
+        for (const r of wavyInCell(t, lay, p.index, s, shows)) squiggle(ctx, r, px);
       }
       if (ov.marks) drawMarksOn(ctx, lay, page, ov.marks, px);
       if (clipped) ctx.restore();
@@ -879,7 +880,8 @@ export class DocView {
       const l = firstLine.get(m.para);
       if (!l) continue;
       const r = Math.min(4.5, Math.max(3, l.size * 0.3));
-      const x = l.left - 9 - r, y = l.y - l.ascent * 0.38;
+      // (left of a list's bullet or number too)
+      const x = Math.min(l.left, l.marker?.x ?? l.left) - 9 - r, y = l.y - l.ascent * 0.38;
       this.marks.push({ para: m.para, x, y });
       ctx.strokeStyle = '#5b6170';
       ctx.fillStyle = '#5b6170';
@@ -966,7 +968,7 @@ export class DocView {
 
   /** The page's text between its header and footer (from under the one to over the other), faded while they are typed into. */
   private hfBetween(t: DocText, lay: DocLayout, p: PageBox): { yh: number; yf: number } {
-    const size = Math.min(10, styleOf(t, undefined).size);
+    const size = plainSize(styleOf(t, undefined).size, p.hf);
     const placed = (kind: 'header' | 'footer') => lay.hfs.find((h) => h.page === p.index && h.kind === kind)?.whole.box;
     const hb = placed('header'), fb = placed('footer');
     return {
@@ -1297,32 +1299,49 @@ function rectsOn(lay: DocLayout, p: PageBox, a: number, b: number, joined = fals
   return selectionRects(sub, a, b, joined);
 }
 
-/** Where a stretch of a table cell's text is on a page (none when it isn't on it, or not in the window). */
-function inCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): Rect[] {
+/** Where a table cell's text is drawn on a page, and what it is cut off at (null for nothing); null when it isn't on the page, or not in the window. */
+function cellOn(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number }, shows: (y1: number, y2: number) => boolean): { cell: TextLayout; x: number; y: number; cut: Rect | null } | null {
   const tb = lay.tables.get(h.id), row = tb?.rows[h.r], o = t.objects[h.id];
-  if (!tb || !row || row.page !== page || o?.kind !== 'table') return [];
+  if (!tb || !row || row.page !== page || o?.kind !== 'table') return null;
   // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
   const down = rowSpanOf(o.table, h.r, h.c);
   const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
-  if (!shows(row.y, row.y + high)) return [];
+  if (!shows(row.y, row.y + high)) return null;
   const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
-  if (!cell || !m) return [];
-  const cut = !!o.table.rowH?.[h.r + down - 1]?.exact;
+  if (!cell || !m) return null;
   // (where drawDocTable draws the cell's text)
-  const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
-  const left = row.x + tb.xs[h.c], right = row.x + tb.xs[h.c + spanOf(o.table, h.r, h.c)];
+  const left = row.x + tb.xs[h.c];
+  const cut = o.table.rowH?.[h.r + down - 1]?.exact ? { x1: left, x2: row.x + tb.xs[h.c + spanOf(o.table, h.r, h.c)], y1: row.y, y2: row.y + high } : null;
+  return { cell, x: left + m.left, y: row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1, cut };
+}
+
+/** Where a stretch of a table cell's text is on a page (none when it isn't on it, or not in the window). */
+function inCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): Rect[] {
+  const at = cellOn(t, lay, page, h, shows);
+  if (!at) return [];
+  const { cell, x, y, cut } = at;
   return selectionRectsNear(cell, h.start, h.end)
     .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y1: y + r.y1, y2: y + r.y2 }))
-    .map((r) => (cut ? { x1: Math.max(r.x1, left), x2: Math.min(r.x2, right), y1: Math.max(r.y1, row.y), y2: Math.min(r.y2, row.y + high) } : r))
+    .map((r) => (cut ? { x1: Math.max(r.x1, cut.x1), x2: Math.min(r.x2, cut.x2), y1: Math.max(r.y1, cut.y1), y2: Math.min(r.y2, cut.y2) } : r))
     .filter((r) => r.x2 > r.x1 && r.y2 > r.y1);
 }
 
-function squiggle(ctx: CanvasRenderingContext2D, r: Rect, px: number): void {
-  const y = r.y2 - (r.y2 - r.y1) * 0.12;
+/** Where the wavy underline of a stretch of a table cell's text goes on a page. */
+function wavyInCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: number; c: number; start: number; end: number }, shows: (y1: number, y2: number) => boolean): { x1: number; x2: number; y: number }[] {
+  const at = cellOn(t, lay, page, h, shows);
+  if (!at) return [];
+  const { cell, x, y, cut } = at;
+  return wavyLines(cell, h.start, h.end)
+    .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y: y + r.y }))
+    .map((r) => (cut ? { ...r, x1: Math.max(r.x1, cut.x1), x2: Math.min(r.x2, cut.x2) } : r))
+    .filter((r) => r.x2 > r.x1 && (!cut || (r.y > cut.y1 && r.y <= cut.y2)));
+}
+
+function squiggle(ctx: CanvasRenderingContext2D, r: { x1: number; x2: number; y: number }, px: number): void {
   const step = 2 * px;
   ctx.beginPath();
   for (let x = r.x1, k = 0; x <= r.x2 + 1e-9; x += step, k++) {
-    const yy = y + (k % 2 ? step * 0.6 : 0);
+    const yy = r.y + (k % 2 ? step * 0.6 : 0);
     if (k) ctx.lineTo(x, yy); else ctx.moveTo(x, yy);
   }
   ctx.stroke();

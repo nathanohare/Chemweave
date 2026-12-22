@@ -1026,13 +1026,39 @@ export class DocLayouter {
         const most = textH - bandsH() - regionTop;
         // (a column break before the section's first line put it in a later column: it stays there)
         const c0 = paras[run[0].para]?.colBreak ? Math.max(0, colX.findIndex((x) => Math.abs(ox + page.left + x - (run[0].band?.[0] ?? 0)) < 0.01)) : 0;
+        // lines that stay together, as on a page: a paragraph's first two and last two lines, a
+        // paragraph with Keep Lines Together, and one with Keep with Next and the one after it (each
+        // group's height at its first line; one too tall for a column is split at any line)
+        const opens = run.map((l, i) => (i > 0 ? run[i - 1].para : lines[from - 1]?.para) !== l.para);
+        const joined = run.map((l, i) => {
+          if (i === 0 || broken[i]) return false;
+          const q = paras[l.para] ?? {};
+          if (opens[i]) return !!paras[run[i - 1].para]?.keepNext;
+          return !!q.keepLines || (!q.noWidow && (opens[i - 1] || i + 1 === run.length || opens[i + 1]));
+        });
+        const groups = (): { h: number; ids: number[] }[] => {
+          const out: { h: number; ids: number[] }[] = [];
+          for (let i = 0; i < run.length;) {
+            let e = i + 1;
+            while (e < run.length && joined[e]) e++;
+            const h = sum(hs.slice(i, e)) + sum(gaps.slice(i + 1, e)), ids = feetOf.slice(i, e).flat().map((f) => f.id);
+            const whole = h + noteArea(ids) <= most;
+            for (let k = i; k < e; k++) {
+              if (!whole) joined[k] = false;
+              out.push(whole ? { h, ids } : { h: hs[k], ids: feetOf[k].map((f) => f.id) });
+            }
+            i = e;
+          }
+          return out;
+        };
+        let held = groups();
         const fill = (T: number, place?: (i: number, c: number, y: number) => void): number => {
           let c = c0, y = 0;
           let ids = c0 ? [] : carried.map((f) => f.id);
           for (let i = 0; i < run.length; i++) {
             const own = feetOf[i].map((f) => f.id);
-            const need = y > 0 ? y + gaps[i] + hs[i] : hs[i];
-            if (broken[i] || (y > 0 && need > T + 0.01) || ((y > 0 || (c === 0 && ids.length)) && need + noteArea([...ids, ...own]) > most + 0.01)) { c++; y = 0; ids = []; }
+            const need = y > 0 ? y + gaps[i] + held[i].h : held[i].h;
+            if (broken[i] || (!joined[i] && ((y > 0 && need > T + 0.01) || ((y > 0 || (c === 0 && ids.length)) && need + noteArea([...ids, ...held[i].ids]) > most + 0.01)))) { c++; y = 0; ids = []; }
             ids.push(...own);
             const at = y > 0 ? y + gaps[i] : 0;
             place?.(i, c, at);
@@ -1040,7 +1066,10 @@ export class DocLayouter {
           }
           return c + 1;
         };
-        let lo = Math.max(...hs), hi = sum(hs) + sum(gaps);
+        const all1 = sum(hs) + sum(gaps);
+        // (where they don't fit in the columns kept together, line by line)
+        if (fill(all1) > cs.n && joined.some(Boolean)) { joined.fill(false); held = groups(); }
+        let lo = Math.max(...held.map((g) => g.h)), hi = all1;
         for (let k = 0; k < 30 && hi - lo > 0.25; k++) { const mid = (lo + hi) / 2; if (fill(mid) <= cs.n) hi = mid; else lo = mid; }
         if (fill(hi) > cs.n) { low = cursor = Math.max(low, cursor); return; }
         let bottom = 0;
@@ -1092,6 +1121,11 @@ export class DocLayouter {
      */
     const startLines = (q: ParaStyle, ls: LaidLine[]): number =>
       q.noWidow ? 1 : ls.length === 3 && ls.every((l) => l.block === undefined) && sum(ls.map(heightOf)) <= textH ? 3 : 2;
+    /** A paragraph that starts a page or column whatever is above it: nothing is kept with it. */
+    const startsAnew = (q: number): boolean => {
+      const s = secOf[q] ?? 0;
+      return !!paras[q].pageBreak || !!paras[q].colBreak || (q > 0 && s !== (secOf[q - 1] ?? 0) && (secs[s].kind !== 'continuous' || !samePaper(secs[s].page, secs[secOf[q - 1] ?? 0].page)));
+    };
     for (let p = 0; p < n; p++) {
       const ps = paras[p];
       const lay = laid[p];
@@ -1163,14 +1197,28 @@ export class DocLayouter {
         const rowHs = ls.map(h);
         return sum(rowHs.slice(0, keptGroups(tb.merges, rowHs, textH).get(0) ?? 0));
       };
-      if (ps.keepNext && canMove() && p + 1 < n) {
-        const next = laid[p + 1].lines;
-        const start = next.slice(0, startLines(paras[p + 1], next));
-        const nextNeed = (paras[p + 1].spaceBefore ?? 0) + Math.max(sum(start.map(heightOf)), keptRows(next, heightOf), floatsBelow(p + 1));
-        const need = before() + sum(hs) + (ps.spaceAfter ?? 0) + nextNeed;
-        // (with the footnotes of both)
-        const ids = [...pl, ...start].flatMap(lineFeet);
-        while (canMove() && cursor + need > textH - footArea(ids) + 0.01 && need + noteArea(ids) <= textH) nextColumn();
+      if (ps.keepNext && canMove() && p + 1 < n && !startsAnew(p + 1)) {
+        // the room it takes with the paragraphs kept with it, up to `last`, and the start of the one after them (with
+        // the footnotes of them all); null when that is taller than a page
+        const kept = (last: number): { need: number; ids: number[] } | null => {
+          let need = before() + sum(hs) + (ps.spaceAfter ?? 0);
+          const ids = pl.flatMap(lineFeet);
+          for (let q = p + 1; q < n; q++) {
+            const next = laid[q].lines;
+            const more = q < last && !!paras[q].keepNext && q + 1 < n && !startsAnew(q + 1);
+            const part = more ? next : next.slice(0, startLines(paras[q], next));
+            need += (paras[q].spaceBefore ?? 0) + Math.max(sum(part.map(heightOf)), more ? 0 : keptRows(next, heightOf), floatsBelow(q)) + (more ? (paras[q].spaceAfter ?? 0) + (bRoom ? bRoom.above[q] + bRoom.below[q] : 0) : 0);
+            ids.push(...part.flatMap(lineFeet));
+            if (need + noteArea(ids) > textH) return null;
+            if (!more) return { need, ids };
+          }
+          return null;
+        };
+        // (several in a row, a heading and the subheading below it, all go with the text after them: worked out once,
+        // at the first of them; a row of them taller than a page breaks as if each were kept only with the next)
+        const first = !(p > 0 && paras[p - 1].keepNext) || startsAnew(p);
+        const k = (first ? kept(n) : null) ?? kept(p + 1);
+        while (k && canMove() && cursor + k.need > textH - footArea(k.ids) + 0.01) nextColumn();
       }
       // Keep lines together (Word's): a paragraph that won't fit in what is left of the page goes
       // to the next one whole, unless it is taller than a page

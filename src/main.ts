@@ -2058,7 +2058,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   // (the drawing's caption font and size, as typed text gets)
   const runs = (rich?.runs ?? [{ text } as TextRun]).map(({ size: _s, font: _f, obj: _o, ...r }: TextRun) => r).filter((r) => r.text);
   if (!runs.length) { flash('There is nothing to paste.'); return; }
-  const paras = rich && rich.paras.length > 1 ? rich.paras : undefined;
+  const paras = rich && (rich.paras.length > 1 || rich.paras[0]?.list) ? rich.paras : undefined;
   finishTyping();
   renderer.useStyle(doc);
   const c = pastePoint();

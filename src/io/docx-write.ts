@@ -18,7 +18,7 @@ import { addInkPart, inkAlt, inkXfrmXml, keptInks, type KeptInk } from './inkml'
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { pagesApart, tablesApart } from '../document/split-tables';
-import { allHf, hfFieldText, numbersFor, pageTotalOf, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
+import { allHf, hfFieldText, numbersFor, pageTotalOf, plainSize, boxesWithoutPageFields, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -2551,7 +2551,7 @@ class DocxWriter {
     const wm = kind === 'header' && t.watermark?.text ? watermarkXml(t.watermark, pg, this.watermarks++) : '';
     if (!zones.some((z) => z) && at < 0 && !wm) return null;
     const normal = styleOf(t, undefined);
-    const size = Math.min(10, normal.size);
+    const size = plainSize(normal.size, hf);
     const rPr = `<w:rFonts w:ascii="${xml(normal.font)}" w:hAnsi="${xml(normal.font)}" w:cs="${xml(normal.font)}"/><w:sz w:val="${half(size)}"/><w:szCs w:val="${half(size)}"/>`;
     const parts: string[] = [];
     for (let i = 0; i < 3; i++) {

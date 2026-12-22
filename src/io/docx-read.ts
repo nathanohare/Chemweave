@@ -48,7 +48,7 @@ import {
   type WordPane, withFloat,
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
-import { onlyWithoutNumber } from '../document/hf-bodies';
+import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
@@ -4842,6 +4842,10 @@ class DocxReader {
     /** A first page header or footer of the file's own, under Different First Page, with the other pages' text. */
     let sameText = false;
     const unnumbered: ['firstHeader' | 'firstFooter', HfBody][] = [];
+    // (a plain one in another size than those before it, those taken from the section before included, keeps its paragraphs)
+    const taken = (kind: 'header' | 'footer') => !!prev && !own(kind) && (prev.numbers.startsWith(kind) || [prev, prev.first, prev.even].some((z) => z?.[kind].some((x) => x)));
+    const size = new OneSize(taken('header') || taken('footer') ? !!prev?.fullSize : undefined);
+    const partOf = (path: string | null) => { const got = this.hfPart(path); if (!got.rich && !size.takes(got.full)) got.rich = true; return got; };
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       let part: { page: { zone: number; prefix: string } | null };
@@ -4866,7 +4870,7 @@ class DocxReader {
         if (!refEl(kind, 'first') && !refEl(kind, 'even')) continue;
       } else {
         const path = refOf(kind, 'default');
-        const got = this.hfPart(path);
+        const got = partOf(path);
         part = got;
         hf[kind] = got.zones;
         if (got.page) {
@@ -4879,7 +4883,7 @@ class DocxReader {
       // a first page header and footer: Word keeps them without Different First Page too (a later section linked to this one may show them)
       const fp = refOf(kind, 'first');
       if (fp || (titlePg && own(kind))) {
-        const f = this.hfPart(fp);
+        const f = partOf(fp);
         if (f.page) numberedFirst = true;
         // (a formatted one the same as the other pages' but for its number: known below whether they have one)
         const alike = titlePg && fp && bodies[kind] && !f.page ? this.hfBody(fp) : null;
@@ -4895,7 +4899,7 @@ class DocxReader {
       if (oddEven) {
         const ep = refOf(kind, 'even');
         if (ep) {
-          const e = this.hfPart(ep);
+          const e = partOf(ep);
           // the same as odd pages' (a section without Different Odd & Even Pages, in a document
           // where another section has it): nothing of its own (coordinators #224)
           const same = !e.rich && !('rich' in part && part.rich) && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
@@ -4919,6 +4923,7 @@ class DocxReader {
     if (titlePg && firstUsed) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     else if (firstUsed) hf.first = first;
     if (evenUsed) { for (const keep of sameEven) keep(); hf.oddEven = true; hf.even = even; }
+    if (size.full) hf.fullSize = true;
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return { hf, linked: false, titlePg };
   }
@@ -4966,11 +4971,13 @@ class DocxReader {
   }
 
   /** A header or footer: its text at the left, centre and right, and where its page number is. */
-  private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } {
+  private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean; full?: boolean } {
     const zones: [string, string, string] = ['', '', ''];
     const root = this.optionalXml(path, 'damagedHeaders')?.documentElement ?? null;
     if (!root) return { zones, page: null, rich: false };
     let rich = false;
+    // its text is at Normal's size, not at the 10 pt it has when saved here
+    const size1 = new OneSize();
     let page: { zone: number; prefix: string } | null = null;
     let after = '';
     let lines = 0;
@@ -4978,9 +4985,9 @@ class DocxReader {
     let blankAbove = 0, texted = false;
     // and, in a footer, below the last (they lift it up from the bottom of the page)
     let blankBelow = 0;
-    // how the three places' text is shown: in Normal's font, at 10 pt at most (as saved here), or at Normal's size (as Word's header style has it)
+    // how the three places' text is shown: in Normal's font, at 10 pt at most (as saved here), or all at Normal's size (as Word's header style has it)
     const normal = this.paraProps(null).base;
-    const zoneLook = { font: normal.font ?? WORD_FONT, size: Math.min(10, normal.size ?? WORD_SIZE), normal: normal.size ?? WORD_SIZE };
+    const zoneFont = normal.font ?? WORD_FONT, normalSize = normal.size ?? WORD_SIZE;
     for (const p of Array.from(root.getElementsByTagNameNS(this.W, 'p'))) {
       const pPr = kid(p, 'pPr');
       const { p: props } = this.paraProps(pPr);
@@ -4998,8 +5005,8 @@ class DocxReader {
           // text or put a page number in the three places: kept as Word's paragraphs, where it stays hidden)
           if (own.hidden) { rich = true; break; }
           if (!kid(r, 't')) continue;
-          const size = own.size ?? WORD_SIZE;
-          if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || own.hidden) { rich = true; break; }
+          const full = sizeKind(own.size ?? WORD_SIZE, normalSize);
+          if ((own.font ?? WORD_FONT) !== zoneFont || full === null || !size1.takes(full) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || own.hidden) { rich = true; break; }
         }
       }
       const texts: [string, string, string] = ['', '', ''];
@@ -5086,7 +5093,7 @@ class DocxReader {
     // (text on more than one line is kept as it is, not run together on one)
     if (lines > 1 || root.getElementsByTagNameNS(this.W, 'tbl').length || (texted && blankAbove > 0) || (texted && blankBelow > 0 && root.localName === 'ftr')) rich = true;
     if (after.trim() && !rich) this.warn('pageText');
-    return { zones, page, rich };
+    return { zones, page, rich, full: size1.full };
   }
 
   // ---------------------------------------------------------------- the document

@@ -215,10 +215,35 @@ export function insertInZone(body: HfBody, zone: number, run: TextRun): HfBody {
   return { ...body, runs: rt.normalizeRuns([...rt.sliceRuns(runs, 0, at), run, ...rt.sliceRuns(runs, at, text.length)]) };
 }
 
-/** The look of a plain header or footer's text: the Normal style's font, at most 10 pt (as drawHeaderFooter draws it). */
-export function plainLook(t: Pick<DocText, 'styles'>): rt.RunStyle {
+/** The size a plain header or footer's text has with Normal at `normal` points: 10 pt at most, unless a file has it at Normal's own (`fullSize`). */
+export const plainSize = (normal: number, hf?: Pick<HeaderFooter, 'fullSize'>): number => (hf?.fullSize ? normal : Math.min(10, normal));
+
+/**
+ * Whether text of `size` points in a file's header or footer is at Normal's own size (true) or at the
+ * 10 pt plain ones have here (false); null when it is neither, undefined when the two are the same.
+ */
+export function sizeKind(size: number, normal: number): boolean | null | undefined {
+  const near = (n: number) => Math.abs(size - n) <= 0.25;
+  const small = plainSize(normal);
+  return near(small) ? (Math.abs(normal - small) <= 0.25 ? undefined : false) : near(normal) ? true : null;
+}
+
+/**
+ * The headers and footers of a section share one size (HeaderFooter.fullSize): takes that of each plain one
+ * read, in turn, and says whether it agrees with those before it (one that doesn't keeps its paragraphs).
+ */
+export class OneSize {
+  constructor(public full?: boolean) {}
+  takes(full: boolean | undefined): boolean {
+    this.full ??= full;
+    return full === undefined || full === this.full;
+  }
+}
+
+/** The look of a plain header or footer's text: the Normal style's font, at plainSize (as drawHeaderFooter draws it). */
+export function plainLook(t: Pick<DocText, 'styles'>, hf?: Pick<HeaderFooter, 'fullSize'>): rt.RunStyle {
   const N = styleOf(t, undefined);
-  return { font: N.font, size: Math.min(10, N.size) };
+  return { font: N.font, size: plainSize(N.size, hf) };
 }
 
 /** Where a plain header or footer puts the page number (0 left, 1 centre, 2 right), or -1 when it shows none. */
@@ -236,7 +261,7 @@ export function numberZone(hf: HeaderFooter, key: HfKey): number {
  * right text at the tab stops and its page number (a PAGE field `newField` makes) in its place.
  */
 export function zonesAsBody(t: Pick<DocText, 'styles'>, hf: HeaderFooter, key: HfKey, textW: number, newField: () => number): HfBody {
-  return bodyFromZones(zonesFor(hf, key), numberZone(hf, key), hf.prefix ?? '', plainLook(t), textW, newField);
+  return bodyFromZones(zonesFor(hf, key), numberZone(hf, key), hf.prefix ?? '', plainLook(t, hf), textW, newField);
 }
 
 /**
@@ -246,7 +271,7 @@ export function zonesAsBody(t: Pick<DocText, 'styles'>, hf: HeaderFooter, key: H
  * holds more (formatting, pictures, more lines) and stays as Word's paragraphs.
  */
 export function bodyAsZones(body: HfBody, t: Pick<DocText, 'styles' | 'objects'>, hf: HeaderFooter, key: HfKey, textW: number): HeaderFooter | null {
-  const look = plainLook(t);
+  const look = plainLook(t, hf);
   const text = rt.plainText(body.runs);
   if (text.includes('\n')) return null;
   // the paragraph as a plain one is: no spacing, a centre and a right tab stop

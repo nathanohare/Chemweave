@@ -68,13 +68,14 @@ export class FloatBox {
     this.titleEl.textContent = t;
   }
 
-  /** Show it, under `near` (a ribbon button) the first time, then where it was left. */
+  /** Show it, under `near` (a ribbon button, when it is showing) the first time, then where it was left. */
   show(near?: HTMLElement | null): void {
     this.el.hidden = false;
     const w = this.el.offsetWidth, h = this.el.offsetHeight;
     let { x, y } = this.at ?? { x: window.innerWidth - w - 24, y: 120 };
-    if (!this.at && near) {
-      const r = near.getBoundingClientRect();
+    // (a button folded away with its ribbon group has no place on the screen)
+    const r = near?.getBoundingClientRect();
+    if (!this.at && r && (r.width || r.height)) {
       x = r.right - w;
       y = r.bottom + 6;
     }

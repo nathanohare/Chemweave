@@ -24,7 +24,7 @@ import { drawMath } from './math';
 import { paintChartBox, chartPictureNow } from '../render/chart-box-paint';
 import { fxSrcToShare, hasFx, traceShape } from '../render/picture-fx';
 import { drawParaBorders, drawParaShading } from './para-borders';
-import { hfKeyFor, numbersFor, zonesFor } from './hf-bodies';
+import { hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
 import type { PdfHeading, PdfLink } from '../io/pdf';
 import type { TextRun } from '../model';
@@ -45,7 +45,7 @@ export function headerFooterText(t: DocText, label: string, hf: HeaderFooter = t
   const st = styleOf(t, undefined);
   // (quoted, with its fallbacks: a font such as Source Serif 4 is no valid CSS font unquoted, and the
   // canvas then ignores it, measuring and drawing in another font)
-  const font = withStack(st.font), size = Math.min(10, st.size);
+  const font = withStack(st.font), size = plainSize(st.size, hf);
   const out: HfPart[] = [];
   const aligns = ['left', 'center', 'right'] as const;
   for (const w of ['header', 'footer'] as const) {
@@ -68,9 +68,12 @@ export function headerFooterText(t: DocText, label: string, hf: HeaderFooter = t
 /** Draw a page's header and footer (the page's top left corner is at `p.x`, `p.top`), in its section's margins. */
 export function drawHeaderFooter(ctx: CanvasRenderingContext2D, t: DocText, p: PageBox): void {
   const pg = p.setup;
+  // (where the part before it on the line ends: a long one moves the next along, as text does at a tab stop, never under it)
+  const ends = { header: -Infinity, footer: -Infinity };
   for (const part of headerFooterText(t, p.label, p.hf, p)) {
     const y = part.where === 'header' ? p.top + pg.header + part.size * 0.8 : p.top + p.h - pg.footer - part.size * 0.25;
-    const x = p.x + (part.align === 'left' ? pg.left : part.align === 'center' ? (pg.left + p.w - pg.right) / 2 - part.w / 2 : p.w - pg.right - part.w);
+    const x = Math.max(ends[part.where], p.x + (part.align === 'left' ? pg.left : part.align === 'center' ? (pg.left + p.w - pg.right) / 2 - part.w / 2 : p.w - pg.right - part.w));
+    ends[part.where] = x + part.w;
     ctx.font = `${part.size}px ${part.font}`;
     ctx.fillStyle = '#000';
     ctx.fillText(part.text, x, y);
