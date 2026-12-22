@@ -1,0 +1,2 @@
+Fixed: Canvas: dragging the width or height handle of a curved arrow no longer makes the arrow jump or collapse as it passes a circle. Each handle now changes only its own dimension, sits on the curve and follows the pointer.
+Changed: Canvas: reshaping a curved arrow with its handles keeps both ends where they are, and dragging the middle of a curved arrow bends it smoothly (hold Shift for 15° steps).
