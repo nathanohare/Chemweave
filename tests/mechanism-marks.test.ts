@@ -249,21 +249,25 @@ describe('where an arrow leaves and lands', () => {
 });
 
 describe('lone pairs in the next intermediate', () => {
-  /** Hydroxide and bromomethane, with the hydroxide's three pairs drawn, and one on the Br too if asked. */
-  const sn2 = (onBr: boolean) => {
+  /** Hydroxide and bromomethane, with the hydroxide's three pairs drawn, and `onBr` of the Br's. */
+  const sn2 = (onBr: number) => {
     const { doc, o, c, br, cb } = build((at, join) => { const o = at(0, 0, 8, { charge: -1 }), c = at(2, 0), br = at(3, 0, 35); return { o, c, br, cb: join(c, br) }; });
     const from = pair(doc, o, -90);
     pair(doc, o, 180); pair(doc, o, 90);
-    if (onBr) pair(doc, br, -90);
+    for (const way of [-90, 0, 90].slice(0, onBr)) pair(doc, br, way);
     push(doc, { kind: 'pair', id: from }, atom(c));
     push(doc, { kind: 'bond', id: cb }, atom(br));
     const out = productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())))!;
     const on = (id: number) => symbols(out, 'LonePair').filter((s) => s.pin?.ref[0] === id).length;
-    return { o: on(o), br: on(br) };
+    return { o: on(o), br: on(br), charge: out.atoms.get(br)!.charge };
   };
 
-  it('are left off a neutral atom, and drawn on it when the starting drawing shows neutral atoms\' pairs', () => {
-    expect(sn2(false)).toEqual({ o: 0, br: 1 });
-    expect(sn2(true)).toEqual({ o: 2, br: 2 });
+  it('are the drawn ones no arrow took, the pair an arrow gives an atom being read from its charge', () => {
+    expect(sn2(0)).toEqual({ o: 2, br: 0, charge: -1 });
+    expect(sn2(1)).toEqual({ o: 2, br: 1, charge: -1 });
+  });
+
+  it('are all drawn where the starting structure had all of its own drawn', () => {
+    expect(sn2(3)).toEqual({ o: 2, br: 4, charge: -1 });
   });
 });

@@ -263,7 +263,7 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(errors[0].text).toMatch(/This carbon has no lone pair to give/);
   });
 
-  it('gives the atom that took a pair its lone pair, and leaves a neutral atom without those no arrow needs', () => {
+  it('keeps the drawn lone pairs no arrow took, and draws none for the pair an atom took, which its charge shows', () => {
     const { doc, o, c, br } = sn2();
     // three lone pairs on the hydroxide's O
     doc.edit('pairs', () => {
@@ -280,13 +280,14 @@ describe('drawing the next intermediate from curved arrows', () => {
     const onO = pairs.filter((s) => dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, out.atoms.get(o)!) < 0.6 * L);
     // (a pair on the diagonal sits off the corner of Br's label, a little further out)
     const onBr = pairs.filter((s) => dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, out.atoms.get(br)!) < 0.7 * L);
-    // the alcohol's O is neutral now
-    expect(onO.length).toBe(0);
-    // the drawing shows lone pairs, so the bromide gets the pair it took
-    expect(onBr.length).toBe(1);
+    // the alcohol's O still has the two the arrow did not take
+    expect(onO.length).toBe(2);
+    // none were drawn on the bromine, so the bromide has its charge alone
+    expect(onBr.length).toBe(0);
+    expect(out.atoms.get(br)!.charge).toBe(-1);
   });
 
-  it('keeps lone pairs drawn as bars, and draws the new ones as bars too (coordinators #589)', () => {
+  it('keeps lone pairs drawn as bars (coordinators #589)', () => {
     const { doc, o, c, br } = sn2();
     doc.edit('pairs', () => {
       for (const [dx, dy] of [[-0.3, 0], [0, -0.3], [0, 0.3]]) {
@@ -300,8 +301,8 @@ describe('drawing the next intermediate from curved arrows', () => {
     expect(errors).toEqual([]);
     const bars = [...out.shapes.values()].filter((s) => s.symbol === 'LonePairBar');
     const centre = (s: { x1: number; y1: number; x2: number; y2: number }) => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
-    expect(bars.filter((s) => dist(centre(s), out.atoms.get(o)!) < 0.6 * L)).toHaveLength(0);
-    expect(bars.filter((s) => dist(centre(s), out.atoms.get(br)!) < 0.7 * L)).toHaveLength(1);
+    expect(bars.filter((s) => dist(centre(s), out.atoms.get(o)!) < 0.6 * L)).toHaveLength(2);
+    expect(bars).toHaveLength(2);
     expect([...out.shapes.values()].some((s) => s.symbol === 'LonePair')).toBe(false);
   });
 

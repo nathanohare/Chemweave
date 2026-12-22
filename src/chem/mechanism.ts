@@ -14,7 +14,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, crosses, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPoint, padRect, spanArrow } from '../objects';
-import { electronsOf } from './atom-electrons';
+import { pairsMissing } from './lone-pairs';
 import { makePin, shapeAxis } from './pins';
 import { SYMBOLS } from './elements';
 import { inkReach, type Ink } from './label-ink';
@@ -25,10 +25,10 @@ import { RADICAL_DOT, radicalDotSpots } from '../render/radical-dots';
 /**
  * Where an electron-pushing arrow starts or ends: an atom, a bond, a drawn lone pair, radical
  * dot or negative charge (a symbol shape), the gap between two atoms where a new bond will form,
- * or a free point.
+ * or a free point. An atom's `way`: from the lone pair (or a radical's dot) to be drawn on it pointing that way.
  */
 export type PushEnd =
-  | { kind: 'atom'; id: number } | { kind: 'bond'; id: number } | { kind: 'pair'; id: number }
+  | { kind: 'atom'; id: number; way?: Vec } | { kind: 'bond'; id: number } | { kind: 'pair'; id: number }
   | { kind: 'gap'; a1: number; a2: number } | { kind: 'point'; p: Vec };
 
 /** Heads on a tight loop are smaller (in line widths), so they fit the curl. */
@@ -45,8 +45,8 @@ export interface PushArrow {
   /** What it was drawn from and to, as worked out (to pin its ends there). */
   start?: PushEnd;
   end?: PushEnd;
-  /** The lone pair to draw on its atom for it to start from (PushOpts.addPair): the middle of its dots, and the way it points. */
-  pair?: { at: Vec; dir: Vec };
+  /** The lone pair to draw on its atom for it to start from (PushOpts.addPair): the middle of its dots, and the way it points; `dot`: a radical's single electron instead. */
+  pair?: { at: Vec; dir: Vec; dot?: boolean };
 }
 
 /** Choices for pushArrow: which side it bends to, and whether it is S-shaped. */
@@ -171,6 +171,8 @@ export const arrowRules = { fromMinus: false };
 /** A lone pair symbol's size as symbolSpot counts it, and how far each dot is from its middle, in points. */
 export const PAIR_SIZE = 2.6;
 export const PAIR_HALF = 1.12;
+/** The same for a radical's dot. */
+export const DOT_SIZE = 1.4;
 /** How far the middle of a lone pair is from the letters of its atom's label, in bond lengths. */
 const PAIR_OUT = 0.2;
 
@@ -412,7 +414,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     if (owner !== null) { from = { kind: 'atom', id: owner }; c0 = centreOf(doc, from); }
   }
   if (from.kind === 'atom') {
-    ({ facing, toDraw } = electronsToward(doc, full, from.id, c1, o));
+    ({ facing, toDraw } = electronsToward(doc, full, from.id, c1, { ...o, way: from.way }));
     if (facing.length) { from = { kind: 'pair', id: facing[0].id }; c0 = centreOf(doc, from); }
   }
 
@@ -661,12 +663,6 @@ interface ArrowStart { at: Vec; out: Vec | null; cost: number; end?: PushEnd; pa
 /** An atom's unpaired electrons: a doublet's one, a triplet's two (a singlet's two are a lone pair). */
 export const unpairedOn = (doc: Doc, id: number): number => ({ doublet: 1, triplet: 2, singlet: 0 })[doc.atoms.get(id)?.radical ?? 'singlet'];
 
-/** How many lone pairs an atom has beyond those drawn on it (0 where its electrons can't be told). */
-function undrawnPairs(doc: Doc, id: number, drawn: number): number {
-  const e = electronsOf(doc, id);
-  return e ? Math.max(0, Math.floor((e.nb - unpairedOn(doc, id)) / 2) - drawn) : 0;
-}
-
 /** Places round an atom to draw the lone pair an arrow to `c1` starts from: open ones, those facing it first. */
 function pairStarts(doc: Doc, m: Measure, id: number, c1: Vec): ArrowStart[] {
   const a = doc.atoms.get(id)!;
@@ -700,8 +696,13 @@ function radicalStarts(doc: Doc, m: Measure, id: number): ArrowStart[] {
  * lone pair to be drawn for it, beside its minus charge, or at a radical's own dot). A drawn lone pair
  * is always used, even one facing away. Without `addPair`, whatever electrons are drawn facing `c1`.
  */
-function electronsToward(doc: Doc, m: Measure, id: number, c1: Vec, o: Pick<PushOpts, 'addPair' | 'fishhook'>): { facing: Shape[]; toDraw: ArrowStart[] } {
+function electronsToward(doc: Doc, m: Measure, id: number, c1: Vec, o: Pick<PushOpts, 'addPair' | 'fishhook'> & { way?: Vec }): { facing: Shape[]; toDraw: ArrowStart[] } {
   const a = doc.atoms.get(id)!;
+  // (a lone pair picked before it is drawn: that one, wherever the arrow goes)
+  if (o.way && o.addPair) {
+    const dot = !!o.fishhook && unpairedOn(doc, id) > 0, at = symbolAt(doc, m, id, o.way, dot ? DOT_SIZE : PAIR_SIZE), pair = { at, dir: o.way, ...(dot ? { dot } : {}) };
+    return { facing: [], toDraw: (dot ? dotWays(o.way) : [o.way]).map((out) => ({ at: add(at, mul(out, pairGap(doc, dot ? 0 : 2 * PAIR_HALF))), out, cost: 0, pair })) };
+  }
   const want = norm(sub(c1, a));
   const on = pairsOn(doc, id);
   const dots = on.filter((s) => s.symbol === 'Electron'), drawn = on.filter(isLonePair), signs = on.filter((s) => s.symbol === 'CircleMinus');
@@ -716,7 +717,7 @@ function electronsToward(doc: Doc, m: Measure, id: number, c1: Vec, o: Pick<Push
   const facing = (near.length || !o.addPair ? near : pairs).slice(0, 8).map((x) => x.s);
   if (facing.length || !o.addPair) return { facing, toDraw: [] };
   if (a.charge < 0 && arrowRules.fromMinus) return { facing, toDraw: minusStarts(doc, m, id) };
-  return { facing, toDraw: undrawnPairs(doc, id, drawn.length) ? pairStarts(doc, m, id, c1) : [] };
+  return { facing, toDraw: pairsMissing(doc, id) ? pairStarts(doc, m, id, c1) : [] };
 }
 
 /**
@@ -726,7 +727,7 @@ function electronsToward(doc: Doc, m: Measure, id: number, c1: Vec, o: Pick<Push
  */
 export function handStart(doc: Doc, m: Measure, from: PushEnd, toward: Vec, fishhook: boolean): { tail: Vec; start: PushEnd; pair?: PushArrow['pair'] } | null {
   if (from.kind !== 'atom' || !doc.atoms.has(from.id)) return null;
-  const { facing, toDraw } = electronsToward(doc, m, from.id, toward, { addPair: true, fishhook });
+  const { facing, toDraw } = electronsToward(doc, m, from.id, toward, { addPair: true, fishhook, way: from.way });
   if (facing.length) return { tail: besidePair(doc, facing[0], toward).at, start: { kind: 'pair', id: facing[0].id } };
   if (!toDraw.length) return null;
   const s = toDraw.reduce((x, y) => (dist(y.at, toward) + y.cost * doc.style.bondLength < dist(x.at, toward) + x.cost * doc.style.bondLength ? y : x));

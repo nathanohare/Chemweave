@@ -17,7 +17,7 @@ import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms } from './charge-signs';
 import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
-import { pairDirs } from './lone-pairs';
+import { pairCount, pairDirs } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
 import { makePin, shapeAxis } from './pins';
@@ -282,10 +282,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   // Otherwise use dots.
   const drawnPairs = [...symbols.values()].flatMap((l) => l.filter(isLonePair));
   const showsPairs = drawnPairs.length > 0;
-  // Whether it shows lone pairs on a neutral atom beyond those the arrows start from: then the product does too.
-  const starting = new Map<number, number>();
+  // A structure drawn with every one of its lone pairs, one or more that no arrow starts from among them, has them all
+  // drawn in the product too; any other shows only what is left of the pairs drawn on it.
+  const starting = new Map<number, number>(), full = new Map<number, boolean>();
   for (const st of reading.steps) if (st.from.kind === 'atom') starting.set(st.from.id, (starting.get(st.from.id) ?? 0) + 1);
-  const showsAll = [...symbols].some(([id, l]) => !doc.atoms.get(id)!.charge && l.filter(isLonePair).length > (starting.get(id) ?? 0));
+  const showsAll = (id: number): boolean => {
+    if (!full.has(id)) {
+      const own = [...doc.fragmentOf(id)].filter((x) => pairCount(doc, x) > 0), at = (x: number) => (symbols.get(x) ?? []).filter(isLonePair).length;
+      const all = own.length > 0 && own.every((x) => at(x) >= pairCount(doc, x)) && own.some((x) => at(x) > (starting.get(x) ?? 0));
+      for (const x of doc.fragmentOf(id)) full.set(x, all);
+    }
+    return full.get(id)!;
+  };
   const pairLook: 'LonePair' | 'LonePairBar' = showsPairs && drawnPairs.every((s) => s.symbol === 'LonePairBar') ? 'LonePairBar' : 'LonePair';
   let maxId = 0;
   for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of doc[k].keys()) maxId = Math.max(maxId, id);
@@ -433,9 +441,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // one electron onto a radical makes its dot a pair.
       const nDots = x.radical === 'doublet' ? 1 : 0;
       const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
-      // (a neutral atom is left without the pairs no arrow starts from, unless the starting drawing shows such pairs)
-      const shows = now.charge || showsAll ? pairLooks.length || (showsPairs && dnA > 0) : false;
-      const nPairs = shows ? Math.max(0, Math.floor(drawn / 2)) : 0;
+      // (a pair an arrow brings is shown only where the whole structure's are: a leaving group gets its charge alone)
+      const nPairs = Math.max(0, Math.min(Math.floor(drawn / 2), showsAll(id) ? Infinity : pairLooks.length - used.size));
       const circle = now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
       const taken: Vec[] = [];
       const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number, way?: Vec) => {
@@ -453,10 +460,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         if (pin) out.updateShape(sh.id, { pin });
       };
       if (circle) put(circle, 4.5);
-      // (a circled charge or a dot takes room of its own: then each goes in the most open place left)
-      const ways = circle || nDots || !nPairs ? [] : pairDirs(out, pm, id, nPairs);
+      // (a radical's dot is spaced with its pairs)
+      const ways = nPairs ? pairDirs(out, pm, id, nPairs + nDots) : [];
       for (let i = 0; i < nPairs; i++) put(pairLooks[i] ?? pairLooks[0] ?? pairLook, 2.6, ways[i]);
-      for (let i = 0; i < nDots; i++) put('Electron', 1.4);
+      for (let i = 0; i < nDots; i++) put('Electron', 1.4, ways[nPairs + i]);
     }
     // each charge by its own atom, not after its hydrogens
     chargesByAtoms(out, pm, atoms);

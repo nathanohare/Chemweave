@@ -9,19 +9,24 @@
 //  5. Pairs put somewhere by hand, or that an arrow starts from, stay, and the others are spaced about them.
 // The atom's charge is placed after its pairs (charge-signs.ts), in a corner they leave.
 
+import { isMetalAtom, outsideValence } from '../model';
 import type { Arrow, Doc, Shape } from '../model';
 import { plainText } from '../richtext';
 import { angleOf, DEG, dist, fromAngle, norm, normAngle, perp, sub, type Rect, type Vec } from '../geom';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { electronsOf, type Electrons } from './atom-electrons';
 import { groupNumber } from './elements';
+import { makePin, shapeAxis } from './pins';
 import { atomLabelGraph } from './labels';
 import type { Measure } from '../editor/arrange';
-import { arrowPath, behindLabel, bondDirs, isLonePair, labelParts, PAIR_HALF, PAIR_SIZE, pairsOn, symbolAt, symbolShown, unpairedOn, withoutCharge } from './mechanism';
+import { arrowPath, behindLabel, bondDirs, isLonePair, labelParts, pairOwner, PAIR_HALF, PAIR_SIZE, pairsOn, placedSign, symbolAt, symbolShown, unpairedOn, withoutCharge } from './mechanism';
 
 const FULL = 2 * Math.PI;
 /** How near a pair may come to a bond, to another part of its atom's label, and to another pair. */
 const OFF_BOND = 60 * DEG, OFF_LABEL = 75 * DEG, APART = 90 * DEG;
+
+/** Straight up, right, down and left of a letter. */
+const SIDES = [-90, 0, 90, 180].map((d) => d * DEG);
 
 const between = (a: number, b: number) => { const d = normAngle(a - b); return Math.min(d, FULL - d); };
 const centre = (s: Shape): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
@@ -59,7 +64,8 @@ function thingsNear(doc: Doc, m: Measure, id: number, skip: ReadonlySet<number>)
   for (const s of doc.shapes.values()) {
     // (the atom's own sign makes room for its pairs: charge-signs.ts)
     if (s.kind !== 'symbol' || skip.has(s.id) || !symbolShown(doc, s) || s.symbol === 'Lobe') continue;
-    const ownSign = (s.symbol === 'Plus' || s.symbol === 'Minus' || s.symbol === 'CirclePlus' || s.symbol === 'CircleMinus') && s.pin?.on === 'atom' && s.pin.ref[0] === id;
+    // (one moved by hand stays, and the pairs go round it)
+    const ownSign = placedSign(doc, m, s) === id;
     const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
     if (!ownSign && near(b)) boxes.push(b);
   }
@@ -80,10 +86,13 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
   const walls = [
     ...bondDirs(doc, id).map((d) => ({ at: normAngle(angleOf(d)), off: OFF_BOND, pair: false })),
     ...labelParts(doc, bare, id).map((d) => ({ at: normAngle(angleOf(d)), off: OFF_LABEL, pair: false })),
+    // (a radical's dot takes room as a pair does)
+    ...pairsOn(doc, id).filter((s) => s.symbol === 'Electron' && !skip.has(s.id)).map((s) => ({ at: normAngle(angleOf(sub(centre(s), a))), off: APART, pair: true })),
     ...fixed.map((d) => ({ at: normAngle(angleOf(d)), off: ideal, pair: true })),
   ].sort((x, y) => x.at - y.at);
   const lettered = m.atomBoxes(a).length > 0, blocked = behindLabel(doc, bare, id), hit = thingsNear(doc, m, id, skip);
   let ways: { at: number; alone: boolean }[] = [];
+  const labeled = labelParts(doc, bare, id).length > 0;
   if (!walls.length) {
     // nothing round it: the first straight up, four on the letter's sides
     const step = n === 1 ? 0 : n >= 3 ? FULL / Math.max(4, n) : ideal, first = n === 2 ? -Math.PI / 2 - step / 2 : n === 3 ? -Math.PI : -Math.PI / 2;
@@ -95,8 +104,11 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
     }).filter((s) => s.width > 1e-6);
     // how open each is, a wall that is a pair counting for less room than a bond
     const mid = (s: Space) => s.from + s.width / 2;
-    const order = spaces.map((s, i) => ({ s, i })).sort((x, y) => (Math.abs(y.s.width - x.s.width) > 1e-3 ? y.s.width - x.s.width : Math.sin(mid(x.s)) - Math.sin(mid(y.s)) || x.i - y.i)).map((x) => x.s);
+    // (of spaces as wide, one with a side of the letter in its middle, then the one nearest the top)
+    const square = (s: Space) => (lettered && SIDES.some((d) => between(d, mid(s)) < 10 * DEG) ? 0 : 1);
+    const order = spaces.map((s, i) => ({ s, i })).sort((x, y) => (Math.abs(y.s.width - x.s.width) > 3 * DEG ? y.s.width - x.s.width : square(x.s) - square(y.s) || Math.sin(mid(x.s)) - Math.sin(mid(y.s)) || x.i - y.i)).map((x) => x.s);
     const top = order.slice(0, 5);
+    const step = (s: Space) => { const [x, y] = fill(s, 2, ideal).at; return y - x; };
     let best: number[] = [], bestFit = -1;
     // every way to share the pairs out among the widest spaces: all in the widest first, so a tie keeps them together
     const share = (i: number, left: number, got: number[]) => {
@@ -109,16 +121,17 @@ export function pairDirs(doc: Doc, m: Measure, id: number, n: number, fixed: rea
     };
     if (n <= 8) share(0, n, []);
     else best = top.map((_, i) => Math.floor(n / top.length) + (i < n % top.length ? 1 : 0));
-    ways = best.flatMap((k, i) => (k ? fill(top[i], k, ideal).at.map((x) => ({ at: top[i].from + x, alone: k === 1 && !top[i].a.pair && !top[i].b.pair })) : []));
+    ways = best.flatMap((k, i) => (k ? fill(top[i], k, ideal).at.map((x) => ({ at: top[i].from + x, alone: !top[i].a.pair && !top[i].b.pair && (k === 1 || (k === 2 && labeled && step(top[i]) < 112 * DEG)) })) : []));
   }
   const at: number[] = [];
-  const clearOf = (t: number, others: number[], ease: number) => walls.every((w) => between(t, w.at) > (w.pair ? 70 * DEG : w.off) * ease - 1e-6) && others.every((o) => between(t, o) > 70 * DEG * ease - 1e-6);
+  const clearOf = (t: number, others: number[], ease: number) => walls.every((w) => between(t, w.at) > (w.pair ? 70 * DEG : OFF_BOND) * ease - 1e-6) && others.every((o) => between(t, o) > 70 * DEG * ease - 1e-6);
   const free = (t: number) => { const d = fromAngle(t); return !blocked(d) && !hit(symbolAt(doc, m, id, d, PAIR_SIZE)); };
   ways.forEach((w, i) => {
     const others = [...at, ...ways.slice(i + 1).map((x) => x.at)];
     let t = w.at;
     if (w.alone && lettered) {
-      const sides = [-90, 0, 90, 180].map((d) => d * DEG).filter((s) => between(s, w.at) < 46 * DEG && clearOf(s, others, 1) && free(s)).sort((x, y) => between(x, w.at) - between(y, w.at));
+      // (the only one goes to whichever side is open, one of several stays in its own space)
+      const sides = SIDES.filter((s) => (all === 1 || between(s, w.at) < 46 * DEG) && clearOf(s, others, 1) && free(s)).sort((x, y) => between(x, w.at) - between(y, w.at));
       if (sides.length) t = sides[0];
     }
     if (!free(t)) {
@@ -203,4 +216,63 @@ export const pairsMissing = (doc: Doc, id: number): number => Math.max(0, pairCo
 export function pairAt(doc: Doc, m: Measure, id: number, dir: Vec): { at: Vec; box: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> } {
   const at = symbolAt(doc, m, id, dir, PAIR_SIZE), n = perp(dir);
   return { at, box: { x1: at.x - n.x * PAIR_HALF, y1: at.y - n.y * PAIR_HALF, x2: at.x + n.x * PAIR_HALF, y2: at.y + n.y * PAIR_HALF } };
+}
+
+/** Draws lone pairs on an atom in standard orientation, `more` of them, or one pointing `dir`. Inside an edit. Gives the new pairs. */
+export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: Vec): number[] {
+  const plan = dir ? { move: [], dirs: [dir] } : morePairs(doc, m, id, more), own = pairsOn(doc, id).filter(isLonePair);
+  const stick = (s: Shape, at: Vec) => { const pin = makePin(doc, 'atom', [id], at, shapeAxis(s)); if (pin) doc.updateShape(s.id, { pin }); };
+  for (const { pair, dir: way } of plan.move) {
+    const { at, box } = pairAt(doc, m, id, way);
+    doc.updateShape(pair.id, box);
+    stick(doc.shapes.get(pair.id)!, at);
+  }
+  // (bars where the atom's own, or all of its structure's, are bars)
+  const look = pairLook(doc, id, own);
+  return plan.dirs.map((way) => {
+    const { at, box } = pairAt(doc, m, id, way), s = doc.addShape({ kind: 'symbol', symbol: look, ...box, ...(own[0]?.color ? { color: own[0].color } : {}) });
+    stick(s, at);
+    return s.id;
+  });
+}
+
+/** How a new lone pair on an atom is drawn: as a bar where its own pairs, or else all those of its structure or the drawing, are bars. */
+export function pairLook(doc: Doc, id: number, own: readonly Shape[] = pairsOn(doc, id).filter(isLonePair)): 'LonePair' | 'LonePairBar' {
+  const all = own.length ? own : [...doc.shapes.values()].filter(isLonePair);
+  if (!all.some((s) => s.symbol === 'LonePairBar')) return 'LonePair';
+  const near = own.length ? null : doc.fragmentOf(id);
+  const here = near ? all.filter((s) => { const o = pairOwner(doc, s); return o !== null && near.has(o); }) : all;
+  return (here.length ? here : all).every((s) => s.symbol === 'LonePairBar') ? 'LonePairBar' : 'LonePair';
+}
+
+/**
+ * Changes an atom so it can hold one more lone pair than it has, as making its charge one more negative does: a
+ * radical's electron is paired up; a cation short of an octet takes the pair; a hydrogen is lost, or else half of a
+ * double or triple bond, whose other atom is left positive (acetone's O⁻ and C⁺). Inside an edit. `charge` sets an
+ * atom's charge as the + and − keys do. False, with nothing changed, where there is no such way.
+ */
+export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: number) => void): boolean {
+  const a = doc.atoms.get(id), e = electronsOf(doc, id);
+  if (!a || !e) return false;
+  if (unpairedOn(doc, id) === 1) {
+    for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
+    doc.updateAtom(id, { radical: undefined });
+    charge(id, a.charge - 1);
+    return true;
+  }
+  if (a.radical) return false;
+  if (a.charge > 0 && e.nb + 2 * (e.bonds + e.h) <= 6) { charge(id, a.charge - 2); return true; }
+  if (e.h > 0) { charge(id, a.charge - 1); return true; }
+  const bonds = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)!), other = (b: { a1: number; a2: number }) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+  // (a hydrogen drawn as an atom, on nothing else)
+  const h = bonds.find((b) => { const o = other(b); return b.order === 1 && o.z === 1 && !o.label && !o.charge && doc.degree(o.id) === 1; });
+  if (h) { doc.removeAtom(other(h).id); charge(id, a.charge - 1); return true; }
+  // (the π bond to the atom that can best be left without it: a carbon before a nitrogen or oxygen)
+  const pi = bonds.filter((b) => (b.order === 2 || b.order === 3) && !outsideValence(b) && !isMetalAtom(other(b)) && !other(b).label).sort((x, y) => Number(other(x).z !== 6) - Number(other(y).z !== 6))[0];
+  if (!pi) return false;
+  const o = other(pi).id, was = doc.atoms.get(o)!.charge;
+  doc.updateBond(pi.id, { order: (pi.order - 1) as 1 | 2 });
+  charge(id, a.charge - 1);
+  charge(o, was + 1);
+  return true;
 }

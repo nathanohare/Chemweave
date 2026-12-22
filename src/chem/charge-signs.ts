@@ -8,7 +8,7 @@ import type { Rect, Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowDrawn, atomDrawn } from '../editor/frames';
 import { angleOf, dist, fromAngle, normAngle, sub } from '../geom';
-import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairsOn, placedSign, signAt, SIGN_OUT, signReach, withoutCharge } from './mechanism';
+import { arrowPath, arrowRules, behindLabel, chargeOnAtom, isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, placedSign, signAt, SIGN_OUT, signReach, withoutCharge } from './mechanism';
 import { makePin } from './pins';
 import { carbonCharge } from '../render/carbon-charge';
 import { plainMeasure } from './reaction';
@@ -80,6 +80,9 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   for (const s of shown(doc)) if (s.id !== self && signReach(doc, s) > 0 && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
   for (const n of doc.neighbors(id)) if (n.charge && !n.hideCharge) { const b = m.atomBoxes(n); if (b.length > 1) charges.push(middle(b[b.length - 1])); }
   const near = arrows.filter((p) => dist(p, a) < 1.5 * L);
+  // (the ways its lone pairs and bonds go round it, for a corner between two pairs)
+  const pairs = shown(doc).filter((s) => s.id !== self && isLonePair(s) && dist(middle(s), a) < 0.9 * L && pairOwner(doc, s) === id).map((s) => angleOf(sub(middle(s), a)));
+  const byBond = (t: number) => pairs.length > 1 && [1, -1].some((sg) => { const next = (ways: number[]) => Math.min(...ways.map((w) => normAngle(sg * (w - t))), Infinity); return next(bonds) < next(pairs); });
   const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L && atomDrawn(doc, o.id)).flatMap((o) => m.atomBoxes(o));
   const labeled = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 1.8 * L && atomDrawn(doc, o.id) && m.atomBoxes(o).length);
   let best = { x: a.x, y: a.y }, least = Infinity;
@@ -89,6 +92,8 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
     // up and to the right first, then up and to the left or straight up; level with the atom or below it only where nothing above is clear
     const rise = -Math.sin(deg * DEG);
     let bad = 0.15 * Math.abs(Math.cos(2 * deg * DEG)) + (rise < -0.1 ? 1.6 : rise < 0.4 ? 0.8 : 0) + (Math.cos(deg * DEG) < -0.1 ? 0.25 : 0) + 1.5 * out;
+    // (between two pairs rather than between a pair and a bond, whose charge it could be taken for)
+    if (byBond(deg * DEG)) bad += 0.7;
     // (out past the rest of the label is what this is to put right)
     if (blocked(d)) bad += 1;
     if (others.some((b) => apart(b, box) < 0.12 * L)) bad += 0.8;
