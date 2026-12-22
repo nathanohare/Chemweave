@@ -125,7 +125,7 @@ export class TextEditing {
     if (this.composing === null || !this.composing) return this.t;
     const style = { ...this.typingStyle(), underline: true };
     // (shown in place of the selected text, which the confirmed text will replace in one step of Undo)
-    const a = this.start, b = this.end;
+    const [a, b] = rt.typedRange(this.t.runs, this.start, this.end);
     const runs = rt.replaceRange(this.t.runs, a, b, [{ ...style, text: this.composing }]);
     return { ...this.t, runs, paras: editParas(this.t.paras, this.text, a, b, this.composing) };
   }
@@ -264,6 +264,8 @@ export class TextEditing {
 
   /** Put runs in place of the text between two places, leaving the caret after them (kind null: part of the change before). */
   replace(start: number, end: number, runs: TextRun[], paras?: ParaStyle[], kind: string | null = 'edit'): void {
+    // (nothing goes inside a citation or a slide's field, which would cut it in two)
+    if (runs.length) [start, end] = rt.typedRange(this.t.runs, start, end);
     // tracked whether a step of its own or part of the one before (a paste puts its objects in first)
     const who = this.track?.();
     if (who) {
@@ -558,7 +560,7 @@ export class TextEditing {
   /** Clear Formatting: the selection back to plain text (or what is typed next, with nothing selected). */
   clearFormatting(): void {
     if (this.collapsed) {
-      this.pending = Object.fromEntries(rt.CLEARED.map((k) => [k, undefined]));
+      this.pending = rt.clearPatch(this.typingStyle());
       this.onChange('selection');
       return;
     }
@@ -582,7 +584,8 @@ export class TextEditing {
     const painted = paintRuns(this.t.runs, a, b, look.run);
     const who = this.track?.();
     const t: RichText = { ...this.t, runs: who && trackingFormatting() && b > a ? trackFormatting(this.t.runs, painted, a, b, who) : painted };
-    if (look.para) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
+    // (a text box's look gives its paragraph's only to whole paragraphs, not for a few words in one)
+    if (look.para && (!look.ofObject || picksParagraph(text, this.start, this.end))) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
     this.commit('Format Painter', t, this.anchor, this.focus);
     return true;
   }

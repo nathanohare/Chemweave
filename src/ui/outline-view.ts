@@ -6,7 +6,7 @@
 // show as on the slide, and Ctrl+B, Ctrl+I and Ctrl+U set them, as in PowerPoint's outline.
 
 import type { Deck } from '../deck/deck';
-import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLook, type TitleKept } from '../deck/outline';
+import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
 import type { RunLook, ToggleLook } from '../sheet/rich-text';
 
@@ -192,7 +192,7 @@ export class OutlineView {
       title.show(o.title ?? '', looks.title ?? []);
       const body = new OutlineBox('ol-body', `Slide ${i + 1} text`, o.body === null ? '(no text placeholder)' : 'Text', o.body === null, false);
       // (each line's tabs, for its level, have no look of their own)
-      body.show(outlineText(o.body ?? []), (o.body ?? []).flatMap((l, k) => [...Array<undefined>(l.level).fill(undefined), ...(looks.body?.[k] ?? []), undefined]));
+      body.show(outlineText(o.body ?? []), boxLooks(o.body ?? [], looks.body));
       body.spellcheck = true;
       const made = this.made;
       const commit = () => {
@@ -251,6 +251,10 @@ export class OutlineView {
     title.settle();
     if (t === o.title && outlineText(b ?? []) === outlineText(o.body ?? []) && JSON.stringify(looks.title) === JSON.stringify(now.title ?? []) && JSON.stringify(looks.body) === JSON.stringify(now.body ?? [])) return;
     d.editSlides('Edit Outline', [i], (doc) => { applyOutline(doc, t, b, looks, kept); });
+    // (text typed inside a citation or a field goes after it on the slide: shown so here too)
+    const on = slideOutline(d.docOf(i)), onLooks = outlineLooks(d.docOf(i));
+    if (on.title !== null && on.title !== t) reshow(title, on.title, onLooks.title ?? []);
+    if (on.body && outlineText(on.body) !== outlineText(b ?? [])) reshow(body, outlineText(on.body), boxLooks(on.body, onLooks.body));
   }
 
   private addAfter(i: number): void {
@@ -275,19 +279,19 @@ export class OutlineView {
     const inBy = (l: string) => (l.startsWith('\t') ? 1 : l.startsWith('    ') ? 4 : 0);
     if (e.shiftKey && lines.every((l) => !inBy(l)) && lines.length === 1) {
       // all the way out already: this line and those after it become a new slide
-      const after = v.slice(end + 1);
-      const before = v.slice(0, Math.max(0, start - 1));
-      // (the words keep their looks on the new slide)
-      const all = body.lookList();
-      const moved = { title: all.slice(start, end), body: bodyLooks(after, all.slice(end + 1)) };
-      body.value = start > 0 ? before : '';
       const d = this.hooks.deck();
       if (!d) return;
       // the lines taken out of this slide and the new slide they make are one step to undo
       const was = d.historyLength;
+      // (what was just typed is written first, so the words' looks are the slide's own, a
+      // citation's raised number with them)
+      const line = v.slice(0, start).split('\n').length - 1;
       this.commit(i, title, body);
-      const rest = parseOutline(after);
-      d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, lines[0], rest, moved); }, 'New Slide');
+      const text = slideOutline(d.docOf(i)).body ?? [], looks = outlineLooks(d.docOf(i), true).body ?? [];
+      const moved = { title: looks[line], body: looks.slice(line + 1) };
+      body.value = outlineText(text.slice(0, line));
+      this.commit(i, title, body);
+      d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, text[line]?.text ?? '', text.slice(line + 1), moved); }, 'New Slide');
       d.joinSince(was, 'New Slide');
       if (!this.current(d)) this.rebuild(true);
       this.el.querySelectorAll<HTMLElement>('.ol-title')[i + 1]?.focus();
@@ -316,6 +320,20 @@ export class OutlineView {
     body.el.dispatchEvent(new Event('input'));
     this.commit(i, title, body);
   }
+}
+
+/** The looks of a body box's characters: each line's, with none for its tabs and line break. */
+const boxLooks = (body: OutlineLine[], looks: OutlineLook[][] | null): (OutlineLook | undefined)[] =>
+  body.flatMap((l, k) => [...Array<undefined>(l.level).fill(undefined), ...(looks?.[k] ?? []), undefined]);
+
+/** Show a box's text as the slide has it, the caret kept before what follows it in both. */
+function reshow(box: OutlineBox, text: string, looks: (OutlineLook | undefined)[]): void {
+  const was = box.value;
+  let tail = 0;
+  const most = Math.min(was.length - box.selectionEnd, text.length);
+  while (tail < most && was[was.length - 1 - tail] === text[text.length - 1 - tail]) tail++;
+  box.show(text, looks);
+  box.setSelectionRange(text.length - tail, text.length - tail);
 }
 
 /** Each body line's characters' looks, its level's tabs (or four spaces) at its start left out (as parseOutline reads it). */

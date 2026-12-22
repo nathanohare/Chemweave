@@ -20,6 +20,7 @@ import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyl
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { shapeOrder } from '../objects';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
@@ -499,6 +500,30 @@ export function masterGraphics(size: SlideSize, m: Master, layout: LayoutId, z: 
   const logo = decorFrames(size, m).logo;
   if (m.logo && logo) out.push({ kind: 'picture', ...logo, src: m.logo.src, px: { ...m.logo.px }, name: 'Logo', ...lock });
   return out;
+}
+
+/**
+ * The filled shapes a slide's template draws behind the slide's own things, back to front as
+ * deck/slide-view.ts drawScreen draws them: its artwork from PowerPoint, the things put on the
+ * master and the layout in Slide Master view, and its bands and corners. For the accessibility
+ * check, which needs to know what is behind text. None on a canvas slide, where they stay on the
+ * screen while the canvas moves.
+ */
+export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId; hideGraphics?: boolean; ownItems?: boolean; view?: Rect }): Shape[] {
+  if (p.hideGraphics || p.view) return [];
+  const out: Shape[] = [];
+  const inOrder = (c: Contents) => shapeOrder(c.shapes);
+  const art = p.master.art;
+  if (art) {
+    const kx = p.size.w / (art.size?.w || p.size.w), ky = p.size.h / (art.size?.h || p.size.h);
+    const own = art.layouts?.[p.layout];
+    for (const l of [own?.hideMaster ? undefined : art.master, own]) {
+      if (l?.xml.length) out.push(...inOrder(l.contents).map((s) => ({ ...s, x1: s.x1 * kx, y1: s.y1 * ky, x2: s.x2 * kx, y2: s.y2 * ky })));
+    }
+  }
+  if (!p.ownItems) for (const c of [p.master.items, layoutDef(p.master, p.layout).items]) if (c) out.push(...inOrder(c));
+  out.push(...masterGraphics(p.size, p.master, p.layout, 0).map((s) => ({ ...s, id: 0 }) as Shape));
+  return out.filter((s) => s.filled && !s.hidden);
 }
 
 /** ACS Document 1996 at twice the size: structures that read well on a projector. */
