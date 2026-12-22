@@ -699,8 +699,10 @@ export function setColumnAlign(t: TableData, c: number, a: Justify, rest: Justif
   align[c] = a;
   // the cells of the column take it too
   const rows = t.rows.map((row) => row.map((cell, k) => {
-    if (k !== c || !cell.align) return cell;
+    if (k !== c || (!cell.align && !cell.paras?.some((p) => p.align))) return cell;
     const { align: _, ...rest } = cell;
+    // (and its paragraphs, which hold the alignment in a table read from RTF, OpenDocument or an old Word file)
+    if (rest.paras) rest.paras = rest.paras.map(({ align: _a, ...p }) => p);
     return rest;
   }));
   return { ...t, align, rows };

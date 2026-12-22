@@ -13,7 +13,7 @@ import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, BorderLine, BorderSide, CellBorders, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
-import { COMPOUND, emptyContents, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { COMPOUND, emptyContents, fieldTexts, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, MAX_NOTE_MARK, cutRunsEnd, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
@@ -23,6 +23,7 @@ import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, isCovered, rowSpanOf, spanOf, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, NOTE_SCALE, WORD_MAX_COLS } from '../table';
 import { dataUrl, fromDataUrl, imageSize, pictureMime, turnedSize } from '../render/images';
+import { dibInWmf, emfInWmf } from '../render/wmf-read';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
@@ -32,8 +33,8 @@ import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
-import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { TOC_INDENT, captionSwitch, listsAll, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
@@ -72,7 +73,7 @@ interface CharState {
   /** A footnote nested too deep (MAX_NOTE_NESTING), read as the text of the one round it: its \\ftnalt is not that one's. */
   flatNote?: boolean;
   /** What the group's text goes to. */
-  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv' | 'object' | 'nestprops';
+  dest: 'text' | 'skip' | 'bkmk' | 'listtxt' | 'fonttbl' | 'colortbl' | 'stylesheet' | 'pict' | 'footnote' | 'fldinst' | 'fldrslt' | 'listtbl' | 'leveltxt' | 'shpbody' | 'revtbl' | 'sp' | 'sn' | 'sv' | 'object' | 'nestprops' | 'xe' | 'txe';
 }
 
 interface ParaState {
@@ -86,7 +87,7 @@ interface ParaState {
 const clonePs = (p: ParaState): ParaState => (p.tabs ? { ...p, tabs: [...p.tabs] } : { ...p });
 
 /** Destinations whose text isn't the document's. */
-const SKIP = new Set(['info', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'filetbl', 'objdata', 'objclass', 'objname', 'objalias', 'objsect', 'objtime', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
+const SKIP = new Set(['info', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'filetbl', 'objdata', 'objclass', 'objname', 'objalias', 'objsect', 'objtime', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'tc', 'tcn', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
 /** What a look ahead for a row passes over: those, and an embedded object, whose \result is read as its own. */
 const PAST = new Set([...SKIP, 'object']);
 
@@ -148,7 +149,10 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
   const CH = 0x8000;
   for (let i = 0; i < bytes.length; i += CH) src += String.fromCharCode(...bytes.subarray(i, i + CH));
   if (!/^\s*\{\\rtf/.test(src)) throw new Error('Not an RTF file');
-  return new RtfReader(src).read();
+  const reader = new RtfReader(src), got = reader.read();
+  // (read again with the lists that can be worked out here in place of their lines: which ones is known only with the whole text read)
+  const live = reader.liveLists(got.doc);
+  return live.size ? new RtfReader(src, live).read() : got;
 }
 
 export { isRtf } from './doc-sniff';
@@ -221,6 +225,9 @@ const SIGN_FONT = /^(wingdings|webdings|marlett|zapf ?dingbats|monotype sorts)/i
 
 /** An index entry's or a marked citation's instruction (Word's XE and TA fields). */
 const MARK_FIELD = /^\s*(XE|TA)\b/i;
+interface ListLines { at: number; o: Extract<DocObject, { kind: 'toc' | 'tof' | 'index' | 'toa' }>; /** Its paragraphs: the first, and the one after the last. */ from: number; to: number }
+/** The most list fields looked at to be made live (each is worked out from the whole text); the rest keep their lines. */
+const MAX_LISTS = 100;
 
 interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
@@ -232,6 +239,12 @@ interface Field {
   inCode?: boolean;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean; /** Its code, when it has a number format of its own. */ instr?: string; /** Its result is hidden text (\\v), so it shows nothing. */ hid?: boolean };
+  /** Its place in the file. */
+  at: number;
+  /** Its result has begun, or it was put in as a list (listField): it isn't asked again at the field's end. */
+  asked?: boolean;
+  /** A contents, an index or another list whose lines are being read as text (listField). */
+  list?: ListLines;
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
   seq?: { name: string; placed: boolean; /** Counted but shown as nothing (a \\h field, or one whose result is hidden text). */ hid?: boolean; /** The number the hidden result cached, which a later \\s or \\r reads. */ cache?: string; /** The switches as written. */ switches: string; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
@@ -317,6 +330,26 @@ function takePageBreak(t: TableData): ParaStyle {
   if (paras.some((p) => Object.values(p).some((v) => v !== undefined))) cell.paras = paras;
   else delete cell.paras;
   return { pageBreak: true };
+}
+
+/**
+ * A device-dependent bitmap's pixels (RTF 1.9.1, Pictures: \\wbitmapN, its bits a pixel \\wbmbitspixelN, 1 when not given, and
+ * its bytes a row \\wbmwidthbytesN) as a packed DIB, stored top down with rows of whole 4 bytes. Null for one that says
+ * nothing of its colors (4, 8 and 16 bits a pixel, which the screen it came from gave), or whose bytes are not its size.
+ */
+function dibOfDdb(b: Uint8Array, p: { w?: number; h?: number; planes?: number; bits?: number; stride?: number }): Uint8Array | null {
+  const { w = 0, h = 0, planes = 1, bits = 1 } = p;
+  if (!w || !h || planes !== 1 || ![1, 24, 32].includes(bits)) return null;
+  const row = Math.ceil(w * bits / 8), stride = p.stride ?? row + row % 2;
+  if (stride < row || stride * h > b.length) return null;
+  const full = Math.ceil(row / 4) * 4, start = bits === 1 ? 48 : 40;
+  const out = new Uint8Array(start + full * h);
+  const v = new DataView(out.buffer);
+  v.setUint32(0, 40, true); v.setInt32(4, w, true); v.setInt32(8, -h, true); v.setUint16(12, 1, true); v.setUint16(14, bits, true);
+  // (a one-color bitmap: 0 is black and 1 white)
+  if (bits === 1) out.set([0, 0, 0, 0, 255, 255, 255, 0], 40);
+  for (let i = 0; i < h; i++) out.set(b.subarray(i * stride, i * stride + row), start + i * full);
+  return out;
 }
 
 /**
@@ -414,7 +447,7 @@ class RtfReader {
   private name = '';
   private rgb: [number, number, number] | null = null;
   private styleNum = 0;
-  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number } | null = null;
+  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number; /** A Windows bitmap's planes, bits a pixel and bytes a row (\\wbmplanesN and the rest). */ planes?: number; bits?: number; stride?: number } | null = null;
   /** Footnotes and text boxes being read (one inside another stacks): their runs, kept apart from the text. */
   private notes: NoteState[] = [];
   private get note(): NoteState | null { return this.notes[this.notes.length - 1] ?? null; }
@@ -504,7 +537,8 @@ class RtfReader {
   /** The page number fields read in headers and footers. */
   private pageFields = new Set<number>();
 
-  constructor(private src: string) {
+  /** `live`: the list fields (by their place in the file) put in as this program's own; none on a first reading (see liveLists). */
+  constructor(private src: string, private live: ReadonlySet<number> = new Set()) {
     this.lookWork = lookBudget(src.length);
     this.own = src.includes('{\\*\\generator Chemweave;}');
   }
@@ -616,7 +650,72 @@ class RtfReader {
     }
   }
 
+  /**
+   * A field that is a table of contents or of figures, an index or a table of authorities (TOC, INDEX, TOA), alone in its paragraph of the
+   * body: this program's own, worked out here, as docx-read reads Word's. Its lines, as the file last had them, are left out.
+   */
+  private listField(): boolean {
+    const f = this.field;
+    if (!f || f.asked) return false;
+    f.asked = true;
+    if (f.outer || f.inCode || this.note || this.ps.intbl || this.st.hidden || this.row.length || this.b.hasText) return false;
+    const ins = f.inst.trim();
+    const index = parseIndex(ins), toa = index ? null : parseToa(ins);
+    const o: ListLines['o'] | null = index ? { kind: 'index', ...index } : toa ? { kind: 'toa', ...toa } : parseToc(ins);
+    // (one that lists something else than every heading, caption or entry: marked items (TOC \f), part of the text (\b), captions without
+    // their numbers (TOC \a), some entries only (INDEX \f and \p))
+    if (!o || (index ? /\\[bfp]\b/i : toa ? /\\b\b/i : /\\[abf]\b/i).test(ins)) return false;
+    // (a table before it is over: the list's paragraphs are counted from here)
+    this.flushTable();
+    if (!this.live.has(f.at)) {
+      if (this.listFields.length < MAX_LISTS) this.listFields.push((f.list = { at: f.at, o, from: this.b.paraCount, to: this.b.paraCount }));
+      return false;
+    }
+    const ps: ParaStyle = { ...(this.ps.pageBreak && !this.soft ? { pageBreak: true } : {}), ...(this.marks.length ? { marks: this.marks } : {}), ...(this.xe.length ? { xe: this.xe } : {}), ...(this.ta.length ? { ta: this.ta } : {}) };
+    this.marks = []; this.xe = []; this.ta = [];
+    this.place(o, this.look());
+    this.listPara = ps;
+    return true;
+  }
+  /** The list fields met whose lines were read as text. */
+  private listFields: ListLines[] = [];
+  /** The paragraph being read holds a list field's object, and what the paragraph has: its indents and tab stops are its lines', not kept. */
+  private listPara: ParaStyle | null = null;
+
+  /** The list's paragraph is over where something other than a paragraph's end follows its field: the paragraph after it is one of its own. */
+  private leaveList(): void {
+    const ps = this.listPara;
+    if (!ps) return;
+    this.listPara = null;
+    this.counter.step(ps);
+    this.b.endPara(ps);
+    this.soft = false;
+  }
+
+  /** The list fields (by their place in the file) that a live list can take the place of: every line they show is a heading, caption or entry in the text read. */
+  liveLists(doc: DocText): Set<number> {
+    const out = new Set<number>();
+    if (!this.listFields.length) return out;
+    const paras = splitParagraphs(doc.runs), inList = new Set<number>();
+    for (const l of this.listFields) for (let p = l.from; p < l.to; p++) inList.add(p);
+    const shown = fieldTexts(doc), none = () => '', known = new Map<string, string[]>();
+    const itemsOf = (o: ListLines['o']): string[] => {
+      const entries = (es: ReturnType<typeof tocEntries>) => es.flatMap((e) => (inList.has(e.para) ? [] : [e.text, `${e.num ?? ''} ${e.text}`]));
+      const items = (es: ListItem[]) => es.flatMap((e) => (e.paras.length && e.paras.every((p) => inList.has(p)) ? [] : [e.text, `${e.text} ${e.see ?? ''}`]));
+      return o.kind === 'toc' ? entries(tocEntries(doc, o.levels)) : o.kind === 'tof' ? entries(tofEntries(doc, o.name, shown)) : items(o.kind === 'index' ? indexItems(doc, none, true) : toaItems(doc, o.cat, none));
+    };
+    for (const { at, o, from, to } of this.listFields) {
+      const key = o.kind === 'toc' ? `toc${o.levels}` : o.kind === 'tof' ? `tof${o.name}` : o.kind === 'toa' ? `toa${o.cat}` : 'index';
+      let items = known.get(key);
+      if (!items) known.set(key, (items = itemsOf(o)));
+      if (listsAll(paras.slice(from, to).map((rs) => rt.plainText(rs)), items)) out.add(at);
+    }
+    return out;
+  }
+
   private groupOpened(): void {
+    // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
+    if (this.st.dest === 'skip') return;
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
       const m = /^\\\*\\([a-zA-Z]+)/.exec(this.src.slice(this.i, this.i + 40));
@@ -653,11 +752,15 @@ class RtfReader {
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
     if (d === 'pict' && parent !== 'pict') this.endPicture();
+    if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
     if (this.note && this.stack.length === this.note.depth) this.endNote();
     if (this.field && this.stack.length === this.field.depth) {
       if (!this.field.shown) this.symbolField(this.field.inst);
       if (this.field.shown && this.field.outer) this.field.outer.shown = true;
+      // (a contents or an index with no result text)
+      this.listField();
+      if (this.field.list) this.field.list.to = this.b.paraCount + (this.b.hasText ? 1 : 0);
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed && !this.field.page.hid && !this.st.hidden) this.pageField(this.field.page.code, this.field.page.instr);
       // (a caption number with no result text: in the look round it)
@@ -737,6 +840,14 @@ class RtfReader {
   /** Text in the Symbol font as the Greek letters and signs it shows (a character of it can be written from U+F000 too, as Word does). */
   private unSymbol(t: string): string {
     return rt.isSymbolFont(this.fontName()) ? rt.fromSymbolFont(t.replace(/[\uf000-\uf0ff]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000))) : t;
+  }
+
+  /** An index entry (RTF 1.9.1, Index Entries: {\\xe text}, with \\bxe and \\ixe for a bold or italic page number and {\\txe text} in place of one), as Word's XE field has it. */
+  private entry: { text: string; see: string; bold?: boolean; italic?: boolean } = { text: '', see: '' };
+  private endEntry(): void {
+    const { text, see, bold, italic } = this.entry;
+    const m = this.note ? null : indexMark(text, { ...(see.trim() ? { see: see.trim() } : {}), ...(bold ? { bold } : {}), ...(italic ? { italic } : {}) });
+    if (m) this.xe.push(m);
   }
 
   private endFont(): void {
@@ -839,6 +950,8 @@ class RtfReader {
     if (d === 'leveltxt') { this.levelText += t; return; }
     if (d === 'bkmk') { this.bkmkName += t; return; }
     if (d === 'listtxt') { this.listText += this.unSymbol(t); return; }
+    if (d === 'xe') { this.entry.text += this.unSymbol(t); return; }
+    if (d === 'txe') { this.entry.see += this.unSymbol(t); return; }
     if (d === 'fonttbl' || d === 'stylesheet') { this.name += t; if (d === 'fonttbl' && t.includes(';') && this.stack[this.stack.length - 1]?.dest !== 'fonttbl') this.endFont(); return; }
     if (d === 'colortbl') {
       for (const ch of t) if (ch === ';') { this.colors.push(this.rgb ? `#${this.rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}` : undefined); this.rgb = null; }
@@ -887,6 +1000,7 @@ class RtfReader {
     this.settleMaybe();
     if (this.row.length) this.endRow();
     this.flushTable();
+    if (t.trim()) this.leaveList();
     this.b.text(t, look);
   }
 
@@ -1020,10 +1134,12 @@ class RtfReader {
       return;
     }
     this.flushTable();
-    const ps = this.paraStyle(true);
-    if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
-    if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
-    if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
+    const ps = this.listPara ?? this.paraStyle(true);
+    if (this.listPara) this.counter.step(ps);
+    this.listPara = null;
+    if (this.marks.length) { ps.marks = [...(ps.marks ?? []), ...this.marks]; this.marks = []; }
+    if (this.xe.length) { ps.xe = [...(ps.xe ?? []), ...this.xe]; this.xe = []; }
+    if (this.ta.length) { ps.ta = [...(ps.ta ?? []), ...this.ta]; this.ta = []; }
     const gap = !soft && !this.b.hasText && !this.b.pendingBreak && this.tableEnd === this.b.paraCount && this.isGap(ps);
     // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
     this.b.endPara(ps, this.look().rev);
@@ -1176,6 +1292,18 @@ class RtfReader {
       else if (w === 'bin') this.skipBin(n);
       return;
     }
+    if (st.dest === 'xe' || st.dest === 'txe') {
+      if (w === 'txe') st.dest = 'txe';
+      else if (w === 'bxe') this.entry.bold = on;
+      else if (w === 'ixe') this.entry.italic = on;
+      // (the bookmark of a range of pages, and an entry's pronunciation)
+      else if (w === 'rxe' || w === 'yxe' || w === 'pxe' || SKIP.has(w)) st.dest = 'skip';
+      else if (w === 'uc') st.uc = n ?? 1;
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'bin') this.skipBin(n);
+      else if (SYMBOLS[w] !== undefined) this.chars(SYMBOLS[w]);
+      return;
+    }
     // a style's own alignment in the stylesheet, kept for the paragraphs that name it
     // Normal's font and size (style 0, the one a paragraph with no \\sN has), which a plain header's text is shown in
     if (st.dest === 'stylesheet') {
@@ -1234,12 +1362,14 @@ class RtfReader {
       case 'colortbl': st.dest = 'colortbl'; return;
       case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
-      case 'field': this.field = { inst: '', depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
+      case 'xe': if (st.dest === 'text') { st.dest = 'xe'; this.entry = { text: '', see: '' }; } return;
+      case 'field': this.field = { inst: '', at: this.i, depth: this.stack.length, outer: this.field, ...(st.dest === 'fldinst' || this.field?.inCode ? { inCode: true } : {}) }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
       // a HYPERLINK field's result is the text of a link (RTF 1.9.1, Fields: \fldrslt); another field in it is in the link too
       case 'fldrslt': {
         // (the result of a field inside another field's instruction is part of that instruction, shown nowhere)
         if (this.field?.inCode) { st.dest = 'skip'; return; }
+        if (this.listField()) { st.dest = 'skip'; return; }
         st.dest = 'text';
         // a page number (PAGE) or the number of pages (NUMPAGES) in a header or footer: the field, not the number it showed when saved
         const pg = this.note?.hf && this.field ? /^\s*(PAGE|NUMPAGES)\b/i.exec(this.field.inst) : null;
@@ -1516,7 +1646,11 @@ class RtfReader {
       case 'dibitmap': if (this.pict) this.pict.type = 'dib'; return;
       case 'emfblip': if (this.pict) this.pict.type = 'emf'; return;
       case 'wmetafile': if (this.pict) this.pict.type = 'wmf'; return;
-      case 'macpict': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
+      case 'wbitmap': if (this.pict) this.pict.type = 'ddb'; return;
+      case 'wbmplanes': if (this.pict) this.pict.planes = n ?? 0; return;
+      case 'wbmbitspixel': if (this.pict) this.pict.bits = n ?? 0; return;
+      case 'wbmwidthbytes': if (this.pict) this.pict.stride = n ?? 0; return;
+      case 'macpict': if (this.pict) this.pict.type = 'other'; return;
       // (a size that is 0 or less is none, and a scale that is 0 or less is 100%: a damaged file can give any; a
       // size past 22 inches is 22 inches, the most [MS-DOC] 2.9.193 PICMID allows, and a scale past 1000% is 1000%)
       case 'picw': if (this.pict) this.pict.w = n !== null && n > 0 ? Math.min(n, 31680) : undefined; return;
@@ -1713,7 +1847,7 @@ class RtfReader {
     this.pict = null;
     if (!p) return;
     const older = 'Pictures in RTF\'s older picture formats (metafiles, bitmaps) were left out.';
-    if (p.type !== 'image/png' && p.type !== 'image/jpeg' && p.type !== 'dib' && p.type !== 'emf' && p.type !== 'wmf') { this.warnings.add(older); return; }
+    if (!p.type || p.type === 'other') { this.warnings.add(older); return; }
     const tail = p.hex ? hexBytes(p.hex) : null;
     const parts = tail ? [...p.bins, tail] : p.bins;
     let bytes: Uint8Array | null = new Uint8Array(parts.reduce((a, b) => a + b.length, 0));
@@ -1721,30 +1855,28 @@ class RtfReader {
     for (const part of parts) { bytes.set(part, at); at += part.length; }
     if (!bytes.length) return;
     let type = p.type;
-    if (type === 'dib') {
-      const bmp = bmpOfDib(bytes);
-      if (!bmp) { this.warnings.add(older); return; }
-      ({ bytes, type } = bmp);
-    }
     // (a metafile's \\picwN and \\pichN are hundredths of a millimeter, RTF 1.9.1, Pictures, not pixels)
     const meta = type === 'emf' || type === 'wmf', unit = meta ? 72 / 2540 : 0.75;
-    let px = p.w && p.h ? { w: p.w, h: p.h } : null;
-    if (type === 'emf') {
-      if (pictureMime('', bytes) !== 'image/x-emf') { this.warnings.add(older); return; }
-      type = 'image/x-emf';
-      px = imageSize(bytes, type);
-    } else if (type === 'wmf') {
-      const file = wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
-      if (!file) { this.warnings.add(older); return; }
-      this.warnings.add(WMF_NOTE);
-      bytes = file;
-      type = 'image/x-wmf';
-      px = null;
+    let px = p.w && p.h ? { w: p.w, h: p.h } : undefined;
+    if (meta) {
+      // (a Windows metafile that holds an enhanced one, or a bitmap alone, is read as that; any other is kept as it is)
+      const emf = type === 'wmf' ? emfInWmf(bytes) : bytes;
+      const dib = type === 'wmf' && !emf ? dibInWmf(bytes) : null;
+      const got = emf && pictureMime('', emf) === 'image/x-emf' ? { bytes: emf, type: 'image/x-emf' } : dib && bmpOfDib(dib);
+      const file = got || type !== 'wmf' ? null : wmfFile(bytes, p.goalW ?? (p.w ?? 100) * unit, p.goalH ?? (p.h ?? 100) * unit);
+      if (got) { ({ bytes, type } = got); px = imageSize(bytes, type) ?? undefined; }
+      else if (file) { this.warnings.add(WMF_NOTE); bytes = file; type = 'image/x-wmf'; px = undefined; }
+      else { this.warnings.add(older); return; }
+    } else if (type === 'dib' || type === 'ddb') {
+      const dib = type === 'ddb' ? dibOfDdb(bytes, p) : bytes;
+      const bmp = dib && bmpOfDib(dib);
+      if (!bmp) { this.warnings.add(older); return; }
+      ({ bytes, type } = bmp);
     }
     const src = dataUrl(bytes, type);
     // its own size (\picwgoal, \pichgoal: the size before cropping or scaling, as [MS-DOC] 2.9.193 PICMID's dxaGoal, which
     // they are written from), less what is cropped off each side, then scaled (\picscalex, \picscaley): what the page shows
-    const fullW = p.goalW ?? (p.w ?? 100) * unit, fullH = p.goalH ?? (p.h ?? 100) * unit;
+    const fullW = p.goalW ?? (p.w ? p.w * unit : (px?.w ?? 100) * 0.75), fullH = p.goalH ?? (p.h ? p.h * unit : (px?.h ?? 100) * 0.75);
     // (a floating picture's cropping may be its shape's instead, cropFromLeft...: read when the picture has none of its own)
     const own = p.cropL || p.cropT || p.cropR || p.cropB, sc = this.shape?.crop;
     const crop = !own && sc ? { l: sc.l ?? 0, t: sc.t ?? 0, r: sc.r ?? 0, b: sc.b ?? 0 }
@@ -1764,6 +1896,7 @@ class RtfReader {
     if (outer) { this.flushHfTable(); outer.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
     this.flushTable();
+    this.leaveList();
     this.b.object(o, look);
   }
 
@@ -2096,6 +2229,7 @@ class RtfReader {
     // (a row whose last cell has ended with no \\row is over where something else begins)
     if (this.row.length) this.endRow();
     if (!this.rows.length) { this.putHeld(); return; }
+    this.leaveList();
     const table = this.takeTable();
     // (the small paragraph between this table and the one before only kept them apart: not one a section starts after)
     if (this.gapEnd === this.b.paraCount && !this.b.hasText && !(this.laterSect && this.sec.at === this.b.paraCount)) this.b.dropPara();

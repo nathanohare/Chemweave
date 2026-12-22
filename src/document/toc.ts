@@ -157,6 +157,47 @@ export function emptyTof(name: string): string {
 /** A caption label as a field switch's quoted text (TOC \\c "..."): without quotes or backslashes, which would end the text or escape its closing quote. */
 export const captionSwitch = (name: string): string => name.replace(/["\\\u201c\u201d]/g, '');
 
+/**
+ * Word's TOC field code as this program's object: a table of figures (the captions of one label, \\c "Figure", or those in
+ * the Caption style), else a table of contents of its heading levels (\\o "1-3"; without \\h its lines are no links). Null for any other field.
+ */
+export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?: boolean } | { kind: 'tof'; name: string } | null {
+  const toc = /^\s*TOC\b(.*)$/is.exec(instr)?.[1];
+  if (toc === undefined) return null;
+  // (each pattern reads a very long run of spaces once: the code comes from a file)
+  const fig = /\\c\s+(?:"([^"\\]*)|([^"\\]+))/i.exec(toc);
+  if (fig || /\\t\s+"?caption\b/i.test(toc)) return { kind: 'tof', name: (fig?.[1] ?? fig?.[2] ?? '').trim() };
+  const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(toc);
+  return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(toc) ? {} : { noLinks: true }) };
+}
+
+/** A page number as a list's line ends with one (12, iv, S3, 4-2, passim). */
+const PAGE_LABEL = /^(?:(?:[a-z]{0,3}\d{1,6}|[ivxlcdm]{1,10})(?:[-\u2013][a-z]{0,3}\d{1,6})?|passim)$/i;
+/** A heading's number typed before it (2, 2.1). */
+const HEAD_NUMBER = /^\d[\d.]{0,20}[.)]?(?=\s|$)/;
+const lettersOf = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Whether every line a file's contents, index or other list shows is one of `items`, what this program would list (a heading's, caption's or
+ * entry's text, with its number or without): only then can a live list take the lines' place with nothing in them lost. Page numbers, a heading's
+ * number, spaces and signs don't count.
+ */
+export function listsAll(lines: string[], items: string[]): boolean {
+  const have = new Set(items.map(lettersOf));
+  have.delete('');
+  return lines.every((line) => {
+    if (!line.trim()) return true;
+    const parts = line.split(/[\t,]|\. /).map((x) => x.trim()).filter(Boolean);
+    // (its last numbers may be pages or its own text: "Results, 2020, 4")
+    const tries = [parts, parts.filter((x, i) => !i || !PAGE_LABEL.test(x))];
+    for (let n = parts.length - 1; n > 0 && n >= parts.length - 3 && PAGE_LABEL.test(parts[n]); n--) tries.push(parts.slice(0, n));
+    return tries.some((p) => {
+      const text = p.join(' ');
+      return have.has(lettersOf(text)) || have.has(lettersOf(text.replace(HEAD_NUMBER, '')));
+    });
+  });
+}
+
 export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 
 /**

@@ -37,6 +37,7 @@ import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { dataUrl, fromDataUrl } from '../render/images';
+import { picturePart, sniffPicture } from './picture-parts';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -135,11 +136,7 @@ const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
 /** A table looked up by a name from a file (a style id), with no prototype: "constructor" is no key of it. */
 const noProto = <T>(o: Record<string, T>): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, o);
-// (no prototype: a picture's type comes from the file, and "constructor" or "__proto__" must find nothing)
-const MIME_EXT: Record<string, string> = noProto({
-  'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf',
-  'image/svg+xml': 'svg', 'image/tiff': 'tiff',
-});
+type PicturePlace = NonNullable<ReturnType<typeof picturePart>>;
 /** Picture types Word can't show, saved as PNG instead (ECMA-376 lists no WebP; never the bytes relabelled). */
 const AS_PNG = new Set(['image/webp']);
 const EXT_TYPE: Record<string, string> = {
@@ -1904,10 +1901,9 @@ class DocxWriter {
     // Word 2016's newer chart, with a picture of it for older programs
     let fallback = '';
     try {
-      const { mime, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
-      const ext = MIME_EXT[mime];
-      if (ext && ext !== 'svg') {
-        const blip = this.media(main, bytes, ext);
+      const { place, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
+      if (place && place.ext !== 'svg') {
+        const blip = this.media(main, bytes, place.ext, place);
         const cx = emu(size.w), cy = emu(size.h), m = this.docPr++;
         fallback = '<w:drawing>' + this.placed(o, cx, cy,
           `<wp:docPr id="${m}" name="${CHART_NAME} ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
@@ -1938,19 +1934,18 @@ class DocxWriter {
     }
     const size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
     // its picture, or (one that can't be made) a light gray stand-in at its size: the object itself is still saved, to open in its program
-    let shown: { bytes: Uint8Array; ext: string } | null = null;
+    let shown: { bytes: Uint8Array; ext: string; place?: PicturePlace } | null = null;
     try {
-      const { mime, bytes } = await this.wordPicture(fromDataUrl(o.src));
-      const ext = MIME_EXT[mime];
-      if (ext && ext !== 'svg') shown = { bytes, ext };
-      else if (mime === 'image/svg+xml' && this.deps.svgToPng) {
+      const { place, bytes } = await this.wordPicture(fromDataUrl(o.src));
+      if (place && place.ext !== 'svg') shown = { bytes, ext: place.ext, place };
+      else if (place && this.deps.svgToPng) {
         // (one that can't be drawn is said so below, as the gray stand-in)
         const png = await this.svgPng(bytes, size, 300 / 72, false);
         if (png?.length) shown = { bytes: png, ext: 'png' };
       }
     } catch { shown = null; }
     if (!shown) { this.deps.warn?.(PICTURE_STANDIN_OBJECT_NOTE); shown = { bytes: placeholderPng(), ext: 'png' }; }
-    const img = this.media(main, shown.bytes, shown.ext);
+    const img = this.media(main, shown.bytes, shown.ext, shown.place);
     return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
@@ -2055,7 +2050,7 @@ class DocxWriter {
     this.model.drawings[id] = { contents: o.contents, w: pic.w, h: pic.h, png: bytesHash(pic.png), cdx: bytesHash(cdx), alt, ...(o.ole ? { ole: o.ole } : {}), ...(o.fromPicture ? { fromPicture: o.fromPicture } : {}) };
     const size = shownSize({ w: pic.w, h: pic.h }, o.scale, this.textW);
     const img = this.media(main, pic.png, 'png');
-    return this.objectXml(main, { bytes: chemdrawObject(cdx, prog, pic.emf ? { emf: pic.emf, w: pic.w, h: pic.h } : null), type: OLE_TYPE, rel: OLE_REL, path: 'oleObject{n}.bin' }, prog, img, { w: pic.w, h: pic.h }, size, rPr, false, alt);
+    return this.objectXml(main, { bytes: chemdrawObject(cdx, prog, pic.emf ? { emf: pic.emf, w: pic.w, h: pic.h } : null), type: OLE_TYPE, rel: OLE_REL, path: 'oleObject{n}.bin' }, prog, img, { w: pic.w, h: pic.h }, size, rPr, false, alt, o);
   }
 
   private oleCount = 0;
@@ -2074,20 +2069,27 @@ class DocxWriter {
   private vmlNo = 8193;
   private oleTypes = new Set<string>();
 
-  /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one). */
-  private async wordPicture(p: { mime: string; bytes: Uint8Array }): Promise<{ mime: string; bytes: Uint8Array }> {
-    if (!AS_PNG.has(p.mime)) return p;
+  /**
+   * A picture's bytes as Word can hold them, and where they go (picture-parts.ts, the one table for Office files): a WebP one
+   * as PNG. No place, so left out, for one that can't be made a PNG and for bytes of no known kind.
+   */
+  private async wordPicture(p: { mime: string; bytes: Uint8Array; ext?: string }): Promise<{ place: PicturePlace | null; bytes: Uint8Array }> {
+    const place = picturePart(p.mime, p.ext, p.bytes);
+    if (!place || place.type === 'application/octet-stream' || (!place.byDefault && !p.ext && !sniffPicture(p.bytes))) return { place: null, bytes: p.bytes };
+    if (!AS_PNG.has(place.type)) return { place, bytes: p.bytes };
     let png: Uint8Array | null = null;
-    try { png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, p.mime) : null; } catch { png = null; }
-    return png ? { mime: 'image/png', bytes: png } : { mime: '', bytes: p.bytes };
+    try { png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, place.type) : null; } catch { png = null; }
+    return png ? { place: picturePart('image/png'), bytes: png } : { place: null, bytes: p.bytes };
   }
 
   private async picture(main: string, id: number, o: DocObject, rPr: string): Promise<string> {
     if (o.kind === 'picture' && o.chart) return this.chart(main, id, o, o.chart, rPr);
     if (o.kind === 'picture' && o.embed) return this.embedded(main, id, o, o.embed, rPr);
     // a structure saved as a ChemDraw object: one that came from a ChemDraw object, or any when
-    // structures are saved as ChemDraw objects (in the line only, and not turned: as Word keeps objects)
-    if (o.kind === 'drawing' && !floatOf(o) && !o.rot && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
+    // structures are saved as ChemDraw objects (in the line only: as Word keeps objects). One
+    // turned stays an object only when it came from one, its shape turned (objectXml), as Word's other objects are. A flipped one goes as a
+    // picture: the object's own drawing isn't flipped, so with wedge bonds the page would show one enantiomer and ChemDraw open the other
+    if (o.kind === 'drawing' && !floatOf(o) && (o.ole || !o.rot) && !o.flipH && !o.flipV && !o.frame && !lookOf(o)) {
       const prog = o.ole ?? (this.deps.chemdrawObjects && o.contents.atoms.length ? chemdrawProg() : undefined);
       const got = prog ? await this.chemdrawDrawing(main, id, o, prog, rPr) : null;
       if (got) return got;
@@ -2102,7 +2104,7 @@ class DocxWriter {
       const pic = await this.drawingPicture(o);
       if (!pic) return '';
       if (main === 'word/document.xml' && pic.x !== undefined && pic.y !== undefined) {
-        const kids = diagramShapesXml(o.contents, t.drawingStyle);
+        const kids = diagramShapesXml(o.contents, t.drawingStyle, (rs, write) => this.linkedRuns(main, rs, write));
         const at = { x: pic.x, y: pic.y, w: pic.w, h: pic.h };
         if (kids) group = (docPr) => `${docPr}<wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${WPG_NS}"><wpg:wgp><wpg:cNvGrpSpPr/>` +
           `<wpg:grpSpPr><a:xfrm${turnAttrs(o)}><a:off x="0" y="0"/><a:ext cx="${emu(size.w)}" cy="${emu(size.h)}"/><a:chOff x="${emu(at.x)}" y="${emu(at.y)}"/><a:chExt cx="${emu(at.w)}" cy="${emu(at.h)}"/></a:xfrm></wpg:grpSpPr>` +
@@ -2125,21 +2127,20 @@ class DocxWriter {
       name = `${DRAWING_NAME} ${id}`;
       smiles = await this.smilesOf(o.contents, t.drawingStyle);
     } else if (o.kind === 'picture') {
-      let mime: string, bytes: Uint8Array;
+      let place: PicturePlace | null, bytes: Uint8Array;
       try {
-        ({ mime, bytes } = await this.wordPicture(fromDataUrl(o.src)));
+        ({ place, bytes } = await this.wordPicture(fromDataUrl(o.src)));
       } catch {
         this.deps.warn?.(PICTURE_LOST_NOTE);
         return '';
       }
-      const ext = MIME_EXT[mime];
-      if (!ext) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
+      if (!place) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
       size = shownSize({ w: o.w, h: o.h }, o.scale, this.textW);
       // what Word can't show live goes in worked in, with the original as the picture's layer
       let baked: Uint8Array | null = null;
       // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
       if (bakedPart(o.fx) && this.deps.bakePicture) { try { baked = await this.deps.bakePicture(o); } catch { baked = null; } }
-      if (ext === 'svg') {
+      if (place.ext === 'svg') {
         // Word shows the SVG; older versions the PNG beside it
         if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
         const k = 300 / 72;
@@ -2150,12 +2151,12 @@ class DocxWriter {
         // (with effects worked in, Word shows the bitmap made and keeps a bitmap of the original: the SVG goes in our part)
         // (as many as fit: past MOST_SVG_KEPT the file has the bitmap of the original only)
         else {
-          const src = dataUrl(bytes, mime), first = this.svgOriginals.get(src);
+          const src = dataUrl(bytes, 'image/svg+xml'), first = this.svgOriginals.get(src);
           const fits = first !== undefined || this.svgKept + src.length <= MOST_SVG_KEPT;
           if (first === undefined && fits) { this.svgOriginals.set(src, id); this.svgKept += src.length; }
           if (fits) (this.model.pictureSvg ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
         }
-      } else blip = this.media(main, bytes, ext);
+      } else blip = this.media(main, bytes, place.ext, place);
       if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
       fx = o.fx;
       crop = o.crop;
@@ -2196,11 +2197,11 @@ class DocxWriter {
     if (!this.looks.has(key)) this.looks.set(key, pngLookHash(png));
     return this.looks.get(key)!;
   }
-  private media(from: string, bytes: Uint8Array, ext: string): string {
+  private media(from: string, bytes: Uint8Array, ext: string, place?: PicturePlace): string {
     let name = this.mediaFiles.find(bytes, ext);
     if (!name) {
       name = `media/image${++this.mediaCount}.${ext}`;
-      this.pkg.add(`word/${name}`, bytes);
+      if (place) this.pkg.addPicture(`word/${name}`, bytes, place); else this.pkg.add(`word/${name}`, bytes);
       this.mediaFiles.note(bytes, ext, name);
     }
     return this.pkg.relate(from, DOCX_REL.image, name);
@@ -3592,9 +3593,10 @@ export function diagramShapePrints(c: Contents, style: DocStyle): string[] | nul
 
 /**
  * A drawing that is just a diagram (and nothing else) as Word shapes for a group: each shape with
- * its text, and the connectors, in the drawing's own points. Null for any other drawing.
+ * its text, and the connectors, in the drawing's own points. Null for any other drawing. `linked`
+ * writes a shape's text with its links (they need the document's relationships; without it they are left out).
  */
-export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
+export function diagramShapesXml(c: Contents, style: DocStyle, linked?: LinkedText): string | null {
   const frame = diagramFrame(c);
   if (!frame) return null;
   const font = style.captionFont || 'Arial';
@@ -3605,7 +3607,7 @@ export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
     const def = geoDef(s.geo);
     const ins = def.prst ? 3.6 : 0;
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
-    const body = s.text?.runs.some((r) => r.text) ? `<wps:txbx><w:txbxContent>${shapeParagraphs(s.text.runs, s.text.paras, s.textAlign ?? 'center', font, style.captionSize)}</w:txbxContent></wps:txbx>` : '';
+    const body = s.text?.runs.some((r) => r.text) ? `<wps:txbx><w:txbxContent>${shapeParagraphs(s.text.runs, s.text.paras, s.textAlign ?? 'center', font, style.captionSize, linked)}</w:txbxContent></wps:txbx>` : '';
     out.push(`<wps:wsp><wps:cNvPr id="${k++}" name="${xml(s.name ?? def.name)}"/><wps:cNvSpPr/><wps:spPr>${xfrm(g.box, flipAttrs(s))}${g.geom}${g.fill}${g.ln}${g.shadow}</wps:spPr>${body}` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" anchor="${anchor}" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp>`);
   }
@@ -3616,8 +3618,10 @@ export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
   return out.join('');
 }
 
+type LinkedText = (runs: TextRun[], write: (r: TextRun) => string) => string;
+
 /** A shape's text as Word paragraphs (bullets written out, as Word's lists need numbering of their own). */
-function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align: Justify, font: string, size: number): string {
+function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align: Justify, font: string, size: number, linked: LinkedText = (rs, write) => rs.map(write).join('')): string {
   const byPara = splitParagraphs(runs);
   const ps = fitParas(paras, byPara.length);
   return byPara.map((rs, i) => {
@@ -3626,7 +3630,7 @@ function shapeParagraphs(runs: TextRun[], paras: ParaStyle[] | undefined, align:
     const lvl = p.level ?? 0;
     const ind = p.list ? `<w:ind w:left="${twips(12 + 12 * lvl)}" w:hanging="${twips(9)}"/>` : '';
     const bullet = p.list ? tableRun({ text: '• ', size: rs[0]?.size, color: rs[0]?.color }, font, size) : '';
-    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${ind}<w:jc w:val="${jc}"/></w:pPr>${bullet}${rs.filter((r) => r.text).map((r) => tableRun(r, font, size, rs)).join('')}</w:p>`;
+    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>${ind}<w:jc w:val="${jc}"/></w:pPr>${bullet}${linked(rs.filter((r) => r.text), (r) => tableRun(r, font, size, rs))}</w:p>`;
   }).join('') || '<w:p/>';
 }
 

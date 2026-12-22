@@ -1,8 +1,46 @@
 // A bitmap's size in pixels, read from its file's header (no decoding). Kept free of imports so
 // the metafile readers can use it too (images.ts reads metafiles, so it can't be imported there).
 
+/**
+ * A packed DIB (a bitmap with its BITMAPINFOHEADER and no BITMAPFILEHEADER, as Windows holds one on
+ * the clipboard and Office files save a .dib) as a BMP file: the 14-byte file header put in front, so a page
+ * can show it (MS-WMF 2.2.2.3, 2.1.1.2 BitCount; the pixels start after the header, its color table and any masks).
+ * Null for bytes that are not one.
+ */
+export function dibAsBmp(b: Uint8Array): Uint8Array | null {
+  if (b.length < 16) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const size = dv.getUint32(0, true);
+  // (the header's size says which kind it is: the 12 byte core header, or the info headers of 40 to 124 bytes)
+  if (![12, 40, 52, 56, 64, 108, 124].includes(size) || size > b.length) return null;
+  let colors = 0, bits: number, masks = 0;
+  if (size === 12) {
+    bits = dv.getUint16(10, true);
+    colors = bits <= 8 ? 1 << bits : 0;
+  } else {
+    bits = dv.getUint16(14, true);
+    const used = dv.getUint32(32, true), compression = dv.getUint32(16, true);
+    colors = used || (bits <= 8 ? 1 << bits : 0);
+    // (bit fields: three masks after a 40 byte header; larger headers hold them)
+    if (size === 40 && compression === 3) masks = 12;
+    else if (size === 40 && compression === 6) masks = 16;
+  }
+  const w = size === 12 ? dv.getUint16(4, true) : dv.getInt32(4, true);
+  if (!(w > 0) || ![1, 4, 8, 16, 24, 32].includes(bits) || colors > 256) return null;
+  const offset = 14 + size + masks + colors * (size === 12 ? 3 : 4);
+  if (offset > b.length + 14) return null;
+  const out = new Uint8Array(14 + b.length);
+  out[0] = 0x42; out[1] = 0x4d;
+  new DataView(out.buffer).setUint32(2, out.length, true);
+  new DataView(out.buffer).setUint32(10, offset, true);
+  out.set(b, 14);
+  return out;
+}
+
 /** A PNG, GIF, BMP, JPEG or WebP picture's size in pixels from its header; null when it can't be read. */
 export function rasterSize(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  // (a packed DIB, which Office files hold as a .dib, has no file header: read as the BMP file it is the body of)
+  if (mime === 'image/bmp' && !(b[0] === 0x42 && b[1] === 0x4d)) b = dibAsBmp(b) ?? b;
   const got = headerSize(b, mime);
   // (a size of nothing, from a damaged or unusual header, is no size)
   return got && got.w > 0 && got.h > 0 ? got : null;

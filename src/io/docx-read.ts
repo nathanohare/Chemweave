@@ -20,6 +20,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
+import { parseToc } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx } from './picture-xml';
@@ -32,7 +33,8 @@ import * as rt from '../richtext';
 import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr, emuOf, EMU } from './ooxml';
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
-import { dataUrl, fromDataUrl, imageSize, pictureMime } from '../render/images';
+import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
+import { PICTURE_EXT, cleanExt, picturePart } from './picture-parts';
 import { drawingInEmf } from '../render/emf';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, splitParagraphs, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
@@ -211,7 +213,8 @@ const WARN = {
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   noteObjects: 'Some pictures, structures, equations, fields (such as page numbers and caption numbers) and other objects inside footnotes and endnotes were left out.',
   manyColumns: 'Sections with more than four columns are shown as one column.',
-  pictureKinds: 'Some pictures are in a format that can\'t be shown here, or their file is missing, and were left out.',
+  pictureKinds: 'Some pictures were left out: their file is missing, or is no picture.',
+  pictureKept: 'Some pictures are in a format that can\'t be shown here (such as HEIC). They are kept and saved back as they were.',
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
   embedded: 'Text embedded in this file from another format (a web page, Rich Text or another Word file) was read into the document. Its headers, footers, comments and page setup were left out.',
@@ -3440,18 +3443,10 @@ class DocxReader {
       return;
     }
     // a table of contents: ours again, its lines (Word's last update) left out, as they are worked out here
-    const toc = /^TOC\b(.*)$/i.exec(ins);
-    // a table of figures: the captions of one label (\c "Figure"), or those in the Caption style
-    const fig = toc ? /\\c\s+"?([^"\\]+?)"?\s*(\\|$)/i.exec(toc[1]) ?? (/\\t\s+"?caption\b/i.test(toc[1]) ? ['', ''] : null) : null;
-    if (toc && fig && !ctx.cell) {
-      const id = this.emitObject(ctx, { kind: 'tof', name: fig[1].trim() }, f.props);
-      if (id !== null) { f.swallow = true; f.toc = true; }
-      return;
-    }
+    const toc = parseToc(ins);
     if (toc && !ctx.cell) {
-      const depth = /\\o\s*"?\s*\d+\s*-\s*(\d+)/i.exec(toc[1]);
-      const id = this.emitObject(ctx, { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(toc[1]) ? {} : { noLinks: true }) }, f.props);
-      if (id !== null) { f.swallow = true; f.toc = true; f.tocId = id; }
+      const id = this.emitObject(ctx, toc, f.props);
+      if (id !== null) { f.swallow = true; f.toc = true; if (toc.kind === 'toc') f.tocId = id; }
       return;
     }
     // an older Word's link: HYPERLINK "address" (or \l "bookmark"); the text it shows is the link's
@@ -4267,11 +4262,14 @@ class DocxReader {
   private picture(path: string | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, more: { wordPr?: WordPane; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; embed?: Embedded; alt?: string; rot?: number; flipH?: boolean; flipV?: boolean } = {}, /** The picture itself, in place of the file at `path` (svgOriginal). */ from: { bytes: Uint8Array; mime: string; url: string } | null = null): void {
     const bytes = from?.bytes ?? (path ? this.pkg.bytes(path) : null);
     if (shown.w <= 0 || shown.h <= 0) return;
-    // (one whose file is missing, or in a format this program can't show (.emz, .wdp, HEIC): said so)
+    // (one whose file is missing, or whose file is no picture: said so)
     if (!bytes) { this.warn('pictureKinds'); return; }
     const ext = (path ?? '').split('.').pop()?.toLowerCase() ?? '';
-    const mime = from?.mime ?? EXT_MIME[ext] ?? pictureMime(path ?? '', bytes);
-    if (!mime) { this.warn('pictureKinds'); return; }
+    // (a kind this program can't show (HEIC, .wdp, .emz) is kept as it is, under its own extension: picture-parts.ts)
+    const part = picturePart(from?.mime ?? EXT_MIME[ext] ?? pictureMime(path ?? '', bytes) ?? (path ? this.pkg.contentType(path) : null) ?? undefined, ext, bytes);
+    if (!part || part.type === 'application/octet-stream') { this.warn('pictureKinds'); return; }
+    const mime = part.type;
+    if (!part.byDefault) this.warn('pictureKept');
     if (mime === 'image/x-wmf') this.warn('wmf');
     // a picture pasted into Word from Chemweave: the drawing rides inside it
     const inside = mime === 'image/x-emf' && !more.embed ? drawingInEmf(bytes) : null;
@@ -4283,7 +4281,7 @@ class DocxReader {
     const px = imageSize(bytes, mime) ?? undefined;
     // (one file used in many places is one string, not a copy for each)
     let url = from?.url ?? (path ? this.urls.get(path) : undefined);
-    if (url === undefined) { url = dataUrl(bytes, mime); if (path) this.urls.set(path, url); }
+    if (url === undefined) { url = pictureDataUrl(bytes, mime, PICTURE_EXT[mime] ? undefined : cleanExt(ext) ?? part.ext); if (path) this.urls.set(path, url); }
     this.emitObject(ctx, { kind: 'picture', src: url, w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 

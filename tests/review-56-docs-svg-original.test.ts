@@ -66,16 +66,16 @@ describe('an SVG picture with its background removed, saved as Word', () => {
   const big = (r: number) => `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><circle cx="20" cy="10" r="${r}"/><!--${'x'.repeat(27e6)}--></svg>`)}`;
 
   it('reads a picture file or an SVG original once, however many places show it', async () => {
-    const encode = vi.spyOn(images, 'dataUrl');
+    const encode = [vi.spyOn(images, 'dataUrl'), vi.spyOn(images, 'pictureDataUrl')];
     for (const pic of [{ src: svg(5), fx: FX }, { src: `data:image/png;base64,${btoa(String.fromCharCode(...png(9)))}` }]) {
       const file = await save(doc(Array(12).fill(pic)));
-      encode.mockClear();
+      encode.forEach((e) => e.mockClear());
       const got = await open(file);
       expect(new Set(got.pics.map((p) => p.src)).size).toBe(1);
       expect(got.pics.length).toBe(12);
-      expect(encode.mock.calls.length).toBe(1);
+      expect(encode.flatMap((e) => e.mock.calls).length).toBe(1);
     }
-    encode.mockRestore();
+    encode.forEach((e) => e.mockRestore());
   });
 
   it('leaves the part of the file with our data small enough to open again, however large the SVGs', async () => {
