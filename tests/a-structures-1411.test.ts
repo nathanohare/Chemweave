@@ -28,6 +28,10 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { foundIn } from '../src/library/structures';
 import { FindInFilesWindow } from '../src/ui/find-in-files';
+import { KeptRuns, WantedRuns } from '../src/chem/wanted-runs';
+import { fragmentSource } from '../src/chem/fragments';
+import { plainMeasure } from '../src/chem/reaction';
+import { assistantSmilesEach } from '../src/chem/assistant-smiles';
 import { ACS_1996 } from '../src/style';
 
 const L = 14.4;
@@ -333,7 +337,7 @@ describe('the drawn atoms of a numbered repeat group are one unit, not the molec
 
   it('a Newman projection searches the conformers of the whole molecule', () => {
     const d = chain('4'), [a, b, c] = [...d.atoms.keys()];
-    const work = runnable<(f: number, k: number) => { ex: { molblock: string } }>(between('function newmanWork(', '\n}\n'), 'newmanWork', { ...kit, doc: d, chem: { stereo: async () => [] }, live: { atom: () => null } });
+    const work = runnable<(f: number, k: number) => { ex: { molblock: string } }>(between('function newmanWork(', '\n}\n'), 'newmanWork', { ...kit, doc: d, chem: { stereo: async () => [] }, live: { atom: () => null }, KeptRuns, WantedRuns });
     expect(carbons(work(b, c).ex.molblock)).toBe(6);
     // (the other bond joins its methyl to the last unit, which isn't drawn)
     expect(() => work(a, b)).toThrow(/crosses a bracket/);
@@ -342,7 +346,7 @@ describe('the drawn atoms of a numbered repeat group are one unit, not the molec
   it('Mass Fragmentation says why it can\'t break one, rather than give propane\'s pieces', async () => {
     const flash = vi.fn(), fragments = vi.fn(async () => ({ error: 'asked' }));
     const run = async (d: Doc) => runnable<(p: unknown, q: unknown, b: number[]) => Promise<void>>(between('async function fragmentAt(', '\n}\n'), 'fragmentAt', {
-      ...kit, doc: d, flash, chem: { ready: true, fragments }, sameDrawing: () => ({ left: () => false }),
+      ...kit, doc: d, flash, chem: { ready: true, fragments }, sameDrawing: () => ({ left: () => false }), fragmentSource, haptoJoins,
     })({ x: 110, y: 80 }, { x: 110, y: 120 }, [[...d.bonds.keys()][0]]);
     await run(chain('4'));
     expect(fragments).not.toHaveBeenCalled();
@@ -412,10 +416,7 @@ describe('a racemate read by the Assistant and by Find Structure in Files', () =
   const molToSmiles = async (molblock: string) => { const r = respond(RDKit, { type: 'molToSmiles', id: 1, molblock }); return r.type === 'molToSmiles' ? r.smiles : null; };
   it('sends the Assistant the racemate\'s SMILES', async () => {
     const doc = racemate();
-    const at = main.indexOf('async function assistantItems(');
-    const from = main.indexOf('const smilesOf = async', at);
-    const smilesOf = runnable<(a: Set<number>) => Promise<string | null>>(main.slice(from, main.indexOf('\n  };\n', from) + 5), 'smilesOf', { doc, drawnOutMolfile, chem: { molToSmiles } });
-    expect(await smilesOf(new Set(doc.atoms.keys()))).toMatch(/\|.*&1/);
+    expect((await assistantSmilesEach(doc, [new Set(doc.atoms.keys())], molToSmiles, plainMeasure))[0]).toMatch(/\|.*&1/);
   });
   it('searches the files for the racemate typed', async () => {
     const doc = racemate();
