@@ -76,12 +76,12 @@ slides.push({ layout: 1, body: (s) => title(s, `${t2} ${lObj} ${inh} Title and C
 // 3 Title Only, placeholder moved and resized, own size and anchor
 const moved = add('Placeholder moved and resized on the slide', 'supported', '§20.1.7.6 xfrm on a placeholder', (v) => { const b = boxOf(shapeOf(v, moved)); return !!b && Math.abs(b[0] - 100) < 1 && Math.abs(b[1] - 300) < 1 && Math.abs(b[2] - 500) < 1 && Math.abs(b[3] - 80) < 1; });
 const phSz = add('Placeholder text size 20 pt on the slide', 'supported', '§21.1.2.3.9 rPr@sz in a placeholder', (v) => at(rPrOf(v, phSz) ?? null, 'sz') === '2000');
-const phAnchor = add('Placeholder bottom anchor on the slide (own bodyPr)', 'loss', '§21.1.2.1.1 bodyPr@anchor on a placeholder', (v) => at(bodyPrOf(v, phAnchor) ?? null, 'anchor') === 'b', 'pptx-read.ts or pptx-write.ts, not traced to a line: placeholder bodyPr rewritten');
+const phAnchor = add('Placeholder bottom anchor on the slide (own bodyPr)', 'kept', '§21.1.2.1.1 bodyPr@anchor on a placeholder', (v) => at(bodyPrOf(v, phAnchor) ?? null, 'anchor') === 'b');
 slides.push({ layout: 2, body: (s) => ph(s.id(), 'Title 1', 'type="title"', [100, 300, 500, 80], txBody(para(r(`${moved} ${phSz} ${phAnchor} moved title`, 'sz="2000"')), '<a:bodyPr anchor="b"/>')) });
 
 // 4 Section Header
-const sec = add('Section Header layout (type secHead)', 'loss', '§19.7.15 ST_SlideLayoutType secHead; Home ▸ Layout ▸ Section Header', (v) => at(layoutOf(v, sec) ?? null, 'type') === 'secHead', 'pptx-read.ts or pptx-write.ts, not traced to a line: other layout types become custom LayoutDefs');
-const secName = add('Section Header layout keeps its name', 'loss', '§19.3.1.39 cSld@name', (v) => at(kid(layoutOf(v, secName), 'p:cSld') ?? null, 'name') === 'Section Header', 'pptx-read.ts:1052 layoutId (secHead mapped to the Title Slide layout)');
+const sec = add('Section Header layout (type secHead)', 'kept', '§19.7.15 ST_SlideLayoutType secHead; Home ▸ Layout ▸ Section Header', (v) => at(layoutOf(v, sec) ?? null, 'type') === 'secHead');
+const secName = add('Section Header layout keeps its name', 'kept', '§19.3.1.39 cSld@name', (v) => at(kid(layoutOf(v, secName), 'p:cSld') ?? null, 'name') === 'Section Header');
 slides.push({ layout: 4, body: (s) => title(s, `${sec} ${secName} Section Header`) + ph(s.id(), 'Text Placeholder 2', 'type="body" idx="1"', null, txBody(para(r('section header text')), '<a:bodyPr/>')) });
 
 // 5 Two Content
