@@ -12,6 +12,7 @@ import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
+import { keyNotForPage } from '../ui/window-drop';
 
 /** Screen pixels of grey left showing past a fixed page edge when panned as far as it goes. */
 export const WALL_BAND = 14;
@@ -8501,7 +8502,7 @@ export class Editor {
     const target = e.target as HTMLElement;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
     const inOwnDialogHost = this.allowDialogHost && (this.pointerInside || (target instanceof Node && this.host.contains(target)));
-    if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
+    if (e.defaultPrevented || (!inOwnDialogHost && keyNotForPage(e, '.menu, .flyout, #backstage'))) return;
     // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
     if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
     // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down, a ribbon

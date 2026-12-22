@@ -144,7 +144,7 @@ export class RibbonEditor {
     d.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') return;
       e.stopPropagation();
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input[type=text], input[type=search]')) { e.preventDefault(); this.takeBack(); }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !(e.target as Element).matches('input[type=text], input[type=search]')) { e.preventDefault(); this.takeBack(); }
     });
     this.els.pick.addEventListener('change', () => { this.ribbon = this.els.pick.value; this.tab = ''; this.group = null; this.draw(); this.say(''); });
     this.els.tabName.addEventListener('change', () => {

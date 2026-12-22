@@ -9,7 +9,7 @@
 
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
-import { dropFailureReason, markFilesTaken } from './window-drop';
+import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
 
@@ -1003,7 +1003,7 @@ export class SiMode {
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
     // (Esc stops Border Painter wherever the typing is: the cells are drawn again after each edge painted)
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
+      if (e.key !== 'Escape' || keyForWindowOver(e, this.pane) || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
       e.preventDefault();
       e.stopPropagation();
       this.tableUI.setPainting(false);
@@ -1196,7 +1196,7 @@ export class SiMode {
     const people = p.people;
     const close = (): void => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true); if (this.flagPop?.close === close) this.flagPop = null; };
     const outside = (e: MouseEvent): void => { if (!pop.contains(e.target as Node) && !at.contains(e.target as Node)) close(); };
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !(e.target as HTMLElement).closest?.('.cmt-input')) { close(); at.focus(); } };
+    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !keyForWindowOver(e, pop) && !(e.target as HTMLElement).closest?.('.cmt-input')) { close(); at.focus(); } };
     for (const fl of p.allFlags().filter((x) => anchors.includes(x.anchor))) {
       const iso = (d: string): string => (d && !Number.isNaN(Date.parse(d)) ? new Date(d).toISOString() : '');
       const thread: CommentThread = { author: fl.flag.by || 'SI flag', date: iso(fl.flag.at), text: fl.flag.comment, ...(fl.thread.replies.length ? { replies: fl.thread.replies.map((r) => ({ author: r.by || 'SI flag', date: iso(r.at), text: r.text })) } : {}), ...(fl.resolved ? { done: true } : {}) };

@@ -7,6 +7,7 @@
 
 import { foldIntoInfo } from './info-tip';
 import { fadeContent } from './motion';
+import { keyForWindowOver } from './window-drop';
 
 /** One template: a small picture, a name, and what picking it does. */
 export interface TemplateCard {
@@ -144,7 +145,7 @@ export function showTemplateWindow(o: TemplateWindowOptions): TemplateWindow {
   if (root instanceof HTMLDialogElement) root.addEventListener('cancel', (e) => { e.preventDefault(); finish(false); });
   // Esc closes the window wherever the keyboard is (the new file's page or grid may have taken it)
   const escAnywhere = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || !isOpen || root.contains(e.target as Node | null)) return;
+    if (e.key !== 'Escape' || !isOpen || root.contains(e.target as Node | null) || keyForWindowOver(e, root)) return;
     if ((e.target as Element | null)?.closest?.('dialog, .info-pop, .menu, #backstage')) return;
     e.preventDefault();
     e.stopPropagation();

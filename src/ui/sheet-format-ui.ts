@@ -17,6 +17,7 @@ import {
 } from '../sheet/conditional';
 import { TABLE_STYLES, TableDef, newTable, tableCellLook, tableColumnNames, DEFAULT_TABLE_STYLE, tableStyleInfo } from '../sheet/table-styles';
 import { safeColor } from '../render/css-string';
+import { keyForWindowOver } from './window-drop';
 
 export interface FormatHost {
   readonly view: SheetView;
@@ -538,7 +539,7 @@ export class SheetFormatting {
     m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
       if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
       m.remove();
       document.removeEventListener('pointerdown', close, true);

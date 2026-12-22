@@ -1,6 +1,7 @@
 // A small menu at a point (a sheet's or document's right-click menus, a gallery card's menu).
 
 import { popupHost } from './popup-host';
+import { keyForWindowOver } from './window-drop';
 
 /** Takes the menu showing now away, with everything it listens to. */
 let dismissShown: (() => void) | null = null;
@@ -51,7 +52,7 @@ export function popupMenu(x: number, y: number, items: ([string, () => void, boo
   }
   dismissShown = dismiss;
   function close(e: Event): void {
-    if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+    if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
     if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
     dismiss();
     if (e instanceof KeyboardEvent) {

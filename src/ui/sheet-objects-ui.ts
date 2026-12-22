@@ -12,6 +12,7 @@ import { SheetObject, ShapeKind, SHAPE_NAMES, newObjectId, objectLook, isLine } 
 import { isSheetInk, recolorSheetInk } from '../sheet/sheet-ink';
 import { INK_WIDTH_MAX, INK_WIDTH_MIN } from '../design/ink';
 import { dataUrl, imageSize, webpToPng } from '../render/images';
+import { keyForWindowOver } from './window-drop';
 
 export interface ObjectsHost {
   readonly view: SheetView;
@@ -114,7 +115,7 @@ export class SheetObjects {
     m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
     m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== 'Escape') return;
+      if (e instanceof KeyboardEvent && (e.key !== 'Escape' || keyForWindowOver(e, m))) return;
       if (e instanceof PointerEvent && m.contains(e.target as Node)) return;
       m.remove();
       document.removeEventListener('pointerdown', close, true);

@@ -6,6 +6,7 @@ import { popupHost } from './popup-host';
 import { cmdSel } from './escape';
 import { COMMAND_NAMES } from '../editor/keymap';
 import { commandIcon } from './command-icons';
+import { keyForWindowOver } from './window-drop';
 
 /** One of the buttons in a row of them (Cut, Copy, Paste, Delete at the top of the Canvas menu). */
 export interface MenuRowButton { cmd: string; label?: string }
@@ -50,7 +51,7 @@ export function closeContextMenu(): void {
 
 const outside = (e: Event) => { if (!open.some((m) => m.contains(e.target as Node))) closeContextMenu(); };
 const escape = (e: KeyboardEvent) => {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || (open.length && keyForWindowOver(e, open[0]))) return;
   e.preventDefault();
   e.stopPropagation();
   // Esc closes the innermost group first
