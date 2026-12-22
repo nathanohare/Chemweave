@@ -22,7 +22,7 @@ import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValen
 import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
-import { metalCarbonyl } from './hapto';
+import { hapticAllene, metalCarbonyl } from './hapto';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { ligandByAbbr } from './ligands';
@@ -676,11 +676,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // a ring or π-bond bonded through its middle: ηⁿ, X for an odd number of atoms, then L for each pair
     if (a.multi) {
       const n = a.multi.length;
-      const name = `η${sup(n)}-${n === 2 ? 'alkene' : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
-      for (const b of toMetal) add(metalOf(b), { name, l: Math.floor(n / 2), x: n % 2, z: 0, hapto: n });
+      // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
+      const allene = hapticAllene(doc, a.multi);
+      const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (a.multi.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
+      for (const b of toMetal) add(metalOf(b), { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
       // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
       const charged = a.multi.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
-      if (charged !== undefined && n % 2) credit(charged, toMetal.length);
+      if (charged !== undefined && n % 2 && !allene) credit(charged, toMetal.length);
       // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
       // gives the metal nothing, as in ferrocenecarboxylate)
       for (const r of a.multi) ownCounted.add(r);

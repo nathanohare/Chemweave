@@ -276,7 +276,7 @@ import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
 import { StructureChecks } from './chem/warnings';
-import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, type IdStyle } from './chem/compound-numbers';
+import { labelClashes, newIds, parseIdStart, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
@@ -5413,7 +5413,8 @@ async function numberCompounds(): Promise<void> {
  * the structure already has).
  */
 async function addTiedText(role: 'label' | 'caption'): Promise<void> {
-  const chosen = chosenStructures();
+  // (a salt's grouped ions are one compound: one label, whichever of its ions were picked)
+  const chosen = oneBySalt(chosenStructures(), (id) => saltFragment(doc, id));
   if (!chosen.length) { flash(WHY.structure); return; }
   const m = editor.measure();
   // copies already labelled keep their ID
@@ -5427,7 +5428,8 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   if (keys.size) {
     for (const c of doc.captions.values()) {
       if (c.attach?.role !== 'label') continue;
-      const k = c.attach.atoms.map((a) => keys.get(a)).find((x) => x);
+      const at = c.attach.atoms.find((a) => doc.atoms.has(a));
+      const k = at === undefined ? undefined : wholeKey(doc, keys, saltFragment(doc, at));
       const text = plainText(c.runs).trim();
       if (k && text) known.set(k, text);
     }
@@ -5436,13 +5438,13 @@ async function addTiedText(role: 'label' | 'caption'): Promise<void> {
   const inUse = new Set([...doc.captions.values()].filter((c) => c.attach?.role === 'label').map((c) => plainText(c.runs).trim()));
   const base = numbering.style === 'numbers' || numbering.style === 'letters' ? editor.nextCompoundNumber() : 1;
   // (each structure's key, so copies of one count once)
-  const unlabelled = role === 'label' ? new Set(frags.map((f) => keys.get([...f][0]) ?? f).filter((k) => typeof k !== 'string' || !known.has(k))).size : 0;
+  const unlabelled = role === 'label' ? new Set(frags.map((f) => (keys.size ? wholeKey(doc, keys, f) : undefined) ?? f).filter((k) => typeof k !== 'string' || !known.has(k))).size : 0;
   const fresh = newIds(numbering.style, base, unlabelled, inUse, numbering.prefix, numbering.suffix);
   if (!fresh) { flash('Roman numerals go up to MMMCMXCIX (3999), so there is no next one for this ID label. Count another way in Number Compounds, then add it again.', 8000); return; }
   const made: number[] = [];
   doc.edit(role === 'label' ? 'Add ID Label' : 'Add Caption', () => {
     for (const f of frags) {
-      const k = keys.get([...f][0]);
+      const k = keys.size ? wholeKey(doc, keys, f) : undefined;
       const text = role === 'caption' ? '' : (k && known.get(k)) || fresh.shift()!;
       if (k && role === 'label' && !known.has(k)) known.set(k, text);
       const c = doc.addCaption(lookCaption(doc, role, f, [{ text }]));
@@ -5715,6 +5717,8 @@ async function expandLabel(full = false): Promise<void> {
     if (!list.length) return;
   } else if (!list.length) { flash(WHY.expand, 6000); return; }
   const failed: string[] = [];
+  // (why the engine was not ready when a label was asked about: it may be by the end)
+  let down = '';
   let n = 0;
   const all = new Set(made);
   // a text box drawn out is a step already: the rounds after it join that step
@@ -5723,9 +5727,11 @@ async function expandLabel(full = false): Promise<void> {
     const mbs = new Map<number, string>();
     for (const x of list) {
       if (x.template) continue;
+      const loading = chem.ready ? '' : engineDownText('');
       const mb = x.smiles ? await chem.smilesToMol(expandSmiles(doc, x.id, x.smiles)) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
+      else if (x.smiles && (loading || !chem.ready)) down = loading || engineDownText('');
       else failed.push(doc.atoms.get(x.id)?.label ?? '');
     }
     const got = editor.expandLabels(list, mbs, join, full);
@@ -5736,7 +5742,8 @@ async function expandLabel(full = false): Promise<void> {
     list = full ? editor.expandableLabels().filter((x) => !failed.includes(doc.atoms.get(x.id)?.label ?? '')) : [];
   }
   if (full && all.size) editor.selectThese({ atoms: new Set([...all].filter((id) => doc.atoms.has(id))), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-  if (failed.length) flash(`Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}`, 6000);
+  const unread = failed.length ? `Not expanded (not read as chemistry): ${[...new Set(failed)].map((f) => `“${f}”`).join(', ')}` : '';
+  if (down || unread) flash([down, unread].filter(Boolean).join(' '), 6000);
   else if (!n && !made.length) flash('Nothing to expand.');
 }
 

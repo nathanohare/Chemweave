@@ -6,7 +6,7 @@
 // count as wedges and plain hashed or dashed bonds as hashed wedges, and R groups and labels
 // that can't be read rank above every real atom.
 
-import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { drawnAxes } from './axis-keep';
@@ -125,7 +125,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     // (the label's own charge, mass number and unpaired electrons on the atoms the molfile writer
     // and Expand Label give them to; the hydrogens counted with that charge)
     const own = g.atoms.map((m) => ({ ...m }));
-    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0);
+    const site = placeLabelCharge(a.label!, own, used, a.charge ?? 0, labelChargeOnRing(doc, a));
     // (a charged first atom's hydrogens, NHMe with a +, are the valence rule's, as Expand Label
     // draws them, not the text's; an abbreviation's SMILES fixes its own)
     const fixed = !!(a.group || NICKNAMES[a.label!]);

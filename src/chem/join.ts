@@ -18,6 +18,8 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     if (other === keep || doc.bondBetween(keep, other)) continue;
     // keep the bond's direction, so a wedge still starts where it did
     const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(b);
+    // (the character of `drop`'s label the bond met is gone with that label; the far end's stays)
+    if (b.a1 === drop) delete rest.beginAttach; else delete rest.endAttach;
     if (b.a1 === drop) doc.addBond(keep, other, b.order, b.display, rest);
     else doc.addBond(other, keep, b.order, b.display, rest);
   }

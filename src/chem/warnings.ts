@@ -5,14 +5,14 @@
 // Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
 // aromatic ring systems.
 
-import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
+import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticBondInRing } from './aromatic';
+import { hapticReading } from './molfile';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
-import { atomCharge } from '../label-charge';
 import { labelMarksGoTo } from './label-own-marks';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
@@ -155,6 +155,7 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
     if (bondLabel) say("The double bond's stereo label", bondLabel);
   }
   const orders: number[] = [];
+  const realBonds: Bond[] = [];
   // a dative bond leaves both atoms' valences as they were (H3N→BF3); a bond to a metal may be
   // a lone pair the atom gives it (PPh3, a bridging Cl, a pyridine N), so it may go past the valence
   let toMetal = 0, partial = false;
@@ -162,6 +163,7 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
     const b = doc.bonds.get(bid)!;
     if (b.order === PARTIAL) partial = true;
     if (outsideValence(b)) continue;
+    realBonds.push(b);
     // a 1½ bond in no ring can't be aromatic: it is drawn, and counts, as single
     orders.push(b.order === 1.5 && !aromaticBondInRing(doc, bid) ? 1 : b.order);
     if (isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1))) toMetal++;
@@ -180,10 +182,9 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
   const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.inOddAromaticRing(a.id) ? head.z : 6;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
-  // (and one labeled C, CH or CD, as Cp⁻ or fluorenide's C9 may be, with its charge on the atom or
-  // typed in the label, CH-: the label names the same carbon)
-  const plainCarbon = !a.label || (a.z === 6 && /^C[HD]?[+\-−]?$/.test(a.label));
-  const ringCharge = plainCarbon ? atomCharge(a) : 0;
+  // (and one labeled C, CH, CD or with a group, CMe, as Cp⁻ or fluorenide's C9 may be, with its charge
+  // on the atom or typed in the label, CH-: the label names the same carbon)
+  const ringCharge = ringCarbonCharge(a);
   const bonds = valenceOfBonds(orders, z, !ringCharge || !doc.inOddAromaticRing(a.id) ? 0 : ringCharge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
   // (a contracted label stands for the group it keeps, whatever its text says)
@@ -219,7 +220,11 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
         // (typed on its own, N or NH2 is that atom or radical as written; and a ChemDraw file's label
         // with no hydrogen count of its own has the valence rule's hydrogens, as molfile.ts shownValence
         // and the electron count read it, so a bare N on one bond is an amine, not an N short of bonds)
-        const few = tooFewBonds(a, orders);
+        // (an η-bonded ligand's atom, the CH2 or CH of an allyl or Cp, by its bonds as the molfile
+        // writer writes them out, however they are drawn, and as the anion where it writes it so)
+        const haptic = hapticReading(doc, a.id);
+        const written = haptic ? realBonds.map((b) => haptic.kekule.get(b.id) ?? (b.order === 1.5 && !aromaticBondInRing(doc, b.id) ? 1 : b.order)) : orders;
+        const few = tooFewBonds(a, written, haptic?.charged.get(a.id));
         if (few) out.push(few);
       }
     }
@@ -241,8 +246,8 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
  * hydrogens the atom has, so too few bonds is a problem too: the formula would not match what
  * is drawn. (Labels left to work out their own hydrogens never get this warning.)
  */
-function tooFewBonds(a: Atom, orders: number[]): string | null {
-  const label = a.label!, charge = a.charge;
+function tooFewBonds(a: Atom, orders: number[], extraCharge = 0): string | null {
+  const label = a.label!, charge = a.charge + extraCharge;
   const toks = tokenize(label);
   if (!toks.length || toks[0].kind !== 'el' || toks[0].count > 1) return null;
   if (toks.slice(1).some((t) => t.kind !== 'el' || t.text !== 'H')) return null;

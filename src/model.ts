@@ -18,9 +18,10 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
+import { labelCharge } from './label-charge';
 import { layoutText, PPT_SINGLE } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
@@ -313,6 +314,36 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
   if (!g || !head || head.dummy || head.z !== 6 || head.charge) return false;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
   return !own.some((b) => b.order !== 1) && drawn + own.length + (head.hCount ?? 0) < 4;
+}
+
+/**
+ * The charge on a ring's carbon itself, plain or labeled: its own, one typed in its label (CH−, CMe−),
+ * or one given to the whole label that no other atom of it takes: C, CMe or CNH2 with a −, whose
+ * hydrogens are written, not CCO2 with one, whose carboxylate takes it (negativeChargeSite). 0 for
+ * any atom but carbon, for a contracted group, and for a carbon with no p orbital free for the ring
+ * (CH2, CMe2).
+ */
+export function ringCarbonCharge(a: Atom): number {
+  if (a.z !== 6) return 0;
+  if (!a.label) return a.charge;
+  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z !== 6) return 0;
+  if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
+  if (!a.charge || labelCharge(a.label)) return head.charge;
+  // (its ring bonds, one of them double: the writer's count)
+  const used = g.atoms.map((_, i) => (i ? 0 : 3));
+  for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
+  const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+}
+
+/**
+ * Whether the charge given to a labeled atom is its ring carbon's, a cyclopentadienide's, however the
+ * ring is drawn (a circle or double bonds), for the molfile writer, a group's SMILES and Expand Label.
+ */
+export function labelChargeOnRing(doc: Doc, a: Atom): boolean {
+  return !!a.label && a.charge < 0 && doc.inOddAromaticRing(a.id) && ringCarbonCharge(a) === a.charge;
 }
 
 /**
@@ -3203,8 +3234,9 @@ export class Doc {
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
     // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
-    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
-      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
+    // (a carbon labeled with its H or a group counts as the plain one does)
+    if (a && (aromatic >= 2 && aromaticCarbonIon(a.z, ringCarbonCharge(a), aromatic) && this.inOddAromaticRing(atomId)
+      || !a.label && aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;

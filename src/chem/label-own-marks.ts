@@ -59,12 +59,13 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
  * Puts a label's own charge (kept apart from its text: NH3 with a +) on the atom of its graph that takes it: the
  * first, or for a negative one the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), in the place of
  * one of that atom's hydrogens. None when the label writes its charge too (NMe3+): its atoms carry it already.
- * `used` is each atom's bond total, the first's with the label's bond to the rest. Returns that atom, or -1.
+ * `used` is each atom's bond total, the first's with the label's bond to the rest; `onRing`: an aromatic ring's carbon
+ * keeps it (labelChargeOnRing in model.ts). Returns that atom, or -1.
  */
-export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number): number {
+export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, onRing = false): number {
   if (!charge || labelCharge(label)) return -1;
   const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
-  const at = negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
+  const at = onRing ? 0 : negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
   const m = atoms[at];
   if (at !== 0 && m.hCount) m.hCount -= 1;
   m.charge += charge;

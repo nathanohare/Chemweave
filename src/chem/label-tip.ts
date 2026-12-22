@@ -7,6 +7,7 @@ import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
+import { hapticReading } from './molfile';
 
 import { ligandByAbbr } from './ligands';
 
@@ -151,7 +152,10 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
   const ext = bonds.map((b) => ((donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
-  if (ext.length) return ext;
+  // (an η-bonded ligand's own bonds, a Cp's or an allyl's, share its double bonds however they are
+  // drawn: each counts as a 1½ bond, so CMe is the same group in a ring drawn with single bonds)
+  const haptic = a.label ? hapticReading(doc, a.id) : null;
+  if (ext.length) return haptic ? ext.map((o, i) => (haptic.kekule.has(bonds[i].id) ? 1.5 : o)) : ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });

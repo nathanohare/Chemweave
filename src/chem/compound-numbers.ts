@@ -262,6 +262,24 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
   return out;
 }
 
+/**
+ * The key of a structure that may be a salt of several drawn ions (structureKeys has one for each):
+ * its ions' keys together, in the same order however they were drawn, so a chloride is not the same
+ * as another chloride. Undefined when one of them has none.
+ */
+export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Iterable<number>): string | undefined {
+  const seen = new Set<number>();
+  const parts: string[] = [];
+  for (const a of atoms) {
+    if (seen.has(a)) continue;
+    const k = keys.get(a);
+    if (k === undefined) return undefined;
+    parts.push(k);
+    for (const x of doc.fragmentOf(a)) seen.add(x);
+  }
+  return parts.length ? parts.sort().join(' . ') : undefined;
+}
+
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
 export function labelNumber(text: string): number | null {
   const m = /(\d+)[a-z]?\s*$/.exec(text.trim());

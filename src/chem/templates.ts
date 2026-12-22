@@ -428,7 +428,7 @@ function bondEndsLeftOut(doc: Doc, t: Template, at: readonly (number | undefined
       if (!outsideValence({ display: d ?? 'solid', order: o })) count += o;
     }
     for (const k of stubs) {
-      if (takesBonds(a, Math.ceil(count - 1e-6) + 1)) count++;
+      if (takesBonds(a, Math.ceil(count - 1e-6) + 1, doc)) count++;
       else skip.add(k);
     }
   });
@@ -497,7 +497,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     let used = radicalElectrons(a);
     for (const bid of doc.adj.get(ids[i]) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
     for (const [p, q] of t.bonds) if ((p === i || q === i) && !skip.has(p) && !skip.has(q) && ids[p] !== ids[q] && !doc.bondBetween(ids[p], ids[q])) used++;
-    return !takesBonds(a, Math.ceil(used - 1e-6) + 1);
+    return !takesBonds(a, Math.ceil(used - 1e-6) + 1, doc);
   };
   // (worked out before the template's bonds are made)
   const full = new Set(t.atoms.flatMap((_, i) => (shared.has(ids[i]) && noRoom(i) ? [i] : [])));
@@ -541,7 +541,7 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (bo > 1 && fa && shared.has(ids[from])) {
       let used = radicalElectrons(fa);
       for (const bid of doc.adj.get(ids[from]) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
-      if (!takesBonds(fa, Math.ceil(used - 1e-6) + bo)) bo = 1;
+      if (!takesBonds(fa, Math.ceil(used - 1e-6) + bo, doc)) bo = 1;
     }
     if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, bo, display ?? 'solid', extra);
   }

@@ -4,7 +4,7 @@
 
 import { labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, usedStereoGroups, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, statedH, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { laterJoinValence } from './later-joins';
@@ -73,6 +73,8 @@ export interface MolExport {
 }
 
 export interface MolfileOptions {
+  /** Only work out the η-bonded ligands' bonds and anions, hand them over and stop there: nothing is written (hapticReading). */
+  onHaptic?: (r: HapticReading) => void;
   /** Write the atoms in the order given, hydrogen atoms where they are (not moved last), so an SD record's atom numbers stay valid. */
   keepOrder?: boolean;
   /** Each structure's chiral flag, worked out once for a file of many records (chiral-flag.ts flagOwners; review F1c-R12). */
@@ -802,6 +804,28 @@ function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infin
   return g.bonds.map((gb) => gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb) && !twin(gb.a, gb.b) && !twin(gb.b, gb.a));
 }
 
+/** An η-bonded ligand's bonds as toMolfile writes them out, by bond, and the carbon (or other atom) it writes as the anion. */
+export interface HapticReading { kekule: ReadonlyMap<number, number>; charged: ReadonlyMap<number, number> }
+const hapticReadings = new WeakMap<Doc, { version: number; restores: number; of: Map<number, HapticReading> }>();
+
+/**
+ * How toMolfile reads the odd π-systems bonded to a metal through their middles in an atom's
+ * structure (an η⁵-Cp, an η³-allyl), however their bonds are drawn, for a warning or tooltip about
+ * one of their atoms. Null for an atom in none.
+ */
+export function hapticReading(doc: Doc, id: number): HapticReading | null {
+  if (!doc.centresOf.get(id)?.length) return null;
+  let kept = hapticReadings.get(doc);
+  if (!kept || kept.version !== doc.version || kept.restores !== doc.restores) hapticReadings.set(doc, kept = { version: doc.version, restores: doc.restores, of: new Map() });
+  const known = kept.of.get(id);
+  if (known) return known;
+  let read: HapticReading | null = null;
+  const ids = doc.fragmentOf(id);
+  toMolfile(doc, ids, '', { onHaptic: (r) => { read = r; } });
+  if (read) for (const x of ids) kept.of.set(x, read);
+  return read;
+}
+
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
@@ -1021,7 +1045,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (ends.length && c.multi.some((m) => inner(m).filter((b) => b.order === 2).length >= 2)) continue;
     // (a ring or chain drawn with a charge already, a pyrrolide's N⁻, is left as drawn: it is the
     // anion already, and a second charge on one of its carbons would make it a dianion)
-    if (c.multi.some((m) => doc.atoms.get(m)!.charge)) continue;
+    // (a warning or tooltip asks for that ligand's bonds too: they are worked out round that atom)
+    const drawnAnion = c.multi.filter((m) => doc.atoms.get(m)!.charge);
+    if (drawnAnion.length && (!opts.onHaptic || drawnAnion.length > 1 || doc.atoms.get(drawnAnion[0])!.charge !== -1)) continue;
     // The π-system written out: the bonds among the listed atoms (rewritten whatever their drawn
     // order, as the electrons are shared over them all) and the 1½ ring bonds joined to them (a
     // fused benzo ring, the phenyl of an η³-benzyl), with one listed atom as the anion and the rest
@@ -1049,7 +1075,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       return (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2;
     };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
-    const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m))];
+    const tries = drawnAnion.length ? drawnAnion : [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter(chalcogenEnd), ...listed.filter((m) => !plain(m) && carbon(m))];
     let anion: number | undefined, doubles: Set<number> | null = null;
     let sys: NonNullable<(typeof systems)[number]> | null = null;
     for (const s of systems) {
@@ -1062,6 +1088,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       if (doubles) { sys = s; break; }
     }
     if (anion === undefined || !doubles || !sys) {
+      if (drawnAnion.length) continue;
       // (no atom can be the anion, as in a ring with a C=CH2 out of it, the fulvene skeleton: its
       // bonds are written Kekulé as a neutral ring where they can be, so no 1½ bond is left)
       for (const s of systems) {
@@ -1077,7 +1104,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
     // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
     // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
-    if (files && opts.multicentres !== false) hapticValence.set(anion, (VALENCE[doc.atoms.get(anion)!.z] ?? 4) - 1);
+    if (drawnAnion.length) { /* (its charge is drawn already) */ }
+    else if (files && opts.multicentres !== false) hapticValence.set(anion, (VALENCE[doc.atoms.get(anion)!.z] ?? 4) - 1);
     else {
       charged.set(anion, -1);
       charged.set(metals[0], (charged.get(metals[0]) ?? 0) + 1);
@@ -1088,6 +1116,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const hapticWritten = new Set(kekule.keys());
   // (their orders as written, for a label on one of their atoms: shownValence)
   const hapticKekule = new Map(kekule);
+  if (opts.onHaptic) {
+    opts.onHaptic({ kekule: hapticKekule, charged });
+    return { molblock: '', map: [], unknownLabels: [], inLabel: [], bondAt: new Map(), generic: [], sgroups: [] };
+  }
   // 1½ bonds where no aromatic ring can be (in no ring, or a ring with no Kekulé structure, such
   // as a pyranose from an old file) are single bonds, as ChemDraw draws them
   const bonds15: number[] = [];
@@ -1357,7 +1389,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       for (const gb of g.bonds) { const o = gb.order === 1.5 ? 1.5 : gb.order; used[gb.a] += o; used[gb.b] += o; }
       used[0] += valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
       // (B of B(OH)3 − takes it with its four bonds, as a borate is drawn; review F1e-R02)
-      qAt = negativeChargeSite(g.atoms, used, 0, q);
+      qAt = labelChargeOnRing(doc, a) ? 0 : negativeChargeSite(g.atoms, used, 0, q);
     }
     // A bonded label that is its element with the hydrogens it shows (N, NH on a methyl) means that
     // atom with those hydrogens, whatever the valence rule gives (maintainer, 2026-11-23): its valence is

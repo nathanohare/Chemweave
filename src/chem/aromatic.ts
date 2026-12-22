@@ -2,10 +2,11 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { labelOverValent } from './labels';
+import { isMetalAtom, outsideValence, ringCarbonCharge, type Atom, type Bond, type Doc } from '../model';
+import { atomLabelGraph, labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { atomCharge } from '../label-charge';
+import { laterJoinValence } from './later-joins';
 import type { Vec } from '../geom';
 import { ringKey as key, ringsThroughBond } from './rings-through-bond';
 
@@ -15,10 +16,15 @@ export { ringsThroughBond };
  * Whether an atom can have this many bonds (its own, counted with each one's order, and the one
  * being made): by its element and charge, or, for a labeled atom, by its label ("O", NH and NMe
  * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
- * atom whose element has no top valence listed takes any number.
+ * atom whose element has no top valence listed takes any number. With the drawing, a bond that meets
+ * a later atom of the label (the CH2 of CCH2) takes that atom's room, not the first one's.
  */
-export function takesBonds(a: Atom, bonds: number): boolean {
-  if (a.label) return !!a.group || isMetalAtom(a) || labelOverValent(a.label, bonds, a.charge).length === 0;
+export function takesBonds(a: Atom, bonds: number, doc?: Doc): boolean {
+  if (a.label) {
+    if (a.group || isMetalAtom(a)) return true;
+    const later = doc ? laterJoinValence(doc, a.id, a.label, bonds) : 0;
+    return labelOverValent(a.label, bonds - later, a.charge).length === 0;
+  }
   const max = maxValence(a.z, a.charge);
   return max === undefined || bonds <= max;
 }
@@ -170,11 +176,16 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   // (an anion's lone pair is in a p orbital only when the atom has three σ bonds at most, its H
   // counted: a four-coordinate B⁻ or Al⁻, as in 1,1-dimethylborol-1-uide, is sp³ and breaks the
   // ring of p orbitals Hückel's rule needs; IUPAC Gold Book, "Hückel (4n + 2) rule")
-  const sigma = (doc.adj.get(free[0]) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length + (a.label ? 0 : implicitHydrogens(a.z, doc.valenceSum(free[0]), a.charge));
-  if (n === 5) return (a.charge < 0 && sigma <= 3) || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
+  // (a label's charge is the ring atom's where the writer puts it there, typed or not, CH−, and its
+  // first atom's own bonds and hydrogens count too)
+  const q = a.z === 6 ? ringCarbonCharge(a) : a.charge;
+  const g = a.label ? atomLabelGraph(a, 3) : null;
+  const own = a.label ? (g ? g.bonds.filter((b) => b.a === 0 || b.b === 0).length + (g.atoms[0]?.hCount ?? 0) : 0) : implicitHydrogens(a.z, doc.valenceSum(free[0]), a.charge);
+  const sigma = (doc.adj.get(free[0]) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length + own;
+  if (n === 5) return (q < 0 && sigma <= 3) || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
   // (a carbocation, tropylium: its empty p orbital makes six π electrons; a quaternary N⁺ has no
   // p orbital free, so its ring has no closed π system; Hückel's 4n + 2 rule, IUPAC Gold Book)
-  return a.z === 6 && a.charge === 1 && doc.valenceSum(free[0]) <= 3;
+  return a.z === 6 && q === 1 && (a.label ? sigma : doc.valenceSum(free[0])) <= 3;
 }
 
 /** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */
@@ -254,12 +265,13 @@ export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: nu
     for (const id of sys) done.add(id);
     for (const id of d) chosen.add(id);
   }
-  const changed = rings.filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length;
-  if (failed) failed.rings = rings.length - changed;
+  // (every ring of the systems tried, not only those among the bonds picked: one ring of a
+  // circled naphthalene picked gives both their double bonds, and says two; one that can't be
+  // changed is counted the same way)
+  const tried = ringsAmong(doc, todo, 8, circledBond).filter((r) => ringBonds(doc, r).every((id) => todo.has(id)));
+  const all = tried.filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length;
+  if (failed) failed.rings = tried.length - all;
   if (!done.size) return -1;
-  // (every ring of the systems changed, not only those among the bonds picked: one ring of a
-  // circled naphthalene picked gives both their double bonds, and says two)
-  const all = Math.max(changed, ringsAmong(doc, done, 8, circledBond).filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length);
   for (const id of [...todo]) if (!done.has(id)) todo.delete(id);
   const paired = new Set([...chosen].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }));
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
@@ -304,7 +316,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
       const o = ord(b);
       used += o === 1.5 ? 1 : o;
     }
-    return takesBonds(a, used + 1);
+    return takesBonds(a, used + 1, doc);
   };
   const paired = new Map<number, number>();
   const chosen = new Set<number>();
@@ -484,15 +496,18 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
       else if (isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) extra = true;
       else { const o = written?.get(bid) ?? b.order; other += o === 1.5 ? 1 : o; if (o >= 2) double = true; }
     }
+    // (a bond at a later atom of a label is that atom's, not the ring atom's)
+    const later = a.label && !a.group ? laterJoinValence(doc, id, a.label, other + k) : 0;
+    if (later) { other -= later; double = other >= 2; }
     let role: KekuleRole = 'free';
     // (an atom with a double bond already, a quinone's C=O or a ring bond drawn double, needs none)
     if (double && a.z === 6) role = 'none';
     else if (a.z === 6 && !a.group) {
       const used = other + k;
-      if (!a.label && aromaticCarbonIon(a.z, a.charge, k)) {
+      if (aromaticCarbonIon(a.z, ringCarbonCharge(a), k)) {
         hasCarbonIon = true;
         // The drawing uses this same donor test to place the charged carbon's H.
-        const room = used + 1 <= (maxValence(a.z, a.charge) ?? 4);
+        const room = a.label ? !labelOverValent(a.label, used + 1, a.charge).length : used + 1 <= (maxValence(a.z, a.charge) ?? 4);
         role = room && !doc.inOddAromaticRing(id) ? 'must' : 'none';
       } else {
         const room = used < 4 && (!a.label || !labelOverValent(a.label, used + 1, a.charge).length);

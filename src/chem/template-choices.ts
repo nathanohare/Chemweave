@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo } from './templates';
+import { type Template, type Placement, templatePoints, rematch, templateBondEndsLeftOut, placedHDot, templateEnhStereo } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -137,6 +137,8 @@ const grpOf = (more: { grp?: unknown } | undefined): string => (typeof more?.grp
 export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (atomId: number) => boolean): string | null {
   const land = landing(doc, t, c, ok);
   const ids: (number | string)[] = land.map((id, i) => id ?? `n${i}`);
+  // (a chair's bond end that placing leaves out, on a shared atom with no room for it, is no part of the molecule)
+  const skip = templateBondEndsLeftOut(doc, t, c.pl, { existing: c.existing, bondFrom: c.bondFrom, noMerge: c.noMerge, ok });
   // the drawn structures the template touches
   const seeds = land.filter((id): id is number => id !== null);
   if (c.bondFrom !== undefined) seeds.push(c.bondFrom);
@@ -159,7 +161,7 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
     label.set(id, `${a.z}|${a.charge}|${a.label ?? ''}|${a.isotope}|${a.radical ?? ''}|${a.multi ? 'm' : ''}|${a.label ? a.group ?? '' : ''}`);
   }
   // (a saved template's atom keeps its isotope, radical and a contracted label's group: a ¹³C makes another molecule)
-  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}||${lab ? grpOf(more) : ''}`); });
+  t.atoms.forEach(([, , el, charge, lab, more], i) => { if (land[i] === null && !skip.has(i)) label.set(`n${i}`, `${elementNumber(el) ?? 6}|${charge ?? 0}|${lab ?? ''}|${more?.iso ?? 0}|${more?.rad ?? ''}||${lab ? grpOf(more) : ''}`); });
   const key = (a: number | string, b: number | string) => (String(a) < String(b) ? `${a}~${b}` : `${b}~${a}`);
   const edges = new Map<string, [number | string, number | string, number]>();
   for (const id of drawn) {
@@ -172,10 +174,10 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
   const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
   const satisfied = (i: number) => land[i] !== null && hasDouble(land[i]!);
   const doubles = t.atoms.some((_, i) => satisfied(i)) ? rematch(t, satisfied) : null;
-  let added = land.some((id) => id === null);
+  let added = land.some((id, i) => id === null && !skip.has(i));
   t.bonds.forEach(([i, j, order, display], k) => {
     const a = ids[i], b = ids[j];
-    if (a === b || edges.has(key(a, b))) return;
+    if (a === b || skip.has(i) || skip.has(j) || edges.has(key(a, b))) return;
     let o = order;
     if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
     else if (o === 2 && (satisfied(i) || satisfied(j))) o = 1;

@@ -300,7 +300,7 @@ describe('Add ID Label and Add Caption', () => {
       sameDrawing: () => ({ left: () => false }), numbering: { same: true, style: 'numbers', prefix: '', suffix: '' },
       // (the structure is deleted while its key is being worked out)
       structureKeys: async () => { doc.edit('Delete', () => { for (const a of [...f]) doc.removeAtom(a); }); return new Map(); },
-      doc, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
+      doc, oneBySalt: (await import('../src/ui/shell-guards')).oneBySalt, saltFragment: (await import('../src/chem/species')).saltFragment, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
     });
     await addTiedText('label');
     expect(doc.atoms.size).toBe(0);
