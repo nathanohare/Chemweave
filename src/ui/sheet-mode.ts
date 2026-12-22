@@ -58,6 +58,7 @@ import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
+import { blockHasStructure, fillOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
@@ -1718,18 +1719,23 @@ export class SheetMode {
       while (top < R.r2 && out(top)) top++;
       if (top === R.r2) return;
     }
-    this.edit('Fill Down', (sh) => sh.fill({ ...R, r1: top, r2: top }, { ...R, r1: top }));
+    const src = { ...R, r1: top, r2: top }, dst = { ...R, r1: top };
+    if (this.refusesSpill(fillOnSpill(s, src, dst))) return;
+    this.edit('Fill Down', (sh) => sh.fill(src, dst));
   }
 
   private fillRight(): void {
     const v = this.view;
     const s = v.sheet!;
-    const R = usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol);
+    const R = { ...usedPart(v.sel.range, Math.max(s.lastRow, s.lastDataRow), s.lastCol) };
     if (!this.fillable(R)) return;
     if (R.c1 === R.c2) {
       if (R.c1 === 0) return;
-      this.edit('Fill Right', (sh) => sh.fill({ ...R, c1: R.c1 - 1, c2: R.c1 - 1 }, { ...R, c1: R.c1 - 1 }));
-    } else this.edit('Fill Right', (sh) => sh.fill({ ...R, c2: R.c1 }, R));
+      R.c1--;
+    }
+    const src = { ...R, c2: R.c1 };
+    if (this.refusesSpill(fillOnSpill(s, src, R))) return;
+    this.edit('Fill Right', (sh) => sh.fill(src, R));
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */
@@ -2122,6 +2128,30 @@ export class SheetMode {
   // ---------------------------------------------------------------- chemistry
 
   /**
+   * Does the cell hold part of an array another cell's formula spilled? Then no command puts a structure
+   * there (it would block the whole array, #SPILL!), and this says why.
+   */
+  private refusesInSpill(s: Sheet, r: number, c: number): boolean {
+    const cell = s.cell(r, c);
+    const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
+    if (!spill || spill.blocked) return false;
+    this.host.flash(spillText({ row: r, col: c, from: spill }), 6000);
+    return true;
+  }
+
+  /** A structure would go into a spilled array (spill-guard): says why it doesn't. */
+  private refusesSpill(hit: SpillHit | null): boolean {
+    if (hit) this.host.flash(spillText(hit), 6000);
+    return !!hit;
+  }
+
+  /** Is this a cell a structure made elsewhere can't be put into (pasted, inserted or read from a name)? Says why when so. */
+  private refusesStructure(s: Sheet, r: number, c: number): boolean {
+    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return true; }
+    return this.refusesInSpill(s, r, c);
+  }
+
+  /**
    * The cell a structure drawn at (r, c) goes in: a merged block's top-left one. Null, said why, when
    * it holds something a drawing would replace (a value, a formula, a calculated or spilled value).
    */
@@ -2131,12 +2161,7 @@ export class SheetMode {
     const cell = s.cell(r, c);
     // (only the rows a property column works out: its header and the cells above it are ordinary cells)
     const calculated = !cell?.structure && !!s.defAt(r, c);
-    // (nor in a cell an array formula spilled into: a drawing there would block the array, #SPILL!)
-    const spill = cell?.input || cell?.structure ? null : s.spillAt(r, c);
-    if (spill && !spill.blocked) {
-      this.host.flash(`${cellName(r, c)} holds part of an array from ${cellName(spill.row, spill.col)}: change the formula there, or draw in another cell.`, 6000);
-      return null;
-    }
+    if (this.refusesInSpill(s, r, c)) return null;
     if (!cell?.structure && (cell?.input || calculated)) {
       this.host.flash(`${cellName(r, c)} holds ${calculated ? 'a calculated value' : 'text or a number'}: press Delete first to draw a structure there.`, 6000);
       return null;
@@ -2170,6 +2195,26 @@ export class SheetMode {
   }
 
   /**
+   * Is a cell of these rows part of an array that goes on into column `col` from the one before? A column
+   * of structures put in there would block the whole array, the names in it included. Says why when so.
+   */
+  private refusesColumnInSpill(s: Sheet, rows: readonly { r: number }[], col: number): boolean {
+    for (const { r } of rows) {
+      const spill = this.spillAcross(s, r, col);
+      if (!spill) continue;
+      this.host.flash(`The names are part of an array from ${cellName(spill.row, spill.col)} that goes on into column ${colName(col)}, where the structures would go: copy the names, paste their values in another column, and try again there.`, 9000);
+      return true;
+    }
+    return false;
+  }
+
+  /** The array that fills both this cell and the one to its left, if one does: a column put in here would cut it. */
+  private spillAcross(s: Sheet, r: number, col: number): ReturnType<Sheet['spillAt']> {
+    const spill = s.spillAt(r, col);
+    return spill && !spill.blocked && spill.col < col ? spill : null;
+  }
+
+  /**
    * Structure from Name or SMILES: with text cells selected, each name (or SMILES) is drawn in a
    * new column to the right; otherwise a box asks for one, drawn in the active cell.
    */
@@ -2191,6 +2236,7 @@ export class SheetMode {
     if (texts.length) {
       // (the structures go in a column of their own beside the names: not when that pushes cells off the sheet)
       if (R.c1 + 1 >= MAX_COLS || s.insertLosesData('col', R.c1 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+      if (this.refusesColumnInSpill(s, texts, R.c1 + 1)) return;
       // a header (a word over names) is left alone when the column has several names
       this.host.flash(`Reading ${texts.length} name${texts.length > 1 ? 's' : ''}…`, 30000);
       const got: { r: number; contents: Contents }[] = [];
@@ -2215,12 +2261,16 @@ export class SheetMode {
         return !!s.cell(t.r, t.c)?.structure || typeof value !== 'string' || clipboardChemistryText(value) !== t.text;
       });
       if (moved) { this.host.flash('The names changed while they were being read, so no structures were drawn. Select the names and try again.', 8000); return; }
+      // (nor when an array has spilled there meanwhile)
+      if (this.refusesColumnInSpill(s, texts, col)) return;
+      // (an array's row over the names is no header, and a word put into it would block the array)
+      const headed = R.r1 > 0 && !this.spillAcross(s, R.r1 - 1, col);
       // into the sheet the names were read from, even when another tab or sheet shows by now
       const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
         for (const g of got) sh.setStructure(g.r, col, g.contents);
         sh.setColWidth(col, 150);
-        const head = R.r1 > 0 && !texts.some((t) => t.r === R.r1 - 1) ? R.r1 - 1 : -1;
+        const head = headed && !texts.some((t) => t.r === R.r1 - 1) ? R.r1 - 1 : -1;
         const above = head >= 0 ? sh.values.get(keyOf(head, R.c1)) : undefined;
         if (head >= 0 && typeof above === 'string' && !sh.cell(head, col)) sh.setInput(head, col, 'Structure');
       }, R);
@@ -2229,13 +2279,14 @@ export class SheetMode {
       return;
     }
     const at = this.cellToDrawIn(s, v.sel.active.r, v.sel.active.c);
-    if (!at) return;
+    if (!at || this.refusesStructure(s, at.r, at.c)) return;
     const { r, c } = at;
     const got = await askStructureFromName({
       toStructure: (t, st) => this.host.toStructure(t, st), style, flash: (m, ms) => this.host.flash(m, ms), ms: 9000,
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
     });
-    if (!got) return;
+    // (asked again: the sheet may have changed while the window was open)
+    if (!got || !this.cellToDrawIn(s, r, c) || this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
     if (got.notes.length) this.host.flash('Note: ' + got.notes.join(' '), 9000);
   }
@@ -2304,10 +2355,11 @@ export class SheetMode {
     if (!s || !wb || !this.finishTyping()) return;
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
-    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
+    if (this.refusesStructure(s, r, c)) return;
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
-    // (the sheet may have changed during the look-up: the structure goes where it was asked for)
+    // (the sheet may have changed during the look-up: the structure goes where it was asked for, if it still can)
+    if (this.refusesStructure(s, r, c)) return;
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }
@@ -2957,7 +3009,7 @@ export class SheetMode {
     // (only text drawn: its words, as pasting it gives)
     const words = textOfDrawing(contents);
     if (words && r + words.rows <= MAX_ROWS) { this.edit('Insert Text', (sh) => sh.paste({ row: r, col: c }, words)); v.focus(); return; }
-    if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
+    if (this.refusesStructure(s, r, c)) return;
     this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
     this.view.focus();
@@ -3035,10 +3087,16 @@ export class SheetMode {
     }
     // several cells over a merged block: as a plain paste, shown by unmerging it where all of the cells is pasted
     const area: Range = { r1: at.row, c1: at.col, r2: at.row + rowsIn - 1, c2: at.col + colsIn - 1 };
-    const puts = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes' && rowsIn * colsIn > 1;
+    const cells = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes';
+    const puts = cells && rowsIn * colsIn > 1;
     const covered = puts ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : [];
     const unmerges = o.what === 'all' || o.what === 'no-borders';
     if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
+    // (a structure is pasted by all but these, and by none that combines)
+    const drawn = cells && (!o.op || o.op === 'none') && blockHasStructure(block);
+    const put = (r: number, c: number) => (o.transpose ? block.cells[c - at.col]?.[r - at.row] : block.cells[r - at.row]?.[c - at.col]);
+    if (drawn && this.refusesSpill(structureOnSpill(s, area, (r, c) => !!put(r, c)?.structure,
+      (r, c) => inRange(area, r, c) && (!o.skipBlanks || (o.transpose ? blockHolds(block, c - at.col, r - at.row) : blockHolds(block, r - at.row, c - at.col)))))) return;
     const src = fromClip && this.clip ? { sheet: this.clip.sheet, range: this.clip.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
     if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
@@ -3069,7 +3127,9 @@ export class SheetMode {
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
-      if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
+      // (a formula typed while the clipboard was read goes in first: it may spill into this very cell)
+      if (v.sheet === s) v.commitEdit();
+      if (this.refusesStructure(s, rr, cc)) return;
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);
       return;
@@ -3111,6 +3171,11 @@ export class SheetMode {
     if (covered.length && what === 'values') { this.host.flash(underMergeText(covered[0]), 7000); return; }
     // (one cell pasted over a filtered list goes in the records that show)
     const out = b.rows === 1 && timesR > 1 ? s.filteredOut() : () => false;
+    // (a formula typed while the clipboard was read goes in first, as for a drawing: it may spill into these very cells)
+    if (v.sheet === s) v.commitEdit();
+    if (what !== 'formats' && blockHasStructure(b) && this.refusesSpill(structureOnSpill(s, target,
+      (r, c) => !!b.cells[(r - top) % b.rows]?.[(c - left) % b.cols]?.structure && !out(r),
+      (r, c) => (inRange(target, r, c) && !out(r)) || (cut?.sheet === s && inRange(cut.range, r, c))))) return;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {
       if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
       if (cut) {

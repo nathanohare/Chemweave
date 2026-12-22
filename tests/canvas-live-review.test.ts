@@ -24,6 +24,7 @@ import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { groupedIons, saltFragment } from '../src/chem/species';
 import { AnalysisBox } from '../src/ui/canvas-ribbon-boxes';
 import { inSentence } from '../src/ui/toolbar';
+import { modalWindowOpen } from '../src/ui/window-drop';
 import { Toolboxes, clearSpot, defaultToolboxes, parseToolboxes } from '../src/ui/toolboxes';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -464,7 +465,7 @@ describe('the hint while something new follows the pointer', () => {
     const noop = () => undefined;
     const { flash, placeWithPointer } = fromMain(['flash', 'placeWithPointer'], {
       $: (q: string) => document.querySelector(q), macKeys: (t: string) => t, flashTimer: 0, flashes: 0,
-      renderer: { toScreen: (p: unknown) => p, toDoc: (x: number, y: number) => ({ x, y }) }, drawDrawing: noop, popupHost: () => document.body, ws: { active: {} }, doc: { contentsKey: 'k' }, pasteCentre: noop,
+      renderer: { toScreen: (p: unknown) => p, toDoc: (x: number, y: number) => ({ x, y }) }, drawDrawing: noop, popupHost: () => document.body, modalWindowOpen, ws: { active: {} }, doc: { contentsKey: 'k' }, pasteCentre: noop,
     });
     const place = () => placeWithPointer({ doc: new Doc(), box: { x1: 0, y1: 0, x2: 40, y2: 30 } }, 'diagram');
     const showing = () => said.classList.contains('show');

@@ -1,15 +1,15 @@
 // SVG pictures of a drawing, from the same recorded shapes and text as the EMF pictures.
 
 import { xmlChars } from '../io/xml';
-import { Item, Seg, ImageItem, itemBounds } from './vector';
+import { Item, Seg, ImageItem, itemBounds, parseColor } from './vector';
 import { EmfBox, keepLastPart, ownPixels, placed, type EmfPixels, type ReadPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
+import { CSS_COLOR_NAMES, colorChannels, cssLower, isCssColor } from './css-color';
 import { cssString } from './css-string';
 import { turnedSvgImage } from './upright';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
-import { colorChannels } from './css-color';
 import { LeftOutPictures, type LeftOutPicture } from './left-out';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
@@ -22,12 +22,14 @@ const esc = (t: string): string => xmlChars(t).replace(/&/g, '&amp;').replace(/<
 
 /**
  * A fill or stroke colour as attributes. See-through colours become a plain colour and an
- * opacity, which every SVG reader takes (PowerPoint's and Word's don't all read rgba()).
+ * opacity, which every SVG reader takes (PowerPoint's and Word's don't all read rgba()). A colour
+ * SVG 1.1 has (#rgb, #rrggbb, a name) goes in as written, as does a word that is a colour only
+ * where it is shown (currentcolor); any other text is black, as in the EMF, EPS and PDF writers.
  */
 function paint(attr: 'fill' | 'stroke', colour: string): string {
-  // (#rrggbbaa too)
-  if (!/^(rgba?\(|#([0-9a-f]{4}|[0-9a-f]{8})$)/i.test(colour.trim())) return `${attr}="${esc(colour)}"`;
-  const [r, g, b, a] = colorChannels(colour) ?? [0, 0, 0, 1];
+  const c = cssLower(colour.trim());
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(c) || CSS_COLOR_NAMES.has(c) || (isCssColor(c) && !colorChannels(c))) return `${attr}="${esc(colour)}"`;
+  const { r, g, b, a } = parseColor(colour);
   const hex = '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
   return `${attr}="${hex}"${a < 1 ? ` ${attr}-opacity="${n(Math.max(0, a))}"` : ''}`;
 }
