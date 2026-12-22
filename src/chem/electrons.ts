@@ -51,7 +51,12 @@ export interface LigandCount {
   /** Its type as letters and digits (L, X, L2X, Z…; M–M for a metal–metal bond), and the type worked out from the drawing. */
   type: string;
   auto: string;
+  /** The type a hand-set one is kept by where that isn't `auto`: files saved when a contracted anion given by an arrow was still read as L. */
+  setBy?: string;
 }
+
+/** What a type set by hand for a ligand is kept by: its name and the type worked out for it. */
+export const ligandKey = (r: LigandCount): string => typeKey(r.name, r.setBy ?? r.auto);
 
 export interface MetalCount {
   metal: number;
@@ -1031,7 +1036,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       return true;
     })) {
       const e = electronsOf(0, 1);
-      Object.assign(p.row, { l: 0, x: 1, neutral: e.neutral, ionic: e.ionic, type: 'X', auto: 'X' });
+      Object.assign(p.row, { l: 0, x: 1, neutral: e.neutral, ionic: e.ionic, type: 'X', auto: 'X', ...(keptAnions.get(p.atom) && !doc.atoms.get(p.atom)!.charge ? { setBy: 'L' } : {}) });
       count(counted, p.metal, -1);
     }
   }
@@ -1115,9 +1120,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const settings = sanitizeEcount(a.ecount) ?? {};
     // an oxidation state above the group number would leave fewer than no d electrons: not used
     if (settings.ox !== undefined && settings.ox > group) delete settings.ox;
-    // a type set by hand for a ligand (by its name and the type worked out for it, typeKey) takes the place of the one worked out
+    // a type set by hand for a ligand (ligandKey) takes the place of the one worked out
     for (const r of rows.get(m)!) {
-      const own = r.mm ? null : settings.types?.[typeKey(r.name, r.auto)];
+      const own = r.mm ? null : settings.types?.[ligandKey(r)];
       const t = own ? parseType(own) : null;
       if (!t) continue;
       const e = electronsOf(t.l, t.x);
@@ -1135,7 +1140,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // the same ligand more than once goes on one row
     const merged: LigandCount[] = [];
     for (const r of rows.get(m)!) {
-      const same = merged.find((x) => x.name === r.name && x.auto === r.auto && x.type === r.type && x.l === r.l && x.x === r.x && x.z === r.z && x.mm === r.mm && x.hapto === r.hapto);
+      const same = merged.find((x) => x.name === r.name && x.auto === r.auto && x.setBy === r.setBy && x.type === r.type && x.l === r.l && x.x === r.x && x.z === r.z && x.mm === r.mm && x.hapto === r.hapto);
       if (same) same.count++;
       else merged.push({ ...r });
     }
@@ -1150,7 +1155,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const away = autoCharge - counted.get(m)!;
     const q = charge - away;
     // (not once the oxidation state or that atom's ligand type has been set by hand)
-    const plusBare = settings.ox === undefined ? (bareOnPlus.get(m) ?? []).filter((b) => !b.rows.some((r) => rows.get(m)!.includes(r) && settings.types?.[typeKey(r.name, r.auto)])) : [];
+    const plusBare = settings.ox === undefined ? (bareOnPlus.get(m) ?? []).filter((b) => !b.rows.some((r) => rows.get(m)!.includes(r) && settings.types?.[ligandKey(r)])) : [];
     for (const z of new Set(plusBare.map((b) => b.z))) {
       const el = SYMBOLS[z]!;
       notes.get(m)!.push(`${/^[AEFHILMNORSX]/.test(el) ? 'An' : 'A'} ${el} bonded only to metals is read as ${BARE_ION[z]}, though it is drawn with a smaller charge on a metal drawn with a + charge. If it is meant as a ligand with a charge of its own (a hydroxide drawn without its H, say), draw the rest of the ligand, or set its type by hand.`);

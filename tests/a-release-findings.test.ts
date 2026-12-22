@@ -8,7 +8,7 @@ import { ENERGY_DEFAULTS, EnergyData, plotFromBox, putEnergy } from '../src/desi
 import { POINTS } from '../src/editor/arrange';
 import { repeatGroups } from '../src/chem/polymer';
 import { bracketsAround, shapeBox } from '../src/objects';
-import { countElectrons } from '../src/chem/electrons';
+import { countElectrons, ligandKey } from '../src/chem/electrons';
 import { captionTexts, structures } from '../src/cli/ops';
 import type { Series } from '../src/sheet/chart';
 import { newChartBox } from '../src/sheet/chart-box';
@@ -75,6 +75,21 @@ describe('a contracted ligand kept as its anion', () => {
     expect(complex(0, 'acac', undefined, 3)).toEqual(iron3);
     // salen is a dianion, L2X2: [Fe(salen)]+ is iron(III)
     expect(complex(3, 'salen', '[O-]c1ccccc1C=NCCN=Cc1ccccc1[O-]', 1)).toMatchObject({ oxidation: 3, charge: 1 });
+  });
+  it('given by an arrow, keeps the type and charge set by hand in a saved file', () => {
+    // (three acac⁻ by arrows, set to LX with no charge on the complex; the file has them under the type they were read as, L)
+    const doc = new Doc();
+    let m = 0;
+    doc.edit('Draw', () => {
+      m = doc.addAtom(0, 0, 26, { charge: 3, ecount: { charge: 0, types: { 'acac|L': 'LX' } } }).id;
+      for (let i = 0; i < 3; i++) {
+        const a = doc.addAtom(Math.cos((i * 2 * Math.PI) / 3) * L, Math.sin((i * 2 * Math.PI) / 3) * L, 6, { label: 'acac', group: '[O-]C(C)=CC(C)=O' });
+        doc.addBond(a.id, m, 1, 'dative');
+      }
+    });
+    const c = countElectrons(doc, m)[0];
+    expect({ oxidation: c.oxidation, dn: c.dn, electrons: c.electrons, charge: c.charge }).toEqual({ oxidation: 3, dn: 5, electrons: 17, charge: 0 });
+    expect(c.ligands.map((r) => [r.type, r.count, ligandKey(r)])).toEqual([['LX', 3, 'acac|L']]);
   });
 });
 
