@@ -442,8 +442,13 @@ class Builder {
     this.next = nextObjectId(base);
   }
 
+  /** The last character's run as it came, its mark, and its run here: the next one of that run is the same. */
+  private last: { from: TextRun; doc: 0 | 1; rev: string | undefined | null; run: TextRun } | null = null;
+
   /** A character, marked as inserted or deleted (or with its own mark when `rev` is null). */
   push(c: Cell, rev: string | undefined | null): void {
+    const was = this.last;
+    if (was && was.from === c.run && was.doc === c.doc && was.rev === rev && c.run.obj === undefined) { this.cells.push({ ...c, run: was.run }); return; }
     let run: TextRun = c.run;
     if (rev !== null) run = { ...run, rev };
     if (c.doc !== this.baseDoc) {
@@ -452,6 +457,7 @@ class Builder {
       if (run.obj !== undefined) run = { ...run, obj: this.copy(run.obj) };
     }
     if (!run.rev) { const { rev: _r, ...r } = run; run = r; }
+    this.last = { from: c.run, doc: c.doc, rev, run };
     this.cells.push({ ...c, run });
   }
 
@@ -532,7 +538,16 @@ class Builder {
       const to = this.copied.get(o.target) ?? this.matched.get(o.target);
       this.objects[nid] = { ...o, target: to ?? -1 };
     }
-    const runs = rt.normalizeRuns(this.cells.map((c) => ({ ...c.run, text: c.ch })));
+    // (cells one after another in one look, those of one run or of the same one, make one run: joined here, as a run for each character takes long to join)
+    const parts: TextRun[] = [];
+    let was: TextRun | undefined, held: string[] = [];
+    const end = () => { if (was) parts.push({ ...was, text: held.join('') }); held = []; };
+    for (const c of this.cells) {
+      if (was !== c.run) { end(); was = c.run; }
+      held.push(c.ch);
+    }
+    end();
+    const runs = rt.normalizeRuns(parts);
     const paras: ParaStyle[] = [];
     for (const c of this.cells) if (c.ch === '\n' && c.run.obj === undefined) paras.push({ ...(docs[c.doc].paras[c.para] ?? {}) });
     paras.push({ ...lastPara });

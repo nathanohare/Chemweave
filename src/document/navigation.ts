@@ -6,7 +6,8 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { continuesLine, fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
-import { cellHolding, objectOffsets, type DocText } from './document';
+import { cellHolding, fieldTexts, objectOffsets, type DocText } from './document';
+import { fieldsShown } from './toc';
 import { levelsOf, subtreeEnd } from './doc-views';
 import { sectionsInPlace } from './sections';
 import { isInkObject } from './ink-objects';
@@ -25,16 +26,17 @@ function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
   return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
 }
 
-/** Every heading, in order, as plain text (figures and fields left out; an empty heading as Word shows it). */
+/** Every heading, in order, as plain text, with what its fields show (figures, note marks and raised citations left out, as in the contents; an empty heading as Word shows it). */
 export function headingsOf(t: DocText): NavHeading[] {
   const parts = splitParagraphs(t.runs);
   const paras = allParas(t);
   const out: NavHeading[] = [];
+  let shown: Map<number, string> | undefined;
   levelsOf(t).forEach((level, p) => {
     if (!level) return;
     const lines = [...(parts[p] ?? [])];
     for (let q = p + 1; q < paras.length && continuesLine(paras[q - 1], paras[q]); q++) lines.push({ text: ' ' }, ...(parts[q] ?? []));
-    const text = lines.filter((r) => r.obj === undefined && !r.rev?.startsWith('del')).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
+    const text = lines.filter((r) => !r.rev?.startsWith('del')).map((r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t)))).join('').replace(/\s+/g, ' ').trim();
     out.push({ para: p, level, text });
   });
   return out;

@@ -78,7 +78,7 @@ import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
 import { citeRefs } from '../document/live-cites';
 import { citeSuper, formatOf, refsAsHere, shownTextFor } from '../document/references';
-import { replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
+import { breakBeside, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels } from '../render/images';
 import { fxSrcAsync, hasFx } from '../render/picture-fx';
@@ -6688,7 +6688,7 @@ export class DocumentMode {
         const i = at(id);
         if (i === undefined) return;
         const text = f.ed.text;
-        const look = { ...f.ed.t.runs.find((r) => r.obj === id), obj: undefined, sup: undefined, text: '\n' };
+        const look = breakBeside(f.ed.t.runs, id);
         if (i + 1 < text.length && text[i + 1] !== '\n') did(() => f.ed.replace(i + 1, i + 1, [look], undefined, kind()));
         if (i > 0 && text[i - 1] !== '\n') did(() => f.ed.replace(i, i, [look], undefined, kind()));
       },

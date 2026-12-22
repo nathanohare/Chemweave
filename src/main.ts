@@ -9793,7 +9793,7 @@ const refsBox = new RefsBox({
   libraryProblem: () => library.problem,
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
-  setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation Style'); } },
+  setStyle: (style) => { const d = deckNow(); d?.setCiteStyle(style); },
   addFromLibrary: () => void referencesWindow.open(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
