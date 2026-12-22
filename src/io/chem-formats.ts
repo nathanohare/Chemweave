@@ -26,7 +26,7 @@
 
 import { sdTitle } from './sd-text';
 import { C4W_NS, cmlLabel, MAX_CML_LABEL } from './cml';
-import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
+import { Doc, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
@@ -3377,6 +3377,23 @@ const att = (v: string | number, instead?: string) => xmlChars(String(v), instea
 // (and the space a vertical tab became at the end of "T\u000B", which a reader takes off, leaving tritium)
 const attLabel = (v: string) => att(/^\s*[DT]\s*$/.test(v) && v.length > 1 ? v.replace(/\s/g, '\ufffd') : v, '\ufffd');
 
+/** A molecule's N-oxides, sulfoxides and phosphine oxides drawn R3N→O as R3N⁺–O⁻, for plain CML, which has no dative bond (oxideBond in model.ts, for a file's atoms). */
+function chargedOxides(m: FMol): FMol {
+  if (!m.bonds.some((b) => b.dative)) return m;
+  const sums = bondSums(m.bonds), atoms = m.atoms.map((a) => ({ ...a }));
+  const gives = new Map<number, number>(), takes = new Map<number, number>();
+  for (const b of m.bonds) if (b.dative) { gives.set(b.a, (gives.get(b.a) ?? 0) + 1); takes.set(b.b, (takes.get(b.b) ?? 0) + 1); }
+  const bonds = m.bonds.map((b) => {
+    const from = m.atoms[b.a], to = m.atoms[b.b];
+    if (!b.dative || !['O', 'S', 'Se'].includes(to.sym) || [from, to].some((a) => a.charge || a.rad) || sums.get(b.b) || to.hCount || takes.get(b.b) !== 1
+      || gives.get(b.a)! > pairsToGive(elementNumber(from.sym) ?? 0, (sums.get(b.a) ?? 0) + (from.hCount ?? 0))) return b;
+    atoms[b.a].charge = (atoms[b.a].charge ?? 0) + 1;
+    atoms[b.b].charge = (atoms[b.b].charge ?? 0) - 1;
+    return { ...b, dative: undefined };
+  });
+  return { ...m, atoms, bonds };
+}
+
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how
  * many atom and bond numbers it took. In a Marvin document an abbreviation (superatom S-group) is
@@ -3541,7 +3558,7 @@ export function writeCmlFile(doc: Doc): WrittenChem {
   const scene = scaled(got.scene, 1.54);
   let next = 1, mid = 1;
   const firsts = new Map<FMol, number>();
-  const molXml = (m: FMol, ind: string) => { firsts.set(m, next); const s = cmlMoleculeXml(absMarked(m), `m${mid++}`, next, ind, false); next += s.used; return s.xml; };
+  const molXml = (m: FMol, ind: string) => { firsts.set(m, next); const s = cmlMoleculeXml(chargedOxides(absMarked(m)), `m${mid++}`, next, ind, false); next += s.used; return s.xml; };
   const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<cml xmlns="http://www.xml-cml.org/schema">'];
   const inStep = scene.mols.filter((m) => m.role);
   let linked = 0;

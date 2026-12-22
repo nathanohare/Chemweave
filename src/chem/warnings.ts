@@ -5,7 +5,7 @@
 // Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
 // aromatic ring systems.
 
-import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
+import { isMetalAtom, isOxideBond, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { stereoDisagrees } from './stereo';
@@ -175,7 +175,7 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
 export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   const out: string[] = [];
   // (only where its electrons can be told: not a metal's or a group's)
-  const room = pairs > 0 && electronsOf(doc, a.id) ? pairCount(doc, a.id) : pairs;
+  const room = pairs > 0 && electronsOf(doc, a.id, true) ? pairCount(doc, a.id) : pairs;
   if (pairs > room) out.push(`${SYMBOLS[a.z]} has ${pairs} lone pair${pairs > 1 ? 's' : ''} drawn (room for ${room || 'none'}).`);
   // a stereo label from ChemDraw's file that the rules don't agree with (the file's stays)
   const say = (what: string, d: { file: string; rules: string }) => out.push(`${what} says ${d.file}, but the structure is ${d.rules}. A group label may be read differently.`);
@@ -198,7 +198,7 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     if (b.order === PARTIAL) partial = true;
-    if (outsideValence(b)) continue;
+    if (outsideValence(b)) { if (b.a2 === a.id && isOxideBond(doc, b)) orders.push(2); continue; } // (the O of an N-oxide drawn N→O is complete)
     realBonds.push(b);
     // a 1½ bond in no ring can't be aromatic: it is drawn, and counts, as single
     orders.push(b.order === 1.5 && (single?.has(bid) || !aromaticBondInRing(doc, bid)) ? 1 : b.order);
@@ -347,7 +347,7 @@ const looksPlain = (b: Bond) => !!b.plain && !b.circle;
  * ring, as some files draw toluene's CH3, which can only be single. A ring aromatic all the way around that has no
  * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
  */
-function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
+export function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
   const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b));
   const out = new Map<number, string>();
   if (!drawn.length) return out;

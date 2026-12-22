@@ -2958,7 +2958,8 @@ export class Renderer {
       pushAll(g.bonds, drawnLines(doc, b, p, q));
       g.lit.push(b);
     }
-    for (const a of atoms) if (a.highlight) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
+    // (nothing is drawn at the middle of a hapto ligand)
+    for (const a of atoms) if (a.highlight && !a.multi) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
     for (const g of groups.values()) if (g.style.centre) g.at = this.centredSpots(doc, g.lit, g.scale);
     return groups;
   }
