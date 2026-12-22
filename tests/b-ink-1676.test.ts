@@ -185,6 +185,7 @@ describe('reagents written one after the other in converted text', () => {
 
 describe('ions in the labels of schemes, cycles and diagrams', () => {
   const shown = (t: string) => chemRuns(t).map((r) => (r.sup ? `^${r.text}` : r.sub ? `_${r.text}` : r.text)).join('');
+  // no source needed: which characters of a formula are its counts and its charge, not a value
   it.each([
     ['SO42-', 'SO_4^2-'], ['Hg22+', 'Hg_2^2+'], ['O22-', 'O_2^2-'], ['[Fe(CN)6]4-', '[Fe(CN)_6]^4-'], ['(SO4)2-', '(SO_4)2-'], ['Fe3+', 'Fe^3+'],
     // (as before)
