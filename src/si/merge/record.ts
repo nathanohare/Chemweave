@@ -8,7 +8,7 @@ import { isByPlace } from '../ids';
 import { SNAPSHOTS_DIR } from '../snapshot';
 import { markOf } from '../table-ids';
 import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
-import { columnsOf, rowsOf } from './tables';
+import { columnsOf, isEmptyCell, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
 
 /** What an entry does, before it is one. */
@@ -601,6 +601,13 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   }
   // (a comment that was answered since stays, with the answers)
   for (const k of [...w.changes.keys()]) { const on = threadOn(k), v = s.version(k, e.id); if (on && v && (v.undo ? !v.undo.undo && v.undo.value === null : v.value !== null && v.over.every((o) => o.value === null)) && !w.changes.has(on) && view.val(on) !== null) { w.changes.delete(k); stuck.add(k); } }
+  // (what that save moved from one cell to another stays where it is now when it can't go back to where it was: it would be in neither)
+  const cells = all.filter((v) => v.reg.type === 'cell' && v.value !== before(v)?.value), backTo = (v: Ver): string | null => (v.undo ?? before(v))?.value ?? null;
+  for (let more = cells.some((v) => stuck.has(v.key)); more;) {
+    more = false;
+    const homeless = new Set(cells.filter((v) => stuck.has(v.key)).map((v) => `${v.reg.item} ${backTo(v)}`)), kept = new Set(cells.filter((v) => w.changes.has(v.key)).map((v) => `${v.reg.item} ${backTo(v)}`));
+    for (const v of cells) { const t = view.val(v.key), at = `${v.reg.item} ${t}`; if (w.changes.has(v.key) && t !== null && !isEmptyCell(t) && homeless.has(at) && !kept.has(at)) { w.changes.delete(v.key); stuck.add(v.key); more = true; } }
+  }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
   withThreads(w);

@@ -322,6 +322,15 @@ it('so does a part of a field that was cleared, whatever else is in it', () => {
   }
 });
 
+it('going back on a save that moved values leaves one where it is when its old place was typed over', () => {
+  const [a] = team(withTable(['Substrate', 'Yield', 'ee'], ['Toluene', '91', '12'], ['Benzene', '85', '30']), 'a');
+  const back = (at: number): string[] => { const { stuck, ...u } = undoing(a.h.state, 'a', a.h.state.entries[at]); addEntry(a.h.state, a.me, u); a.show(); return stuck; };
+  // two columns' values exchanged, then one typed over
+  edit(a, (t) => { for (const r of t.rows.slice(1)) [r[1].text, r[2].text] = [r[2].text, r[1].text]; }); edit(a, type(1, 1, '7'));
+  expect(back(0)).toHaveLength(2);
+  expect(textsOf(a.files).slice(1)).toEqual([['Toluene', '7', '91'], ['Benzene', '85', '30']]);
+});
+
 it('IDs of a table that was changed in Chemweave before it was shared count, also after more changes', () => {
   for (const before of [(t: Table) => insertRow(t, 3), type(2, 1, '9')]) {
     const [x] = team(withTable(['Substrate', 'Yield'], ['Toluene', ''], ['Benzene', '']), 'x');
