@@ -29,6 +29,7 @@ import { kid, kids, unzipPackage, PackageError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
 import { maxOf, pushAll } from './min-max';
+import { linePoints, lineTimes } from '../text/line-spacing';
 
 const NS = {
   office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
@@ -158,9 +159,10 @@ function paraProps(el: Element | null): ParaProps {
   if (ti !== null) out.firstLine = ti;
   const lh = fo('line-height');
   // (100% is single spacing, as Word's single)
-  if (lh?.endsWith('%')) out.line = Math.round(parseFloat(lh)) / 100;
-  else if (points(lh)) { out.linePt = points(lh)!; out.lineRule = 'exact'; }
-  const al = points(attr(el, 'style', 'line-height-at-least'));
+  const exact = linePoints(points(lh) ?? 0);
+  if (lh?.endsWith('%')) { const n = lineTimes(Math.round(parseFloat(lh)) / 100); if (n) out.line = n; }
+  else if (exact) { out.linePt = exact; out.lineRule = 'exact'; }
+  const al = linePoints(points(attr(el, 'style', 'line-height-at-least')) ?? 0);
   if (al) { out.linePt = al; out.lineRule = 'atLeast'; }
   if (fo('break-before') === 'page') out.pageBreak = true;
   if (fo('keep-with-next') === 'always') out.keepNext = true;
