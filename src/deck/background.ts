@@ -231,7 +231,8 @@ export function withPictureFit(p: Extract<Background, { kind: 'picture' }>, fit:
 
 /** Where tiling starts on a w × h slide, for a tile tw × th. */
 export function tileOrigin(align: TileAlign, w: number, h: number, tw: number, th: number): { x: number; y: number } {
-  const x = align.endsWith('l') ? 0 : align.endsWith('r') ? w - tw : (w - tw) / 2;
+  // ('ctr', the middle, ends in an r too)
+  const x = align.endsWith('l') ? 0 : align !== 'ctr' && align.endsWith('r') ? w - tw : (w - tw) / 2;
   const y = align.startsWith('t') ? 0 : align.startsWith('b') ? h - th : (h - th) / 2;
   return { x, y };
 }
@@ -472,7 +473,8 @@ export function backgroundPicture(bg: Background, w: number, h: number): { src: 
   if (typeof document === 'undefined') return null;
   const k = Math.min(4, 2000 / Math.max(w, h, 1));
   const pw = Math.max(1, Math.round(w * k)), ph = Math.max(1, Math.round(h * k));
-  const key = `${pw}x${ph} ${JSON.stringify(bg)}`;
+  // (by the slide's own size too: a pattern and tiles are drawn at sizes in points)
+  const key = `${pw}x${ph} ${w}x${h} ${JSON.stringify(bg)}`;
   const had = rendered.get(key);
   if (had) return { src: had, px: { w: pw, h: ph } };
   const c = document.createElement('canvas');
