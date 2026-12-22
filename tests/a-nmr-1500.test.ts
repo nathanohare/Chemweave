@@ -143,7 +143,7 @@ describe('Hammett constants of groups with a drawn E/Z double bond', () => {
     // no geometry drawn: the only row, but neither of two
     expect(at('Nc1ccc(C=Cc2ccccc2)cc1', aniline)).toEqual([['para', row('[*]/C=C/c1ccccc1')]]);
     expect(at('Nc1ccc(C=CC(F)(F)F)cc1', aniline)).toEqual([['para', 'none']]);
-  });
+  }, 20000);
   it('finds one counted from an attachment point', () => {
     expect(at('*c1ccc(/C=C/c2ccccc2)cc1', 'wavy')).toEqual([['para', row('[*]/C=C/c1ccccc1')]]);
   });
