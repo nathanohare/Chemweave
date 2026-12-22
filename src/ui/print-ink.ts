@@ -8,6 +8,7 @@
 // Marks never change a fill, so nothing beside them does either.
 
 import { clipName } from '../render/svg';
+import { unionRect } from '../objects';
 
 export interface InkBox { x1: number; y1: number; x2: number; y2: number }
 /** A fill on the page, in the order painted; 'other': a picture, whose words are left as they are. */
@@ -98,7 +99,7 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
     if (!run || run.last.fill !== g.fill || !meets(run.last, g)) run = { last: g, box: g, area: sizeOf(g), held: [g] };
     else {
       run.last = g;
-      run.box = around(run.box, g);
+      run.box = unionRect(run.box, g);
       run.area += sizeOf(g);
       run.held.push(g);
     }
@@ -287,7 +288,7 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
     if ((compared -= grounds.length) < 0) break;
     const parent = run[0].el.parentElement, base = parent && matrixOf(parent);
     if (!base) continue;
-    const box = run.reduce<InkBox>((b, m) => around(b, m.box), run[0].box);
+    const box = run.reduce<InkBox>((b, m) => unionRect(b, m.box), run[0].box);
     // (a mark counts under a white one, which shows on a black bond)
     const near = grounds.filter((g) => g.order < run[0].order && (!g.mark || white) && meets(g, box));
     const layers: Layer[] = [];
@@ -333,7 +334,6 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
 
 const isThin = (b: InkBox) => Math.min(b.x2 - b.x1, b.y2 - b.y1) < THIN;
 const sizeOf = (b: InkBox) => Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
-const around = (a: InkBox, b: InkBox): InkBox => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) });
 const meets = (a: InkBox, b: InkBox) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;
 /** Whether two boxes share more than an edge (rows of cells, one under another, don't). */
 const overlap = (a: InkBox, b: InkBox) => a.x1 + 0.05 < b.x2 && a.x2 - 0.05 > b.x1 && a.y1 + 0.05 < b.y2 && a.y2 - 0.05 > b.y1;
