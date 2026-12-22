@@ -298,7 +298,7 @@ export class CompoundLibraryWindow {
       el('div', { className: 'refs-buttons' },
         el('span', { className: 'refs-add' },
           button('Add Selected', 'Keep the structures selected in the drawing (or the cell or figure selected), with the numbers under them', () => void this.addSelected()),
-          button('Add by Name or SMILES…', 'A systematic or common name, or a SMILES string', () => void this.addByText()),
+          button('Add by Name or SMILES…', 'A systematic or common name, a SMILES string, a CAS RN or a pasted molfile', () => void this.addByText()),
           button('Add Numbered from File', 'Keep every structure with a compound number in the file showing', () => void this.addNumbered()),
           button('Import SD File…', 'Compounds from an SD file (each record\'s title or ID becomes its number)', () => void this.importSdf()),
           button('Export SD File…', 'The compounds selected (or all of them) as an SD file, with their numbers, names and notes', () => void this.exportSdf())),

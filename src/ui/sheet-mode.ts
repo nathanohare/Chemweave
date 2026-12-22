@@ -1705,8 +1705,33 @@ export class SheetMode {
     // (the selection now, or one remembered from before)
     const { r, c } = (at ?? v.sel).active;
     const R = (at ?? v.sel).range;
-    if (s.filter && inRange({ ...s.filter.range, r2: s.filterRows()!.r2 }, r, c)) {
-      const rows = s.filterRows()!;
+    const rows = s.filterRows();
+    const one = R.r1 === R.r2 && R.c1 === R.c2;
+    const own = s.tableAt(r, c);
+    // a block that reaches into a formatted table's columns takes all of them, so no row of the table is split
+    const wholeTables = (block: Range): Range => {
+      const t = s.tables.find((t) => rangesOverlap(t.range, block) && (t.range.c1 < block.c1) !== (t.range.c2 > block.c2));
+      return t ? wholeTables({ ...block, c1: Math.min(block.c1, t.range.c1), c2: Math.max(block.c2, t.range.c2) }) : block;
+    };
+    const inFilter = !!s.filter && !!rows && inRange({ ...s.filter.range, r2: rows.r2 }, r, c);
+    // a selection that reaches past the filtered columns, or a cell beside them: the filter's records, with
+    // every filtered column and the columns beside them, so each row keeps its cells
+    if (s.filter && rows && !(one && (inFilter || own))) {
+      const F = s.filter.range;
+      const block = one ? s.currentRegion(r, c) : s.chartableIn(R);
+      if (block && rangesOverlap(block, { ...F, r2: Math.max(F.r1, rows.r2) }) && (!inFilter || block.c1 < F.c1 || block.c2 > F.c2)) {
+        const r2 = Math.min(rows.r2, Math.max(F.r2, block.r2, s.currentRegion(F.r1, F.c1).r2));
+        const data = wholeTables({ r1: rows.r1, c1: Math.min(F.c1, block.c1), r2, c2: Math.max(F.c2, block.c2) });
+        const beside = s.tables.filter((t) => rangesOverlap(t.range, data));
+        // (more than one table, a table whose own header row is among the records, or records past a Total Row:
+        // sorted together they would run into each other)
+        if (beside.length > 1 || beside.some((t) => (t.header && t.range.r1 >= data.r1) || (t.totals && t.range.r2 < data.r2))) return null;
+        if (beside[0]?.totals) data.r2 = Math.min(data.r2, beside[0].range.r2 - 1);
+        const used = data.r2 >= data.r1 ? s.clipToValues(data) : null;
+        return { data: { ...data, r2: used ? used.r2 : data.r1 - 1 }, header: F.r1 };
+      }
+    }
+    if (s.filter && rows && inFilter) {
       // (as far as its last record with something in it, as for a table below)
       const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
       const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
@@ -1724,11 +1749,11 @@ export class SheetMode {
       const used = r2 >= r1 ? s.clipToValues(data) : null;
       return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
     };
-    const own = s.tableAt(r, c);
-    if (own && R.r1 === R.r2 && R.c1 === R.c2) return records(own, own.range);
+    if (own && one) return records(own, own.range);
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
-    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
-    if (!region || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
+    let region = one ? s.currentRegion(r, c) : s.chartableIn(R);
+    if (region) region = wholeTables(region);
+    if (!region || region.r2 < region.r1 || (region.r1 === region.r2 && region.c1 === region.c2 && !s.values.has(keyOf(r, c)))) return null;
     // the table the block reaches into, wherever the selection started (a drag from below it)
     const tables = s.tables.filter((t) => rangesOverlap(t.range, region!));
     if (tables.length > 1) return null;
