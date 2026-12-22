@@ -2,7 +2,6 @@
 // text itself, as if the text had been selected and highlighted, or on the atoms and bonds of a
 // structure. A stroke mostly over nothing stays a freehand line.
 
-import { pushAll } from '../io/min-max';
 import type { Rect, Vec } from '../geom';
 import type { Atom, Doc } from '../model';
 import { pushAll } from '../io/min-max';
