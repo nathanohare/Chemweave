@@ -36,6 +36,7 @@ import { cdxToCdxml, isCdx } from './cdx';
 import { chemdrawInObject, isChemDraw, readEmbedded, CHEMDRAW_PROG } from './ole-object';
 import type { Embedded } from '../document/document';
 import { scalePasted } from './fit-drawing';
+import { recordPicture } from '../render/picture';
 import { iconPicture } from '../render/object-picture';
 import { mapPin, mapArrowPins } from '../chem/pins';
 import type { DocStyle } from '../style';
@@ -656,8 +657,9 @@ class Reader {
     }
     // (and what else is drawn on them, a logo or a line, kept as it is)
     for (const [type, key] of [[REL.notesMaster, 'notesMasterShapes'], [REL.handoutMaster, 'handoutMasterShapes']] as const) {
-      const part = this.part(this.r.relOfType(main, type));
-      const shapes = part ? this.notesArtwork(part) : [];
+      let shapes: KeptXmlPart[] = [];
+      // (one that can't be read costs its artwork, not the whole file)
+      try { const part = this.part(this.r.relOfType(main, type)); if (part) shapes = this.notesArtwork(part); } catch { this.warnings.add('The Notes Master or Handout Master could not be read; it is written afresh when the file is saved.'); }
       if (shapes.length) this.masterOut[key] = shapes;
     }
     this.slidePaths = slidePaths;
@@ -2421,7 +2423,9 @@ class Reader {
     const cdxml = bytes ? drawingInEmf(bytes) : null;
     if (!cdxml) return null;
     try {
-      const b = readCdxml(cdxml).doc.bounds();
+      const d = readCdxml(cdxml).doc;
+      // (one with no bonds by what is drawn, with the picture's margin, as its frame is: its labels keep their size)
+      const b = d.bonds.size ? d.bounds() : recordPicture(d)?.box;
       return b ? { cdxml, box: [b.x1, b.y1, b.x2, b.y2].join(' ') } : null;
     } catch {
       return null;
@@ -4367,12 +4371,21 @@ export function readPptx(bytes: Uint8Array, options: PptxReadOptions = {}): Pptx
 /** The slide master's settings from a file's tag, without those of a type they can't have (a damaged file): each is then its usual one. */
 function cleanMaster(given: Record<string, unknown>): void {
   const thing = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-  const contents = (v: unknown) => thing(v) && ['atoms', 'bonds', 'captions', 'arrows', 'shapes'].every((k) => Array.isArray(v[k]));
-  const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
+  const nums = (v: unknown, keys: string[]) => thing(v) && keys.every((k) => typeof v[k] === 'number');
+  const parts: Record<string, (v: Record<string, unknown>) => boolean> = {
+    atoms: (v) => nums(v, ['id', 'x', 'y']), bonds: (v) => nums(v, ['id', 'a1', 'a2']),
+    captions: (v) => nums(v, ['id', 'x', 'y']) && Array.isArray(v.runs) && v.runs.every((x) => thing(x) && typeof x.text === 'string'),
+    arrows: (v) => nums(v, ['id']) && nums(v.tail, ['x', 'y']) && nums(v.head, ['x', 'y']), shapes: (v) => nums(v, ['id', 'x1', 'y1', 'x2', 'y2']),
+  };
+  const contents = (v: unknown) => thing(v) && Object.entries(parts).every(([k, ok]) => { const list = v[k]; return Array.isArray(list) && list.every((x) => thing(x) && ok(x)); });
+  const boxes = (v: unknown) => Array.isArray(v) && v.every((b) => thing(b) && typeof b.ph === 'string' && ['x', 'y', 'w', 'h'].every((k) => typeof b[k] === 'number'));
+  const strings = (v: Record<string, unknown>, keys: string[]) => keys.every((k) => typeof v[k] === 'string');
   const sound: Record<string, (v: unknown) => boolean> = {
     dateFixed: (v) => typeof v === 'string', template: (v) => typeof v === 'string',
     items: contents, phBoxes: boxes,
-    layouts: (v) => Array.isArray(v) && v.every((l) => thing(l) && typeof l.id === 'string' && typeof l.name === 'string' && boxes(l.boxes) && (l.items === undefined || contents(l.items))),
+    notesHF: (v) => thing(v) && strings(v, ['header', 'footer']) && (v.dateFixed === undefined || typeof v.dateFixed === 'string'),
+    titleSlide: (v) => thing(v) && strings(v, ['background', 'titleColor', 'textColor']) && (v.footerColor === undefined || typeof v.footerColor === 'string'),
+    layouts: (v) => Array.isArray(v) && v.every((l) => thing(l) && typeof l.id === 'string' && typeof l.name === 'string' && boxes(l.boxes) && (l.pics === undefined || (Array.isArray(l.pics) && l.pics.every((x) => nums(x, ['x', 'y', 'w', 'h'])))) && (l.items === undefined || contents(l.items))),
   };
   for (const [key, usual] of Object.entries(defaultMaster())) {
     if (['string', 'number', 'boolean'].includes(typeof usual)) sound[key] = (v) => typeof v === typeof usual;

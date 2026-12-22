@@ -10,6 +10,9 @@ import { readPptx, placeChemdraw } from '../src/io/pptx-read';
 import { mergeDrawing } from '../src/io/ole-kept';
 import { embedFile, readEmbedded, fileInside, OLE_REL } from '../src/io/ole-object';
 import { dataUrl, fromDataUrl } from '../src/render/images';
+import { withDrawing } from '../src/render/emf';
+import { pictureEmf, recordPicture } from '../src/render/picture';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { NS, REL, emu } from '../src/io/ooxml';
 import { makePin } from '../src/chem/pins';
 import { frameNow } from '../src/io/pptx-keep';
@@ -72,6 +75,25 @@ describe('notes and handout artwork', () => {
     const ids = [...back.matchAll(/id="(\d+)" name="Master artwork"/g)].map((m) => m[1]);
     expect(ids).toHaveLength(2);
     expect(ids[0]).toBe(ids[1]);
+  });
+
+  it('and in those of a group', async () => {
+    const files = await saved(new Doc(), { notes: 'Speaker notes' });
+    edit(files, notes, (x) => x.replace('</p:spTree>', `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="49" name="Group"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"><mc:Choice Requires="a14">${rect}</mc:Choice><mc:Fallback>${rect}</mc:Fallback></mc:AlternateContent>${rect}</p:grpSp></p:spTree>`));
+    const back = strFromU8((await resave(files))[notes]);
+    const ids = [...back.matchAll(/id="(\d+)" name="Master artwork"/g)].map((m) => m[1]);
+    expect(ids).toHaveLength(3);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it('is left out, and the file still opens, when a master can\'t be read', async () => {
+    const files = await saved(new Doc(), {}, { ...defaultMaster(), notesHF: { header: '', footer: '', date: false, pageNumbers: true } });
+    for (const path of ['ppt/notesMasters/notesMaster1.xml', 'ppt/handoutMasters/handoutMaster1.xml']) {
+      const back = readPptx(zipSync({ ...files, [path]: strToU8('<p:notesMaster') }));
+      expect(back.slides, path).toHaveLength(1);
+      expect(back.warnings.join(' '), path).toContain('could not be read');
+    }
   });
 
   it('still gives two notes-page shapes with one id in the file an id each', async () => {
@@ -292,12 +314,28 @@ describe('slide objects changed in PowerPoint', () => {
   });
 });
 
+describe('a picture of a drawing with no bonds pasted into PowerPoint', () => {
+  it('opens at the size it was copied at', async () => {
+    const copied = new Doc();
+    copied.bulk(() => { copied.addCaption({ x: 30, y: 60, justify: 'left', runs: [{ text: 'Na', size: 10 }] }); copied.addArrow({ ...arrow, head: { x: 40, y: 30 } }); });
+    const shown = recordPicture(copied)!;
+    const { x1, y1, x2, y2 } = shown.box, doc = new Doc();
+    doc.bulk(() => doc.addShape({ kind: 'picture', src: dataUrl(withDrawing(pictureEmf(shown), writeCdxml(copied)), 'image/x-emf'), x1: 100, y1: 100, x2: 100 + x2 - x1, y2: 100 + y2 - y1 }));
+    const c = readPptx(zipSync(await saved(doc))).slides[0].contents;
+    expect(c.captions[0].runs[0].size ?? 10).toBeCloseTo(10, 2);
+    expect(c.arrows[0].head.x - c.arrows[0].tail.x).toBeCloseTo(20, 1);
+  });
+});
+
 describe('malformed and Strict settings', () => {
   it('opens and saves a deck whose saved master tag has settings of the wrong type', async () => {
     const files = await saved();
     const path = Object.keys(files).find((p) => p.startsWith('ppt/tags/') && strFromU8(files[p]).includes(TAG.master))!;
     const was = strFromU8(files[path]);
-    for (const [key, value] of [['footer', 1], ['footer', null], ['titleSize', 'x'], ['dateFixed', 1], ['template', {}], ['layouts', [1]], ['phBoxes', 'x'], ['items', {}]] as const) {
+    for (const [key, value] of [['footer', 1], ['footer', null], ['titleSize', 'x'], ['dateFixed', 1], ['template', {}], ['layouts', [1]], ['phBoxes', 'x'], ['items', {}],
+      ['notesHF', { header: 1, footer: 2 }], ['titleSlide', { background: 1 }], ['phBoxes', [{ x: 1, y: 1, w: 1, h: 1, kind: 5 }]],
+      ['items', { atoms: [null], bonds: [], captions: [], arrows: [], shapes: [] }], ['items', { atoms: [1], bonds: [], captions: [null], arrows: [], shapes: ['x'] }],
+      ['layouts', [{ id: 'a', name: 'b', boxes: [], pics: 1 }]], ['layouts', [{ id: 'a', name: 'b', boxes: [], items: { atoms: [1], bonds: [], captions: [], arrows: [], shapes: [] } }]]] as const) {
       const bad = `&quot;${key}&quot;:${JSON.stringify(value).replaceAll('"', '&quot;')}`;
       // (put last, where it takes the place of the one saved)
       const end = was.indexOf('}"', was.indexOf(`name="${TAG.master}" val="`));

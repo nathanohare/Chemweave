@@ -2306,9 +2306,14 @@ class Writer {
     const renumbered = (kept ?? []).map((k) => {
       // (a shape given in two forms, a Choice and its Fallback, has the one id in both, as PowerPoint writes it;
       // two shapes a file gave the same id get one each)
-      const forms = /^<(?:[\w.-]+:)?AlternateContent\b/.test(k.xml) ? new Map<string, number>() : null;
+      // (one in a group too: from the outermost AlternateContent's start to its end)
+      let depth = 0, forms: Map<string, number> | null = null;
       return fillRels(k.xml, (n) => (k.rels[n] ? this.keptRel(path, k.rels[n]) : ''))
-        .replace(/(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid=")(\d+)"/g, (_m, head: string, was: string) => {
+        .replace(/<(\/?)(?:[\w.-]+:)?AlternateContent\b[^>]*>|(<(?:[\w.-]+:)?cNvPr\b[^>]*?\sid=")(\d+)"/g, (m: string, end: string | undefined, head: string | undefined, was: string) => {
+          if (head === undefined) {
+            if (end) { if (--depth <= 0) { depth = 0; forms = null; } } else if (depth++ === 0) forms = new Map();
+            return m;
+          }
           const now = forms?.get(was) ?? nextId++;
           forms?.set(was, now);
           if (!ids.has(was)) ids.set(was, now);

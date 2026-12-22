@@ -214,7 +214,8 @@ function header(author: string, date: string): HTMLElement {
   badge.style.background = authorColour(author);
   const who = el('span', 'cmt-who', author || 'Author');
   const when = el('span', 'cmt-when', shortDate(date));
-  when.title = new Date(date).toLocaleString();
+  // (a comment from a file can have no date)
+  if (Number.isFinite(Date.parse(date))) when.title = new Date(date).toLocaleString();
   h.append(badge, who, when);
   return h;
 }
