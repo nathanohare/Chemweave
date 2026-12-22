@@ -25,6 +25,8 @@ export interface Field {
   max?: number;
   /** Increment for a number box's spinner and Up/Down arrows (Shift: ×5). */
   step?: number;
+  /** Fields that follow each other with the same group share one row under that name, each with its own small label (Left, Center, Right). */
+  group?: string;
   /** What a blank number box stands for when its placeholder is a word ("Automatic"): its first step goes from here. */
   auto?: number;
   /** Visually indent a dependent sub-option under the setting above it. */
@@ -266,7 +268,22 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         row.append(ex);
       }
       if (f.help) addInfo(name, f.help);
-      form.append(row);
+      if (f.group) {
+        // (said whole for a screen reader: "Header: Left")
+        input.setAttribute('aria-label', `${f.group}: ${f.label}`);
+        let set = form.lastElementChild as HTMLElement | null;
+        if (!set || set.dataset.group !== f.group) {
+          set = document.createElement('div');
+          set.className = 'ask-group';
+          set.dataset.group = f.group;
+          const title = document.createElement('span');
+          title.className = 'ask-name';
+          title.textContent = f.group;
+          set.append(title, Object.assign(document.createElement('div'), { className: 'ask-group-boxes' }));
+          form.append(set);
+        }
+        set.lastElementChild!.append(row);
+      } else form.append(row);
     }
     if (opts.actions) {
       const row = document.createElement('div');
@@ -356,6 +373,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
           }
           inputs.get(f.name)?.closest('.ask-row')?.classList.toggle('ask-off', off);
         }
+        // (a group's name goes with its fields: dimmed when they are all off)
+        for (const g of form.querySelectorAll('.ask-group')) g.classList.toggle('ask-off', !g.querySelector('.ask-row:not(.ask-off)'));
       };
       gate();
       form.addEventListener('input', gate);

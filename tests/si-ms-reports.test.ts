@@ -157,6 +157,8 @@ describe('the found m/z from the reports', () => {
     expect('found_from' in v).toBe(false);
     expect(differsMessage(v, match, 5)).toBe('The found m/z you typed (222.1180) is +22.8 ppm from the report\'s value (222.1129 in r.csv). Check which is right.');
     expect(differsMessage({ found: '222.1130' }, match, 5)).toBe('');
+    // (no mass: its error is past the largest number, said in words)
+    expect(differsMessage({ found: '1e305' }, match, 5)).toContain('is very far from the report\'s value');
   });
 
   it('a measured value beats an unmarked one, the monoisotopic peak beats others', () => {
