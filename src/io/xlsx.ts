@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -2345,7 +2345,7 @@ export function textInput(text: string): string {
 
 /** A yes/no attribute: Excel writes 1 and 0, other programs true and false. */
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
-const isOff = (v: string | null) => v === '0' || v === 'false';
+const isOff = (v: string | null) => !onOff(v, true);
 
 const sameWrote = (a: Wrote, b: Wrote) =>
   typeof a === 'number' && typeof b === 'number' ? a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) : a === b;
