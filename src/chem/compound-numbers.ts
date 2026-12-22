@@ -6,7 +6,7 @@ import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { isStepArrow, itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
-import { compoundLabels } from './scheme-layout';
+import { compoundLabels, textsUnder, type TextsUnder } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
@@ -134,8 +134,8 @@ function idStart(t: string, style: IdStyle): number | null {
 }
 
 export interface NumberPlan {
-  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), below any other text under it (`clear`: that text's lower edge; `under`: all the texts there, those tied to the structure too, from `tied`). `drop`: the other numbers of a salt whose ions had one each. */
-  labels: { item: Item; text: string; caption?: number; at: Vec; clear?: number; under?: { ids: number[]; tied: boolean }; drop?: number[] }[];
+  /** For each structure, in order: its number, and the caption that already holds one (to change), or where a new one goes (its top centre), with the texts standing `under` the structure already, a yield say. `drop`: the other numbers of a salt whose ions had one each. */
+  labels: { item: Item; text: string; caption?: number; at: Vec; under?: TextsUnder; drop?: number[] }[];
   /** The last number counted to (start, plus one for each new ID after the first). */
   last: number;
 }
@@ -282,13 +282,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
 
   const under = compoundLabels(items, doc, bond);
   const textsOf = (it: Item) => salts.get(it)!.flatMap((x) => under.get(x) ?? []);
-  // (captions tied below a structure, a yield added with Add Caption or the Analysis panel's descriptors: no numbers)
-  const tied = [...doc.captions.values()].filter((c) => c.attach && c.attach.side === 'below' && c.attach.role !== 'label');
-  const tiedUnder = (it: Item): number[] => {
-    if (!tied.length) return [];
-    const own = new Set(salts.get(it)!.flatMap((x) => x.atoms));
-    return tied.filter((c) => c.attach!.atoms.some((a) => own.has(a))).map((c) => c.id);
-  };
+  const standing = textsUnder(items, doc, bond);
   const numbers = new Map<Item, Item>();
   const texts = new Map([...salts.keys()].map((it) => [it, textsOf(it).map((l) => plainText(doc.captions.get(l.caption!)!.runs).trim())]));
   for (const it of salts.keys()) {
@@ -338,9 +332,8 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     let text = k ? given.get(k) : undefined;
     if (text === undefined) { text = fresh(); if (k) given.set(k, text); }
     // (a yield or other text just under the structure stays, and a new number goes below it)
-    const clear = had ? undefined : textsOf(it).reduce<number | undefined>((y, l) => Math.max(y ?? -Infinity, l.box.y2), undefined);
-    const ties = had ? [] : tiedUnder(it), under = had ? [] : [...textsOf(it).map((l) => l.caption!), ...ties];
-    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (clear ?? it.box.y2) + 0.3 * bond }, ...(clear !== undefined ? { clear } : {}), ...(under.length ? { under: { ids: under, tied: ties.length > 0 } } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
+    const stack = had ? undefined : standing(it, new Set(more.get(it)?.map((l) => l.caption!)));
+    out.push({ item: it, text, caption: had?.caption, at: { x: (it.box.x1 + it.box.x2) / 2, y: (stack?.box.y2 ?? it.box.y2) + 0.3 * bond }, ...(stack ? { under: stack } : {}), ...(more.has(it) ? { drop: more.get(it)!.map((l) => l.caption!) } : {}) });
   }
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }

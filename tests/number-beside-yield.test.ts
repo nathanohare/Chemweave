@@ -103,3 +103,63 @@ it('the setting is kept, and is below the yield unless chosen', () => {
   expect(parseSchemePrefs({ numberAbove: true }).numberAbove).toBe(true);
   expect(parseSchemePrefs({ numberAbove: 'yes' }).numberAbove).toBe(false);
 });
+
+describe('other text under a structure', () => {
+  /** One bond with these texts under it, each tied to it or typed there. */
+  function under(...texts: { text: string; y: number; tied?: boolean }[]) {
+    const doc = new Doc(), ed = editorOf(doc);
+    const at = doc.edit('structure', () => { const a = doc.addAtom(-12, 0), b = doc.addAtom(12, 0); doc.addBond(a.id, b.id); return [a.id, b.id]; });
+    const ids = texts.map((t) => doc.edit('text', () => {
+      const c = doc.addCaption({ x: 0, y: t.y, runs: [{ text: t.text }], justify: 'center' });
+      if (t.tied) doc.updateCaption(c.id, { attach: attachWhereItIs(doc, c, new Set(at), plainMeasure(doc), 'caption')! });
+      return c.id;
+    }));
+    const box = (id: number) => plainMeasure(doc).captionBox(doc.captions.get(id)!);
+    const number = () => [...doc.captions.keys()].find((id) => !ids.includes(id))!;
+    return { doc, ed, at, ids, box, number };
+  }
+
+  it.each(['95% yield', '95%, 99% ee', '95%\n99% ee'])('a longer typed yield (%s) is not written over, either way', (text) => {
+    for (const above of [false, true]) {
+      const { ed, ids, box, number } = under({ text, y: 14 });
+      ed.numberCompounds({ start: 1, above });
+      const n = box(number()), y = box(ids[0]);
+      if (above) expect(y.y1).toBeGreaterThan(n.y2); else expect(n.y1).toBeGreaterThan(y.y2);
+    }
+  });
+
+  it('a tied yield and a line typed below it both make room, in their order', () => {
+    for (const above of [false, true]) {
+      const { ed, ids, box, number } = under({ text: '95%', y: 14, tied: true }, { text: '99% ee', y: 28 });
+      ed.numberCompounds({ start: 1, above });
+      const [a, b] = ids.map(box), n = box(number());
+      expect(b.y1).toBeGreaterThan(a.y2);
+      if (above) expect(a.y1).toBeGreaterThan(n.y2); else expect(n.y1).toBeGreaterThan(b.y2);
+    }
+  });
+
+  it('a tied yield dragged well away no longer decides where the number goes', () => {
+    const { doc, ed, ids, box, number } = under({ text: '95%', y: 14, tied: true });
+    doc.edit('drag', () => { const c = doc.captions.get(ids[0])!; doc.updateCaption(c.id, { x: c.x + 60, y: c.y + 80 }); });
+    ed.numberCompounds({ start: 1 });
+    expect(box(number()).y1).toBeLessThan(20);
+  });
+
+  it('a number typed below a tied yield stays below it when renumbered', () => {
+    const { doc, ed, ids, box } = under({ text: '95%', y: 14, tied: true }, { text: '7', y: 28 });
+    const was = box(ids[0]);
+    ed.numberCompounds({ start: 1 });
+    expect(plainText(doc.captions.get(ids[1])!.runs)).toBe('1');
+    expect(box(ids[0])).toEqual(was);
+    expect(box(ids[1]).y1).toBeGreaterThan(was.y2);
+  });
+
+  it('a number dragged back over the yield stays over it, and takes its place there', () => {
+    const { doc, ed, ids, number } = under({ text: '95%', y: 14, tied: true });
+    ed.numberCompounds({ start: 1 });
+    const id = number();
+    expect(doc.captions.get(id)!.attach!.outer).toBe(true);
+    doc.edit('drag', () => { doc.updateCaption(id, { y: doc.captions.get(ids[0])!.y - 8 }); });
+    expect(doc.captions.get(id)!.attach!.outer).toBeUndefined();
+  });
+});

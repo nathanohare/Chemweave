@@ -702,7 +702,7 @@ const RANK: Record<Attachment['role'], number> = { label: 0, caption: 1, descrip
 
 /** Which of two tied captions on one side sits nearer the structure: ID label, then caption, then descriptors (an outer ID label, last). */
 function nearer(x: Caption, y: Caption): number {
-  const rank = (a: Attachment) => (a.outer ? 3 : RANK[a.role]);
+  const rank = (a: Attachment) => (a.outer && a.role === 'label' ? 3 : RANK[a.role]);
   return rank(x.attach!) - rank(y.attach!) || x.id - y.id;
 }
 
@@ -725,6 +725,14 @@ export function placeBox(doc: Doc, c: Caption, atoms: Set<number>, m: Measure): 
     else out.x2 = Math.max(out.x2, b.x2);
   }
   return out;
+}
+
+/** Whether an ID label stands below every other caption tied under its structure (Attachment.outer), so it is to stay there. */
+function standsOuter(doc: Doc, c: Caption, a: Attachment, atoms: Set<number>, m: Measure): boolean {
+  if (a.role !== 'label' || a.side !== 'below') return false;
+  const y = m.captionBox(c).y1;
+  const others = [...doc.captions.values()].filter((o) => o.id !== c.id && o.attach?.side === 'below' && o.attach.role !== 'label' && o.attach.atoms.some((x) => atoms.has(x)));
+  return others.length > 0 && others.every((o) => m.captionBox(o).y1 < y);
 }
 
 /** The structure's middle (its own box, not grown past other captions), or undefined when that is its box's. */
@@ -802,7 +810,9 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
     const moved = !!old && !structure && (old.x !== c.x || old.y !== c.y) && sameAttach(old.attach, a);
     if (moved) {
       // moved by hand: it stays there, and follows the structure from there on
-      const box = placeBox(doc, c, atoms, m);
+      // (an ID label moved below the others, or back up over them, keeps that order)
+      if (standsOuter(doc, c, a, atoms, m)) at = { ...at, outer: true }; else if (at.outer) { at = { ...at }; delete at.outer; }
+      const box = placeBox(doc, { ...c, attach: at }, atoms, m);
       if (!box) continue;
       at = { ...at, ...readPlace(box, m.captionBox(c), a.side, a.align, middleFor(doc, atoms, m)) };
       doc.updateCaption(c.id, { attach: at });
@@ -833,6 +843,9 @@ export function attachWhereItIs(doc: Doc, c: Caption, atoms: Set<number>, m: Mea
   if (!box) return null;
   const cap = m.captionBox(c);
   const side = extra.side ?? sideOf(box, cap);
+  // (a number typed below a yield tied to the structure stays below it; a file says itself)
+  const outer: Attachment = { atoms: [...atoms], side, gap: 0, shift: 0, role, outer: true };
+  if (extra.gap === undefined && standsOuter(doc, c, outer, atoms, m)) return { ...outer, ...readPlace(placeBox(doc, { ...c, attach: outer }, atoms, m)!, cap, side, extra.align, middleFor(doc, atoms, m)), ...extra };
   return { atoms: [...atoms], side, ...readPlace(box, cap, side, extra.align, middleFor(doc, atoms, m)), role, ...extra };
 }
 

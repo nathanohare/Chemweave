@@ -327,6 +327,43 @@ export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item,
   return labels;
 }
 
+/** The texts standing under a structure, top first. */
+export interface TextsUnder { ids: number[]; box: Rect; /** Whether some are tied below it (Add Caption, the Analysis panel's descriptors). */ tied: boolean }
+
+/**
+ * The yields and other text standing under a structure (its number left out, `skip`), whatever their length:
+ * each under the one before, no more than 1.4 bonds on, its middle under the structure or the text where
+ * a number would go. A text longer
+ * than a yield line (a legend) counts only when a number under the structure would run into it. Text
+ * an arrow reads as its own isn't the structure's, as in compoundLabels. Undefined when there is none.
+ */
+export function textsUnder(items: Item[], doc: Doc, bond: number): (it: Item, skip?: ReadonlySet<number>) => TextsUnder | undefined {
+  const away = arrowTexts(items, doc, bond);
+  const texts = items.filter((t) => t.caption !== undefined && !t.plus).sort((a, b) => a.box.y1 - b.box.y1);
+  return (it, skip) => {
+    const own = new Set(it.atoms), ids: number[] = [], mid = (it.box.x1 + it.box.x2) / 2;
+    let box: Rect | undefined, tied = false;
+    for (const t of texts) {
+      const id = t.caption!, c = doc.captions.get(id)!, cx = (t.box.x1 + t.box.x2) / 2;
+      if (skip?.has(id) || t.box.y1 < it.box.y2 - 2) continue;
+      if ((cx < it.box.x1 || cx > it.box.x2) && (t.box.x1 > mid + 0.5 * bond || t.box.x2 < mid - 0.5 * bond)) continue;
+      const gap = t.box.y1 - (box?.y2 ?? it.box.y2);
+      if (gap > 1.4 * bond) break;
+      if (c.attach) {
+        if (c.attach.role === 'label' || c.attach.side !== 'below' || !c.attach.atoms.some((a) => own.has(a))) continue;
+        tied = true;
+      } else {
+        const reads = away.get(t.ref);
+        if (reads && !reads.has(it.ref)) continue;
+        if (plainText(c.runs).trim().length > 40 && gap > bond) continue;
+      }
+      ids.push(id);
+      box = box ? { x1: Math.min(box.x1, t.box.x1), y1: box.y1, x2: Math.max(box.x2, t.box.x2), y2: Math.max(box.y2, t.box.y2) } : { ...t.box };
+    }
+    return box && { ids, box, tied };
+  };
+}
+
 /** Point at (t, s) in a frame. */
 const at = (f: Frame, t: number, s: number): Vec => add(f.tail, add(mul(f.u, t), mul(f.n, s)));
 

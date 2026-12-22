@@ -445,7 +445,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
   },
   // ---- the types inside the fields above, walked field by field (set inside the outer field's sample)
   ArrowTextLook: { align: { v: { above: 'left' } } },
-  Attachment: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, show: { v: ['formula', 'mw'] } },
+  Attachment: { atoms: { v: (i) => [i.a1, i.a2, i.a3] }, show: { v: ['formula', 'mw'] }, outer: { v: true, with: { role: 'label' } } },
   BackgroundRemoval: { drop: { v: [[0.2, 0.3]] }, keep: { v: [[0.6, 0.5]] } },
   // (a metal's ligand types set by hand, by the ligand's name)
   ElectronCountSettings: { types: { v: { Cl: 'L', PPh3: 'L2X' } } },

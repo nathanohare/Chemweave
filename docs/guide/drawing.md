@@ -712,7 +712,7 @@ Drag to rotate it, Shift+drag (or the right button) to rotate it in the plane of
 - **Fit arrow length to its text**: the arrow grows or shrinks to its text, and the products, their + signs and their numbers move with the head. **Arrow before the text starts** and **Space between text and arrowhead** set how much arrow shows on each side of the text. Clear it to keep arrows the length you drew them, with the text centered on them.
 - **Clean Up Reaction makes arrows the same length** (on by default): clear it to let each arrow keep its own length.
 - **Starting materials and products: up to this far past the arrow** and **up to this far off its line**, in bond lengths (3 and 1 when blank): how near a structure must be to an arrow to count as its starting material or product.
-- **Number a structure that has a yield**: whether Number Compounds puts the number below a yield already under the structure (the usual setting) or above it, moving the yield down.
+- **Number a structure that has a yield**: whether Number Compounds and Add ID Label put the number below a yield already under the structure (the usual setting) or above it, moving the yield down.
 
 ### Animating a reaction
 
