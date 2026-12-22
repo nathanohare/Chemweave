@@ -17,6 +17,7 @@ import { fileFingerprint } from '../src/render/pdf-page';
 import { emfPeaks, matchScore } from '../src/si/si-import-spectra';
 import * as tableFormat from '../src/si/table-format';
 import { SiPreview } from '../src/ui/si-preview';
+import { addFormat, blockSrc, type PreviewFormat } from '../src/si/preview-format';
 import { editedPicture } from '../src/ui/si-crop';
 import { Versions } from '../src/keep/versions';
 import { memoryStore } from '../src/keep/store';
@@ -100,8 +101,17 @@ describe('Cyrillic text without a Unicode mark', () => {
     }
   });
 
+  it('a stray byte leaves the other letters of UTF-8 text as they are, also when there is one letter alone', () => {
+    // (ș, ț, ə, ɑ and ȧ are U+01C0 to U+027F: their first bytes are È, É and Ç in Windows-1252)
+    for (const t of ['Universitatea Politehnica Timișoara', 'București', 'Iași', 'Știință', 'Azərbaycan', 'ɑ-pinene', 'ȧ', 'Ǆ', 'δ 7.26', 'Größe', 'naïve 中文 😀']) {
+      const b = new Uint8Array([...enc(`${t}, 25 `), 0xb0, 0x43]);
+      expect(decodeText(b)).toBe(`${t}, 25 °C`);
+      expect(decode(b)).toBe(`${t}, 25 °C`);
+    }
+  });
+
   it('is not seen in Western European words, however many accented letters stand together', () => {
-    for (const t of ['Æøå æøå', 'ÅÄÖ', 'ÉÉÉ', 'ÄÖÜäöüß', 'Größe café 25 °C', '“CAFÉ” at 25 °C', '«CAFÉ»', 'µL ± ‰ – …']) {
+    for (const t of ['Æøå æøå', 'ÅÄÖ', 'ÉÉÉ', 'Þýðing', 'þýðing', 'ÄÖÜäöüß', 'Größe café 25 °C', '“Café” at 25 °C', 'µL ± ‰ – …']) {
       const b = encodeAs('windows-1252')(t);
       expect(decodeText(b)).toBe(t);
       expect(decode(b)).toBe(t);
@@ -154,6 +164,16 @@ describe('a minus typed as an en dash', () => {
       for (const range of ['7.40–7.28', '7.40 –7.28', '7.40 – 7.28', '7.40– 7.28', '7.40‒7.28', '7.40\n–7.28']) same(`${head} δ ${range}${d}`, [[7.28, 7.4]]);
       // (a number alone before it: a range, as it has always been)
       same(`${head} δ 17.0 –5.3${d}`, [[5.3, 17]]);
+      // (a dash typed twice after a positive shift is a slip, no minus: both shifts stay positive)
+      for (const twice of ['7.40––7.28', '7.40 -–7.28', '7.40-–7.28', '7.40−–7.28', '7.40‒‒7.28', '7.40 –– 7.28']) {
+        const text = `${head} δ ${twice}${d}`;
+        expect([text, peaks(text).flatMap((p) => [p.shift, p.end ?? p.shift]).every((x) => x > 0), parsePeakLists(text)[0].peaks.every((p) => p.lo > 0)]).toEqual([text, true, true]);
+      }
+      // (a word run into a whole-number shift)
+      for (const word of ['ca.', 'approx.', 'c.']) for (const [a, b] of [['128', '130'], ['7', '8'], ['7.40', '7.28']]) for (const sp of ['', ' ']) {
+        const text = `${head} δ ${word}${a}${sp}–${b}${d}`;
+        expect([text, peaks(text).every((p) => p.shift > 0 && (p.end ?? 1) > 0)]).toEqual([text, true]);
+      }
     }
   });
 
@@ -199,6 +219,30 @@ function emf(labels: string[]): Uint8Array {
   recs.push(u32(14, 20, 0, 0, 20));
   return new Uint8Array(recs.flat());
 }
+
+describe('formatting saved on the words of an X-ray structure printed under its compound', () => {
+  // (kept by its compound's page before the structure had a page of its own in the preview)
+  const text = 'Acetone\nCrystal data\n';
+  const saved = addFormat([], blockSrc('compound:c'), text, 8, 20, { color: '#ff0000' });
+  const formatted = async (look: 'clear' | 'unlink', s: number, e: number, from = saved): Promise<PreviewFormat[]> => {
+    let items = [...from];
+    const pv = Object.assign(Object.create(SiPreview.prototype) as Record<string, unknown>, {
+      file: { ed: { text } }, ta: { readOnly: false }, dirty: new Set(), fresh: new Set(), owner: 'o', spans: [],
+      blocks: [{ start: 8, end: 21, node: 'section:x' }, { start: 0, end: 21, node: 'compound:c' }],
+      api: { flash: () => {}, readFormats: async () => items, writeFormat: async (_f: unknown, change: (i: PreviewFormat[]) => PreviewFormat[]) => { items = change(items); } },
+    });
+    Object.defineProperty(pv, 'editable', { value: true });
+    await (pv as unknown as { formatRanges(l: unknown[]): Promise<boolean> }).formatRanges([{ s, e, look }]);
+    return items;
+  };
+
+  it('is taken off by Clear All Formatting and Remove Link, on the words selected only', async () => {
+    expect(await formatted('clear', 8, 20)).toEqual([]);
+    expect((await formatted('clear', 8, 15)).map((f) => f.text)).toEqual([' data']);
+    expect((await formatted('clear', 0, 7)).map((f) => f.text)).toEqual(['Crystal data']);
+    expect(await formatted('unlink', 8, 20, addFormat([], blockSrc('compound:c'), text, 8, 20, { link: 'https://example.org/' }))).toEqual([]);
+  });
+});
 
 describe('the right edge of a centered table dragged in the Live Preview', () => {
   it('ends where the pointer let go, the table growing on both sides', () => {

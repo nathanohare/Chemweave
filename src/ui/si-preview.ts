@@ -1890,8 +1890,8 @@ export class SiPreview {
       if (!x) { x = printedOf(text, spansNow, src); printedCache.set(src, x); }
       return x;
     };
-    /** Each stretch as stretches of the printed text of each source. */
-    const partsOf = (s: number, e: number): Map<string, [number, number]> => {
+    /** Each stretch as stretches of the printed text of each source (`off`: formatting is taken off, so also what a compound's page holds on the words of an X-ray structure printed in it). */
+    const partsOf = (s: number, e: number, off: boolean): Map<string, [number, number]> => {
       const parts = new Map<string, [number, number]>();
       const put = (src: string, a: number, b: number): void => {
         const was = parts.get(src);
@@ -1905,7 +1905,9 @@ export class SiPreview {
           if (!k) { i++; continue; }
           const hi = Math.min(b, k.end);
           // (paragraph marks and the places of pictures alone aren't formatted)
-          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) put(blockSrc(k.node), i - k.start, Math.max(i + 1, hi) - k.start);
+          if (text.slice(i, hi).replace(/[\n\uFFFC]/g, '').trim()) {
+            for (const w of off && k.node.startsWith('section:') ? blocksNow.filter((x) => x === k || (x.node.startsWith('compound:') && x.start <= i && x.end >= hi)) : [k]) put(blockSrc(w.node), i - w.start, Math.max(i + 1, hi) - w.start);
+          }
           i = Math.max(i + 1, hi);
         }
       };
@@ -1918,7 +1920,7 @@ export class SiPreview {
       if (pos < e) gap(pos, e);
       return parts;
     };
-    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e) }));
+    const stretches = list.map((x) => ({ ...x, parts: partsOf(x.s, x.e, x.look === 'clear' || x.look === 'unlink') }));
     if (!stretches.some((x) => x.parts.size)) return false;
     // (every printed text worked out before the fields are read: nothing below depends on what shows by then)
     const printedNow = new Map<string, string>();

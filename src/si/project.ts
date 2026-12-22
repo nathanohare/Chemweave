@@ -575,7 +575,8 @@ export class SiProject {
       if (cid && compounds.has(cid)) {
         this.anchored.set(cid, [...(this.anchored.get(cid) ?? []), s]);
         found.delete(s.id);
-      } else s.data.anchored = false;
+      // (one that shows no compound now goes under the one chosen for it next, as in followCompound)
+      } else if (cid) s.data.anchored = false;
     }
     const top = this.placeTree(tree, found, 1, null);
     // folders not in the saved tree (added by a sync) go at the end
@@ -660,9 +661,13 @@ export class SiProject {
     return out;
   }
   section(id: string): SiSection {
-    const s = this.sections.find((x) => x.id === id) ?? [...this.anchored.values()].flat().find((x) => x.id === id);
+    const s = this.findSection(id);
     if (!s) throw new SiProjectError(`No section ${id}.`);
     return s;
+  }
+  /** A section by its ID, or an X-ray structure printed under its compound; undefined when it is gone. */
+  findSection(id: string): SiSection | undefined {
+    return this.sections.find((x) => x.id === id) ?? [...this.anchored.values()].flat().find((x) => x.id === id);
   }
   get dataSections(): SiSection[] { return this.sections.filter((s) => s.type === 'data'); }
   get compounds(): SiCompound[] { return this.dataSections.flatMap(compoundsOf); }
@@ -1980,6 +1985,8 @@ export class SiProject {
           const off = offPage(c);
           for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
           for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && (at.kind === 'compound' || at.kind === 'note') && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
+          // (the X-ray structures printed right after it)
+          walk(this.anchored.get(c.id) ?? []);
         }
         walk(s.children);
       }

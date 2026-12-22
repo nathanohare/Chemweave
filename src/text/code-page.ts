@@ -19,12 +19,12 @@ export function guessCodePage(bytes: Uint8Array): string {
   return letters && inRuns * 2 >= letters ? 'windows-1251' : 'windows-1252';
 }
 
-/** The letters most used beside another accented one in Western European text (å ä æ é ö ø ü ß), as Windows-1252 bytes, small. */
-const WESTERN = new Set([0xe5, 0xe4, 0xe6, 0xe9, 0xf6, 0xf8, 0xfc, 0xff]);
+/** The letters most used beside another accented one in Western European text (å ä æ é ö ø ü ß, and ð ý þ of Icelandic “þýðing”), as Windows-1252 bytes, small. */
+const WESTERN = new Set([0xe5, 0xe4, 0xe6, 0xe9, 0xf6, 0xf8, 0xfc, 0xff, 0xf0, 0xfd, 0xfe]);
 
 /**
  * Whether 8-bit text is surely Cyrillic: guessCodePage takes it so, and its words of such letters hold at least three
- * different letters besides those Western European text has side by side, so "Æøå æøå", "ÅÄÖ" and "ÉÉÉ" stay as they are.
+ * different letters besides those Western European text has side by side, so "Æøå æøå", "ÅÄÖ", "Þýðing" and "ÉÉÉ" stay as they are.
  * (A spreadsheet's CSV has its File Origin to choose, so it goes by guessCodePage alone.)
  */
 function surelyCyrillic(b: Uint8Array): boolean {
@@ -66,15 +66,14 @@ function mostlyNotUtf8(b: Uint8Array): boolean {
   return bad > good;
 }
 
-/** Text that is mostly UTF-8: only the bytes that are not are read as Windows-1252 (0xB0 → °), so a δ beside them stays a δ.
- *  (Ç, È or É before a sign, "CAFÉ”", stays that: as UTF-8 it would be a letter from U+01C0 to U+027F, which no such text has.) */
+/** Text that is mostly UTF-8: only the bytes that are not are read as Windows-1252 (0xB0 → °), so a δ beside them stays a δ. */
 function decodeMixed(b: Uint8Array): string {
   const utf8 = new TextDecoder('utf-8');
   const cp1252 = new TextDecoder('windows-1252');
   let out = '';
   let good = 0;
   for (let i = 0; i < b.length;) {
-    const n = b[i] >= 0xc7 && b[i] <= 0xc9 ? 0 : utf8Length(b, i);
+    const n = utf8Length(b, i);
     if (n) { i += n; continue; }
     out += utf8.decode(b.subarray(good, i)) + cp1252.decode(b.subarray(i, i + 1));
     good = ++i;
