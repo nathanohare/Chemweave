@@ -11,6 +11,7 @@ import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect, headBend } fr
 import { chargesByAtoms } from './charge-signs';
 import { chainSide } from './double-bond-side';
 import { hasImplicitH, implicitHydrogens } from './elements';
+import { noteHybrid } from './hybrid';
 import { hLabel } from './hydrogen-count';
 import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
@@ -181,9 +182,9 @@ function everyTwin(r: Resonance, of: readonly Lewis[]): readonly Lewis[] {
   f.sites.forEach((x, i) => {
     const ends = new Map<string, { site: number; link: number }[]>();
     for (const n of x.nbrs) {
-      const e = f.sites[n.to], a = base.atoms.get(e.id)!;
+      const e = f.sites[n.to];
       if (e.nbrs.length !== 1 || base.neighbors(e.id).length !== 1) continue;
-      const k = `${e.z},${e.hydrogens},${a.isotope}`, link = f.links.findIndex((l) => (l.i === i && l.j === n.to) || (l.j === i && l.i === n.to));
+      const k = e.kind, link = f.links.findIndex((l) => (l.i === i && l.j === n.to) || (l.j === i && l.i === n.to));
       ends.set(k, [...ends.get(k) ?? [], { site: n.to, link }]);
     }
     for (const g of ends.values()) if (g.length === 2 || g.length === 3) groups.push(g);
@@ -208,6 +209,7 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
   const { base, frame: f } = r;
   const d = structureCopy(base, new Set(base.atoms.keys()));
   if (of.length < 2) return d;
+  const best = of.find((s) => (s as Partial<Contributor>).grade !== 'minor') ?? of[0];
   of = everyTwin(r, of);
   const weight = of.map((s) => ((s as Partial<Contributor>).grade === 'minor' ? 1 : 3)), whole = weight.reduce((t, w) => t + w, 0);
   const was = new Map([...base.bonds.values()].filter((b) => b.order === 2).map((b) => [b.id, b.dpos === 'right' ? 1 : b.dpos === 'left' ? -1 : b.dpos === 'auto' ? chainSide(base, base.atoms.get(b.a1)!, base.atoms.get(b.a2)!) : 0]));
@@ -239,6 +241,7 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       const now = d.atoms.get(x.id)!;
       if (x.hydrogens !== null && hasImplicitH(now.z) && implicitHydrogens(now.z, d.valenceSum(x.id), now.charge) !== x.hydrogens) d.updateAtom(x.id, { label: hLabel(now.z, x.hydrogens), fileLabel: false });
     });
+    noteHybrid(d, drawLewis(r, best));
     chargesByAtoms(d, measure(d), f.sites.filter((x) => d.atoms.get(x.id)?.charge).map((x) => x.id));
     // (an atom with bonds all round has the least choice of where: once the others have theirs)
     odds.sort((p, q) => +(d.neighbors(p).length > 2) - +(d.neighbors(q).length > 2));

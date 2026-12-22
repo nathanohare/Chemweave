@@ -1,6 +1,7 @@
 // Practice: is a structure someone drew a resonance structure of another, and if not, why not?
 
 import type { Doc } from '../model';
+import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { elementWord, gradeOne, readLewis, reasonFor, type Lewis, type Resonance } from './resonance';
 import type { Flow } from './resonance';
 
@@ -32,6 +33,7 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   if (added.length) return no('There is an atom the first structure doesn’t have. Resonance structures have the same atoms; only electrons move.', [...new Set(added)]);
   for (const [a, b] of map) {
     const p = base.atoms.get(a)!, q = attempt.atoms.get(b)!;
+    if (p.isotope !== q.isotope) return no('This atom’s mass number has changed. Atoms don’t change in resonance; only electrons move.', [b]);
     if (p.z !== q.z && !p.label && !q.label) return no(`This atom was ${elementWord(p.z)}. Atoms don’t change in resonance; only electrons move.`, [b]);
   }
   for (const b of base.bonds.values()) {
@@ -65,6 +67,15 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   if (total !== f.charge) return no(`The charges add up to ${signed(total)}, but the first structure’s add up to ${signed(f.charge)}. The total never changes.`);
   if (s.electrons !== f.drawn.nb.reduce((t, n) => t + n, 0) + 2 * f.drawn.pi.reduce((t, n) => t + n, 0)) return no('The number of electrons has changed. Count the lone pairs, π bonds and unpaired electrons in both.');
 
+  // (a pair drawn on an atom whose bonds and charge leave no room for it: the one that moved, not taken off)
+  const pairs = new Map<number, number>();
+  for (const x of attempt.shapes?.values() ?? []) { const id = isLonePair(x) && symbolShown(attempt, x) ? pairOwner(attempt, x) : null; if (id !== null) pairs.set(id, (pairs.get(id) ?? 0) + 1); }
+  const spare = f.sites.findIndex((x, i) => 2 * (pairs.get(map.get(x.id)!) ?? 0) > s.nb[i]);
+  if (spare >= 0) {
+    const drawn = 2 * pairs.get(at([spare])[0])!, n = s.shell[spare] - s.nb[spare] + drawn;
+    return no(`${cap(an(elementWord(f.sites[spare].z)))} here has ${n} electrons with the lone pair${drawn > 2 ? 's' : ''} drawn on it. A pair that has become a bond is no longer a lone pair: delete it.`, at([spare]));
+  }
+
   const verdict = gradeOne(r, s);
   if ('fault' in verdict) {
     const { rule, sites } = verdict.fault, x = elementWord(f.sites[sites[0]].z), atoms = at(sites);
@@ -96,7 +107,7 @@ export function hintFor(r: Resonance, flows: readonly Flow[]): string {
   // (the arrow that starts from an atom says most; in a ring's shift there is none)
   const x = flows.find((y) => y.from.kind === 'atom') ?? flows[0];
   if (!x) return 'Look for a lone pair next to a π bond.';
-  const what = x.k === 1 ? (x.from.kind === 'atom' ? `the unpaired electron on ${site(x.from.id)}` : 'one electron of a π bond') : x.from.kind === 'atom' ? `a lone pair on ${site(x.from.id)}` : x.from.kind === 'bond' ? `the π bond of a ${bond(x.from.id).replace('–', '=')} bond` : 'a pair of electrons';
+  const what = x.k === 1 ? (x.from.kind === 'atom' ? `${f.drawn.nb[f.at.get(x.from.id)!] % 2 ? 'the unpaired electron' : 'one electron of a lone pair'} on ${site(x.from.id)}` : 'one electron of a π bond') : x.from.kind === 'atom' ? `a lone pair on ${site(x.from.id)}` : x.from.kind === 'bond' ? `the π bond of a ${bond(x.from.id).replace('–', '=')} bond` : 'a pair of electrons';
   const to = x.to.kind === 'bond' ? `into the ${bond(x.to.id)} bond next to it` : x.to.kind === 'atom' ? `onto ${site(x.to.id)}` : 'over';
   return `Move ${what} ${to}${flows.length > 1 && x.from.kind === 'atom' ? ', then see what has to give way' : ''}.`;
 }
@@ -106,7 +117,7 @@ const SYMBOL = (z: number): string => ({ 5: 'B', 6: 'C', 7: 'N', 8: 'O', 9: 'F',
  * Which atom of `attempt` stands for each of the starting structure's, by how they are bonded:
  * for a structure drawn from nothing. Null when the two don't have the same skeleton.
  */
-export function matchAtoms(base: Doc, attempt: Doc): Map<number, number> | null {
+export function matchAtoms(base: Doc, attempt: Doc, /** Told of each way they match, until it says one will do. */ takes: (map: ReadonlyMap<number, number>) => boolean = () => true): Map<number, number> | null {
   const from = [...base.atoms.keys()], to = [...attempt.atoms.keys()];
   if (from.length !== to.length || base.bonds.size !== attempt.bonds.size || !from.length) return null;
   const deg = (d: Doc, id: number) => (d.adj.get(id) ?? []).length;
@@ -118,7 +129,7 @@ export function matchAtoms(base: Doc, attempt: Doc): Map<number, number> | null 
   const map = new Map<number, number>(), used = new Set<number>();
   let work = 0;
   const go = (k: number): boolean => {
-    if (k === order.length) return true;
+    if (k === order.length) return takes(map);
     if (++work > 50_000) return false;
     const a = order[k], near = base.neighbors(a).map((n) => n.id).filter((id) => map.has(id));
     const pool = near.length ? attempt.neighbors(map.get(near[0])!).map((n) => n.id) : to;
@@ -131,6 +142,33 @@ export function matchAtoms(base: Doc, attempt: Doc): Map<number, number> | null 
     return false;
   };
   return go(0) ? map : null;
+}
+
+/** The most ways of pairing a redrawn structure's like atoms that are looked at. */
+const MAX_WAYS = 200;
+
+/**
+ * The verdict on a structure drawn from nothing (`own`: it alone; `attempt`: the drawing it is in). Its two like atoms, a
+ * carboxylate's oxygens, can each stand for either of the first structure's: the pairing that lies the most as the
+ * first structure does is taken, and where that one is no resonance structure, any that is. One laid just over the first structure
+ * is that structure again.
+ */
+export function checkRedrawn(r: Resonance, attempt: Doc, own: Doc): Verdict | null {
+  const { base } = r, L = base.style.bondLength || 14.4;
+  const mid = (d: Doc) => { let x = 0, y = 0; for (const a of d.atoms.values()) { x += a.x; y += a.y; } return { x: x / d.atoms.size, y: y / d.atoms.size }; };
+  const p = mid(base), q = mid(own), ways: { map: Map<number, number>; off: number }[] = [];
+  matchAtoms(base, own, (map) => {
+    let off = 0;
+    for (const [a, b] of map) { const u = base.atoms.get(a)!, v = own.atoms.get(b)!; off = Math.max(off, Math.hypot(u.x - p.x - v.x + q.x, u.y - p.y - v.y + q.y)); }
+    ways.push({ map: new Map(map), off });
+    return ways.length >= MAX_WAYS;
+  });
+  if (!ways.length) return null;
+  ways.sort((a, b) => a.off - b.off);
+  const first = checkAttempt(r, attempt, ways[0].map);
+  if (first.ok || ways[0].off < 0.3 * L) return first;
+  for (const w of ways.slice(1)) { const v = checkAttempt(r, attempt, w.map); if (v.ok) return v; }
+  return first;
 }
 
 export type { Lewis };

@@ -27,6 +27,7 @@
 
 import type { Atom, Bond, Contents } from '../model';
 import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
+import { contentsWritten } from '../chem/hybrid';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, maxValence, metalBondRoom, saturatedOnium, spinOneIsSinglet, statedH, SYMBOLS } from '../chem/elements';
@@ -789,7 +790,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  * (`old`), a molecule that is still the same chemistry (its stereo as drawn included) keeps Chem4Word's names and formulae.
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
-  c = ionicHapto(c);
+  c = ionicHapto(contentsWritten(c));
   const shapeWedges = chairWedges(c);
   const shapeWedgeOf = (b: Bond) => (b.display === 'solid' && b.order === 1 ? shapeWedges.get(b.id) : undefined);
   const names = keptNames(old);

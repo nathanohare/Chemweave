@@ -16,6 +16,7 @@ import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic'
 import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
+import { hybridsWritten } from './hybrid';
 import { diatomicBridge } from './diatomic-bridge';
 import { givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -843,6 +844,9 @@ export function hapticReading(doc: Doc, id: number): HapticReading | null {
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
+  // (a drawn resonance hybrid is the compound of its structures)
+  const real = hybridsWritten(doc, ids);
+  if (real) return toMolfile(real, ids, name, opts);
   const inSet = new Set(ids);
   // rings drawn as chairs or boats show their stereo by their shape: the engine is shown them flat, with wedges
   const stand = flatStandIn(doc, inSet);

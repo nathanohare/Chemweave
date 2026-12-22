@@ -34,6 +34,8 @@ interface Site {
   /** σ neighbours that are carbon, for how substituted a cation or radical is. */
   carbons: number;
   hydrogens: number | null;
+  /** What it is besides its charge and electrons (element, label, isotope, σ bonds and hydrogens): two ends of one group are alike only where this is. */
+  kind: string;
 }
 interface Link { id: number; i: number; j: number }
 
@@ -162,7 +164,7 @@ function buildFrame(doc: Doc, /** Take atoms past an octet too (a student's draw
     if (!e || e.nb < 0 || e.z === 1) continue;
     const i = sites.length;
     at.set(a.id, i);
-    sites.push({ id: a.id, z: e.z, room: e.room, sigma: e.sigma, limit: 8, nbrs: [], carbons: 0, hydrogens: h });
+    sites.push({ id: a.id, z: e.z, room: e.room, sigma: e.sigma, limit: 8, nbrs: [], carbons: 0, hydrogens: h, kind: `${a.z}/${a.label ?? ''}/${a.isotope}/${e.sigma}` });
     nb.push(e.nb);
   }
   const links: Link[] = [], pi: number[] = [];
@@ -252,7 +254,7 @@ export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can d
     // (four electrons on a carbon: a second pair taken from one already short, as in C⁺–O⁻ from carbon monoxide)
     if (shell <= 6 && shell < was && (KEEPS_OCTET.has(x.z) || shell < 6)) return { rule: 'six', sites: [i] };
     const q = chargeOf(f, s, i), q0 = chargeOf(f, drawn, i);
-    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0)) return { rule: 'charge', sites: [i] };
+    if (Math.abs(q) > 1 && Math.abs(q) > Math.abs(q0) && !(q === -2 && azideEnd(f, s, i))) return { rule: 'charge', sites: [i] };
     const pi = piAt(f, s, i), pi0 = piAt(f, drawn, i);
     if (pi > pi0 && rings.bridgeheads.has(i)) return { rule: 'bredt', sites: [i] };
     if (pi >= 2 && pi > pi0 && rings.inSmall.has(i) && x.limit === 8) return { rule: 'strain', sites: [i] };
@@ -262,6 +264,12 @@ export function faultOf(f: Frame, s: Lewis, /** Only these sites and bonds can d
     if (a * b > 0 && chargeOf(f, drawn, l.i) * chargeOf(f, drawn, l.j) <= 0) return { rule: 'like', sites: [l.i, l.j] };
   }
   return null;
+}
+
+/** The end N of an azide's N²⁻–N⁺≡, the one place a second minus charge is drawn: it is one of the textbook three of N₃⁻. */
+function azideEnd(f: Frame, s: Lewis, i: number): boolean {
+  const x = f.sites[i], n = x.nbrs[0];
+  return x.z === 7 && x.nbrs.length === 1 && x.sigma === 2 && f.sites[n.to].z === 7 && s.pi[n.b] === 0 && piAt(f, s, n.to) === 2 && chargeOf(f, s, n.to) === 1;
 }
 
 /** Phosphorus or sulfur drawn with a double bond more than its octet has room for, no longer charged (Ph3P=CH2, Me2S=O). */
@@ -321,7 +329,9 @@ function moves(f: Frame, s: Lewis, part: Part): Lewis[] {
       }
       if (s.pi[n.b]) {
         // (not a sulfate's S=O, whose sulfur would still have more than an octet)
-        if (en(x.z) > en(Y.z) && (Y.limit === 8 || shellOf(f, s, y) === 10)) next([[i, 2]], [[n.b, -1]]);
+        // (nor from S=C or P=C onto the S or P, which has more than an octet already: that π bond goes onto the carbon, the ylide)
+        const full = (z: number, k: number) => (z === 15 || z === 16) && shellOf(f, s, k) > 8;
+        if ((full(Y.z, y) ? !full(x.z, i) : en(x.z) > en(Y.z) && !full(x.z, i)) && (Y.limit === 8 || shellOf(f, s, y) === 10)) next([[i, 2]], [[n.b, -1]]);
         for (const m of Y.nbrs) {
           if (m.to === i) continue;
           const w = f.sites[m.to];
@@ -370,6 +380,7 @@ function alternating(f: Frame, s: Lewis, part: Part): number[][] {
 //     Boron is content with six next to oxygen or a halogen (BF3, boronic acids are drawn neutral), but not next to a
 //     nitrogen or carbon that can share its pair: an aminoborane's B=N and a borylcarbanion's B=C are the better ones.
 //  2. The least charge separation.
+//     Two charges on one atom (an azide ion's N2−) are worse than the same two on two atoms.
 //  3. Charges where they belong: minus on the more electronegative atom, plus on the less. Sulfur and selenium, being
 //     large, carry a minus as well as oxygen does.
 //  4. Double bonds between second-row atoms rather than to a larger one: C=O before C=S. (With rule 3 this puts a
@@ -440,7 +451,8 @@ function scoreOf(f: Frame, s: Lewis): number[] {
   });
   const sextets = f.rings.six.filter((r) => r.reduce((t, b) => t + s.pi[b], 0) === 3).length;
   const heavy = f.links.reduce((t, l, b) => t + (f.sites[l.i].z > 10 || f.sites[l.j].z > 10 ? s.pi[b] : 0), 0);
-  return [six, sep, Math.round(q * 100), heavy, -sextets, Math.round(odd * 100), ...spread(f, charges), onDouble, sub];
+  const doubled = charges.reduce((t, c) => t + Math.max(0, Math.abs(c) - 1), 0);
+  return [six, sep, doubled, Math.round(q * 100), heavy, -sextets, Math.round(odd * 100), ...spread(f, charges), onDouble, sub];
 }
 const compare = (a: number[], b: number[]): number => { for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] - b[k]; return 0; };
 const firstDiff = (a: number[], b: number[]): number => a.findIndex((x, k) => x !== b[k]);
@@ -482,7 +494,8 @@ function whyMinor(f: Frame, s: Lewis, best: Lewis): string {
   switch (firstDiff(scoreOf(f, s), scoreOf(f, best))) {
     case 0: return `Not every atom has an octet: ${elementsAt(f, f.sites.flatMap((_x, i) => lacking(f, s, i) ? [i] : []))} has only six electrons.`;
     case 1: return 'It has more charge separation than the major structure.';
-    case 2: {
+    case 2: return 'It has two charges on one atom.';
+    case 3: {
       const n = at(s, -1), m = at(best, -1), p = at(s, 1), r = at(best, 1);
       // (a charge both have, a nitro group's, says nothing of the difference)
       const only = (x: number[], y: number[]) => { const l = y.map((i) => f.sites[i].z); return x.filter((i) => { const k = l.indexOf(f.sites[i].z); if (k >= 0) l.splice(k, 1); return k < 0; }); };
@@ -493,12 +506,12 @@ function whyMinor(f: Frame, s: Lewis, best: Lewis): string {
       if (c.length && d.length) return `The positive charge is on ${elementsAt(f, c)}, which is more electronegative than ${elementsAt(f, d)}.`;
       return 'Its charges are on less suitable atoms than in the major structure.';
     }
-    case 3: return 'It has a double bond to a larger atom, which is weaker than one between second-row atoms.';
-    case 4: return 'Fewer six-membered rings have three double bonds.';
-    case 5: return 'The unpaired electron is on a more electronegative atom.';
-    case 6: return 'Its like charges are closer together.';
-    case 7: return 'Its opposite charges are farther apart.';
-    case 8: return `The ${who(f, s)} is on a carbon that is also in a double bond.`;
+    case 4: return 'It has a double bond to a larger atom, which is weaker than one between second-row atoms.';
+    case 5: return 'Fewer six-membered rings have three double bonds.';
+    case 6: return 'The unpaired electron is on a more electronegative atom.';
+    case 7: return 'Its like charges are closer together.';
+    case 8: return 'Its opposite charges are farther apart.';
+    case 9: return `The ${who(f, s)} is on a carbon that is also in a double bond.`;
     default: return `The ${who(f, s)} is on a ${who(f, s) === 'negative charge' ? 'more' : 'less'} substituted carbon.`;
   }
 }
@@ -510,14 +523,15 @@ function whyMajor(f: Frame, best: Lewis, others: Lewis[]): string {
   switch (by) {
     case 0: return 'Every atom has an octet, with the most covalent bonds.';
     case 1: return b[1] === Math.abs(f.charge) ? (f.charge ? 'It has no charges beyond the ion’s own.' : 'It has no charge separation.') : 'It has the least charge separation.';
-    case 2: return minus.some((i) => holds(f.sites[i].z) !== en(f.sites[i].z)) ? `The negative charge is on ${elementsAt(f, minus)}, where the atom’s size spreads it out.` : minus.length ? `The negative charge is on ${elementsAt(f, minus)}, the more electronegative atom.` : 'The positive charge is on the less electronegative atom.';
-    case 3: return 'Its double bond is between second-row atoms, not to a larger one.';
-    case 4: return 'It has the most six-membered rings with three double bonds.';
-    case 5: return 'The unpaired electron is on the less electronegative atom.';
-    case 6: return 'Its like charges are farther apart.';
-    case 7: return 'Its opposite charges are closer together.';
-    case 8: return `The ${who(f, best)} is not on a carbon of a double bond.`;
-    case 9: return `The ${who(f, best)} is on the ${who(f, best) === 'negative charge' ? 'less' : 'more'} substituted carbon.`;
+    case 2: return 'No atom has more than one charge.';
+    case 3: return minus.some((i) => holds(f.sites[i].z) !== en(f.sites[i].z)) ? `The negative charge is on ${elementsAt(f, minus)}, where the atom’s size spreads it out.` : minus.length ? `The negative charge is on ${elementsAt(f, minus)}, the more electronegative atom.` : 'The positive charge is on the less electronegative atom.';
+    case 4: return 'Its double bond is between second-row atoms, not to a larger one.';
+    case 5: return 'It has the most six-membered rings with three double bonds.';
+    case 6: return 'The unpaired electron is on the less electronegative atom.';
+    case 7: return 'Its like charges are farther apart.';
+    case 8: return 'Its opposite charges are closer together.';
+    case 9: return `The ${who(f, best)} is not on a carbon of a double bond.`;
+    case 10: return `The ${who(f, best)} is on the ${who(f, best) === 'negative charge' ? 'less' : 'more'} substituted carbon.`;
     default: return 'It is as good as the others.';
   }
 }
@@ -691,7 +705,7 @@ function choose(f: Frame, found: Lewis[], full: boolean, notes: string[]): Lewis
     if (worse === t) twins.set(k, s);
   }
   // a structure short of an octet says little where another of the same kind keeps every octet
-  const score = new Map(out.map((s) => [s, scoreOf(f, s).slice(0, 3)]));
+  const score = new Map(out.map((s) => [s, scoreOf(f, s).slice(0, 4)]));
   const best = [...score.values()].reduce((a, b) => compare(b, a) < 0 ? b : a);
   const whole = [...score.values()].some((x) => x[0] === best[0] && compare(x, best) > 0);
   // (nor does a carbon with six electrons between two atoms that would each share a pair with it, a carboxylate's)
@@ -703,8 +717,8 @@ function choose(f: Frame, found: Lewis[], full: boolean, notes: string[]): Lewis
 function twinKey(f: Frame, s: Lewis): string {
   const parts: string[] = [];
   f.sites.forEach((x, i) => {
-    const ends = new Map<number, string[]>();
-    for (const n of x.nbrs) if (f.sites[n.to].nbrs.length === 1) ends.set(f.sites[n.to].z, [...ends.get(f.sites[n.to].z) ?? [], `${s.nb[n.to]},${chargeOf(f, s, n.to)}`]);
+    const ends = new Map<string, string[]>();
+    for (const n of x.nbrs) if (f.sites[n.to].nbrs.length === 1) ends.set(f.sites[n.to].kind, [...ends.get(f.sites[n.to].kind) ?? [], `${s.nb[n.to]},${chargeOf(f, s, n.to)}`]);
     if (x.nbrs.length > 1) parts.push(`${i}:${s.nb[i]},${chargeOf(f, s, i)}/${[...ends].map(([z, l]) => `${z}=${l.sort().join('|')}`).join(';')}`);
     else if (!x.nbrs.length || f.sites[x.nbrs[0].to].nbrs.length === 1) parts.push(`${i}:${s.nb[i]},${chargeOf(f, s, i)}`);
   });

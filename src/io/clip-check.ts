@@ -19,6 +19,7 @@ import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } f
 import { newPlate } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
 import { cleanSmart } from '../chem/smart-scheme';
+import { soundHybridAtom, soundHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { newDiagram } from '../design/diagrams';
 import { newChartBox } from '../sheet/chart-box';
@@ -155,13 +156,13 @@ const atom = {
   showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
   attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
-  ecount: null, turnMorph: morph,
+  ecount: null, hybridOf: null, turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;
 const bond = {
   id: 0, a1: 0, a2: 0, order: 0, fileOrder: (v: unknown) => typeof v === 'string' && fileOrderShown(v) !== null,
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
-  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
+  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true, hybridOf: null,
   spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
@@ -315,6 +316,10 @@ export function soundContents(c: unknown): Contents | null {
     const sound = sanitizeEcount(ecount);
     return sound ? { ...rest, ecount: sound } : rest;
   });
+  // (a hybrid's notes the same way)
+  const noted = (o: Obj, sound: (v: unknown) => object | undefined): Obj => { const { hybridOf, ...rest } = o, h = sound(hybridOf); return h ? { ...rest, hybridOf: h } : rest; };
+  got.atoms = got.atoms.map((a) => a.hybridOf === undefined ? a : noted(a, soundHybridAtom));
+  got.bonds = got.bonds.map((b) => b.hybridOf === undefined ? b : noted(b, soundHybridBond));
   // an orbital's number that is no whole number within the size ids have is left off its tag: the tag stays, its parts told apart by their order
   got.shapes = got.shapes.map((s) => {
     if (!obj(s.orb) || s.orb.id === undefined || (typeof s.orb.id === 'number' && Number.isInteger(s.orb.id) && s.orb.id > 0 && s.orb.id <= MAX_OBJECT_ID)) return s;

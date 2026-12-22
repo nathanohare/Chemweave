@@ -9,7 +9,7 @@ import type { Rect } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { unionRect } from '../objects';
 import { arrowsBetween, type Contributor, type Flow, type Resonance } from '../chem/resonance';
-import { checkAttempt, hintFor, matchAtoms, type AtomMap } from '../chem/resonance-check';
+import { checkAttempt, checkRedrawn, hintFor, matchAtoms, type AtomMap, type Verdict } from '../chem/resonance-check';
 import { contributorDrawing, extent, GRADE_WORD, hybridDrawing, layOutResonance, type LayoutOptions } from '../chem/resonance-draw';
 import { closeTip, infoIcon, setInfo } from './info-tip';
 import { popupHost } from './popup-host';
@@ -232,14 +232,16 @@ export function showPracticeCard(start: Resonance, host: PracticeHost): void {
 
   const judge = () => {
     const doc = host.doc();
+    let redrawn: Verdict | null = null;
     // (deleted, or drawn again by hand: whatever is selected or left with the same skeleton will do)
     if (!map || [...map.values()].every((id) => !doc.atoms.has(id))) {
       const start = new Set(r.base.atoms.keys());
       const other = doc.fragments().filter((x) => ![...x].some((id) => start.has(id))).reverse().find((x) => matchAtoms(r.base, only(doc, x)));
-      map = other ? matchAtoms(r.base, only(doc, other)) : null;
-      if (!map) { done = true; check.textContent = 'New Copy'; tell('The copy is gone. Choose New Copy to try again.', 'wrong'); return; }
+      map = null;
+      redrawn = other ? checkRedrawn(r, doc, only(doc, other)) : null;
+      if (!redrawn) { done = true; check.textContent = 'New Copy'; tell('The copy is gone. Choose New Copy to try again.', 'wrong'); return; }
     }
-    const v = checkAttempt(r, doc, map);
+    const v = redrawn ?? checkAttempt(r, doc, map!);
     // (with nothing to point at, the selection stays on the copy)
     if (v.atoms.length) host.point(v.atoms);
     if (!v.ok) { tell(v.text, 'wrong'); return; }
