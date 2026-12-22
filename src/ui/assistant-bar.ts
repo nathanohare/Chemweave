@@ -352,16 +352,26 @@ export class AssistantBar {
       if (convo === this.convo) this.note('Another tab or page came to the front while the question was being prepared, so nothing was sent. Try again.', 'warn');
       return;
     }
+    // (the settings as they are now: Local Only ticked, or the Assistant or its service turned off, while the page was read)
+    const now = this.host.prefs();
+    const stopped = now.provider === 'none' || !now.assistant ? 'The Assistant was turned off while the question was being prepared, so nothing was sent.' : localOnlyBlock(now);
+    if (stopped) {
+      if (convo === this.convo) {
+        if (!this.input.value) { this.input.value = question; this.fit(); }
+        this.note(stopped, 'warn');
+      }
+      return;
+    }
     this.items = got;
     this.drawChips();
     const mode = this.host.mode();
     const q = buildQuestion(this.items, question, mode);
-    logRequest({ time: Date.now(), service: aiName(p), local: isLocalAddress(aiBase(p)), sent: sendSummary(this.items), text: q.text, images: q.images?.length ?? 0 });
+    logRequest({ time: Date.now(), service: aiName(now), local: isLocalAddress(aiBase(now)), sent: sendSummary(this.items), text: q.text, images: q.images?.length ?? 0 });
     this.msgs.append(h('div', 'ai-me', question));
     const wait = this.note('Thinking…', 'ai-muted');
     // (a second question while this one is out is fine: each answer is shown when it arrives)
     try {
-      const answer = await aiAsk(p, q);
+      const answer = await aiAsk(now, q);
       if (convo !== this.convo) { wait.remove(); return; }
       this.answer(answer, tab, page, wait);
     } catch (e) {

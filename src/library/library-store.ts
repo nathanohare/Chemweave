@@ -211,19 +211,22 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
   // nothing is written over it: the changes wait here, and are saved with the next change
   let text = await place.read();
   let merged: LibraryData, text2: string;
-  for (let i = 0; ; i++) {
+  for (let i = 0, last = false; ; i++) {
     const problem = text?.trim() ? libraryTextProblem(text) : null;
     if (problem) throw new Error(problem);
     const there: LibraryData | null = text ? parseLibrary(text) : null;
     merged = pruneDeleted(there ? mergeLibraries(there, mine) : mine);
     text2 = libraryText(merged);
+    if (last) break;
     // another computer sharing the folder may have written since the read: read it again just
     // before writing, and if it changed, merge what is there now (a few times at most). That
     // read failing stops the save too (a file that appeared and is locked, a folder gone): it
     // is never taken for the file as first read, which may have been none
     const now = await place.read();
-    if (now === text || i >= 3) break;
+    if (now === text) break;
     text = now;
+    // (still changing after a few reads: what was read last is checked and merged too, then written)
+    last = i >= 3;
   }
   await place.write(text2);
   // and one may write between that last read and the write here: read it back, and what it
@@ -231,7 +234,10 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
   // (which a cloud folder can't give) this makes a lost change much less likely, not impossible
   for (let i = 0; i < 3; i++) {
     const back = await place.read().catch(() => null);
-    if (!back?.trim() || back === text2 || libraryTextProblem(back)) break;
+    if (!back?.trim() || back === text2) break;
+    // (a file this version must not write over took this one's place: what was saved here isn't in it, so this save failed)
+    const problem = libraryTextProblem(back);
+    if (problem) throw new Error(problem);
     merged = pruneDeleted(mergeLibraries(parseLibrary(back), merged));
     const again = libraryText(merged);
     if (again === back) { text2 = again; break; }
@@ -239,6 +245,15 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
     await place.write(text2);
   }
   return { merged, text: text2 };
+}
+
+/**
+ * Library Location: move the library to `place` and keep that choice for the next start, as part of
+ * the move (closing the app waits for both). The choice is only kept once the library is there; one
+ * that then can't be kept is said (this rejects).
+ */
+export function moveLibrary(lib: Pick<Library, 'moveTo'>, store: KeepStore, place: LibraryPlace, choice: PlaceChoice): Promise<void> {
+  return lib.moveTo(place, () => writePlaceChoice(store, choice));
 }
 
 /** Wait for `p` to settle, either way, but no longer than `ms`: false when it hasn't by then. */
@@ -327,7 +342,8 @@ export class Library {
       if (this.attaching.size) await wait(Promise.all(this.attaching), 'a PDF is still being written to it');
       await this.moveNow(place);
       try { await remember(); } catch (e) {
-        throw new Error(`Your library was moved, but its new place could not be noted on this computer (${e instanceof Error ? e.message : String(e)}). Choose the place again in Library Location, or Chemweave looks in the old one when it next starts.`);
+        // (the next start would open the library where it was before, without what is changed from here on)
+        throw new Error(`Your library was moved, but the Library Location setting could not be saved (${e instanceof Error ? e.message : String(e)}), so the next start would open the library where it was before. Choose Library Location again before you close Chemweave.`);
       }
     })();
     // (one that gave up waiting is over only when the move it waited for is)

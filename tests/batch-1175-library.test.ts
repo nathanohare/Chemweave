@@ -200,7 +200,7 @@ describe('Library Location: a PDF attached while the library is being moved', ()
   it('a place that can’t be noted is said, after the move', async () => {
     const there = place(), lib = new Library(place([ref('r-1')]), 0, 60_000);
     await lib.load();
-    await expect(lib.moveTo(there, async () => { throw new Error('disk full'); })).rejects.toThrow(/was moved, but its new place could not be noted.*disk full/);
+    await expect(lib.moveTo(there, async () => { throw new Error('disk full'); })).rejects.toThrow(/was moved, but the Library Location setting could not be saved.*disk full/);
     expect(lib.place).toBe(there);
     await vi.waitFor(() => expect(lib.busy).toBe(false));
   });

@@ -205,11 +205,14 @@ export async function readWithAi(prefs: AiPrefs, png: string): Promise<ReadResul
 
 const count = (w: string, c: string) => w.split(c).length - 1;
 
+/** How many "{" with no "}" of their own are passed over before the search for objects ends. */
+const MAX_OPEN = 20;
+
 /** Each JSON object in `text`, from each "{" not inside an earlier one to its matching "}" (strings and
  * their escaped quotes skipped, so a brace in a note doesn't end it). */
 function objects(text: string): string[] {
   const found: string[] = [];
-  let from = 0;
+  let from = 0, open = 0;
   for (;;) {
     const start = text.indexOf('{', from);
     if (start < 0) return found;
@@ -223,7 +226,13 @@ function objects(text: string): string[] {
       else if (c === '{') depth++;
       else if (c === '}' && --depth === 0) { end = i; break; }
     }
-    if (end < 0) return found;
+    if (end < 0) {
+      // (a "{" never closed, in the words before the answer or a first try broken off: the next one is
+      // tried, at most MAX_OPEN times, as each looks through the rest of the text)
+      if (++open >= MAX_OPEN) return found;
+      from = start + 1;
+      continue;
+    }
     found.push(text.slice(start, end + 1));
     from = end + 1;
   }
@@ -244,19 +253,28 @@ function decodeString(s: string): string {
 /** The text of the string value of `"key"` in `text`, raw (escapes as written), up to its closing
  * quote: the first quote after an even number of backslashes (null when there is no such value). */
 function rawValue(text: string, key: string): string | null {
-  const at = text.indexOf('"' + key + '"');
-  if (at < 0) return null;
-  const open = /^\s*:\s*"/.exec(text.slice(at + key.length + 2));
-  if (!open) return null;
-  const start = at + key.length + 2 + open[0].length;
-  for (let i = start; i < text.length; i++) {
-    if (text[i] !== '"') continue;
-    let slashes = 0;
-    for (let j = i - 1; j >= start && text[j] === '\\'; j--) slashes++;
-    if (slashes % 2 === 0) return text.slice(start, i);
+  const name = '"' + key + '"';
+  // (each place the key is written, until one with a string for its value: the words before the answer
+  // may name it, as may an object that holds none, "smiles": null)
+  for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
+    const open = /^\s*:\s*"/.exec(text.slice(at + name.length));
+    if (!open) continue;
+    const start = at + name.length + open[0].length;
+    for (let i = start; i < text.length; i++) {
+      if (text[i] !== '"') continue;
+      let slashes = 0;
+      for (let j = i - 1; j >= start && text[j] === '\\'; j--) slashes++;
+      if (slashes % 2 === 0) return text.slice(start, i);
+    }
+    // (not closed, so nor is any after it)
+    return null;
   }
   return null;
 }
+
+/** A SMILES from a string the parser refuses: \" \\ \/ and \uXXXX decoded, any other backslash a stereo bond, kept. */
+const decodeSmiles = (s: string): string =>
+  s.replace(/\\(?:u([0-9a-fA-F]{4})|(["\\/]))/g, (_all, hex: string | undefined, c: string) => (hex ? String.fromCharCode(parseInt(hex, 16)) : c));
 
 /** JSON's control-character escapes, by the character they make. */
 const CONTROL: Record<string, string> = { '\n': 'n', '\t': 't', '\r': 'r', '\b': 'b', '\f': 'f' };
@@ -283,7 +301,7 @@ export function parseAiAnswer(text: string): { smiles: string; note: string } {
   const raw = rawValue(text, 'smiles');
   if (raw !== null) {
     const note = rawValue(text, 'note') ?? '';
-    return { smiles: raw.replace(/\\(["\\])/g, '$1').trim(), note: decodeString(note).trim() };
+    return { smiles: decodeSmiles(raw).trim(), note: decodeString(note).trim() };
   }
   // words round a SMILES: a word that only a SMILES would be (brackets, bonds, ring numbers, or
   // organic atoms only: CCO), never a plain English word ("The", "Here")

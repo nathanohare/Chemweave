@@ -8,6 +8,7 @@ import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { samePath } from '../io/same-path';
 import { cssEscape, tickMenuItems } from './escape';
+import { buttonsFor, buttonFor } from './command-button';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
 import { installFontGroups } from './font-group';
@@ -2088,10 +2089,15 @@ export class DocumentMode {
   private lastTableKind = 'grid';
   private keepTableTab = false;
 
+  /** The ribbon button for a command: the one just pressed or showing (a copy in a group of your own too), else the ribbon's own. */
+  private ribbonButton(cmd: string): HTMLElement | null {
+    return buttonFor(cmd, { kind: 'doc' }) ?? this.ribbon.querySelector<HTMLElement>(buttonsFor(cmd, '', 'doc'));
+  }
+
   /** Word's highlighter colours, then no colour and any other colour. */
   private highlightMenu(): void {
     this.closeMenu();
-    const anchor = this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!;
+    const anchor = this.ribbonButton('doc-highlight-menu')!;
     const menu = document.createElement('div');
     menu.className = 'hl-menu';
     menu.setAttribute('role', 'menu');
@@ -4538,9 +4544,9 @@ export class DocumentMode {
       case 'style-h3': style('Heading3'); break;
       case 'style-caption': style('Caption'); break;
       case 'style-h4': case 'style-h5': case 'style-h6': case 'style-h7': case 'style-h8': case 'style-h9': style(`Heading${cmd.slice(7)}`); break;
-      case 'styles-pane': this.stylesPane.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]')); return true;
+      case 'styles-pane': this.stylesPane.toggle(this.ribbonButton('styles-pane')); return true;
       // the Styles group's corner button opens the Styles pane, as Word's does (not the Style box)
-      case 'styles-launcher': this.stylesPane.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="styles-launcher"]')); return true;
+      case 'styles-launcher': this.stylesPane.toggle(this.ribbonButton('styles-launcher')); return true;
       case 'doc-strike': ed.toggle('strike'); break;
       case 'doc-small-caps': ed.toggle('smallCaps'); break;
       case 'doc-all-caps': ed.toggle('allCaps'); break;
@@ -4687,14 +4693,14 @@ export class DocumentMode {
       case 'borders-shading': void this.paragraphs.bordersDialog(); return true;
       case 'shading-none': this.paragraphs.shade(undefined); break;
       case 'para-sort': void this.paragraphs.sortDialog(); return true;
-      case 'spelling-grammar': this.proofing.spelling(this.ribbon.querySelector<HTMLElement>('[data-doc="spelling-grammar"]')); return true;
-      case 'thesaurus': void this.proofing.lookUp(this.ribbon.querySelector<HTMLElement>('[data-doc="thesaurus"]')); return true;
-      case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbon.querySelector<HTMLElement>('[data-doc="word-count"]')); return true; }
+      case 'spelling-grammar': this.proofing.spelling(this.ribbonButton('spelling-grammar')); return true;
+      case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
+      case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
       case 'track-changes': void this.toggleTracking(); break;
       case 'review-name': void this.askReviewName(); break;
       case 'design-default': void this.designDefault(); return true;
-      case 'selection-pane': this.arranging.selectionPane(this.ribbon.querySelector<HTMLElement>('[data-doc="selection-pane"]')); return true;
+      case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
         const f = this.file;
         if (!f) return true;
@@ -4736,7 +4742,7 @@ export class DocumentMode {
           changeCase: (mode) => { if (this.file) this.ed.changeCase(mode); },
           allCaps: () => { if (this.file) this.ed.toggle('allCaps'); },
         });
-        this.fontBox.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="font-box"]'));
+        this.fontBox.toggle(this.ribbonButton('font-box'));
         return true;
       }
       case 'box-para': case 'box-style': case 'box-page': case 'box-hf':
@@ -6669,7 +6675,7 @@ export class DocumentMode {
       const at = cur ? -1 : paras.findIndex((p) => (p.style ?? 'Normal') === id);
       if (!cur && at < 0) { this.host.flash('Apply this style to a paragraph first (click it in the list), then use Modify to change its formatting.'); return; }
       if (at >= 0) f.ed.setCaret(paraRange(f.ed.text, at).start);
-      this.panel.open('style', this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]'));
+      this.panel.open('style', this.ribbonButton('styles-pane'));
       return;
     }
     const s: CharStyle = charStylesOf(f.t)[id];

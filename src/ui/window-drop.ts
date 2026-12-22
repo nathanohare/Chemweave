@@ -113,6 +113,8 @@ export function modalWindowOpen(root: ParentNode = document): boolean {
 }
 /** What the window says to files dropped (or dragged) over the page while a modal window is open. */
 export const DROP_BEHIND_WINDOW = 'Files aren’t opened while a dialog box is open: close it first, then drop the file again.';
+/** Why a dropped picture wasn't placed when another tab was brought forward while it was read (said after the file's name). */
+export const DROP_TAB_LEFT = 'another tab came to the front while it was being read, so it wasn’t placed; drop it again';
 
 /**
  * A file dragged over the page while a modal window is open, where no drop box in it took the

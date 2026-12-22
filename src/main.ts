@@ -15,7 +15,7 @@ import { fixedOptionText } from './ui/fixed-options';
 import './old-webkit';
 // the menus made from the command list, before anything looks for their items
 import { pctToSlider, sliderToPct } from './ui/zoom-slider';
-import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing, upgradeInfoIcons } from './ui/info-tip';
+import { hideWithTips, infoFromAttrs, infoTipsOnOpen, showingBeside, upgradeInfoIcons } from './ui/info-tip';
 import { focusedTab, canvasFocused } from './ui/focus-tab';
 import { boxLendsTab } from './ui/drawing-box';
 import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
@@ -43,6 +43,7 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
+import { QUICK_ACCESS_FROM, buttonFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
@@ -76,7 +77,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -330,7 +331,7 @@ import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
 import { withBondRotamers } from './chem/bond-rotamers';
-import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
+import { groupLabel, groupName, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
@@ -430,7 +431,7 @@ import { Diagnostics, catchErrors, errorReport, formatEntry, stamp, type LogEntr
 import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
-import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, writePlaceChoice, LIBRARY_FILE } from './library/library-store';
+import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
@@ -992,7 +993,7 @@ const canvasRibbon = new CanvasRibbon({
   icon: (it) => ('cmd' in it ? commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd] ?? ICONS[it.cmd] : ICONS[it.tool]),
   textGroups: (font, paragraph) => { canvasTextRows = { font, paragraph }; },
   pasteMenu: (r) => pasteOptions(r),
-  itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); else if (cmd === 'align-hcenter' || cmd === 'align-vcenter') alignMenu(r); },
+  itemMenu: (cmd, r) => { optionsMenu(cmd, r); },
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
 refreshAlignTips();
@@ -1264,8 +1265,9 @@ $('#help-close').addEventListener('click', () => $<HTMLDialogElement>('#help').c
 const LAYOUT_PREVIEWS = new Set(['align-hcenter-auto', 'align-vcenter-auto', 'align-hcenter-box', 'align-vcenter-box', 'align-hcenter-focal', 'align-vcenter-focal', 'distribute-h', 'distribute-v', 'distribute-h-gaps', 'distribute-v-gaps', 'distribute-h-focal', 'distribute-v-focal', 'distribute-h-auto', 'distribute-v-auto', 'arrange-row', 'arrange-column']);
 let layoutPreviewOn: string | null = null;
 document.addEventListener('pointerover', (e) => {
-  const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-cmd], [data-hover-cmd]');
-  const cmd = el ? el.dataset.hoverCmd ?? el.dataset.cmd ?? null : null;
+  // (a right-click menu's row says its command in data-hover-cmd)
+  const row = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-hover-cmd]');
+  const cmd = row?.dataset.hoverCmd ?? commandAt(e.target)?.cmd ?? null;
   // (the ribbon's Distribute buttons space things the way their menu says)
   // (and the Align Center and Middle buttons line up what theirs says)
   const how = cmd === 'distribute-h' || cmd === 'distribute-v' ? (focalPrefs.distribute === 'gaps-only' ? cmd : `${cmd}-${focalPrefs.distribute === 'focal' ? 'focal' : 'auto'}`)
@@ -1307,11 +1309,20 @@ function alignMenu(r: DOMRect): void {
   ]);
 }
 
+/** Opens the options of a command whose button has a ▾; false when it has none. */
+function optionsMenu(cmd: string, r: DOMRect): boolean {
+  switch (cmd) {
+    case 'align-hcenter': case 'align-vcenter': alignMenu(r); return true;
+    case 'distribute-h': case 'distribute-v': distributeMenu(r); return true;
+    default: return false;
+  }
+}
+
 /** The Align Center and Middle buttons' tooltips say what they line up. */
 function refreshAlignTips(): void {
   const by = focalPrefs.align === 'focal' ? 'focal points' : focalPrefs.align === 'box' ? 'box centers' : 'focal points when set, else box centers';
   for (const [cmd, name] of [['align-hcenter', 'Align Center'], ['align-vcenter', 'Align Middle']] as const)
-    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) b.dataset.tip = b.title = `${name} (${by}; change with the arrow beside it)`;
+    setCommandTip(cmd, `${name} (${by}; change with the arrow beside it)`);
 }
 
 /** What the Distribute buttons make equal: the ▾ choice ('gaps-only' is Equal Gaps always). */
@@ -1321,10 +1332,8 @@ function distributeHow(): 'gaps' | 'focal' | 'auto' { return focalPrefs.distribu
 function refreshDistributeTips(): void {
   const by = focalPrefs.distribute === 'focal' ? 'equal focal point spacing' : focalPrefs.distribute === 'gaps-only' ? 'equal gaps' : 'focal points when set, else equal gaps';
   for (const [cmd, name] of [['distribute-h', 'Distribute Horizontally'], ['distribute-v', 'Distribute Vertically']] as const)
-    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) {
-      // kept as the button's own tip, which refreshKeys adds the shortcut to
-      b.dataset.tip = b.title = `${name} (${by}; change with the arrow beside it)`;
-    }
+    // (kept as the button's own tip, which refreshKeys adds the shortcut to)
+    setCommandTip(cmd, `${name} (${by}; change with the arrow beside it)`);
 }
 
 // the Presentation and Design ribbons' Distribute, Align Center and Align Middle buttons get the same ▾ as the Canvas ribbon's
@@ -1333,15 +1342,8 @@ for (const b of document.querySelectorAll<HTMLElement>(['distribute-h', 'distrib
   b.setAttribute('aria-haspopup', 'menu');
   b.insertAdjacentHTML('beforeend', '<span class="cr-drop" aria-hidden="true">▾</span>');
 }
-document.addEventListener('click', (e) => {
-  const drop = (e.target as HTMLElement | null)?.closest('.cr-drop');
-  const b = drop?.closest<HTMLElement>('.ribbon:not(#canvas-ribbon) [data-cmd]');
-  if (!b) return;
-  e.stopPropagation();
-  e.preventDefault();
-  if (b.dataset.cmd === 'align-hcenter' || b.dataset.cmd === 'align-vcenter') alignMenu(b.getBoundingClientRect());
-  else distributeMenu(b.getBoundingClientRect());
-}, true);
+// (the Canvas ribbon opens its own buttons' menus, below a flyout's row too: canvas-ribbon.ts)
+onDropArrow('.ribbon:not(#canvas-ribbon) [data-cmd], .ribbon [data-own-cmd]', optionsMenu);
 
 /**
  * Show Reaction Roles (Ctrl+Shift+8, as Word's Show/Hide ¶): every reaction step's starting
@@ -1471,6 +1473,9 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
     else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
   };
   const failed: { name: string; why: string }[] = [];
+  // (the tab dropped on, or the one a file of this drop opened: a file read slowly, from a network drive,
+  // never goes into another the person has turned to meanwhile)
+  let onto = ws.active;
   // (asked again before each file: one earlier in the drop may have opened a modal window, and the rest wait for no answer)
   for (const f of whileNoModalWindow(files)) {
     // (worked out for each file: an earlier one that opened a tab has changed what a picture dropped after it goes into)
@@ -1479,11 +1484,12 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // a file that opens in a tab whatever is in it, dropped from where it is: opened by its path as
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
-      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); continue; }
+      if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); onto = ws.active; continue; }
       // (stamped before it is read, as File ▸ Open does)
       const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
       const act = fileDropAction(f.name, !!mime, where);
+      if (act !== 'open' && ws.active !== onto) { failed.push({ name: f.name, why: DROP_TAB_LEFT }); continue; }
       // a crystal structure: into the crystal structure window, to turn and place
       if (act === 'crystal') await plateFigure('crystal', null, { name: f.name, text: new TextDecoder().decode(bytes) });
       else if (act === 'no-cell-picture') flash('Pictures can\'t go in a cell yet. Drop sheet files (.xlsx, .csv, .sdf) to open them.');
@@ -1499,6 +1505,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       else {
         await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
         await loadOpened();
+        onto = ws.active;
       }
     } catch (err) {
       // (one file that can't be read, a folder or a pipe say, doesn't stop the rest of the drop;
@@ -1976,7 +1983,7 @@ const NEW_CYCLE_LOOK: CycleLook = { names: 'full', reagentArrows: true };
 async function smartGallery(): Promise<void> {
   finishTyping();
   // (from the Schemes flyout, under its button: the list has closed)
-  const anchor = [...document.querySelectorAll<HTMLElement>('.ribbon button[data-cmd="smart-scheme"], .toolbox button[data-cmd="smart-scheme"], .ribbon .rb-fly:has(.rb-fly-menu [data-cmd="smart-scheme"]) > .rb-fly-btn')].find((b) => b.getBoundingClientRect().width > 0) ?? null;
+  const anchor = buttonFor('smart-scheme', { also: '.ribbon .rb-fly:has(.rb-fly-menu [data-cmd="smart-scheme"]) > .rb-fly-btn' });
   const work = $('#work').getBoundingClientRect();
   const { showSmartGallery } = await import('./ui/smart-gallery');
   const pick = await showSmartGallery({
@@ -3206,7 +3213,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const nb = neighbours(m);
       // an end named by what is on it (its groups other than H): the OH, CH3 end
       const end = (a: number, other: number) => {
-        const gs = nb[a].filter((n) => n.atom !== other && m.atoms[n.atom].z !== 1).map((n) => drawn(n.atom) ?? groupLabel(m, n.atom, a, nb));
+        const gs = nb[a].filter((n) => n.atom !== other && m.atoms[n.atom].z !== 1).map((n) => groupName(m, n.atom, a, drawn(n.atom), nb).label);
         return gs.length ? `the ${gs.join(', ')} end` : `the ${groupLabel(m, a, other, nb)} end`;
       };
       const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
@@ -4639,14 +4646,14 @@ const liveHost: LiveHost = {
     const mode = await loadSiMode();
     return { tab: t.name, front: t === ws.active, ...(await mode.liveRead(t, what)) };
   },
-  siChange: async (op, args, who) => {
+  siChange: async (op, args, who, stopped) => {
     const problem = siTabProblem(args.tab, liveHost.tabs());
     if (problem) throw new Error(problem);
     const t = ws.active;
     // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
     const busy = windowBusy(liveWindowState());
     if (busy) throw new Error(busy);
-    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who, () => windowBusy(liveWindowState()));
+    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who, () => stopped?.() ?? windowBusy(liveWindowState()));
     if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);
     return done;
   },
@@ -6069,7 +6076,7 @@ async function roundTrip(tab: Tab): Promise<RoundTripResult | string> {
   if (tab.mode === 'sheet' && tab.book) {
     const { book } = await (await import('./io/sheet-files')).readSheetFile(data, name, sheetFiles);
     const sheets = tab.book.sheets;
-    const diffs = rt.compareTrees(tab.book, book, 'Workbook', new Set(['wb', 'uid', 'valuesGen', 'chem']));
+    const diffs = rt.compareWorkbooks(tab.book, book);
     // a cell by its name, as the sheet shows it: "sheets[0].cells.98304.input" → "Sheet1!A7 input"
     for (const d of diffs) {
       d.field = d.field?.replace(/^sheets\[(\d+)\]\.cells\.(\d+)\.?/, (_m, i: string, k: string) => `${sheets[Number(i)]?.name ?? `Sheet ${Number(i) + 1}`}!${cellName(rowOf(Number(k)), colOf(Number(k)))} `).trim();
@@ -8803,13 +8810,13 @@ async function libraryLocation(): Promise<void> {
   if (!got) return;
   if (got.place === 'here') {
     if (!choice.folder) return;
-    try { await lib.moveTo(storePlace(keepStore()), () => writePlaceChoice(keepStore(), { folder: null })); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+    try { await moveLibrary(lib, keepStore(), storePlace(keepStore()), { folder: null }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
     flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
     return;
   }
   const folder = await pickFolder(choice.folder ?? '');
   if (!folder) return;
-  try { await lib.moveTo(folderPlace(folder), () => writePlaceChoice(keepStore(), { folder })); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+  try { await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
   flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`, 8000);
   referencesWindow.fill();
   compoundWindow.now()?.fill();
@@ -9497,9 +9504,8 @@ async function zoteroSlides(command: ZoteroCommand): Promise<void> {
 
 /** Insert > Zotero ▾ on a presentation: Zotero's commands in a menu under the button. */
 function zoteroSlidesMenu(): void {
-  const b = document.querySelector<HTMLElement>('[data-cmd="zotero-menu"]');
-  const r = b?.getBoundingClientRect();
-  showContextMenu(r ? r.left : 200, r ? r.bottom : 120, [{ cmd: 'zotero-cite' }, { cmd: 'zotero-bib' }, { cmd: 'zotero-refresh' }, null, { cmd: 'zotero-prefs' }, { cmd: 'zotero-unlink' }], { run: (cmd) => void command(cmd), key: commandKey });
+  const at = under('zotero-menu');
+  showContextMenu(at.left, at.bottom, [{ cmd: 'zotero-cite' }, { cmd: 'zotero-bib' }, { cmd: 'zotero-refresh' }, null, { cmd: 'zotero-prefs' }, { cmd: 'zotero-unlink' }], { run: (cmd) => void command(cmd), key: commandKey });
 }
 
 /** Insert > Presentation > References Slide: a slide after the last one listing the references the slides show (or all of them), kept up to date. */
@@ -14198,9 +14204,6 @@ function pickedGeo(): Shape[] {
   return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram);
 }
 
-/** The ribbon or menu button pressed last (a drop-down it opens goes under it, a copy in a group of your own too). */
-let lastPressed: Element | null = null;
-document.addEventListener('click', (e) => { lastPressed = (e.target as Element | null)?.closest?.('[data-cmd], [data-own-cmd], [data-doc]') ?? null; }, true);
 // (a copy in a group of your own is pressed as its button is)
 mirrorPressed();
 /**
@@ -14208,7 +14211,7 @@ mirrorPressed();
  * `also`: the other buttons that run it (a Document ribbon's data-doc one).
  */
 function dropAnchor(cmd: string, also = ''): HTMLElement {
-  return dropAnchorFor(cmd, lastPressed, also) ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
+  return dropAnchorFor(cmd, undefined, also) ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
 }
 
 /** Shape Styles: the gallery of ready-made looks for the shapes picked, in the deck's colours. */
@@ -14339,10 +14342,10 @@ const COMMANDS: Record<string, () => unknown> = {
   new: () => { finishTab(); ws.newDrawing(); },
   'preflight': () => {
     finishTyping();
-    void preflightPane.get().then((p) => { if (p.open) p.refresh(); else p.show(document.querySelector<HTMLElement>('[data-cmd="preflight"]:not([hidden])')); })
+    void preflightPane.get().then((p) => { if (p.open) p.refresh(); else p.show(buttonFor('preflight')); })
       .catch((e) => flash(`Check Figure for Journal could not open: ${String(e)}`));
   },
-  'check-accessibility': () => { finishTyping(); if (accessibility.open) accessibility.refresh(); else accessibility.show(document.querySelector<HTMLElement>('[data-cmd="check-accessibility"]:not([hidden])')); },
+  'check-accessibility': () => { finishTyping(); if (accessibility.open) accessibility.refresh(); else accessibility.show(buttonFor('check-accessibility')); },
   'alt-text': () => { finishTyping(); void drawingAltText(); },
   'new-slides': () => { finishTab(); ws.newSlides(); offerTemplates('slides'); },
   'new-design': () => newDesign(),
@@ -14491,16 +14494,14 @@ const COMMANDS: Record<string, () => unknown> = {
   'lock-items-deck': () => { const d = deckNow(); if (d) { finishTyping(); d.setItemsLocked(!!d.master.itemsUnlocked); showMasterView(); } },
   'layout-title-look': () => { const d = masterViewNow(); const def = d?.pageLayout(); if (d && def) { finishTyping(); d.setLayoutMeta({ titleLook: !def.titleLook }, 'Title Slide Colors'); } },
   'shape-fill-menu': () => {
-    const b = [...document.querySelectorAll<HTMLElement>('.ribbon [data-cmd="shape-fill-menu"]')].find((x) => x.offsetParent);
-    const r = b?.getBoundingClientRect();
-    showContextMenu(r ? r.left : 200, r ? r.bottom + 2 : 120, [{ cmd: 'shape-picture-fill', label: 'Picture…' }, { cmd: 'shape-no-picture-fill', label: 'No Picture' }], { run: (cmd) => void command(cmd), key: commandKey });
+    const at = under('shape-fill-menu', undefined, { gap: 2 });
+    showContextMenu(at.left, at.bottom, [{ cmd: 'shape-picture-fill', label: 'Picture…' }, { cmd: 'shape-no-picture-fill', label: 'No Picture' }], { run: (cmd) => void command(cmd), key: commandKey });
   },
   'section-menu': () => {
-    const b = document.querySelector<HTMLElement>('#ribbon [data-cmd="section-menu"]');
-    const r = b?.getBoundingClientRect();
+    const at = under('section-menu', undefined, { gap: 2 });
     const d = deckNow();
     const items: MenuItem[] = d?.sections.length ? [{ cmd: 'add-section' }, null, ...sectionItems()] : [{ cmd: 'add-section' }];
-    showContextMenu(r ? r.left : 200, r ? r.bottom + 2 : 120, items, { run: (cmd) => void command(cmd), key: commandKey });
+    showContextMenu(at.left, at.bottom, items, { run: (cmd) => void command(cmd), key: commandKey });
   },
   'view-normal': () => setSlideView('normal'),
   'view-outline': () => setSlideView(outlineView.shown ? 'normal' : 'outline'),
@@ -15449,7 +15450,7 @@ window.addEventListener('keydown', (e) => {
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
   if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
-    && !tipShowing() && !document.querySelector('.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
+    && !showingBeside(null) && !showingBeside(null, '.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
@@ -17615,8 +17616,8 @@ function commandKey(cmd: string): string | undefined {
 
 /** Show the current keys in the menus and tool tips, and tick the options that are on. */
 function refreshKeys(): void {
-  for (const b of document.querySelectorAll<HTMLButtonElement>('.menu button[data-cmd], .ribbon button[data-cmd], .ribbon button[data-sh], .ribbon button[data-doc]')) {
-    const k = commandKey((b.dataset.cmd ?? b.dataset.sh ?? b.dataset.doc)!);
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.menu button[data-cmd], .ribbon button[data-cmd], .ribbon button[data-own-cmd], .ribbon button[data-sh], .ribbon button[data-doc]')) {
+    const k = commandKey((commandOf(b) ?? b.dataset.sh ?? b.dataset.doc)!);
     if (b.closest('.ribbon')) {
       const base = b.dataset.tip ?? (b.dataset.tip = b.title);
       b.title = k ? `${base} (${k})` : base;
@@ -21216,11 +21217,11 @@ quickBar = new QuickBar($('#quick-bar'), {
 });
 // right-click a menu item, or a ribbon button that runs a menu command, to put it on the quick bar (or take it off)
 document.addEventListener('contextmenu', (e) => {
-  const b = (e.target as Element).closest<HTMLButtonElement>('header .menu [data-cmd], #backstage .menu [data-cmd], .ribbon button[data-cmd]');
-  if (!b || !quickBar) return;
+  const at = commandAt(e.target, QUICK_ACCESS_FROM);
+  if (!at || !quickBar) return;
   e.preventDefault();
   const qb = quickBar;
-  showContextMenu(e.clientX, e.clientY, [...qb.menuFor(b.dataset.cmd!), { cmd: 'qa-edit', label: 'Customize Quick Access Toolbar…' }], { run: (c) => qb.run(c), key: () => undefined });
+  showContextMenu(e.clientX, e.clientY, [...qb.menuFor(at.cmd), { cmd: 'qa-edit', label: 'Customize Quick Access Toolbar…' }], { run: (c) => qb.run(c), key: () => undefined });
 });
 
 // ---------------------------------------------------------------- Search Commands (Alt+Q)

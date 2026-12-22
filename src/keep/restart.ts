@@ -132,6 +132,9 @@ function setZoom(t: Tab, zoom: number): void {
 /** The start of the copies' names one restart makes (so they are told from an earlier restart's). */
 const stemOf = (made: number) => `t${made.toString(36)}`;
 
+/** Where a damaged list found by the restart made then is set aside, with its copies. */
+const damagedFolder = (made: number) => `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(made)}`)}`;
+
 async function readList(store: KeepStore): Promise<RestartList | null> {
   return parseRestart(await getText(store, `${FOLDER}/${LIST}`).catch(() => null));
 }
@@ -323,7 +326,7 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
  * listed or a copy can't be read, so nothing is lost.
  */
 async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number): Promise<string> {
-  const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(now)}`)}`;
+  const to = damagedFolder(now);
   // (a half-written copy left by a save that stopped, .~saving.<name>, can't be read through the
   // store, and is no copy: it is left where it is)
   const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST && !f.name.startsWith('.~saving.'));
@@ -425,10 +428,19 @@ export async function settleRestart(store: KeepStore): Promise<void> {
 export async function forgetRestart(store: KeepStore, made?: number): Promise<void> {
   if (made === undefined) return clear(store);
   const mine = `${stemOf(made)}-`;
-  const list = await readList(store);
+  // (a list that is there but can't be read, locked or on a failing disk, may name copies that are the
+  // only ones: nothing is written over it or deleted)
+  let kept: Uint8Array | null;
+  try { kept = await getChecked(store, `${FOLDER}/${LIST}`); } catch { return; }
+  const list = kept ? parseRestart(new TextDecoder().decode(kept)) : null;
   // (the attempt didn't get as far as writing its own list: only its own copies go, and any of them left half written)
   if (!list || list.made !== made) {
     for (const f of await store.list(FOLDER).catch(() => [])) if (!f.folder && (f.name.startsWith(mine) || f.name.startsWith(`.~saving.${mine}`))) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+    // (it set a damaged list aside, but the note saying where couldn't be written then: written now, so the next start says it)
+    const aside = damagedFolder(made);
+    if (!list && (await store.list(aside).catch(() => [])).length) {
+      await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ kind: 'restart', made, tabs: [], active: -1, damaged: aside } satisfies RestartList));
+    }
     return;
   }
   const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));

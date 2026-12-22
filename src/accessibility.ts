@@ -14,6 +14,7 @@ import { headingsOf } from './document/navigation';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
 import { stackItems } from './editor/stacking';
+import { drawnAtomIds } from './editor/frames';
 import { colorChannels } from './render/css-color';
 
 // ---------------------------------------------------------------- alt text
@@ -193,7 +194,10 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   }
   // structures with only their SMILES
   let k = 0;
+  // (not a hidden figure's or object's, as for the pictures above: it isn't drawn, and Go To would select it unseen)
+  const drawn = new Set(drawnAtomIds(doc));
   for (const frag of doc.fragments()) {
+    if (![...frag].some((id) => drawn.has(id))) continue;
     const all = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a);
     const atoms = all.filter((a) => !a.attach && !a.multi);
     if (atoms.length < 2 && !atoms.some((a) => a.label || a.z !== 6)) continue;

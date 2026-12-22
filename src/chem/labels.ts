@@ -303,10 +303,46 @@ export function addFileNicknames(more: Record<string, string>): { added: string[
   return putNicknames(more, true);
 }
 
+/** What a formula is written with besides its elements and groups: counts, mass numbers, brackets, bond signs and charges. */
+const FORMULA_SIGN = /^[0-9⁰¹²³⁴⁵⁶⁷⁸⁹()[\]=≡+−*'-]/;
+
+/**
+ * Can a name be read as a formula from one end to the other, in elements (D and T too) and the
+ * program's own abbreviations (CH2iPr, CO2CH3, N(CH3)3+), and with `generic` in R, Ar and Het
+ * groups too (NR, CH2N+R)? Ar is always the aryl group here, never argon. Nicknames from files and the person's own don't count.
+ */
+function readsAsFormula(name: string, generic: boolean): boolean {
+  if (name.length > 60) return false;
+  // (which places in the name a reading gets to)
+  const at = new Array<boolean>(name.length + 1).fill(false);
+  at[0] = true;
+  for (let i = 0; i < name.length; i++) {
+    if (!at[i]) continue;
+    if (FORMULA_SIGN.test(name[i])) at[i + 1] = true;
+    for (let j = i + 1; j <= name.length; j++) {
+      const part = name.slice(i, j);
+      if (part === 'D' || part === 'T' || (part !== 'Ar' && elementNumber(part) !== undefined) || (BUILT_IN.has(part) && NICKNAMES[part] !== '*') || (generic && /^(?:R|Ar|Het)$/.test(part))) at[j] = true;
+    }
+  }
+  return at[name.length];
+}
+
+/**
+ * Is a file's label over a group no name for that group, so that the same text on another atom must
+ * keep its own meaning? A sawhorse projection's groups are saved so. Two kinds: a formula over a
+ * group with isotopes in it (OCD3, and CH2iPr on a ¹³C, its mass number kept on the atom), which would
+ * label every CH2iPr typed later; and one with an R in it (NR over an azide), which stands for any group.
+ */
+function onlyThisGroup(name: string, smi: string): boolean {
+  if (/\[\d+[A-Za-z]/.test(smi) && readsAsFormula(name, true)) return true;
+  return /R|Ar|Het/.test(name) && !readsAsFormula(name, false) && readsAsFormula(name, true);
+}
+
 function putNicknames(more: Record<string, string>, fromFile: boolean): { added: string[]; kept: string[] } {
   const added: string[] = [], kept: string[] = [];
   for (const [name, smi] of Object.entries(more)) {
     if (!name || BUILT_IN.has(name) || typeof smi !== 'string' || !smi) continue;
+    if (fromFile && onlyThisGroup(name, smi)) continue;
     if (fromFile && name in NICKNAMES && !FROM_FILE.has(name)) {
       if (!sameNicknameSmiles(NICKNAMES[name], smi)) kept.push(name);
       continue;
@@ -686,6 +722,27 @@ export interface LabelSpec {
   isoAt?: number;
 }
 
+/**
+ * The atom a label joins by, for a mass number kept on the drawn atom: the label read without what a
+ * mass number doesn't depend on, the mass numbers and charges written inside it (CH2¹³CH3,
+ * CH2NH2+CH3) and an R's *.
+ */
+export const massHead = (label: string): MiniAtom | undefined =>
+  labelGraph(label.replace(/([A-Za-z0-9(=≡])[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]*[+−](?=[A-Z(])/g, '').replace(/R\*$/, 'R'))?.atoms[0];
+
+/**
+ * The element of a labeled atom as a CDXML file gives it. A label that is a group (OCD3, ND2) has no
+ * element of its own there: carbon, but the element of the atom it joins by when the node has a mass
+ * number, which is that atom's (¹⁸O of OD, ¹⁵N of NHD). Not one a drawn carbon can have (¹¹C to ¹⁴C),
+ * nor one that element can't: those say nothing about it (the writer notes the element, cdxml-more.ts).
+ */
+export function fileLabelZ(a: { label?: string | null; group?: string; isotope?: number }): number {
+  const m = a.isotope ?? 0;
+  if (!a.label || m < 15) return 6;
+  const head = a.group ? atomLabelGraph(a)?.atoms[0] : massHead(a.label);
+  return head && !head.dummy && head.z > 1 && m >= head.z && m <= 3 * head.z ? head.z : 6;
+}
+
 /** Tokens to show for an atom: its custom label, or element + hydrogens. Null = no label (plain carbon). */
 export function labelSpec(z: number, label: string | null, charge: number, isotope: number, bondOrderSum: number, degree: number, showCharge = true, showCarbon = false): LabelSpec | null {
   const shown = showCharge ? charge : 0;
@@ -693,7 +750,7 @@ export function labelSpec(z: number, label: string | null, charge: number, isoto
     // the atom's own mass number (a ¹³C typed CH2) is drawn when the atom that joins the label to
     // the structure is the atom's element and the label doesn't give a mass of its own, as the
     // molfile writer writes it on that atom (not on OMe on a carbon, which joins by its O)
-    const head = isotope > 0 ? labelGraph(label)?.atoms[0] : undefined;
+    const head = isotope > 0 ? massHead(label) : undefined;
     const own = !!head && !head.dummy && !head.iso && head.z === z;
     const tokens = tokenize(label);
     return { tokens, hCount: 0, charge: shown, ...(own ? { isotope, isoAt: isotopeToken(tokens, z) } : {}) };
