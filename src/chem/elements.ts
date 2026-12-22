@@ -260,7 +260,7 @@ const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(
 export function metalFormula(label: string): string {
   const t = label.replace(/^RHCL(?=\(COD\))/, 'RhCl');
   if (/^\[Rh(?:Cl\(COD\)|\(COD\)Cl)\]2$/.test(t)) return '(RhCl(COD))2';
-  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
+  const lead = /^\((PPh3|Ph3P|PCy3|PMe3|PEt3|PtBu3|PnBu3|PBu3|PiPr3|NCMe|MeCN|NCCH3|CH3CN|NCPh|PhCN)\)(\d*)([A-Z][a-z]?)(.*)$/.exec(t);
   if (lead && isMetal(elementNumber(lead[3]) ?? 0) && !GROUP_LIKE.has(lead[3])) {
     const ligand = lead[1] === 'Ph3P' ? 'PPh3' : lead[1];
     // (the ligands straight after the metal, Pd(PPh3)2Cl2: put after the rest, (PPh3)2NiPr2 would read as an amine)
