@@ -5,7 +5,7 @@
 // out of a PDF, uncompressed data over the cap, a comment before the root of an SVG, and a
 // molfile whose title starts like a GIF header. Every file here is built in the tests.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { boxOf } from '../src/objects';
@@ -13,7 +13,7 @@ import { stackItems, restack } from '../src/editor/stacking';
 import type { Selection } from '../src/editor/arrange';
 import { writePptx, TAG, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
-import { Package, NS, REL, bytesHash } from '../src/io/ooxml';
+import { Package, PackageReader, NS, REL, bytesHash } from '../src/io/ooxml';
 import { cdxmlToCdx } from '../src/io/cdx';
 import { chemdrawObject, OLE_REL, CHEMDRAW_PROG } from '../src/io/ole-object';
 import { drawingInSvg as drawingInSvgKept } from '../src/io/ole-kept';
@@ -186,6 +186,25 @@ function tinyDeck(idsTag: string, cdxmlTag = ''): Uint8Array {
     `</p:spTree></p:cSld></p:sld>`, ct('presentationml.slide'));
   return pkg.build();
 }
+
+describe('a slide that fails part way does not keep its ChemDraw object to save back', () => {
+  it('takes back the object kept, with the drawing read from it still there', () => {
+    const bytes = tinyDeck('{}');
+    expect(readPptx(bytes).oleKept?.size).toBe(1);
+    // (the fault, as a mistake in the reader would make: its notes, read after everything on the slide)
+    const real = PackageReader.prototype.relOfType;
+    const spy = vi.spyOn(PackageReader.prototype, 'relOfType').mockImplementation(function (this: PackageReader, from, type) {
+      if (type === REL.notesSlide) throw new TypeError('a fault in the reader');
+      return real.call(this, from, type);
+    });
+    try {
+      const got = readPptx(bytes);
+      expect(got.warnings.some((w) => w.startsWith('Part of slide 1 could not be read'))).toBe(true);
+      expect(got.oleKept?.size ?? 0).toBe(0);
+      expect(got.slides[0].contents.atoms).toHaveLength(3);
+    } finally { spy.mockRestore(); }
+  });
+});
 
 describe('a tiny PowerPoint file cannot make the reader expand a huge list of ids (coordinators #294)', () => {
   it('does work in proportion to what the object holds, not to a number in its tag', () => {
