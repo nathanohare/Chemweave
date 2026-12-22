@@ -1916,6 +1916,8 @@ dialog.prop-dialog:has(.hm-section:not([hidden])) .prop-list { max-height: 24vh;
 .hm-section h3 { margin: 0 0 6px; font-size: var(--fs-sm); }
 .hm-section h3 .muted { font-weight: 400; }
 .hm-body { display: grid; grid-template-columns: 190px 1fr; gap: 14px; align-items: start; }
+/* no structure to show the position on: the choices take the whole width */
+.hm-body:has(> .hm-pic[hidden]) { grid-template-columns: 1fr; }
 .hm-pic { position: relative; width: 190px; height: 120px; border: 1px solid var(--line); border-radius: var(--r-control); background: #fff; overflow: hidden; }
 .hm-pic canvas { position: absolute; }
 .hm-pos { position: absolute; transform: translate(-50%, -50%); font: italic 600 11px/1 Georgia, 'Times New Roman', serif; color: #c25e0f; }

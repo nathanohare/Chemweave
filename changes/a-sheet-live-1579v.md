@@ -4,3 +4,4 @@ Fixed: Spreadsheet: dates and times from an Excel file show as dates in the form
 Fixed: Spreadsheet: a chart, picture or shape that starts in a frozen row or column no longer stays over the cells while the sheet scrolls; only its part in the frozen rows or columns stays.
 Fixed: Spreadsheet: Page Layout view shows page 1's top and left margins and its header, as it does those of the other pages.
 Fixed: Spreadsheet: Insert Property Columns puts its headings in the header row when the first compounds have no structure yet.
+Fixed: Spreadsheet: the Insert Property Columns window uses its whole width for the Hammett choices, and the description of cLogP is no longer cut off.
