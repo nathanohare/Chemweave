@@ -14,6 +14,7 @@ import { atFirstPage } from './page-grid';
 import { Deck, type SlideSize, type Master } from './deck/deck';
 import { Workbook, type Sheet, type CellStyle } from './sheet/workbook';
 import { colOf, rowOf } from './sheet/refs';
+import { sdfLeavesText } from './io/sdf-plan';
 import { DocFile } from './document/doc-file';
 import { newDocument, usedObjects, type DocText } from './document/document';
 import type { DocStyle } from './style';
@@ -294,6 +295,7 @@ function valuesFileLosses(sheet: Sheet, ext: string): string[] {
   if (sheet.pivots.length) out.push('PivotTables');
   if (sheet.condFormats.length) out.push('conditional formatting');
   if (sheet.validations.length) out.push('data validation');
+  if (ext !== CSV.extension && sdfLeavesText(sheet)) out.push('the text above or below the table');
   // (one a program hid from the Name Manager isn't the person's)
   if (sheet.wb.names.some((n) => !n.hidden)) out.push('defined names');
   return out;

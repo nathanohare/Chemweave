@@ -65,7 +65,7 @@ export interface EvalHost {
   hammett?(src: { sheet: string | undefined; row: number; col: number } | { smiles: string }, ref: string): HammettResult | CellError;
   /** Does a cell hold a drawn structure (its value is then the structure's SMILES, never a typed formula)? */
   hasStructure?(sheet: string | undefined, row: number, col: number): boolean;
-  /** Told each reference INDIRECT or OFFSET makes while a formula is worked out. */
+  /** Told each block of cells INDIRECT or OFFSET points at whose values are read while a formula is worked out (not one only its place is used of, as in ROW(INDIRECT(…)) or OFFSET(INDIRECT(…),…)). */
   madeRef?(r: RefToken): void;
   /** SUM of one column, rows r1 to r2, from a running total down it; undefined when there is none to use. */
   sumColumn?(sheet: string | undefined, col: number, r1: number, r2: number): number | CellError | undefined;
@@ -806,11 +806,15 @@ const LAZY: Record<string, (argNodes: Node[], host: EvalHost) => Arg> = {
   },
   OFFSET: (argNodes, host) => {
     const r = offsetRef(argNodes, host);
-    return isError(r) ? r : evalNode({ t: 'ref', v: r }, host);
+    if (isError(r)) return r;
+    host.madeRef?.(r);
+    return evalNode({ t: 'ref', v: r }, host);
   },
   INDIRECT: (argNodes, host) => {
     const r = indirectRef(argNodes, host);
-    return isError(r) ? r : evalNode({ t: 'ref', v: r }, host);
+    if (isError(r)) return r;
+    host.madeRef?.(r);
+    return evalNode({ t: 'ref', v: r }, host);
   },
 };
 
@@ -833,6 +837,7 @@ function fieldValue(argNodes: Node[], host: EvalHost): Arg {
   };
   const R = resolvedRange(r, host);
   if (isError(R)) return R;
+  if (argNodes[0].t === 'fn') host.madeRef?.(r);
   if (R.r1 === R.r2 && R.c1 === R.c2) return one(R.r1, R.c1);
   if ((R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1) > 100000) return ERR.value('FIELDVALUE takes a block of up to 100,000 cells');
   return array(Array.from({ length: R.r2 - R.r1 + 1 }, (_, i) => Array.from({ length: R.c2 - R.c1 + 1 }, (_, j) => one(R.r1 + i, R.c1 + j))));
@@ -896,11 +901,6 @@ function blockRef(sheet: string | undefined, r1: number, c1: number, r2: number,
 
 /** OFFSET(reference, rows, columns, [height], [width]): the block moved, and sized. */
 function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
-  const r = offsetRefOf(argNodes, host);
-  if (!isError(r)) host.madeRef?.(r);
-  return r;
-}
-function offsetRefOf(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 3 || argNodes.length > 5) return ERR.value('OFFSET needs a reference, rows and columns, then optionally height and width');
   const base = refOf(argNodes[0], host);
   if (isError(base)) return base;
@@ -921,11 +921,6 @@ function offsetRefOf(argNodes: Node[], host: EvalHost): RefToken | CellError {
 
 /** INDIRECT("B2"), INDIRECT("Sheet2!A1:C5"), or with FALSE as the second argument "R2C3" (R1C1 style, rows and columns from 1). */
 function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
-  const r = indirectRefOf(argNodes, host);
-  if (!isError(r)) host.madeRef?.(r);
-  return r;
-}
-function indirectRefOf(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 1 || argNodes.length > 2) return ERR.value('INDIRECT needs the reference as text, and optionally FALSE for R1C1 style');
   const t = scalar(evalNode(argNodes[0], host));
   if (isError(t)) return t;
