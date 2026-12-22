@@ -49,6 +49,7 @@ function paths(text: string, charge: number) {
 const all = (s: string) => { const c = canon(s); return { engine: c, file: c, cdxml: c, expanded: c }; };
 
 describe('a charge beside a small inorganic label', () => {
+  // (no source needed: each is the ion its name says, IUPAC Red Book 2005, table IX, above)
   it.each([
     ['S2', -2, '[S-][S-]'], ['S2', -1, '[S-][S]'], ['Se2', -2, '[Se-][Se-]'], ['S4', -2, '[S-]SS[S-]'], ['S3', -1, '[S-]S[S]'], ['O3', -1, '[O-]O[O]'],
   ])('%s with %i is a chain ion with no hydrogens', (text, charge, s) => {
@@ -65,12 +66,15 @@ describe('a charge beside a small inorganic label', () => {
       expect(smiles(d), text).toBeNull();
     }
   });
-  it('typed S2−, a triiodide and a label on a bond keep their reading, and a disulfide\'s − is on its last sulfur', () => {
+  it('typed S2−, a triiodide and a label on a bond keep their reading', () => {
     expect(engine(label('S2-', 0).doc)).toBe('[S-2]');
+    // (no source needed: triiodide, a chain of three iodines)
     expect(engine(label('I3', -1).doc)).toBe(canon('I[I-]I'));
+  });
+  it('a − beside a bonded disulfide or thioglycolate label is on its last sulfur or its acid oxygen', () => {
     const { doc, id } = label('S2', -1);
     doc.edit('b', () => { doc.addBond(doc.addAtom(-20, 0, 6).id, id, 1, 'solid'); });
-    // (methyl disulfanide, CH3SS−)
+    // (no source needed: methyl disulfanide, CH3–S–S−, and (methylthio)acetate, CH3–S–CH2–CO2−, as their names say)
     expect(engine(doc)).toBe(canon('CS[S-]'));
     doc.edit('c', () => { doc.updateAtom(id, { label: 'SCH2CO2' }); });
     expect(engine(doc)).toBe(canon('CSCC(=O)[O-]'));
@@ -78,6 +82,7 @@ describe('a charge beside a small inorganic label', () => {
 });
 
 describe('Expand Label on a small inorganic label', () => {
+  // (no source needed: each salt is its ions, K+ or Na+ with superoxide O2•− or peroxide O2 2−, Red Book table IX above; ozone O=O+–O−)
   it.each([
     ['KO2', 0, '[K+].[O-][O]'], ['NaO2', 0, '[Na+].[O-][O]'], ['O2', -1, '[O-][O]'], ['O2-', 0, '[O-][O]'], ['O2', -2, '[O-][O-]'], ['Na2O2', 0, '[Na+].[Na+].[O-][O-]'],
     ['O3', 0, '[O-][O+]=O'], ['Cl2', 0, 'ClCl'],
