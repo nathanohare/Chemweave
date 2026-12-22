@@ -5311,6 +5311,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when Clean Up is pressed again and only the layout on the page keeps the repeat groups. */
+const NO_OTHER = 'No other layout keeps the same atoms inside the repeat brackets, so the structures stay as they are.';
+
 /** Said when it left some of the structures as drawn for that and laid out the rest. */
 const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
 
@@ -5324,6 +5327,7 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
+  else if (r.only) flash(NO_OTHER, 5000);
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
   else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
@@ -5380,11 +5384,11 @@ async function cleanUpChoices(): Promise<void> {
       atoms: [...o.pos].filter(([id]) => d.atoms.has(id)).map(([id, p]) => [id, { x: p.x, y: p.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}), ...(o.hDot?.has(id) ? { hDot: o.hDot.get(id) } : {}) }]),
       bonds: [...o.displays].filter(([id]) => d.bonds.has(id)).map(([id, look]) => { const e = o.ends?.get(id); return [id, { display: look, ...(e ? { a1: e[0], a2: e[1] } : {}) }]; }),
     }));
-    // (its repeat brackets where they will go)
-    const fit = relaidWithBrackets(d, laid);
+    // (its repeat brackets where they will go, and as drawn where brackets elsewhere on the page keep it from being laid out)
+    const fit = relaidWithBrackets(doc, laid);
     d.bulk(() => {
       for (const l of fit.layouts) { for (const [id, p] of l.atoms) d.updateAtom(id, p); for (const [id, p] of l.bonds) d.updateBond(id, p); }
-      for (const [id, at] of fit.brackets) d.updateShape(id, at);
+      for (const [id, at] of fit.brackets) if (d.shapes.has(id)) d.updateShape(id, at);
     });
     const pic = recordPicture(d, 6);
     return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
@@ -19432,7 +19436,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     lastAnalysis = null;
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
-    nmrPanel.attach(panel, []);
+    nmrPanel.attach(panel, [], true);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -22542,7 +22546,8 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
   const p = gridPage();
   if (!p || !editor.hasSelection()) return null;
   const here = sameDrawing('The paste', 'moved inside the page');
-  const walls = wallRect(p), box = editor.selBox();
+  // (with both halves of a pair of repeat brackets drawn as one shape)
+  const walls = wallRect(p), box = editor.movingBox([]);
   if (!box) return null;
   // a paste is kept a little way in from a fixed edge, not right against it
   const inner = insetWalls(walls, PASTE_MARGIN, box);
@@ -22577,13 +22582,13 @@ async function keepPasteInsideTold(quiet = false, inPlace = false): Promise<stri
       const moves = wrapPieces(pieces.map((u) => u.box), left + gap / 2, right - gap / 2, top + gap / 2, gap);
       pieces.forEach((u, i) => moveUnit(doc, u, moves[i]));
     }
-    const now = editor.selBox();
+    const now = editor.movingBox([]);
     if (now) { const d = clampMove(now, { x: 0, y: 0 }, insetWalls(walls, PASTE_MARGIN, now)); if (d.x || d.y) for (const u of units(doc, sel, editor.measure())) moveUnit(doc, u, d); }
     // (moved in, it may be over what was there: beside that instead, still inside)
     if (!inPlace) editor.placeClear(placingPage());
   });
   editor.changed();
-  return crossesWalls(editor.selBox() ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
+  return crossesWalls(editor.movingBox([]) ?? box, walls) ? 'What was pasted is larger than the room between the fixed edges. Free an edge (right-click ▸ Page Edges) or choose a larger page.' : null;
 }
 
 /** Settings ▸ Canvas Page and Navigation: default new-canvas page, ruler units, page grid, Document Map, edge arrows and dot grid. */

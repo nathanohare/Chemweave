@@ -141,7 +141,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
+import { relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
@@ -150,7 +150,7 @@ import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
-  arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
+  arrowPoints, bracketHalves, type BracketForm, bracketLip, paintedBox, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
   isElbow,
 } from '../objects';
@@ -7241,8 +7241,16 @@ export class Editor {
   }
 
   /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
-  private movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
-    return brackets.some((id) => !this.sel.shapes.has(id)) ? selectionBox(this.doc, { ...this.sel, shapes: new Set([...this.sel.shapes, ...brackets]) }, this.measure()) : this.selBox();
+  movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
+    const shapes = new Set([...this.sel.shapes, ...brackets]);
+    const box = shapes.size > this.sel.shapes.size ? selectionBox(this.doc, { ...this.sel, shapes }, this.measure()) : this.selBox();
+    return box && this.withPairs(box, shapes);
+  }
+
+  /** A box of things that hold these shapes, out to the other half of each pair of brackets drawn as one shape. */
+  private withPairs(box: Rect, shapes: Iterable<number>): Rect {
+    for (const id of shapes) { const s = this.doc.shapes.get(id); if (s?.kind === 'bracket' && s.pair) box = unionRect(box, paintedBox(s, this.doc.style.lineWidth)); }
+    return box;
   }
 
   private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
@@ -7895,7 +7903,7 @@ export class Editor {
     const boxes = us.map((u) => u.box);
     const shape = inferGrid(boxes);
     if (!shape) return false;
-    return this.applyGrid(us, { kind: shape.kind, cols: shape.cols, gap: usualGap(boxes, this.doc.style.bondLength) }, 'Clean Up: Arrange');
+    return this.applyGrid(us, { kind: shape.kind, cols: shape.cols, gap: usualGap(boxes, this.doc.style.bondLength) }, 'Clean Up: Arrange', true);
   }
 
   /** Where Arrange in a Grid would move things, without moving them (for its preview). */
@@ -7910,9 +7918,20 @@ export class Editor {
     return gridOffsets(us.map((u) => u.box), { anchors, ...how });
   }
 
-  private applyGrid(us: ReturnType<typeof units>, how: GridHow, label: string): boolean {
+  /** Clean Up's arranging was left out, since it would have put atoms inside another structure's repeat brackets. */
+  private gridHeld = false;
+
+  /** `keep`: only where every pair of repeat brackets holds the same atoms after it. */
+  private applyGrid(us: ReturnType<typeof units>, how: GridHow, label: string, keep = false): boolean {
     const off = this.gridMoves(us, how);
     if (off.every((d) => Math.hypot(d.x, d.y) < 0.05)) return false;
+    const was = keep ? repeatReadings(this.doc) : null;
+    if (was?.size) {
+      const trial = new Doc();
+      trial.loadFrom(this.doc);
+      trial.bulk(() => us.forEach((u, i) => moveUnit(trial, u, off[i])));
+      if (!sameRepeats(trial, was)) { this.gridHeld = true; return false; }
+    }
     this.doc.edit(label, () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
@@ -8085,9 +8104,9 @@ export class Editor {
    * tried for ring systems that need untangling. Returns which way was used (and how many there
    * are), false when there was nothing to change (an already tidy structure is left as it is), or
    * 'kept' when a structure was left as drawn because no tidy layout keeps a large ring's double bond or a chiral axis,
-   * or 'brackets' because none keeps its repeat brackets round the same atoms.
+   * or 'brackets' because none keeps its repeat brackets round the same atoms (`only`: none but the one on the page does).
    */
-  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string } {
+  cleanUp(seeds: Map<number, Vec>[] = []): false | 'kept' | 'brackets' | { k: number; of: number; label: string; only?: true } {
     const doc = this.doc;
     const frags = this.cleanUpTargets();
     const key = frags.map((f) => Math.min(...f)).sort((a, b) => a - b).join(',');
@@ -8095,7 +8114,7 @@ export class Editor {
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
-    this.bracketsHeld = false;
+    this.bracketsHeld = this.gridHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
@@ -8111,7 +8130,7 @@ export class Editor {
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return this.bracketsHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
+      return this.bracketsHeld || this.gridHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -8128,7 +8147,7 @@ export class Editor {
     return { k: 0, of: options.length, label: options[0][0].label };
   }
 
-  private nextCleanUp(c: { version: number; options: CleanUpOption[][]; k: number }): false | { k: number; of: number; label: string } {
+  private nextCleanUp(c: { version: number; options: CleanUpOption[][]; k: number }): false | { k: number; of: number; label: string; only?: true } {
     const of = c.options.length;
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
@@ -8138,9 +8157,10 @@ export class Editor {
       const k = (from + n) % of;
       if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
-    if (c.k === from) this.bracketsHeld = was;
+    const only = c.k === from;
+    if (only) this.bracketsHeld = was;
     c.version = this.doc.version;
-    return { k: c.k, of, label: c.options[c.k][0].label };
+    return { k: c.k, of, label: c.options[c.k][0].label, ...(only ? { only } : {}) };
   }
 
   /**
@@ -8624,7 +8644,7 @@ export class Editor {
     const doc = this.doc, m = this.measure();
     if (onto) this.ontoPage(page);
     const mine = withFrameContents(doc, this.sel);
-    const b = selectionBox(doc, mine, m);
+    const own = selectionBox(doc, mine, m), b = own && this.withPairs(own, mine.shapes);
     if (!b) return;
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
@@ -8632,7 +8652,7 @@ export class Editor {
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     // (a group counts as one thing, so a copy of it is told by its whole box)
-    const boxes = joinGroups(doc, units(doc, others, m)).map((u) => u.box);
+    const boxes = joinGroups(doc, units(doc, others, m)).map((u) => this.withPairs(u.box, u.shapes));
     const gap = doc.style.bondLength;
     let t = this.clearMove(b, boxes, gap, page);
     // (no clear spot near, on a full slide: never exactly over a copy put there before, a step down and to the right of it instead)
@@ -8657,7 +8677,7 @@ export class Editor {
 
   /** Move the selection, put down where the window's middle happens to be, wholly onto one page of the page grid. */
   private ontoPage(page?: { w: number; h: number }): void {
-    const b = !page && this.doc.page && this.walls?.() ? this.selBox() : null;
+    const b = !page && this.doc.page && this.walls?.() ? this.movingBox([]) : null;
     if (!b) return;
     const d = ontoOnePage(this.doc.page!, b);
     if (d.x || d.y) this.moveSelection(d.x, d.y, new Set([...this.doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id))));
@@ -8699,10 +8719,10 @@ export class Editor {
     for (const id of doc.captions.keys()) if (!mine.captions.has(id) && !this.onlyPrompt(id)) others.captions.add(id);
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
-    const b = selectionBox(doc, mine, m);
+    const own = selectionBox(doc, mine, m), b = own && this.withPairs(own, mine.shapes);
     if (!b) return;
     const gap = doc.style.bondLength;
-    const boxes = units(doc, others, m).map((u) => u.box);
+    const boxes = units(doc, others, m).map((u) => this.withPairs(u.box, u.shapes));
     const hit = (o: Rect) => b.x1 < o.x2 && o.x1 < b.x2 && b.y1 < o.y2 && o.y1 < b.y2;
     let go = this.clearMove(b, boxes, gap, page);
     if (!go.x && !go.y && boxes.some(hit)) {
