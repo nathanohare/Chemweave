@@ -643,8 +643,8 @@ export function rowFields(cells: Record<string, string>): Values {
         const own = unlabelledEr(vv);
         if (own) parsed.er = own;
       }
-      // (the third number of "97:3:1" is no ee either)
-      vv = vv.replace(ANY_RATIO, ' ').replace(/\s?:\s?\d{1,3}(?:\.\d{1,3})?/g, ' ').trim();
+      // (a third number left of "97:3:1" is no ee either; the ee of "dr 10:1: 92% ee" is)
+      vv = vv.replace(ANY_RATIO, ' ').replace(/:\d{1,3}(?:\.\d{1,3})?(?![\d.]|\s?%)/g, ' ').trim();
       if (!/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
     }
     // (a header naming two yields, "Isolated yield (NMR yield)": the second kept as what it is, never in place of a column of its own)

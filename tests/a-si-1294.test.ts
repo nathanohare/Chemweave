@@ -142,6 +142,8 @@ describe('files renamed as an SI project file is unpacked', () => {
     // (done again, nothing changes; notes from the project folder itself have no root)
     expect(await refs.rewriteRenamedRefs(f, refs.renamedMoves(notes, root))).toEqual([]);
     expect(await refs.recoveredRenamedRoot(f, [`${IN_C}/files/aux.pdf → ${IN_C}/files/_aux.pdf`])).toBe('');
+    // (a name that holds an arrow of its own)
+    expect(await refs.recoveredRenamedRoot(new MemoryFolder('Example'), ['P/a → b/x.pdf → P/a → b/_x.pdf'])).toBe('P');
   });
 });
 
