@@ -644,6 +644,7 @@ export class SheetFormatting {
       return;
     }
     if (!header && (range.r2 + 1 >= MAX_ROWS || s.insertLosesData('row', range.r1, 1))) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
+    const merged = s.merges.some((m) => rangesOverlap(m, range));
     this.host.edit('Format as Table', (sh) => {
       let tr = range;
       if (!header) {
@@ -658,10 +659,12 @@ export class SheetFormatting {
         for (let col = tr.c1; col <= tr.c2; col++) heads.push(sh.shownText(tr.r1, col));
         tableColumnNames(heads).forEach((n, i) => { if (n !== heads[i]) sh.setInput(tr.r1, tr.c1 + i, n); });
       }
+      // (Excel allows no merged cells in a table)
+      sh.unmerge(tr);
       sh.setTables([...sh.tables, { ...t, range: tr, header: true }]);
       if (!sh.filter) sh.setFilter({ range: tr, conditions: {} });
     });
-    this.host.flash('Formatted as a table. Its settings are on the Table Design tab.');
+    this.host.flash(`Formatted as a table. Its settings are on the Table Design tab.${merged ? ' The merged cells in it were unmerged.' : ''}`);
   }
 
   setTable(t: TableDef, patch: Partial<TableDef>, label: string): void {

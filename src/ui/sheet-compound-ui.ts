@@ -7,7 +7,7 @@ import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import type { Sheet } from '../sheet/workbook';
 import { hasWildcard } from '../chem/formula';
-import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
+import { fitsOnSheet, colName, cellName, keyOf, rowOf, colOf, sameRange, inRange, rangesOverlap, SHIFT_OFF_SHEET, type Range } from '../sheet/refs';
 import { isError } from '../sheet/values';
 import { type CompoundCard, COMPOUND_FIELDS, cardFields } from '../sheet/compound';
 import { pubchemCard, PubChemError } from '../chem/pubchem';
@@ -207,6 +207,11 @@ export class SheetCompounds {
     const head = r1 > 0 && !s.cell(r1 - 1, c)?.compound && (table ? table.range.r1 === r1 - 1 : typeof s.values.get(keyOf(r1 - 1, c)) === 'string') ? r1 - 1 : -1;
     let used = false;
     for (let row = head >= 0 ? head : r1; row <= r2; row++) if (s.cell(row, col)?.input || s.cell(row, col)?.structure) used = true;
+    // (a table grown over merged cells or another table is one Excel can't open: a column is put in there too)
+    if (table && table.range.c2 === col - 1) {
+      const grown = { ...table.range, c1: col, c2: col };
+      if (s.merges.some((m) => rangesOverlap(m, grown)) || s.tables.some((t) => rangesOverlap(t.range, grown))) used = true;
+    }
     if (used && s.insertLosesData('col', col, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
     this.host.edit(`Insert ${field}`, (sh) => {
       if (used) sh.insertCols(col, 1);

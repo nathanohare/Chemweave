@@ -1025,10 +1025,10 @@ def mol3d(smiles, confs=60, seed=7, torsions=()):
 def fused():
     G = 'fused'
     items = [
-        ('trans-decalin', 'trans-Decalin', 'C1CC[C@H]2CCCC[C@@H]2C1', ['trans']),
-        ('cis-decalin', 'cis-Decalin', 'C1CC[C@H]2CCCC[C@H]2C1', ['cis']),
-        ('trans-hydrindane', 'trans-Hydrindane', 'C1CC[C@H]2CCC[C@@H]2C1', ['trans']),
-        ('cis-hydrindane', 'cis-Hydrindane', 'C1CC[C@H]2CCC[C@H]2C1', ['cis']),
+        ('trans-decalin', 'trans-Decalin (trans-bicyclo[4.4.0]decane)', 'C1CC[C@H]2CCCC[C@@H]2C1', ['trans']),
+        ('cis-decalin', 'cis-Decalin (cis-bicyclo[4.4.0]decane)', 'C1CC[C@H]2CCCC[C@H]2C1', ['cis']),
+        ('trans-hydrindane', 'trans-Hydrindane (trans-bicyclo[4.3.0]nonane)', 'C1CC[C@H]2CCC[C@@H]2C1', ['trans']),
+        ('cis-hydrindane', 'cis-Hydrindane (cis-bicyclo[4.3.0]nonane)', 'C1CC[C@H]2CCC[C@H]2C1', ['cis']),
         ('trans-perhydrophenanthrene', 'Perhydrophenanthrene (trans-anti-trans)', 'C1CC[C@@H]2[C@@H](C1)CC[C@@H]1CCCC[C@H]12', ['trans', 'trans']),
         ('trans-perhydroanthracene', 'Perhydroanthracene (trans-anti-trans)', 'C1CC[C@@H]2C[C@@H]3CCCC[C@H]3C[C@H]2C1', ['trans', 'trans']),
     ]
@@ -1127,9 +1127,8 @@ def cube_view(xyz, yaw=24, pitch=16):
 
 
 def bicyclics():
-    """Bicyclo[x.y.z]alkanes: the bridged ones seen so every bond shows, the fused ones (z = 0) cis,
-    and decalin and hydrindane trans as well (named cis and trans: chairs fused cis or trans, as
-    Eliel & Wilen, Stereochemistry of Organic Compounds, 1994, section 11-5, draw them)."""
+    """Bicyclo[x.y.z]alkanes: the bridged ones seen so every bond shows, the fused ones (z = 0) cis.
+    Decalin and hydrindane are in fused(), cis and trans, and not here a second time (the maintainer's choice)."""
     G = 'bicyclics'
     def smiles_for(x, y, z):
         # bridgeheads 1 and 2; bridges of x, y and z carbons
@@ -1137,10 +1136,9 @@ def bicyclics():
         return s
     systems = [(1, 1, 0), (1, 1, 1), (2, 1, 0), (2, 1, 1), (2, 2, 0), (2, 2, 1), (2, 2, 2), (3, 1, 0), (3, 1, 1),
                (3, 2, 0), (3, 2, 1), (3, 2, 2), (3, 3, 0), (3, 3, 1), (3, 3, 2), (3, 3, 3), (4, 1, 0), (4, 1, 1),
-               (4, 2, 0), (4, 2, 1), (4, 2, 2), (4, 3, 0), (4, 3, 1), (4, 4, 0), (4, 4, 1)]
+               (4, 2, 0), (4, 2, 1), (4, 2, 2), (4, 3, 1), (4, 4, 1)]
     names = {(2, 2, 1): 'Norbornane, bicyclo[2.2.1]heptane', (3, 1, 1): 'Bicyclo[3.1.1]heptane (pinane ring system)',
              (4, 1, 0): 'Bicyclo[4.1.0]heptane (norcarane)', (2, 1, 0): 'Bicyclo[2.1.0]pentane (housane)',
-             (4, 3, 0): 'cis-Bicyclo[4.3.0]nonane (cis-hydrindane)', (4, 4, 0): 'cis-Bicyclo[4.4.0]decane (cis-decalin)',
              (3, 2, 1): 'Bicyclo[3.2.1]octane (tropane ring system)'}
     for x, y, z in systems:
         # a ring of x + y + 2 atoms, the bridgeheads joined by z more
@@ -1191,22 +1189,7 @@ def bicyclics():
             # on the diamond lattice (bicyclo[3.3.1]nonane, two chairs): drawn as chairs are
             pic = lattice_pics(xyz, bonds, prefer=wide_pic)[0] if off_lattice(xyz, bonds) < 16 else bridged_pic(xyz, bonds, bh1, bh2, bridges)
         add(G, f'bicyclo{x}{y}{z}', name, smi, atoms, bonds, pic, stereo3d=z == 0)
-        if (x, y, z) in TRANS_FUSED:
-            # the trans-fused one beside it, two chairs (or a chair and an envelope) fused trans
-            tid, tname, tsmi = TRANS_FUSED[(x, y, z)]
-            need(tsmi, ['trans'])
-            atoms, bonds, xyz = mol3d(tsmi)
-            pics = lattice_pics(xyz, bonds, prefer=wide_pic, lattice=chair_bonds(len(atoms), bonds))
-            add(G, tid, tname, tsmi, atoms, bonds, pics[0], stereo3d=True)
 
-
-# fused bicyclics also given trans-fused (the two ring fusions of one ring size people draw both
-# ways): their ids, names and SMILES (trans-hydrindane as PubChem CID 643588, trans-decalin as
-# written in fused() above)
-TRANS_FUSED = {
-    (4, 3, 0): ('bicyclo430-trans', 'trans-Bicyclo[4.3.0]nonane (trans-hydrindane)', 'C1CC[C@H]2CCC[C@@H]2C1'),
-    (4, 4, 0): ('bicyclo440-trans', 'trans-Bicyclo[4.4.0]decane (trans-decalin)', 'C1CC[C@H]2CCCC[C@@H]2C1'),
-}
 
 # bicyclo[x.y.z] systems drawn among the named scaffolds instead
 NAMED_SYSTEMS = {(1, 1, 1), (2, 1, 1), (2, 2, 1), (2, 2, 2), (3, 1, 1), (3, 2, 1), (3, 3, 1)}

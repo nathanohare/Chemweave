@@ -82,7 +82,11 @@ export function editMedia(m: Media): Promise<Media | null> {
     const fadeIn = num(m.fadeIn), fadeOut = num(m.fadeOut);
     const vol = document.createElement('select');
     for (const v of VOLUMES) vol.add(new Option(v.name, v.name));
-    vol.value = m.mute ? 'Mute' : (VOLUMES.filter((v) => !v.mute).reduce((a, b) => (Math.abs(b.vol - (m.vol ?? 1)) < Math.abs(a.vol - (m.vol ?? 1)) ? b : a)).name);
+    // (a file's own volume between the three is an item of its own, so Apply keeps it)
+    const own = !m.mute && m.vol !== undefined && !VOLUMES.some((v) => !v.mute && Math.abs(v.vol - m.vol!) < 0.005) ? `${+(m.vol * 100).toFixed(1)}%` : null;
+    if (own) vol.add(new Option(own, own), 0);
+    vol.value = own ?? (m.mute ? 'Mute' : (VOLUMES.filter((v) => !v.mute).reduce((a, b) => (Math.abs(b.vol - (m.vol ?? 1)) < Math.abs(a.vol - (m.vol ?? 1)) ? b : a)).name));
+    const shownVol = vol.value;
     const start = document.createElement('select');
     start.add(new Option('Automatically, as the slide comes in', 'auto'));
     start.add(new Option('When Clicked On', 'click'));
@@ -98,7 +102,9 @@ export function editMedia(m: Media): Promise<Media | null> {
     const cancel = here('Cancel', () => d.close());
     let result: Media | null = null;
     const ok = here('Apply', () => {
-      const v = VOLUMES.find((x) => x.name === vol.value)!;
+      const picked = VOLUMES.find((x) => x.name === vol.value);
+      // (left as it showed, the volume stays exactly the media's own)
+      const v = { mute: !!picked?.mute, vol: !picked || vol.value === shownVol ? m.vol ?? 1 : picked.vol };
       const n = (i: HTMLInputElement) => Math.max(0, Number(i.value) || 0);
       // start from the media as it is (so what this window doesn't edit, such as narration, stays), then set what it does
       const next: Media = { ...m };
@@ -110,7 +116,8 @@ export function editMedia(m: Media): Promise<Media | null> {
       if (n(fadeIn)) next.fadeIn = n(fadeIn);
       if (n(fadeOut)) next.fadeOut = n(fadeOut);
       if (start.value === 'click') next.start = 'click';
-      if (v.mute) next.mute = true;
+      // (a video or sound that was muted keeps the volume it has under it)
+      if (v.mute) { next.mute = true; if (m.vol !== undefined) next.vol = m.vol; }
       else if (v.vol !== 1) next.vol = v.vol;
       if (!loop.i.checked) next.once = true;
       if (rewind.i.checked) next.rewind = true;

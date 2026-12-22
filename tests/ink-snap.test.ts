@@ -385,10 +385,11 @@ describe('Snap to Text on a sheet', () => {
     v.show(wb, null);
     v.scroller.scrollTop = 20 * H;
     v.layout();
-    const from = v.pointSeen({ x: 5, y: H / 2 }, { row: 0, col: 0 }), z = v.zoom;
+    const top = v.windowPoint(5, H / 2), frozen = v.paneAt(top.x, top.y);
+    const from = v.pointSeen({ x: 5, y: H / 2 }, frozen), z = v.zoom;
     expect(from).toEqual({ x: 5, y: H / 2 });
     // (drawn from the frozen row down over the first two rows showing below it, 21 and 22)
-    const seen = v.cellsUnder(line(5, H / 2, 5, 2.9 * H).map((p) => v.pointSeen(p, { row: 0, col: 0 })));
+    const seen = v.cellsUnder(line(5, H / 2, 5, 2.9 * H).map((p) => v.pointSeen(p, frozen)));
     expect([z > 0, seen.map((a) => a.r1)]).toEqual([true, [0, 21, 22]]);
   });
 

@@ -130,7 +130,7 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
     return [n.text, ...(n.replies ?? []).map((x) => x.text)].join('\n');
   }
   const cell = s.cell(r, c);
-  const input = s.effectiveInput(r, c);
+  const input = s.editInput(r, c);
   const v = s.values.get(keyOf(r, c));
   if (!input && !cell?.structure && (v === undefined || v === null)) return null;
   if (lookIn === 'formulas' && input) return typedPart(input);
@@ -172,11 +172,11 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
   // (text marked with a leading ' is matched without it, and stays text)
-  const typed = typedPart(cell.input);
+  const was = s.editInput(r, c)!, typed = typedPart(was);
   if (!m.test(typed)) return false;
   const next = m.replace(typed, by);
   if (next === typed) return false;
-  s.setInput(r, c, next && typed !== cell.input ? `'${next}` : next);
+  s.setInput(r, c, next && typed !== was ? `'${next}` : next);
   return true;
 }
 

@@ -1,9 +1,10 @@
 // Conditional formatting and tables in Excel files, as the Office Open XML standard writes them
 // (ECMA-376 part 1: 18.3.1.10 conditionalFormatting, 18.3.1.18 dataBar, 18.3.1.49 iconSet,
-// 18.3.1.16 colorScale, 18.8.17 dxf, 18.5 tables). What Excel's own file can't say (solid data
-// bars, star icons, our own table colours) is also kept in this program's part of the file.
+// 18.3.1.16 colorScale, 18.8.17 dxf, 18.5 tables). What only Excel 2010 and later
+// say (solid data bars, Automatic limits, star icons) goes in the worksheet's extLst (MS-XLSX), and what
+// Excel's file can't say at all (our own table colours) is kept in this program's part of the file.
 
-import { xml, xmlAttr, hex6, kid, kids } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids, onOff } from './ooxml';
 import { mainXml, keptWithDxfs, withDxfs, X14_NS, XM_NS } from './xlsx-view';
 import type { CondFormat, CfRule, CfLook, CfValue, CfOp, IconSetName } from '../sheet/conditional';
 import { newCondFormat, isTrueFalse } from '../sheet/conditional';
@@ -22,7 +23,7 @@ export function dxfXml(l: CfLook): string {
 }
 
 const CF_OPS: Record<CfOp, string> = { gt: 'greaterThan', ge: 'greaterThanOrEqual', lt: 'lessThan', le: 'lessThanOrEqual', eq: 'equal', ne: 'notEqual', between: 'between', notBetween: 'notBetween' };
-const ICON_NAMES: Record<IconSetName, string> = { arrows: '3Arrows', lights: '3TrafficLights1', marks: '3Symbols', flags: '3Flags', stars: '3Symbols2' };
+const ICON_NAMES: Record<Exclude<IconSetName, 'stars'>, string> = { arrows: '3Arrows', lights: '3TrafficLights1', marks: '3Symbols', flags: '3Flags' };
 
 const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
   const t = !v || v.type === 'auto' ? fallback : v.type;
@@ -30,6 +31,17 @@ const cfvo = (v: CfValue | undefined, fallback: 'min' | 'max'): string => {
 };
 const formulaValue = (v: number | string): string => (typeof v === 'number' ? String(v) : isTrueFalse(v) ? v.trim().toUpperCase() : `"${String(v).replace(/"/g, '""')}"`);
 const quoteText = (t: string) => `"${t.replace(/"/g, '""')}"`;
+
+/** The formula Excel gives a rule on text, for the first cell of its cells (without its =). */
+function textTest(op: (CfRule & { kind: 'text' })['op'], text: string, first: string): string {
+  const t = quoteText(text);
+  return op === 'contains' ? `NOT(ISERROR(SEARCH(${t},${first})))` : op === 'notContains' ? `ISERROR(SEARCH(${t},${first}))`
+    : op === 'begins' ? `LEFT(${first},LEN(${t}))=${t}` : `RIGHT(${first},LEN(${t}))=${t}`;
+}
+
+/** The same test with the letters counted, as some programs write it: LEFT(A1,2)="be" (one of the forms read, never written). */
+const countedTest = (op: (CfRule & { kind: 'text' })['op'], text: string, first: string): string =>
+  textTest(op, text, first).replace(`LEN(${quoteText(text)})`, () => String(text.length));
 
 /** The worksheet extension holding Excel 2010's own copies of conditional formatting rules ([MS-XLSX], the x14 conditionalFormattings extension). */
 const CF_EXT = '{78C0D931-6437-407d-A8EE-F0AAD7539E65}';
@@ -53,8 +65,8 @@ export function condFormatsExt(x14: readonly string[]): string {
 /**
  * The conditionalFormatting elements of a sheet. `dxf` gives a look's number in the styles part;
  * `fn` spells a formula rule's formula (without its =) as Excel saves it (_xlfn., _xlpm.). A data
- * bar with Solid Fill is also given to Excel as Excel 2010 and later save it ([MS-XLSX] 2.6.21
- * x14:dataBar gradient="0"), named by an id from the rule's own extLst; those copies go in `x14`,
+ * bar with Solid Fill or an Automatic limit is also given to Excel as Excel 2010 and later save it ([MS-XLSX] 2.6.21
+ * x14:dataBar gradient="0", and x14:cfvo's autoMin and autoMax), named by an id from the rule's own extLst; those copies go in `x14`,
  * for the worksheet's extLst (condFormatsExt).
  */
 export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, fn: (f: string) => string = (f) => f, x14: string[] = []): string {
@@ -70,25 +82,36 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
       const look = (r as { look?: CfLook }).look ?? {};
       return `<cfRule ${attrs} dxfId="${dxf(look)}" priority="${priority}"${stop}>${body}</cfRule>`;
     };
+    // an id of the rule's own in the sheet, as a GUID
+    const id = `{6C1B0D5E-0000-4000-8000-${priority.toString(16).toUpperCase().padStart(12, '0')}}`;
     let rule = '';
     switch (r.kind) {
       case 'scale':
         rule = `<cfRule type="colorScale" priority="${priority}"><colorScale>${r.stops.map((s, i) => cfvo(s.at, i === 0 ? 'min' : 'max')).join('')}${r.stops.map((s) => `<color rgb="FF${hex6(s.color)}"/>`).join('')}</colorScale></cfRule>`;
         break;
       case 'bar': {
-        // (an id of the rule's own in the sheet, as a GUID)
-        const id = `{6C1B0D5E-0000-4000-8000-${priority.toString(16).toUpperCase().padStart(12, '0')}}`;
         const solid = r.gradient === false;
-        if (solid) {
-          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar gradient="0">${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
+        // (a limit left Automatic can be said only in the copy too: the rule's own part has Lowest Value and Highest Value
+        // alone, which draw 90, 95 and 100 from the shortest bar to the longest, not from zero)
+        const copy = solid || !r.min || r.min.type === 'auto' || !r.max || r.max.type === 'auto';
+        if (copy) {
+          // (the bars run the cell's whole width, as here: 10 to 90 percent of it where not said)
+          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar minLength="0" maxLength="100"${solid ? ' gradient="0"' : ''}>${x14Cfvo(r.min, 'autoMin')}${x14Cfvo(r.max, 'autoMax')}` +
             `<x14:negativeFillColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
         }
-        const ext = solid ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
+        const ext = copy ? `<extLst><ext uri="${CF_ID_EXT}" xmlns:x14="${X14_NS}"><x14:id>${id}</x14:id></ext></extLst>` : '';
         rule = `<cfRule type="dataBar" priority="${priority}"><dataBar${r.barOnly ? ' showValue="0"' : ''}>${cfvo(r.min, 'min')}${cfvo(r.max, 'max')}<color rgb="FF${hex6(r.color)}"/></dataBar>${ext}</cfRule>`;
         break;
       }
       case 'icons': {
         const [a, b] = r.limits ?? [{ type: 'percent', value: 33 }, { type: 'percent', value: 67 }];
+        // (Excel's own 3 Stars, which only its Excel 2010 rules have, MS-XLSX x14:iconSet: the rule is there alone, as Excel writes it)
+        if (r.set === 'stars') {
+          const vo = (v: CfValue, end: 'min' | 'max') => x14Cfvo(v.type === 'auto' ? { type: end } : v, 'autoMin');
+          x14.push(`<x14:conditionalFormatting xmlns:xm="${XM_NS}"><x14:cfRule type="iconSet" priority="${priority}" id="${id}"><x14:iconSet iconSet="3Stars"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
+            `<x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo>${vo(a, 'min')}${vo(b, 'max')}</x14:iconSet></x14:cfRule><xm:sqref>${sqref}</xm:sqref></x14:conditionalFormatting>`);
+          return '';
+        }
         rule = `<cfRule type="iconSet" priority="${priority}"><iconSet iconSet="${ICON_NAMES[r.set]}"${r.reverse ? ' reverse="1"' : ''}${r.iconOnly ? ' showValue="0"' : ''}>` +
           `<cfvo type="percent" val="0"/>${cfvo(a, 'min')}${cfvo(b, 'max')}</iconSet></cfRule>`;
         break;
@@ -99,12 +122,9 @@ export function condFormatsXml(rules: CondFormat[], dxf: (l: CfLook) => number, 
         break;
       }
       case 'text': {
-        const t = quoteText(r.text);
-        const [type, op, f] = r.op === 'contains' ? ['containsText', 'containsText', `NOT(ISERROR(SEARCH(${t},${first})))`]
-          : r.op === 'notContains' ? ['notContainsText', 'notContains', `ISERROR(SEARCH(${t},${first}))`]
-          : r.op === 'begins' ? ['beginsWith', 'beginsWith', `LEFT(${first},LEN(${t}))=${t}`]
-          : ['endsWith', 'endsWith', `RIGHT(${first},LEN(${t}))=${t}`];
-        rule = withLook(`type="${type}" operator="${op}" text="${xmlAttr(r.text)}"`, `<formula>${xml(f)}</formula>`);
+        const [type, op] = r.op === 'contains' ? ['containsText', 'containsText'] : r.op === 'notContains' ? ['notContainsText', 'notContains']
+          : r.op === 'begins' ? ['beginsWith', 'beginsWith'] : ['endsWith', 'endsWith'];
+        rule = withLook(`type="${type}" operator="${op}" text="${xmlAttr(r.text)}"`, `<formula>${xml(textTest(r.op, r.text, first))}</formula>`);
         break;
       }
       case 'top':
@@ -197,12 +217,20 @@ export function readDxfs(styles: Document | null, colour: (el: Element | null) =
   });
 }
 
-const readCfvo = (el: Element): CfValue => {
+/**
+ * A limit of a color scale, data bar or icon set (18.3.1.11 cfvo), or null for one that is a cell or a formula
+ * (val="$D$1", or type="formula"; the Excel 2010 copy, x14:cfvo, has it in an xm:f instead of val), which this program can't hold: another limit in its place would shade the
+ * cells differently and be saved over the author's. Null too for a number that isn't there.
+ */
+const readCfvo = (el: Element): CfValue | null => {
   const type = el.getAttribute('type') ?? 'min';
-  const val = Number(el.getAttribute('val'));
   if (type === 'min' || type === 'max') return { type };
-  if (type === 'num' || type === 'percent' || type === 'percentile') return { type, value: Number.isFinite(val) ? val : 0 };
-  return { type: 'auto' };
+  if (type === 'autoMin' || type === 'autoMax') return { type: 'auto' };
+  const text = (el.getAttribute('val') ?? kid(el, 'f')?.textContent ?? '').trim(), val = Number(text);
+  if (!text || !Number.isFinite(val)) return null;
+  if (type === 'num' || type === 'percent' || type === 'percentile') return { type, value: val };
+  // (a formula that is only a number is that number)
+  return type === 'formula' ? { type: 'num', value: val } : null;
 };
 
 const BACK_OPS: Record<string, CfOp> = Object.fromEntries(Object.entries(CF_OPS).map(([k, v]) => [v, k as CfOp]));
@@ -233,27 +261,43 @@ function cellIsFormula(op: CfOp, first: string, formulas: string[]): string | nu
   return `=${first}${OP_SIGNS[op]}(${a})`;
 }
 
+/** An icon set rule (its iconSet element, or the Excel 2010 one), or null for a set or a limit this program can't hold. */
+function readIconSet(is: Element | null): CfRule | null {
+  const set = BACK_ICONS[is?.getAttribute('iconSet') ?? '3TrafficLights1'];
+  const vos = kids(is, 'cfvo');
+  // (custom="1", MS-XLSX x14:iconSet: each icon chosen by itself, from any set)
+  if (!set || vos.length !== 3 || onOff(is?.getAttribute('custom'))) return null;
+  const low = readCfvo(vos[1]), high = readCfvo(vos[2]);
+  if (!low || !high) return null;
+  return { kind: 'icons', set, limits: [low, high], ...(onOff(is?.getAttribute('reverse')) ? { reverse: true } : {}), ...(!onOff(is?.getAttribute('showValue'), true) ? { iconOnly: true } : {}) };
+}
+
+/** The ranges of a list of them (A1:A5 C1:C5). */
+const rangesOf = (sqref: string): Range[] => sqref.trim().split(/\s+/).map((s) => parseRange(s)).filter((r): r is Range => !!r);
+
 /** The conditional formatting of a worksheet, highest priority first. Rules this program can't hold are counted in `skipped`. */
 export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Element | null) => string | undefined): { rules: CondFormat[]; skipped: number } {
   const found: { priority: number; cf: CondFormat }[] = [];
   let skipped = 0;
-  // data bars Excel 2010 and later fill solid: its x14 copy of the rule, in the worksheet's extLst
-  // (MS-XLSX 2.6.21 x14:dataBar gradient="0"), named by the id in the rule's own extLst
-  const solidBars = new Set<string>();
-  for (const ext of kids(kid(ws, 'extLst'), 'ext')) {
-    for (const cfs of kids(ext, 'conditionalFormattings')) for (const x of kids(cfs, 'conditionalFormatting')) for (const r of kids(x, 'cfRule')) {
-      const id = r.getAttribute('id');
-      // (an xsd:boolean: "0" or "false")
-      const g = kid(r, 'dataBar')?.getAttribute('gradient');
-      if (id && r.getAttribute('type') === 'dataBar' && (g === '0' || g === 'false')) solidBars.add(id.toUpperCase());
-    }
-  }
   const x14Id = (c: Element): string | undefined => {
     for (const ext of kids(kid(c, 'extLst'), 'ext')) { const t = kid(ext, 'id')?.textContent?.trim(); if (t) return t.toUpperCase(); }
     return undefined;
   };
+  // the Excel 2010 copies of data bars (MS-XLSX 2.6.21 x14:dataBar), in the worksheet's extLst: Solid Fill
+  // (gradient="0") and Automatic limits are said only there. Each is named by the id in the rule's own extLst
+  const bars14 = new Map<string, Element>();
+  // and the rules Excel writes nowhere else (3 Stars, 3 Triangles, 5 Boxes, a set of chosen icons, a rule reading another sheet)
+  const only14: { rule: Element; sqref: string }[] = [];
+  const named = new Set(kids(ws, 'conditionalFormatting').flatMap((x) => kids(x, 'cfRule')).map(x14Id));
+  for (const ext of kids(kid(ws, 'extLst'), 'ext')) {
+    for (const cfs of kids(ext, 'conditionalFormattings')) for (const x of kids(cfs, 'conditionalFormatting')) for (const r of kids(x, 'cfRule')) {
+      const id = r.getAttribute('id'), db = kid(r, 'dataBar');
+      if (id && db && r.getAttribute('type') === 'dataBar') bars14.set(id.toUpperCase(), db);
+      if (!id || !named.has(id.toUpperCase())) only14.push({ rule: r, sqref: kid(x, 'sqref')?.textContent ?? '' });
+    }
+  }
   for (const el of kids(ws, 'conditionalFormatting')) {
-    const ranges = (el.getAttribute('sqref') ?? '').split(/\s+/).map((s) => parseRange(s)).filter((r): r is Range => !!r);
+    const ranges = rangesOf(el.getAttribute('sqref') ?? '');
     if (!ranges.length) continue;
     for (const c of kids(el, 'cfRule')) {
       const look = dxfs[Number(c.getAttribute('dxfId') ?? -1)] ?? {};
@@ -266,29 +310,25 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
         case 'colorScale': {
           const cs = kid(c, 'colorScale');
           const vos = kids(cs, 'cfvo'), cols = kids(cs, 'color');
-          if (vos.length >= 2 && cols.length === vos.length) rule = { kind: 'scale', stops: vos.map((v, i) => ({ at: readCfvo(v), color: colour(cols[i]) ?? '#ffffff' })) };
+          const ats = vos.map(readCfvo);
+          if (vos.length >= 2 && cols.length === vos.length && ats.every((v) => v !== null)) rule = { kind: 'scale', stops: ats.map((v, i) => ({ at: v!, color: colour(cols[i]) ?? '#ffffff' })) };
           break;
         }
         case 'dataBar': {
           const db = kid(c, 'dataBar');
-          const vos = kids(db, 'cfvo');
-          const min = vos[0] ? readCfvo(vos[0]) : undefined, max = vos[1] ? readCfvo(vos[1]) : undefined;
-          const id = x14Id(c);
-          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: !(id && solidBars.has(id)),
-            ...(min && min.type !== 'min' ? { min } : {}), ...(max && max.type !== 'max' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
+          const id = x14Id(c), db14 = id ? bars14.get(id) : undefined;
+          // (Lowest and Highest Value in the rule's own part are also what Excel writes for Automatic: its Excel 2010 copy says which)
+          const vos = kids(db, 'cfvo'), vos14 = kids(db14, 'cfvo');
+          const limit = (i: number) => { const v = vos[i] ? readCfvo(vos[i]) : undefined; return vos14.length === 2 && (!v || v.type === 'min' || v.type === 'max') ? readCfvo(vos14[i]) : v; };
+          const min = limit(0), max = limit(1);
+          if (min === null || max === null) break;
+          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: onOff(db14?.getAttribute('gradient'), true),
+            ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
           break;
         }
-        case 'iconSet': {
-          const is = kid(c, 'iconSet');
-          const name = is?.getAttribute('iconSet') ?? '3TrafficLights1';
-          const set = BACK_ICONS[name];
-          const vos = kids(is, 'cfvo');
-          if (set && vos.length === 3) {
-            rule = { kind: 'icons', set, limits: [readCfvo(vos[1]), readCfvo(vos[2])],
-              ...(is?.getAttribute('reverse') === '1' ? { reverse: true } : {}), ...(is?.getAttribute('showValue') === '0' ? { iconOnly: true } : {}) };
-          }
+        case 'iconSet':
+          rule = readIconSet(kid(c, 'iconSet'));
           break;
-        }
         case 'cellIs': {
           const op = BACK_OPS[c.getAttribute('operator') ?? ''];
           if (!op) break;
@@ -305,7 +345,14 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
         }
         case 'containsText': case 'notContainsText': case 'beginsWith': case 'endsWith': {
           const op = type === 'containsText' ? 'contains' : type === 'notContainsText' ? 'notContains' : type === 'beginsWith' ? 'begins' : 'ends';
-          rule = { kind: 'text', op, text: c.getAttribute('text') ?? '', look };
+          const text = c.getAttribute('text');
+          // The text attribute says the words only of a rule on typed words. "Text that Contains =$D$1" is in the
+          // rule's formula alone, which is the one Excel tests: kept as that formula where it isn't the one the
+          // words would give (18.3.1.10; brackets apart, which some programs put round each part)
+          const bare = (f: string) => sameFormula(f).replace(/[()]/g, '');
+          const top = cellName(minOf(ranges.map((R) => R.r1)), minOf(ranges.map((R) => R.c1)));
+          if (formulas[0] && (text === null || ![cellName(ranges[0].r1, ranges[0].c1), top].some((at) => [textTest, countedTest].some((test) => bare(test(op, text, at)) === bare(formulas[0]))))) rule = { kind: 'formula', formula: '=' + formulas[0], look };
+          else if (text !== null) rule = { kind: 'text', op, text, look };
           break;
         }
         case 'top10':
@@ -327,6 +374,13 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
       if (!rule) { skipped++; continue; }
       found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, c.getAttribute('stopIfTrue') === '1') });
     }
+  }
+  for (const { rule: c, sqref } of only14) {
+    const ranges = rangesOf(sqref);
+    if (!ranges.length) continue;
+    const rule = c.getAttribute('type') === 'iconSet' ? readIconSet(kid(c, 'iconSet')) : null;
+    if (!rule) { skipped++; continue; }
+    found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, c.getAttribute('stopIfTrue') === '1') });
   }
   found.sort((a, b) => a.priority - b.priority);
   return { rules: found.map((f) => f.cf), skipped };
@@ -420,11 +474,22 @@ export function sameRules(excel: CondFormat[], ours: CondFormat[]): boolean {
 /**
  * Which of Excel's rules (`excel`, as read) say what ours (`ours`, in the same order) say once
  * written, rule by rule; null when they are not the same rules (a rule added, taken out or moved
- * in Excel), when none of ours can be paired with Excel's.
+ * in Excel), when none of ours can be paired with Excel's. `older`: the file was saved here before
+ * what olderRule leaves out was given to Excel, so Excel's copy never said it and ours stays.
  */
-export function ruleMatches(excel: CondFormat[], ours: CondFormat[]): boolean[] | null {
+export function ruleMatches(excel: CondFormat[], ours: CondFormat[], older = false): boolean[] | null {
   if (excel.length !== ours.length || !ours.length) return null;
   const written = asWritten(ours);
   if (written.length !== excel.length) return null;
-  return written.map((x, i) => ruleKey(x) === ruleKey(excel[i]));
+  const as = (cf: CondFormat) => ruleKey(older ? olderRule(cf) : cf);
+  return written.map((x, i) => as(x) === as(excel[i]));
+}
+
+/** A rule as files saved here before ModelSheet.cfX14 said it: a data bar's Automatic limits as Lowest and Highest Value, 3 Stars as 3 Symbols. */
+function olderRule(cf: CondFormat): CondFormat {
+  const r = cf.rule;
+  if (r.kind === 'icons' && r.set === 'stars') return { ...cf, rule: { ...r, set: 'marks' } };
+  if (r.kind !== 'bar') return cf;
+  const { min, max, ...rest } = r;
+  return { ...cf, rule: { ...rest, ...(min && min.type !== 'min' ? { min } : {}), ...(max && max.type !== 'max' ? { max } : {}) } };
 }

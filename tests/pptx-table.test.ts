@@ -114,7 +114,7 @@ describe('tables in PowerPoint files', () => {
     expect(tableOf(bytes).table.style).toBe('pp-medium2-2');
     let xml = slideXml(bytes);
     expect(xml).toContain('<a:srgbClr val="00B050"/>');
-    xml = xml.replace(/\{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8\}/, '{69C7853C-536D-4A76-A0AE-DD22124D55A5}')
+    xml = xml.replace(/\{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0\}/, '{69C7853C-536D-4A76-A0AE-DD22124D55A5}')
       .replace(/<a:solidFill><a:srgbClr val="00B050"\/><\/a:solidFill><\/a:tcPr>/, '<a:noFill/></a:tcPr>');
     const { table } = tableOf(withSlide(bytes, xml));
     expect(table.rows[2][2].fill).not.toBe('#00b050');
@@ -199,7 +199,7 @@ describe('tables in PowerPoint files', () => {
     const rows = [...dom.getElementsByTagName('a:tr')].map((tr) => [...tr.children].filter((e) => e.localName === 'tc'));
     expect(rows[1][0].getAttribute('rowSpan')).toBe('2');
     expect(rows[2][0].getAttribute('vMerge')).toBe('1');
-    expect(xml).toContain('{21E4AEA4-8DFA-4A89-87EB-49C32662AFE8}');
+    expect(xml).toContain('{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}');
     expect(dom.getElementsByTagName('a:tblPr')[0].getAttribute('firstCol')).toBe('1');
     // the style's colours are written on the cells, so PowerPoint shows them whatever it knows
     expect(rows[0][0].getElementsByTagName('a:tcPr')[0].innerHTML).toContain('ED7D31');
