@@ -109,8 +109,10 @@ import {
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
+import { drawThings, type InkThing } from '../ai/ink-draw';
+import type { InkLine } from '../ai/ink-read';
 import { alongStroke, onText, structureUnder, textsUnder, type InkPlace, type InkText } from '../design/ink-snap';
-import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
+import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHandwriting, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
 import { isEmptyText } from '../deck/deck';
@@ -1153,6 +1155,24 @@ export class Editor {
   /** The selected lines of ink. */
   selectedInk(): Shape[] {
     return [...this.sel.shapes].map((id) => this.doc.shapes.get(id)).filter((s): s is Shape => isInk(s));
+  }
+
+  /** The handwriting selected (not highlighter lines), each line where it is on the page: what Convert Ink with AI reads. */
+  handwriting(): InkLine[] {
+    return this.selectedInk().filter(isHandwriting).map((s) => {
+      const { width, pts } = inkLine(s)!, turn = shapeTurn(s), mid = shapeMid(s);
+      return { id: s.id, width, pts: turn ? pts.map((p) => turnAbout(p, mid, turn)) : pts };
+    });
+  }
+
+  /** Convert Ink with AI: what was read from ink, drawn in its place in one step and selected. */
+  convertInk(things: InkThing[], ink: number[], within?: Partial<Rect>): void {
+    const { doc } = this;
+    doc.edit('Convert Ink', () => {
+      for (const id of ink) doc.removeShape(id);
+      this.sel = drawThings(doc, things, within);
+    });
+    this.changed();
   }
 
   /** The Pen or the Highlighter is the tool (ink still selected then, by Undo or Redo, is not what the options change). */

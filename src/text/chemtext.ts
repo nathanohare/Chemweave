@@ -142,6 +142,18 @@ export function formulaMatches(text: string, leave: ReadonlySet<string> = new Se
   return out;
 }
 
+/**
+ * The formulas in chemistry written at an arrow or on its own (K2CO3, 80-90 °C, H2), rather than in a
+ * paragraph: a word that is only H2, O2 or N2 is the gas, and a number before a formula (2 H2O, 2H2O,
+ * CuSO4·5H2O) counts it.
+ */
+export function drawnFormulas(text: string): Found[] {
+  const t = text.replace(/(^|[\s(·⋅•])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
+  const gases = [...t.matchAll(/(^|[\s(,/])([HDNOF]2)(?![^\s),;/])/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  const found = formulaMatches(t);
+  return [...found, ...gases.filter((g) => !found.some((f) => f.start === g.start))].sort((a, b) => a.start - b.start);
+}
+
 /** Is this word on its own a formula whose digits should be subscripts? */
 export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
