@@ -3339,8 +3339,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (same) {
           // (a copy of it made in Excel carries the same cell and data: left out, and said, unless its cell was copied with it and is a structure too)
           const key = ref ?? `${print}@${o.at?.join(',') ?? ''}`;
-          if (ownSeen.has(key) && !over) ownCopies++;
-          ownSeen.add(key);
+          const there = `at ${home?.join(',') ?? ''}`;
+          if (ownSeen.has(key) && (!over || ownSeen.has(there))) ownCopies++;
+          ownSeen.add(key).add(there);
           return false;
         }
         // changed in ChemDraw from Excel: the cell's structure as ChemDraw saved it, where it can be read
