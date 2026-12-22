@@ -191,7 +191,7 @@ export function fixInk(page: HTMLElement): boolean {
 
 const alphaOf = (v: string) => (v === '' || !Number.isFinite(Number(v)) ? 1 : Number(v));
 // duplicate-ok: the part two boxes share, where scheme-arrange's union is the box round both
-const meet = (a: InkBox, b: InkBox | null): InkBox => (b ? { x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), x2: Math.min(a.x2, b.x2), y2: Math.min(a.y2, b.y2) } : a);
+export const meet = (a: InkBox, b: InkBox | null): InkBox => (b ? { x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), x2: Math.min(a.x2, b.x2), y2: Math.min(a.y2, b.y2) } : a);
 
 /** Points along a mark on the page, about 4 pixels apart, a line's at both its sides (one lying along a shape's edge is on both); those cut off with the slide it is on are left out. */
 function samples(el: SVGGeometryElement, box: InkBox): [number, number][] {
