@@ -356,7 +356,7 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
  * all of them can't be read, so a peak they would name is not taken for one nothing explains.
  */
 export async function importedForCheck(read: (() => Promise<string | null>) | undefined): Promise<{ json: string | null; note: string }> {
-  const note = (what: string) => `${what} could not be read, so a peak in them is not named here.`;
+  const note = (what: string, where = 'them') => `${what} could not be read, so a peak in ${where} is not named here.`;
   let json: string | null = null;
   try {
     json = (await read?.()) ?? null;
@@ -364,7 +364,7 @@ export async function importedForCheck(read: (() => Promise<string | null>) | un
     const list = JSON.parse(json) as unknown;
     if (!Array.isArray(list)) throw new Error('not a list of tables');
     const good = list.filter(isKbTable), bad = list.length - good.length;
-    return bad ? { json: JSON.stringify(good), note: note(`${bad} of the ${list.length} tables you imported into the Knowledge Base`) } : { json, note: '' };
+    return bad ? { json: JSON.stringify(good), note: list.length === 1 ? note('The table you imported into the Knowledge Base', 'it') : note(`${bad} of the ${list.length} tables you imported into the Knowledge Base`) } : { json, note: '' };
   } catch {
     return { json: null, note: note('The tables you imported into the Knowledge Base') };
   }

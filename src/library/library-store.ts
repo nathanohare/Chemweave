@@ -237,12 +237,14 @@ export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void
 
 /**
  * Write `mine` to a place, merged with what is there: read, merge, write, and read back. Gives the
- * library as written, and its text.
+ * library as written, and its text. `overBlank`: a file with nothing in it is taken for none and
+ * written over (the person said so); otherwise it stops the save.
  */
-async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ merged: LibraryData; text: string }> {
+async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false): Promise<{ merged: LibraryData; text: string }> {
   // what is there now; if it can't be read (a cloud folder not synced, a file half written),
   // nothing is written over it: the changes wait here, and are saved with the next change
-  let text = await place.read();
+  const read = () => place.read().catch((e: unknown) => { if (overBlank && e instanceof BlankLibraryError) return null; throw e; });
+  let text = await read();
   let merged: LibraryData, text2: string;
   for (let i = 0, last = false; ; i++) {
     const problem = text?.trim() ? libraryTextProblem(text) : null;
@@ -255,7 +257,7 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
     // before writing, and if it changed, merge what is there now (a few times at most). That
     // read failing stops the save too (a file that appeared and is locked, a folder gone): it
     // is never taken for the file as first read, which may have been none
-    const now = await place.read();
+    const now = await read();
     if (now === text) break;
     text = now;
     // (still changing after a few reads: what was read last is checked and merged too, then written)
@@ -266,7 +268,8 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
   // wrote is merged in and written again (a few times at most). Without a lock on the file
   // (which a cloud folder can't give) this makes a lost change much less likely, not impossible
   for (let i = 0; i < 3; i++) {
-    const back = await place.read().catch(() => null);
+    // (one emptied since, as by a sync program or a power cut, doesn't hold what was saved: this save failed)
+    const back = await place.read().catch((e: unknown) => { if (e instanceof BlankLibraryError) throw e; return null; });
     if (!back?.trim() || back === text2) break;
     // (a file this version must not write over took this one's place: what was saved here isn't in it, so this save failed)
     const problem = libraryTextProblem(back);
@@ -287,6 +290,16 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
  */
 export function moveLibrary(lib: Pick<Library, 'moveTo'>, store: KeepStore, place: LibraryPlace, choice: PlaceChoice): Promise<string> {
   return lib.moveTo(place, () => writePlaceChoice(store, choice));
+}
+
+/**
+ * Library Location ▸ On this computer: move the library to the app's own folder. Null when it is
+ * kept there already and that is the choice too: after a move whose choice couldn't be kept, the
+ * two differ, and it is where the library is now that counts.
+ */
+export async function moveLibraryHome(lib: Pick<Library, 'moveTo' | 'place'>, store: KeepStore, choice: PlaceChoice): Promise<string | null> {
+  if (!choice.folder && !lib.place.folder) return null;
+  return moveLibrary(lib, store, storePlace(store), { folder: null });
 }
 
 /** Wait for `p` to settle, either way, but no longer than `ms`: false when it hasn't by then. */
@@ -321,6 +334,8 @@ export class Library {
   private readWhy = '';
   /** A save failed: changes here are still to be written (tried again a while later, and on closing). */
   private unsaved = false;
+  /** Saves asked for and not over yet. */
+  private writes = 0;
 
   /** `retryMs`: how long after a failed save it is tried again. `waitMs`: how long a move and a PDF being attached wait for each other. */
   constructor(public place: LibraryPlace, private delayMs = 800, private retryMs = 30_000, private waitMs = 60_000) {}
@@ -333,6 +348,9 @@ export class Library {
   /** Why changes made here aren't saved, while they aren't and the last read or save failed, or ''. */
   get unsavedWhy(): string { return this.unsaved || this.timer ? this.problem : ''; }
 
+  /** Whether changes made here aren't written yet: waiting for their save, being saved, or couldn't be saved. Closing the page now would lose them. */
+  get unwritten(): boolean { return this.timer !== null || this.unsaved || this.writes > 0; }
+
   /** Why the library couldn't be read, when the last read of it failed (whatever became of a save since, unless it worked), or ''. */
   get unreadWhy(): string { return this.readWhy && `Your library could not be read: ${this.readWhy}`; }
 
@@ -343,8 +361,7 @@ export class Library {
 
   /** Start a new library in a file that is blank, holding what is here now (a file that isn't blank any more is merged, not written over). */
   async startNew(): Promise<void> {
-    if (await this.isBlank()) await this.place.write(libraryText(emptyLibrary()));
-    await this.saveNow();
+    await this.saveNow(true);
     if (this.problem) throw new Error(this.problem);
   }
 
@@ -620,13 +637,14 @@ export class Library {
     this.timer = setTimeout(() => { this.timer = null; void this.saveNow(); }, this.delayMs);
   }
 
-  /** Save now: read what is there, merge, write. */
-  saveNow(): Promise<void> {
+  /** Save now: read what is there, merge, write. `overBlank`: also over a file with nothing in it (startNew). */
+  saveNow(overBlank = false): Promise<void> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.writes++;
     this.saving = this.saving.then(async () => {
       try {
         const mine = this.data;
-        const { merged, text } = await writeMerged(this.place, mine);
+        const { merged, text } = await writeMerged(this.place, mine, overBlank);
         // what came from elsewhere shows here too: new items, and items changed on another computer
         const came = text !== libraryText(pruneDeleted(mine));
         // a change made while the file was written stays (its own save, queued by change(), writes it)
@@ -645,6 +663,8 @@ export class Library {
         if (!this.timer) this.timer = setTimeout(() => { this.timer = null; void this.saveNow(); }, this.retryMs);
         // (the windows are redrawn when there is something new to say, not at each try)
         if (this.problem !== was) this.tell();
+      } finally {
+        this.writes--;
       }
     });
     return this.saving;

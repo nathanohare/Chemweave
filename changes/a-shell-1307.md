@@ -1,6 +1,6 @@
 Fixed: Files: Restore Version on a workbook saved here as .csv first keeps a version with everything in it (formatting, formulas, other sheets), instead of skipping it because the .csv on disk was a version already.
 Fixed: Files: Restore Version first keeps a version of what the tab has when its file on disk was changed or replaced since it was opened or saved.
-Fixed: Files: a file whose time and size couldn't be read as it was opened is marked, so the first Save asks before writing over it.
+Fixed: Files: a file whose time and size couldn't be read as it was opened or reloaded is marked, so the first Save asks before writing over it.
 Fixed: Library: a save that finds, on its last try, a library written by a newer version of Chemweave leaves that file alone and says so, instead of replacing it.
 Fixed: Library: a save made while another computer keeps writing the same library file merges what its last read found before it writes, instead of leaving those entries out.
 Fixed: Library: Sync with Zotero brings the same changes again next time when the library with them couldn't be kept, because a newer Chemweave's library took its place just after the save.
@@ -16,7 +16,7 @@ Fixed: Slides: a click outside a window while a ribbon list, a Smart Scheme form
 Fixed: Slides: Esc closes the References box also while a tip is left showing in another window.
 Fixed: Import Structures: an AI model's answer that isn't quite JSON is read past a mention of "smiles" with no value and past a first try broken off, and its \/ and \u escapes are read.
 Fixed: Import Structures: CD2Cl2 read from a picture as "CD,Cl," gets both its subscripts back, as does CH2Cl2 in closed brackets or before a slash ("CH,Cl,/MeOH"); CD3OD, CD3CN, (CD3)2SO, CDCl3 and CHCl3 read the same way get their 3.
-Fixed: Canvas: a Newman or sawhorse projection writes the isotopes in its groups (D, CDO, CO2D, N(CD3)2, ¹³CH3, C¹⁸OOH) instead of the plain group's name, or R* for a labeled group too long to write; a sawhorse keeps each one on its own atom, so its formula and mass are right. On the left, a label ending in R* (OR* typed by hand too) is turned round as OR is: R*O, the bond at the O.
+Fixed: Canvas: a Newman or sawhorse projection writes the isotopes in its groups (D, CDO, CO2D, N(CD3)2, ¹³CH3, C¹⁸OOH, ¹H) instead of the plain group's name, or R* for a labeled group too long to write; a sawhorse keeps each one on its own atom, so its formula and mass are right. On the left, a label ending in R* (OR* typed by hand too) is turned round as OR is: R*O, the bond at the O.
 Fixed: CDXML files: opening a file no longer gives a label typed later the group of one in the file when that label is a formula with an R in it (NR over an azide) or its group has isotopes the label doesn't show; and the mass number of a labeled atom written with D or T on it (¹⁸OD, ¹⁵ND2) is kept on the O or N.
 Fixed: Canvas: Check Accessibility no longer lists structures in a hidden figure, which Go To then selected unseen.
 Fixed: Assistant: turning on Local Only, or turning the Assistant off, while a question is being prepared stops the question, which goes back in the box.

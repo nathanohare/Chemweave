@@ -442,7 +442,7 @@ import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, 
 import { keepStore, keptWritten, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
-import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
+import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
@@ -8802,7 +8802,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   try {
     const dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
-    await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: written.extension, mime: 'application/octet-stream' });
+    await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: written.extension, mime: 'application/octet-stream' }, { own: true });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
   } catch (e) {
@@ -8852,8 +8852,8 @@ function useLibrary(): Promise<Library> {
   })());
 }
 library.onChange(() => { referencesWindow.fill(); });
-// (in a browser, changes to it that couldn't be saved are asked about, as unsaved tabs are; the desktop app asks as its window closes)
-window.addEventListener('beforeunload', (e) => { if (!isTauri() && library.unsavedWhy) e.preventDefault(); void library.flush(); });
+// (in a browser, changes to it that aren't written yet are asked about, as unsaved tabs are; the desktop app asks as its window closes)
+window.addEventListener('beforeunload', (e) => { if (!isTauri() && library.unwritten) e.preventDefault(); void library.flush(); });
 
 /** A web address's text: the desktop app reads it itself, a browser where the site allows it (PubMed and Zotero do). */
 async function webText(url: string, headers?: Record<string, string>): Promise<string> {
@@ -8920,14 +8920,14 @@ async function libraryLocation(): Promise<void> {
   }
   const where = await lib.place.where().catch(() => '');
   const got = await ask('Library Location', [{
-    name: 'place', label: 'Keep it', value: choice.folder ? 'folder' : 'here',
+    name: 'place', label: 'Keep it', value: lib.place.folder ?? choice.folder ? 'folder' : 'here',
     options: [{ value: 'here', label: 'On this computer (the app\'s own folder)' }, { value: 'folder', label: 'In a folder I choose (OneDrive, a lab drive)…' }],
   }], { ok: 'Continue', note: `Now: ${where}. In a folder, the library is one file (${LIBRARY_FILE}) with its PDFs in a folder beside it; every computer that keeps it there shares it, and changes made on two at once are merged. What is in the library now goes with it.` });
   if (!got) return;
   if (got.place === 'here') {
-    if (!choice.folder) return;
-    let note: string;
-    try { note = await moveLibrary(lib, keepStore(), storePlace(keepStore()), { folder: null }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+    let note: string | null;
+    try { note = await moveLibraryHome(lib, keepStore(), choice); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+    if (note === null) return;
     // (what was last read of it, when the folder's file can't be read any more)
     flash(note ? `Your library is kept on this computer now. ${note}` : 'Your library is kept on this computer now (what was in the folder came with it).', note ? 15000 : 6000);
     return;
@@ -10734,7 +10734,7 @@ async function batchConvert(): Promise<void> {
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
         // into a folder, each file is written as it is made: a big batch of high-resolution pictures is never all in memory
-        try { const name = await freeBatchName(it.name, format, used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE); } finally { releaseBatchName(folder, name); } }
+        try { const name = await freeBatchName(it.name, format, used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(name) }, name, bytes, ZIP_TYPE, { own: true }); } finally { releaseBatchName(folder, name); } }
         catch (e) { await showError(`Could not save the converted files: ${e instanceof Error ? e.message : String(e)}`); return; }
       } else out.push({ stem: it.name, bytes });
       done++;
@@ -10745,7 +10745,7 @@ async function batchConvert(): Promise<void> {
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
-      if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }); } finally { releaseBatchName(folder, smiName); } }
+      if (folder) { smiName = await freeBatchName('converted', 'smi', used, taken, folder); try { await writeFile({ kind: 'path', path: inFolder(smiName) }, smiName, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' }, { own: true }); } finally { releaseBatchName(folder, smiName); } }
       else await writeFile(zipTarget!.ref, zipTarget!.name, text, { description: 'SMILES list', extension: 'smi', mime: 'text/plain' });
     } else if (!folder) {
       const zip: Record<string, Uint8Array> = {};

@@ -14,3 +14,5 @@ Fixed: Desktop app: saving a file opened through a symbolic link changes the fil
 Fixed: Desktop app (Linux): opening a file whose name is not valid Unicode no longer stops Chemweave from starting. That file is skipped.
 Fixed: Desktop app: when a network drive is slow or away as a file or Chemweave is closed, the lock file left beside the file is taken away at a later start, once the drive can be reached, so others are no longer told the file is still open.
 Under the hood: The page keeps the order of writes to one kept copy or lock file now that the desktop shell does them on several threads, and closing or updating gives lock files, recovery copies and kept copies still being written 10 seconds in all.
+Under the hood: files Chemweave names itself (the library and its PDFs, kept copies) are written in their own place, as before.
+Under the hood: a test copy of the app also leaves the Word registration alone as it starts.

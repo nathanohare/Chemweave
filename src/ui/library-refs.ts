@@ -12,6 +12,7 @@ import type { Library } from '../library/library-store';
 import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
 import type { HolderPanelContext, RefHolder } from './references-dialog';
 import { ask } from './ask';
+import { notSavedYet } from './message-wait';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -260,7 +261,8 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     }
     ctx.refresh();
     if (!kept) { ctx.flash('The reference isn’t in your library any more, so the PDF was not attached.', 8000); return; }
-    ctx.flash(`Kept ${f.name} with the reference. Open PDF opens it.`);
+    const unsaved = notSavedYet(lib.unsavedWhy);
+    ctx.flash(`Kept ${f.name} with the reference. Open PDF opens it.${unsaved}`, unsaved ? 9000 : undefined);
   };
 
   const openPdf = async () => {

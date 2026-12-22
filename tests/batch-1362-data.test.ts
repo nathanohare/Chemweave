@@ -85,11 +85,18 @@ describe('Export as SD File: text typed in the structure column', () => {
     const other = [0, 1, 2].find((c) => s.shownText(0, c).trim() === 'Yield')!;
     wb.build(() => { s.setInput(3, col, 'Yields are of isolated material.'); s.setInput(4, col, 'Run at room temperature.'); });
     expect(parseSdf(sdfText(s, wb.drawingStyle)).map((r) => r.data)).toEqual([[['Yield', '85']]]);
-    // (with a value beside it, it is a record wherever it is)
+    // (with a value beside it, it is a record wherever it is, and what is above it is in the table, not under it)
     wb.build(() => { s.setInput(6, col, 'pending'); s.setInput(6, other, '40'); });
     const recs = parseSdf(sdfText(s, wb.drawingStyle));
-    expect(recs).toHaveLength(2);
-    expect(recs[1].data.map(([, v]) => v).sort()).toEqual(['40', 'pending']);
+    expect(recs).toHaveLength(4);
+    expect(recs[3].data.map(([, v]) => v).sort()).toEqual(['40', 'pending']);
+  });
+  it('is written also after an empty row, when a record comes after it', () => {
+    const wb = book(), s = wb.sheet;
+    const col = [0, 1, 2].find((c) => s.cell(1, c)?.structure)!;
+    const other = [0, 1, 2].find((c) => s.shownText(0, c).trim() === 'Yield')!;
+    wb.build(() => { s.setInput(3, col, 'pending'); s.setInput(4, other, '40'); s.setInput(6, col, 'Yields are of isolated material.'); });
+    expect(parseSdf(sdfText(s, wb.drawingStyle)).map((r) => r.data.map(([, v]) => v))).toEqual([['85'], ['pending'], ['40']]);
   });
   it('a record with a structure gets no such item', () => {
     const wb = book();

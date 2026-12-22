@@ -461,7 +461,8 @@ export class KnowledgeBaseWindow {
       if (!Array.isArray(got)) throw new Error('not a list of tables');
       const good = got.filter(isKbTable), bad = got.length - good.length;
       for (const t of good) this.tables.push({ ...t, personal: true });
-      if (bad) this.host.flash(`${bad} of the ${got.length} tables you imported could not be read, so ${bad === 1 ? 'it isn\'t' : 'they aren\'t'} shown. ${bad === 1 ? 'It stays' : 'They stay'} in the file with the others.`, 9000);
+      if (bad && got.length === 1) this.host.flash('The table you imported could not be read, so it isn\'t shown. It stays in the file.', 9000);
+      else if (bad) this.host.flash(`${bad} of the ${got.length} tables you imported could not be read, so ${bad === 1 ? 'it isn\'t' : 'they aren\'t'} shown. ${bad === 1 ? 'It stays' : 'They stay'} in the file with the others.`, 9000);
     } catch {
       // (tables are kept but can't be read, or are damaged: said, so they don't seem never to have been imported)
       this.host.flash('The tables you imported could not be read, so they aren\'t shown. If their file is damaged, importing a table keeps a copy of it, then starts a new list.', 9000);

@@ -97,6 +97,20 @@ describe('File ▸ Open ▸ a file whose time and size couldn’t be read first'
     expect(ws.active.stampUnknown).toBe(false);
     expect(await keeper.beforeWrite(ws.active, ws.active.ref, 'b.cdxml', 'saved')).toBe('go');
   });
+  it('is marked when it is reloaded, too', async () => {
+    const ws = workspace();
+    expect(await ws.openBytes(bytes(CDXML), 'a.cdxml', { kind: 'path', path: '/w/a.cdxml' }, 'a.cdxml', { modified: 1000, size: 10 })).toBe(true);
+    const prefs = { ...DEFAULT_KEEP, versionsKeep: 0, recoveryMinutes: 0 };
+    const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+    disk.bytes = bytes(CDXML);
+    expect(await keeper.reload(ws.active)).toBe(true);
+    expect([ws.active.stamp, ws.active.stampUnknown]).toEqual([null, true]);
+    disk.stamp = { modified: 2000, size: 10 };
+    expect(await keeper.beforeWrite(ws.active, ws.active.ref, 'a.cdxml', 'saved')).toBe('save-as');
+    // (reloaded again with its stamp: nothing to ask)
+    expect(await keeper.reload(ws.active)).toBe(true);
+    expect(await keeper.beforeWrite(ws.active, ws.active.ref, 'a.cdxml', 'saved')).toBe('go');
+  });
 });
 
 const ref = (id: string, modified = 1): LibReference => ({ ...blankRef('article', id), title: id, added: 1, modified });

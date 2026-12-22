@@ -58,13 +58,14 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 }
 
 /// Save a file the user chose. The text goes to a temporary file next to it first, so a
-/// failed save (full disk, lost network drive) never leaves a half-written drawing.
+/// failed save (full disk, lost network drive) never leaves a half-written drawing. `chosen`: the
+/// person chose this file (Save, Save As, an export); without it, it is one the app names itself.
 #[tauri::command(async)]
-fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Result<(), String> {
+fn write_text_file(app: tauri::AppHandle, path: String, contents: String, chosen: Option<bool>) -> Result<(), String> {
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_bytes(&path, contents.as_bytes())
+    write_file(&path, contents.as_bytes(), chosen.unwrap_or(false))
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
@@ -261,7 +262,8 @@ pub(crate) fn open_without_waiting(path: &std::path::Path) -> std::io::Result<st
 }
 
 /// Save bytes to a file the user chose. The page sends the bytes as they are, with the path
-/// in a "path" header (percent-encoded, since headers only carry plain ASCII).
+/// in a "path" header (percent-encoded, since headers only carry plain ASCII). A "chosen" header
+/// says the person chose the file, as in write_text_file.
 #[tauri::command(async)]
 fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -276,7 +278,7 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
     test_copy::may_change(&path)?;
     ai::guard_key_file(&app, &path)?;
     folders::not_through_project_link(std::path::Path::new(&path))?;
-    write_bytes(&path, bytes)
+    write_file(&path, bytes, request.headers().contains_key("chosen"))
 }
 
 fn percent_decode(s: &str) -> Result<String, String> {
@@ -296,7 +298,18 @@ fn percent_decode(s: &str) -> Result<String, String> {
     String::from_utf8(out).map_err(|_| "bad file name".into())
 }
 
-/// Write through a temporary file next to the target, so a failed save never leaves half a file.
+/// Write a file: one the person chose where save_target says (a link's own file), one the app names
+/// itself in its own place.
+fn write_file(path: &str, bytes: &[u8], chosen: bool) -> Result<(), String> {
+    if !chosen {
+        return write_bytes(path, bytes);
+    }
+    refuse_device(path, cfg!(windows))?;
+    write_at(path, &folders::save_target(std::path::Path::new(path))?, bytes)
+}
+
+/// Write a file in its own place: what is at `path`, a link too, is replaced by it.
+/// It goes through a temporary file next to the target, so a failed save never leaves half a file.
 /// The temporary file's name is its own for each save (saves run on several threads now, and two to
 /// one path must not write the same file).
 fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -304,19 +317,28 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(1);
+    refuse_device(path, refuse_devices)?;
+    write_at(path, std::path::Path::new(path), bytes)
+}
+
+/// An error for a path that is a Windows pipe or device.
+fn refuse_device(path: &str, refuse_devices: bool) -> Result<(), String> {
     if refuse_devices && windows_device_path(path) {
         return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
     }
-    // (the file a symbolic link leads to, not the link)
-    let target = folders::save_target(std::path::Path::new(path))?;
-    let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
+    Ok(())
+}
+
+/// The write itself, at `target`; `path` is the name a failure is said with.
+fn write_at(path: &str, target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let tmp = temp_beside(target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
     // (made with the target's permissions, so a private file stays private)
-    folders::create_replacing(&tmp, &target)
+    folders::create_replacing(&tmp, target)
         .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .and_then(|_| folders::rename_retrying(&tmp, &target))
+        .and_then(|_| folders::rename_retrying(&tmp, target))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("Could not save {path}: {e}")
@@ -830,7 +852,7 @@ mod tests {
         let (file, link) = (dir.join("real").join("a.cdxml"), dir.join("a.cdxml"));
         std::fs::write(&file, "before").unwrap();
         std::os::unix::fs::symlink(&file, &link).unwrap();
-        super::write_bytes(&link.to_string_lossy(), b"after").unwrap();
+        super::write_file(&link.to_string_lossy(), b"after", true).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 1);
@@ -839,7 +861,7 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(project.join("project.json"), "{}").unwrap();
         std::os::unix::fs::symlink(&file, project.join("scheme.cdxml")).unwrap();
-        super::write_bytes(&project.join("scheme.cdxml").to_string_lossy(), b"project").unwrap();
+        super::write_file(&project.join("scheme.cdxml").to_string_lossy(), b"project", true).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
         assert_eq!(std::fs::read_to_string(project.join("scheme.cdxml")).unwrap(), "project");
         assert!(!std::fs::symlink_metadata(project.join("scheme.cdxml")).unwrap().file_type().is_symlink());
@@ -850,6 +872,30 @@ mod tests {
         super::si_file::pack(&project, &by_link, &[]).unwrap();
         assert!(std::fs::read(&packed).unwrap().starts_with(b"PK"));
         assert!(std::fs::symlink_metadata(&by_link).unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_the_app_names_itself_are_written_in_their_own_place() {
+        let dir = std::env::temp_dir().join(format!("ci-save-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let (other, own) = (dir.join("real").join("other.pdf"), dir.join("ref-1.pdf"));
+        std::fs::write(&other, "other").unwrap();
+        std::os::unix::fs::symlink(&other, &own).unwrap();
+        super::write_file(&own.to_string_lossy(), b"own", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&own).unwrap(), "own");
+        assert!(!std::fs::symlink_metadata(&own).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "other");
+        // a library in a folder reached through a link stays in that folder, first save and later ones
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("shared")).unwrap();
+        for text in ["one", "two"] {
+            super::write_file(&dir.join("shared").join("Library.json").to_string_lossy(), text.as_bytes(), false).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("real").join("Library.json")).unwrap(), text);
+        }
+        assert!(std::fs::symlink_metadata(dir.join("shared")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

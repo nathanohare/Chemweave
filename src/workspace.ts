@@ -512,6 +512,8 @@ export class Workspace {
 
   /** Show another tab. */
   activate(tab: Tab, opened = false): void {
+    // (one closed meanwhile, as while files were opened: its work would be counted nowhere)
+    if (!this.tabs.includes(tab)) return;
     // a canvas live beside a document or sheet: the document or sheet shows, with the canvas beside having the keys
     const beside = this.besideOf(tab);
     if (!opened && tab.mode === 'drawing' && beside && bothLive(tab.mode, beside.mode) && this.tabs.includes(beside)) {
@@ -1769,8 +1771,8 @@ export class Workspace {
     return this.writing.has(tab) || this.savingAs.has(tab);
   }
 
-  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = []): Promise<boolean> {
+  /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. `own`: the app made the name up (io/files.ts writeFile). */
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = [], own = false): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -1786,7 +1788,7 @@ export class Workspace {
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
-      } else got = await this.writeOnce(tab, ref, name, how, going, said);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said, own);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
@@ -1811,7 +1813,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = []): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = [], own = false): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -1859,7 +1861,7 @@ export class Workspace {
       // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
       // stops before writing over the file)
       if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
-      await writeFile(ref, name, enc.data, enc.type);
+      await writeFile(ref, name, enc.data, enc.type, { own });
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, formatsOf(tab.book));
       if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
@@ -1942,7 +1944,7 @@ export class Workspace {
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);
-        if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name))) return false;
+        if (!(await this.writeTo(t, { kind: 'path', path: joinPath(folder, name) }, name, 'saved', [], true))) return false;
       } else if (t.dirty && opts.saveChanges) {
         if (!(await this.save(t))) return false;
       }
@@ -2052,7 +2054,12 @@ export class Workspace {
       last = made.at(-1) ?? last;
     }
     // the split screen (the first one listed: workspaces saved before split screen could list one per
-    // document, sheet or deck, each with a canvas on its right), then the tab that was showing
+    // document, sheet or deck, each with a canvas on its right), then the tab that was showing.
+    // Only tabs still open: the person may have closed some while the others were read
+    const n = opened.filter((t) => t).length;
+    opened.forEach((t, i) => { if (t && !this.tabs.includes(t)) opened[i] = null; });
+    for (const t of added) if (!this.tabs.includes(t)) added.delete(t);
+    if (last && !this.tabs.includes(last)) last = this.tabs.filter((t) => added.has(t)).at(-1) ?? null;
     const show = opened[list.active] ?? opened.find((t) => t);
     let pair: SplitPair<Tab> | null = null;
     list.tabs.forEach((e, i) => {
@@ -2076,7 +2083,6 @@ export class Workspace {
     this.workspacePath = this.listedNotOpened ? null : path;
     this.partWorkspace = this.listedNotOpened ? path : null;
     this.hooks.remember?.(path);
-    const n = opened.filter((t) => t).length;
     this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : '') + (failed.length ? ` Could not be opened: ${failed.join(', ')}.` : '') + (copies.length ? ` Not opened as the file itself: ${copies.join(', ')}.` : '') + (this.listedNotOpened ? ` Save Workspace asks where to save and offers another name, so that ${baseName(path)} keeps its list.` : ''), this.listedNotOpened ? 15000 : 4000);
   }
 }

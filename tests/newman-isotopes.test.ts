@@ -185,6 +185,20 @@ describe('isotopes on a sawhorse projection', () => {
     expect(bad).toEqual([]);
   });
 
+  it('keeps a hydrogen given its mass, ¹H, on a group of one atom', () => {
+    const bad: string[] = [];
+    for (const [smi, mass, hs] of [['C', 0, [1, 2, 2]], ['C', 0, [1]], ['C', 0, [1, 1, 1]], ['C', 0, [1, 2, 3]], ['C', 13, [1]], ['N', 0, [1]], ['N', 15, [1, 2]], ['O', 0, [1]], ['O', 18, [1]], ['S', 0, [1]], ['[NH3+]', 0, [1, 2]]] as [string, number, number[]][]) for (const side of ['left', 'right'] as const) {
+      const m = twoKinds(smi, mass, hs), want = JSON.stringify(nuclides(m)), { doc, g } = draw(m, 'sawhorse', side), back = readCdxml(writeCdxml(doc)).doc;
+      for (const [when, d] of [['drawn', doc], ['opened', back]] as const) {
+        const ex = toMolfile(d, d.atoms.keys()), got = JSON.stringify(drawnNuclides(ex.molblock));
+        const rd = RDKit.get_mol(ex.molblock), smiles = rd ? String(rd.get_smiles()) : '';
+        rd?.delete();
+        if (ex.generic.length || got !== want || !smiles || smiles.includes('*')) bad.push(`${g.label} ${side} ${when}: ${got} ${smiles}, not ${want}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('never writes iPr right after a T, which would read as titanium', () => {
     for (const [smi, hs, text] of [['CC(C)C', [3], 'CHTCH(CH3)2'], ['NC(C)C', [3], 'NTCH(CH3)2'], ['CC(C)C', [3, 3], 'CT2iPr'], ['CC(C)C', [2], 'CHDiPr']] as [string, number[], string][]) {
       const m = twoKinds(smi, 0, hs);

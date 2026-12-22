@@ -18,7 +18,7 @@ function starsAsR(molblock: string): string {
   if (!stars.size) return molblock;
   const degree = new Map<string, number>(), centers: string[][] = [];
   // (a bond's line: its number, type and two atoms, then what else it has)
-  for (const [, a, b, more] of (molblock.split('M  V30 BEGIN BOND')[1] ?? '').matchAll(/^M {2}V30 \d+ \d+ (\d+) (\d+)(.*)$/gm)) {
+  for (const [, a, b, more] of (molblock.split('M  V30 BEGIN BOND')[1] ?? '').matchAll(/^M {2}V30 \d+ \d+ (\d+) (\d+)(.*)/gm)) {
     for (const k of [a, b]) degree.set(k, (degree.get(k) ?? 0) + 1);
     if (more.includes('ENDPTS=')) centers.push([a, b].filter((k) => stars.has(k)));
   }

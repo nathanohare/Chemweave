@@ -466,7 +466,8 @@ export function groupName(mol: NewmanMol, a: number, from: number, drawn: string
  * group with isotopes in it, each kept on its atom, D and T as atoms of their own
  * ([N+]([2H])([2H])[2H]), rings included. Undefined for any other group: one written by its known
  * name, a charged one with a ring in it, which stays the generic group it was, and an uncharged
- * atom with only hydrogens (CD3, ¹⁵NH2), which its label and the atom's own mass number say.
+ * atom with only H, D and T (CD3, ¹⁵NH2), which its label and the atom's own mass number say (one with
+ * a hydrogen of another given mass, ¹H, can't be read from its label).
  */
 export function groupSmiles(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string | undefined {
   const atoms = mol.atoms[a].z === 1 ? null : groupAtoms(mol, a, from, nb);
@@ -474,7 +475,8 @@ export function groupSmiles(mol: NewmanMol, a: number, from: number, nb = neighb
   const labeled = atoms.some((x) => isotopeOf(mol, x));
   const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
   const charged = hv.some((x) => mol.atoms[x].charge);
-  if (labeled ? hv.length === 1 && !charged : !charged || isPhenyl(mol, a, from, nb) || !!KNOWN[shapeKey(mol, a, from, nb)] || !!KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
+  const told = atoms.every((x) => mol.atoms[x].z !== 1 || [0, 2, 3].includes(isotopeOf(mol, x)));
+  if (labeled ? hv.length === 1 && !charged && told : !charged || isPhenyl(mol, a, from, nb) || !!KNOWN[shapeKey(mol, a, from, nb)] || !!KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
   if (hv.length > (labeled ? 200 : 40)) return undefined;
   // each bond in the group with its order as drawn (a benzene ring's as alternating double bonds)
   const inside = new Set(hv), next = new Map<number, { atom: number; order: number }[]>(hv.map((x) => [x, []]));

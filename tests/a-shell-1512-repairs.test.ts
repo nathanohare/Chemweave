@@ -19,7 +19,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import { emptyLibrary, libraryText, libraryTextProblem, parseLibrary, type LibReference } from '../src/library/library';
-import { Library, LIBRARY_FILE, folderPlace, storePlace, type LibraryPlace } from '../src/library/library-store';
+import * as libraryStore from '../src/library/library-store';
+import { Library, LIBRARY_FILE, folderPlace, moveLibrary, readPlaceChoice, writePlaceChoice, storePlace, type LibraryPlace } from '../src/library/library-store';
 import { getText, memoryStore, putText } from '../src/keep/store';
 import { blankRef } from '../src/document/references';
 import { CITE_PRESETS } from '../src/document/cite-styles';
@@ -102,6 +103,35 @@ describe('moving a library while its file is in trouble', () => {
   });
 });
 
+describe('Library Location ▸ On this computer', () => {
+  const home = libraryStore.moveLibraryHome;
+  it('moves it back from a folder whose choice could not be kept', async () => {
+    const store = memoryStore(), put = store.put;
+    const lib = new Library(storePlace(store), 1e6, 1e9);
+    await lib.load();
+    lib.change(add('r-1'));
+    store.put = async (k, d) => { if (k === 'library/place.json') throw new Error('disk full'); await put.call(store, k, d); };
+    await expect(moveLibrary(lib, store, folderPlace('S:/Lab'), { folder: 'S:/Lab' })).rejects.toThrow(/setting could not be saved/);
+    store.put = put;
+    const choice = await readPlaceChoice(store);
+    expect([choice.folder, lib.place.folder]).toEqual([null, 'S:/Lab']);
+    expect(await home(lib, store, choice)).toBe('');
+    expect(lib.place.folder).toBeUndefined();
+    lib.change(add('r-2'));
+    await lib.saveNow();
+    expect(ids(await getText(store, 'library/library.json'))).toEqual(['r-1', 'r-2']);
+  });
+  it('kept there already by choice, nothing is moved; chosen elsewhere, it is', async () => {
+    const store = memoryStore();
+    const lib = new Library(storePlace(store), 1e6, 1e9);
+    await lib.load();
+    expect(await home(lib, store, { folder: null })).toBeNull();
+    await writePlaceChoice(store, { folder: 'S:/Lab' });
+    expect(await home(lib, store, { folder: 'S:/Lab' })).toBe('');
+    expect(await readPlaceChoice(store)).toEqual({ folder: null });
+  });
+});
+
 describe('an emptied library file', () => {
   const FILE = `S:/Lab/${LIBRARY_FILE}`;
   it('is said, left as it is, and starts a new library only when told to, with what was added meanwhile', async () => {
@@ -133,6 +163,33 @@ describe('an emptied library file', () => {
     disk.set(FILE, whole);
     await lib.startNew();
     expect(ids(disk.get(FILE))).toEqual(['r-1', 'r-2', 'r-3']);
+  });
+  it('put back just as a new one is started: it is merged too', async () => {
+    const here = place(whole);
+    let reads = 0;
+    // (empty as it is asked about and as the start reads it, whole after)
+    here.read = async () => { if (++reads <= 3) throw new libraryStore.BlankLibraryError(); return here.text; };
+    const lib = new Library(here, 1e6, 1e9);
+    await lib.load();
+    expect(await lib.isBlank()).toBe(true);
+    lib.change(add('r-3'));
+    await lib.startNew();
+    expect(ids(here.text)).toEqual(['r-1', 'r-2', 'r-3']);
+  });
+  it('emptied right after a save wrote it: the save failed, and the changes stay unsaved', async () => {
+    const here = place(whole);
+    const lib = new Library(here, 1e6, 1e9);
+    await lib.load();
+    lib.change(add('r-3'));
+    const read = here.read;
+    here.write = async () => { here.read = async () => { throw new libraryStore.BlankLibraryError(); }; };
+    await lib.saveNow();
+    expect(lib.unsavedWhy).toMatch(/could not be saved: the file there is empty/);
+    // (once an earlier copy is back, the change goes into it)
+    here.read = read;
+    here.write = async (t: string) => { here.text = t; };
+    await lib.saveNow();
+    expect([lib.unsavedWhy, ids(here.text)]).toEqual(['', ['r-1', 'r-2', 'r-3']]);
   });
   it('in the new place: the move says what to do about it', async () => {
     disk.set(FILE, '');
@@ -166,6 +223,29 @@ describe('changes that aren\'t saved', () => {
     here.text = whole;
     await lib.saveNow();
     expect(notSavedYet(lib.unsavedWhy)).toBe('');
+  });
+
+  it('count from the change until they are written, so a browser page asks before it closes', async () => {
+    const here = place(whole);
+    const lib = new Library(here, 1e6, 1e9);
+    await lib.load();
+    expect(lib.unwritten).toBe(false);
+    lib.change(add('r-3'));
+    expect(lib.unwritten).toBe(true);
+    let done = () => {};
+    const write = here.write;
+    here.write = async (t) => { await new Promise<void>((r) => { done = r; }); await write(t); };
+    const saved = lib.saveNow();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(lib.unwritten).toBe(true);
+    done();
+    await saved;
+    expect(lib.unwritten).toBe(false);
+    here.write = write;
+    here.why = 'disk full';
+    lib.change(add('r-4'));
+    await lib.saveNow();
+    expect(lib.unwritten).toBe(true);
   });
 
   it('closing asks before they are lost, and not when they could be saved', async () => {
@@ -313,6 +393,8 @@ describe('imported tables that can\'t be read', () => {
     const some = await importedForCheck(async () => JSON.stringify([good, ...bad]));
     expect(JSON.parse(some.json!)).toEqual([good]);
     expect(some.note).toMatch(/^3 of the 4 tables you imported .* could not be read/);
+    // (the only one there is)
+    expect((await importedForCheck(async () => JSON.stringify([bad[0]]))).note).toBe('The table you imported into the Knowledge Base could not be read, so a peak in it is not named here.');
     for (const read of [undefined, async () => null, async () => ' ', async () => JSON.stringify([good])]) expect((await importedForCheck(read)).note).toBe('');
   });
 
@@ -334,5 +416,11 @@ describe('imported tables that can\'t be read', () => {
     await vi.waitFor(() => expect(flash.mock.calls.map((c) => String(c[0])).join(' ')).toMatch(/1 of the 2 tables you imported could not be read, so it isn't shown/));
     await (kb as unknown as { saveImported(f: (t: unknown[]) => unknown[]): Promise<boolean> }).saveImported((t) => t);
     expect(JSON.parse(kept)).toEqual([bad[0], good]);
+    // (the only one there is)
+    kept = JSON.stringify([bad[0]]);
+    flash.mockClear();
+    document.body.replaceChildren();
+    await new KnowledgeBaseWindow(host).open();
+    await vi.waitFor(() => expect(flash.mock.calls.map((c) => c[0])).toEqual(['The table you imported could not be read, so it isn\'t shown. It stays in the file.']));
   });
 });

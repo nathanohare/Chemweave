@@ -543,14 +543,18 @@ export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): stri
   const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
+  const items = (r: number) => names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
   // (the row of the last record written)
   let lastRecord = -1;
+  // (and of the last one that is a record whatever is in the structure column: one with a structure or another item)
+  let lastSure = last;
+  while (lastSure > headRow && !s.cell(lastSure, col)?.structure && !items(lastSure).length) lastSure--;
   for (let r = headRow + 1; r <= last; r++) {
     const st = s.cell(r, col)?.structure;
     // (the title column's text is the record's title, not a data item; another column of the same header is one)
-    const data = names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
-    // (nor is one alone in its row with an empty row between it and the last record: a footnote under the table)
-    const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1));
+    const data = items(r);
+    // (nor is one alone in its row under the table, with an empty row between it and the last record: a footnote)
+    const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1 && r > lastSure));
     const instead = st || note ? '' : sdValue(sdfItemText(s, r, col));
     if (instead) data.push([colHead || 'Structure', instead]);
     if (!st && !data.length) continue;

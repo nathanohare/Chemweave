@@ -278,6 +278,7 @@ pub fn ole_register(on: bool) -> Result<(), String> {
 /// or a move may have changed where it is), unless it is another copy's to keep (`takes_registration`).
 #[tauri::command]
 pub fn ole_refresh() -> Result<(), String> {
+    crate::test_copy::refuse("Word")?;
     #[cfg(windows)]
     {
         win::refresh()

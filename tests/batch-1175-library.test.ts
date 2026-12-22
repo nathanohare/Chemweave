@@ -66,6 +66,18 @@ describe('Library Location: a PDF attached while the library is being moved', ()
     await lib.flush();
     return { here, there };
   };
+  it('says that it is not saved yet while the library can’t be saved', async () => {
+    const here = place([ref('r-1')], () => { throw new Error('disk full'); });
+    const lib = new Library(here, 1e6, 1e9);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: [...l.references, ref('r-2')] }));
+    await lib.saveNow();
+    const said: string[] = [];
+    const host = { files: () => [], flash: () => {}, pickPdf: async () => ({ name: 'paper.pdf', bytes: bytes(1) }) } as unknown as LibraryRefsHost;
+    const panel = libraryHolder(lib, host).panel!({ picked: () => lib.now.references.filter((r) => r.id === 'r-1'), select: () => {}, refresh: () => {}, flash: (m: string) => { said.push(m); } } as unknown as HolderPanelContext);
+    [...panel.el.querySelectorAll('button')].find((b) => b.textContent === 'Attach PDF…')!.click();
+    await vi.waitFor(() => expect(said).toEqual(['Kept paper.pdf with the reference. Open PDF opens it. This is not saved yet. Your library could not be saved: disk full.']));
+  });
   it('is kept in the old place when the move fails', async () => {
     const { here, there } = await setUp(true);
     expect([...here.files.get('r-1.pdf')!]).toEqual([1, 2, 3]);

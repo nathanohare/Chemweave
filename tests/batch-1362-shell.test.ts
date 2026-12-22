@@ -123,6 +123,60 @@ describe('Open Workspace', () => {
     expect(ws.active.name).toBe('a.cdxml');
   });
 
+  /** A workspace of `files` opened while `during` runs, as the SI project listed among them is unpacked. */
+  async function openWhile(files: string[], active: number, during: (ws: Workspace) => Promise<void>) {
+    ['a', 'b'].forEach((n, i) => drawing(`/data/${n}.cdxml`, i + 1));
+    disk.set('/data/P.chemsi', new Uint8Array([1]));
+    const w: { ws?: Workspace } = {};
+    const { ws, host } = workspace({ si: { open: async () => { await during(w.ws!); }, dirty: () => false } as never });
+    w.ws = ws;
+    host.edit('Draw', () => { host.addAtom(10, 10); });
+    ws.noteChange();
+    const first = ws.active;
+    await open(ws, files, active);
+    return { ws, host, first };
+  }
+  const close = async (ws: Workspace, name: string) => { expect(await ws.close(ws.tabs.find((t) => t.name === name)!)).toBe(true); };
+
+  it('the tab it was showing, closed while the rest open, is not shown: another one open is', async () => {
+    const { ws, host } = await openWhile(['a.cdxml', 'b.cdxml', 'P.chemsi'], 0, (w) => close(w, 'a.cdxml'));
+    expect(ws.tabs).toContain(ws.active);
+    expect(ws.active.name).toBe('b.cdxml');
+    host.edit('Draw', () => { host.addAtom(50, 50); });
+    ws.noteChange();
+    expect(ws.anyDirty).toBe(true);
+  });
+
+  it('all its tabs closed while it opens: the tab showing stays', async () => {
+    const { ws, first } = await openWhile(['a.cdxml', 'P.chemsi'], 0, (w) => close(w, 'a.cdxml'));
+    expect(ws.tabs).toEqual([first]);
+    expect(ws.active).toBe(first);
+  });
+
+  it('a copy of a damaged file, closed while the rest open, is not shown', async () => {
+    // (opened as a "(Recovered)" copy, which is no file of the workspace's: the last such copy shows when nothing else does)
+    drawing('/data/x.cdxml', 2);
+    const { ws, first } = await openWhile(['x.cdxml', 'P.chemsi'], 0, async (w) => {
+      const t = w.tabs.find((x) => x.name === 'x.cdxml')!;
+      t.ref = { kind: 'none' };
+      await close(w, 'x.cdxml');
+    });
+    expect(ws.tabs).toEqual([first]);
+    expect(ws.active).toBe(first);
+  });
+
+  it('a closed tab is never shown again, whatever asks for it', async () => {
+    drawing('/data/a.cdxml', 1);
+    const { ws } = workspace();
+    await ws.openPath('/data/a.cdxml');
+    const a = ws.active;
+    await ws.close(a);
+    const now = ws.active;
+    ws.activate(a);
+    ws.activate(a, true);
+    expect(ws.active).toBe(now);
+  });
+
   it('an SI project in it is asked to open behind, too', async () => {
     drawing('/data/a.cdxml', 1);
     disk.set('/data/P.chemsi', new Uint8Array([1]));
