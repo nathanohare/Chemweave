@@ -1,0 +1,1 @@
+Fixed: A plain bold or hashed bond between a CH2 or CH3 and a stereocenter keeps the stereocenter when that carbon's hydrogens are shown (Show/Hide Explicit Hydrogens). Before, the bond was taken as the CH2's own, and the configuration was lost without a warning, in saved files too.
