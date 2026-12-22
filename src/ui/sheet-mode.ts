@@ -62,7 +62,7 @@ import { LINK_COLOUR, cellLink, cellOfLink, describeLink } from '../links';
 import { describeValidation, KIND_NAMES } from '../sheet/validation';
 import type { ChartKind } from '../sheet/chart';
 import { DashboardUi } from './dashboard-ui';
-import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, type CutObjects, type SheetPrintDeps } from './sheet-print';
+import { printSheet, pagesPrinted, PrintedSheet, cropSheetPictures, objectsPrinted, onPrintedPage, type CutObjects, type SheetPrintDeps } from './sheet-print';
 import type { EmfPixels } from '../render/emf';
 import { SheetObjects } from './sheet-objects-ui';
 import { askAltText } from './accessibility-pane';
@@ -2635,9 +2635,11 @@ export class SheetMode {
     if (!s) return { sheet: null, objects: [], missed: 0 };
     v.commitEdit();
     const sel = opts.selection ? s.clip(growToMerges(s, v.sel.range)) : null;
-    const pick = () => objectsPrinted(s, this.printDeps(), { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' });
-    const on = opts.selection && !sel ? [] : opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
-    return cropSheetPictures(on, pixels, s, progress);
+    const what = { selection: sel ?? undefined, ignoreArea: opts.ignoreArea, file: '' };
+    // (which objects are on the pages, and which pieces are, both worked out with that sheet the one measured)
+    const pick = () => ({ on: opts.selection && !sel ? [] : objectsPrinted(s, this.printDeps(), what), printed: onPrintedPage(s, this.printDeps(), what) });
+    const { on, printed } = opts.sheet === undefined ? pick() : v.asSheet(opts.sheet, pick);
+    return cropSheetPictures(on, pixels, s, progress, printed);
   }
 
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */

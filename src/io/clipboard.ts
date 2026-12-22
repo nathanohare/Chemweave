@@ -27,7 +27,7 @@ import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, 
 import { withoutBook } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
-import { readCdxml } from './cdxml';
+import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from './cdx';
 import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
@@ -52,9 +52,9 @@ import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '.
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
-import { placeSpecies, stepMembers } from '../chem/species';
+import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
-import { molfileToSave, queryNotes, writeMolFile } from './chem-formats';
+import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
 
 /** Our own clipboard format: the drawing as CDXML text. */
@@ -392,10 +392,22 @@ const elementListsOf = new WeakMap<Doc, number>();
 export function cdxmlDrawing(text: string): Doc {
   const r = readCdxml(text);
   if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
+  const notes = [
+    ...(r.stats.stereoAbbreviations ?? []).map((k) => stereoAbbreviationNote(k)),
+    ...(r.stats.lostStereoAbbreviations ?? []).map((k) => lostStereoAbbreviationNote(k)),
+    ...(r.stats.keptAbbreviations ?? []).map((k) => keptAbbreviationNote(k)),
+  ];
+  if (notes.length) abbreviationNotesOf.set(r.doc, notes);
   return r.doc;
 }
 /** What else reading a pasted ChemDraw object had to say (not its element lists, counted above), by the drawing. */
 const objectNotesOf = new WeakMap<Doc, string>();
+/**
+ * What the ChemDraw copy a drawing was read from says of its abbreviations, as opening the file
+ * does: groups with stereochemistry, kept (cdxml.ts ReadStats.stereoAbbreviations) or lost
+ * (lostStereoAbbreviations), and groups other than the person's own of that name (keptAbbreviations).
+ */
+const abbreviationNotesOf = new WeakMap<Doc, string[]>();
 /**
  * How many element lists ([C,N]) the ChemDraw copy this pasted drawing was read from had (0 for one
  * that had none, or wasn't read from a ChemDraw copy). A drawing can't hold one: a paste that needs
@@ -403,11 +415,17 @@ const objectNotesOf = new WeakMap<Doc, string>();
  * the list didn't say.
  */
 export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0;
-/** What a paste says about the element lists of the ChemDraw copy `d` was read from, as opening the file says it, and about what else a ChemDraw object pasted from an Office program had that isn't kept or shown ('' none). */
+/**
+ * What a paste says about the ChemDraw copy `d` was read from, as opening the file says it ('' none):
+ * its element lists, its abbreviations with stereochemistry in their group, which only CDXML
+ * keeps while they stay labels (stereoAbbreviationNote) or which an inner fragment loses, and its
+ * abbreviations kept for another group than the person's own of that name; and what else a ChemDraw
+ * object pasted from an Office program had that isn't kept or shown.
+ */
 export function pastedElementListNote(d: Doc): string {
   const told = queryNotes({ queryElementLists: pastedElementLists(d) });
   const lists = told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
-  return [lists, objectNotesOf.get(d)].filter(Boolean).join(' ');
+  return [lists, ...(abbreviationNotesOf.get(d) ?? []), objectNotesOf.get(d)].filter(Boolean).join(' ');
 }
 
 /**
@@ -507,7 +525,7 @@ export function setPasteFallback(d: Doc, get: () => Promise<Doc | null>): void {
  * drawing read from our whole-drawing format, the CDXML copied beside it is pasted instead
  * (`prepare` fits it first), with a note. The error when nothing could be pasted.
  */
-export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string } | { error: string }> {
+export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (sel: Selection) => void, prepare?: (d: Doc) => void, keepGroups = false): Promise<{ sel: Selection; note?: string; listNote: string } | { error: string }> {
   const put = (d: Doc): Selection => {
     doc.begin('Paste');
     try {
@@ -520,14 +538,18 @@ export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (s
       throw err;
     }
   };
+  // (what the drawing actually pasted says of its element lists and abbreviations, as opening a file
+  // says it: the CDXML copy's when that is pasted instead; coordinators #1346)
   try {
-    return { sel: put(src) };
+    const listNote = pastedElementListNote(src);
+    return { sel: put(src), listNote };
   } catch (err) {
     const alt = await fallbacks.get(src)?.().catch(() => null);
     if (!alt || isEmpty(alt)) return { error: `Could not paste: ${err instanceof Error ? err.message : String(err)}` };
     prepare?.(alt);
     try {
-      return { sel: put(alt), note: 'Part of the copied drawing couldn\'t be read, so its CDXML copy was pasted instead.' };
+      const listNote = pastedElementListNote(alt);
+      return { sel: put(alt), note: 'Part of the copied drawing couldn\'t be read, so its CDXML copy was pasted instead.', listNote };
     } catch (err2) {
       return { error: `Could not paste: ${err2 instanceof Error ? err2.message : String(err2)}` };
     }
@@ -590,13 +612,21 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   return lines.join('\n');
 }
 
-/** The structures' SMILES in a drawing, or null (no structures, generic labels, no engine yet); a reaction scheme's reaction SMILES. */
-async function structureSmiles(part: Doc): Promise<string | null> {
+/**
+ * The structures' SMILES in a drawing, or null (no structures, generic labels, no engine yet); a
+ * reaction scheme's reaction SMILES. With the typed ions: the whole drawing's rule (drawingSpecies),
+ * so a salt's typed counterion (Na⁺ beside an acetate) is in it; `picked`, a selection's text boxes
+ * that are ions or set to Chemical. Other text read as chemistry, a compound number "IV", a name
+ * "EtOH" or a note "THF", is a label of the structure and stays out of the SMILES text.
+ */
+export async function structureSmiles(part: Doc, picked = false): Promise<string | null> {
   if (!smilesMaker || !part.atoms.size) return null;
   try {
     const rxn = await reactionSmilesOf(part).catch(() => null);
     if (rxn) return rxn;
-    const ex = smilesMolfile(part, part.atoms.keys());
+    const m = plainMeasure(part);
+    const species = picked ? placeSpecies(part, [...part.captions.values()].filter((c) => c.chem === true || !!captionSpecies(part, c, m)?.charge), m) : drawingSpecies(part, m);
+    const ex = smilesMolfile(part, part.atoms.keys(), species);
     return ex.generic.length || ex.repeatLeft ? null : (await smilesMaker(ex.molblock))?.trim() || null;
   } catch {
     return null;
@@ -768,7 +798,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // the structures as text too, after the pictures, so Word and PowerPoint still paste the picture:
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
-    const smiles = table ? null : await structureSmiles(part);
+    const smiles = table ? null : await structureSmiles(part, !!sel);
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
@@ -827,7 +857,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     }
     // the structures' SMILES as text (as ChemDraw's copy has), worked out while the clipboard waits
     if (!table && smilesMaker && part.atoms.size) {
-      formats['text/plain'] = structureSmiles(part).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
+      formats['text/plain'] = structureSmiles(part, !!sel).then((sm) => { lastText = sm; return new Blob([sm ?? ''], { type: 'text/plain' }); });
     }
     try {
       await navigator.clipboard.write([new ClipboardItem(formats)]);

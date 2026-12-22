@@ -7,6 +7,7 @@ import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
+import { INK_WIDTH_MAX, INK_WIDTH_MIN, inkLine, inkWidthPatch, isInk } from '../design/ink';
 import type { HighlightLookPreset } from './highlight-looks';
 
 export { tidyStyle };
@@ -309,7 +310,7 @@ export class StylePanel {
       const c = selectedComplex(this.doc, s.atoms);
       if (c) this.electronControls(c);
     }
-    const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || x.kind === 'geo');
+    const boxes = shapes.filter((x) => x.kind === 'rect' || x.kind === 'oval' || (x.kind === 'geo' && !isInk(x)));
     if (diagram) { /* the diagram keeps its own frame fitted */ }
     else if (boxes.length === 1 && all.length === 1 && !caps.length && !arrows.length && !s.atoms.size) this.frameControls(boxes[0]);
     else if (!empty && this.frames) {
@@ -543,8 +544,17 @@ export class StylePanel {
     const names: Record<Shape['kind'], string> = { line: 'Line', rect: 'Rectangle', oval: 'Oval', symbol: 'Symbol', bracket: 'Bracket', picture: 'Picture', table: 'Table', geo: 'Shape', ring: 'Ring fill' };
     if (title !== null) this.heading(title ?? (shapes.length > 1 ? `${shapes.length} shapes` : isCircle(s) ? 'Circle' : s.kind === 'geo' ? geoDef(s.geo).name : names[s.kind]));
     this.rotation(shapes);
-    const geo = any((x) => x.kind === 'geo');
-    const isGeo = (x: Shape) => x.kind === 'geo';
+    // ink: one color, a thickness and a transparency (no outline, pattern or words of its own)
+    const line = inkLine(s);
+    if (line && shapes.every((x) => isInk(x))) {
+      const all = () => true;
+      this.color('Color', s.fillColor, (v) => set('Ink Color', all, () => ({ fillColor: v ?? '#000000' })), 'Black', '#000000');
+      this.number('Thickness (pt)', round(line.width), 0.25, INK_WIDTH_MIN, INK_WIDTH_MAX, (v) => set('Ink Thickness', all, (x) => inkWidthPatch(x, v)));
+      this.number('Transparency (%)', Math.round((s.transparency ?? 0) * 100), 5, 0, 95, (v) => set('Ink Transparency', all, () => ({ transparency: v ? v / 100 : undefined })));
+      return;
+    }
+    const isGeo = (x: Shape) => x.kind === 'geo' && !isInk(x);
+    const geo = any(isGeo);
     if (geo) {
       // another shape from the library, keeping the size, colours and text
       // (an icon is listed too, so it can be swapped for a shape and back)

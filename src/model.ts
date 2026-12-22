@@ -9,6 +9,7 @@ import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
 import type { TorsionData } from './design/torsion';
@@ -151,10 +152,11 @@ export interface Atom {
   /**
    * A ChemDraw label's own inner fragment (what the label stands for, as ChemDraw expands it), kept
    * as the file had it so a copy back to ChemDraw keeps it while the label is unchanged: the label
-   * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, and where the
-   * atom was then (the fragment moves with it).
+   * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, where the
+   * atom was then (the fragment moves with it), and the atom's isotope and radical then (one
+   * changed here since is changed in the fragment too).
    */
-  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number };
+  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number; isotope?: number; radical?: Atom['radical'] };
   /**
    * Alt text for the whole structure this atom is in (Alt Text…), for people who can't see it:
    * kept on one of its atoms (see accessibility.ts). Saved as the description of the structure's
@@ -3026,7 +3028,7 @@ export class Doc {
     const s = this.shapes.get(id);
     if (!s) return;
     this.touch('s', id);
-    this.rawSet('s', id, { ...s, ...patch, id });
+    this.rawSet('s', id, { ...s, ...inkPatch(s, patch), id });
     this.followGlue(id);
   }
 

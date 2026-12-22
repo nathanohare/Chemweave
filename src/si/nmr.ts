@@ -529,7 +529,12 @@ export function peaks(text: string): Peak[] {
 // A value followed by ":" and a digit is a ratio ("30:1"), not a coupling.
 // (J_LABEL, J_SPACE and J_VALUE are literals: this joins their fixed sources, nothing from text)
 const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
-const COUPLING = notAfter(new RegExp(`J(?:([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
+// With no sign, a label only as J_LABEL reads one and only when its values end in Hz ("J 7.5 Hz",
+// "J1,2 3.6 Hz", "JHF 47.6 Hz"), as Check NMR Data reads it (J_READ); tried first, so a "=" further
+// on ("J 7.5 Hz, dr = 3") is never read as this J's. A later value is no J of this one's when a J
+// ("2J 12 Hz, 3J 7 Hz") or a
+// frequency's unit ("J 8.1 Hz, 400 MHz", "400 mhz", "400-MHz"; mHz as frequency.ts has it) follows it, on the next line too.
+const COUPLING = notAfter(new RegExp(`J(?:(${LABEL})${SP}(?=${VALUE}(?:${SP}(?:,|and|&)${SP}${VALUE})*${SP}[Hh][Zz])|([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*[Hh][Zz])?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*[Hh][Zz])?(?!\\s*(?:J|-?\\s*(?!mHz)[KkMmGg][Hh][Zz])))*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */
@@ -546,7 +551,7 @@ export function couplings(text: string): Coupling[] {
   // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
   // (the label is given as typed: the plain text has the same length, so its place is the text's)
   for (const m of plainJSpaces(text).matchAll(COUPLING)) {
-    const plain = m[1] ?? m[2], at = m.index! + m[0].indexOf(plain);
+    const plain = m[1] ?? m[2] ?? m[3], at = m.index! + m[0].indexOf(plain);
     const which = text.slice(at, at + plain.length).trim();
     const read = plain.trim();
     if (read.length > 12 || /[A-Za-z]{4,}/.test(read)) continue;
@@ -557,7 +562,7 @@ export function couplings(text: string): Coupling[] {
     const bare = read.replace(/^_?\{?|\}$/g, '').replace(/\([^()]*\)/g, '')
       .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑‒\/,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
-    for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    for (const v of m[4].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;
 }
