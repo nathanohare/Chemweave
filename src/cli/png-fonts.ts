@@ -19,7 +19,7 @@ import { bundledFacesFrom } from '../font-list';
 import { TrueType } from '../io/pdf-fonts';
 import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, hasKana, type FallbackFamily } from '../io/pdf-fallback';
 import { symbolFontText } from '../io/pdf';
-import { shapeArabic, visualText } from '../text/bidi';
+import { forcedRtlText, shapeArabic, visualText } from '../text/bidi';
 import { standInFont } from '../text/font-standins';
 import { kernUnits } from '../text/font-measure';
 import { UNITS_PER_EM } from '../text/font-widths';
@@ -132,10 +132,18 @@ const FOLLOWS = /^[\s\p{Default_Ignorable_Code_Point}]$/u;
 /** Accents put on the letter before: drawn in its font when that has them. */
 const MARK = /^\p{M}$/u;
 
+/** An attribute, in either quotes and with any space around its equals sign (XML 1.0, 2.3 and 3.1). */
+const ATTRIBUTE = /\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+/** The value of the attribute `name` as written (undefined when there is none). */
+function valueOf(attrs: string, name: string): string | undefined {
+  for (const m of attrs.matchAll(ATTRIBUTE)) if (m[1] === name) return m[2] ?? m[3];
+  return undefined;
+}
+
 /** What a text's attributes say of `name`, in its style (which counts over an attribute) or as an attribute in either quotes, and the attributes without it. */
 function takeSaid(attrs: string, name: 'direction' | 'unicode-bidi' | 'text-anchor'): [string | undefined, string] {
   let own: string | undefined, styled: string | undefined;
-  const rest = attrs.replace(/\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, (all, key: string, a?: string, b?: string) => {
+  const rest = attrs.replace(ATTRIBUTE, (all, key: string, a?: string, b?: string) => {
     const v = a ?? b ?? '';
     if (key === name) { own = v.trim().toLowerCase(); return ''; }
     if (key !== 'style') return all;
@@ -150,8 +158,15 @@ function takeSaid(attrs: string, name: 'direction' | 'unicode-bidi' | 'text-anch
   return [styled ?? own, rest];
 }
 
-/** A text's attributes that give a place for each of its letters (a list in x or dx). */
-const PLACES = /\sd?x=(["'])[^"']*\d[\s,]+[-+.\d]/;
+/** Whether a text's attributes give a place for each of its letters (a list in x or dx). */
+const hasPlaces = (attrs: string) => ['x', 'dx'].some((k) => /\d[\s,]+[-+.\d]/.test(valueOf(attrs, k) ?? ''));
+/** Where a text stands (its x): a number and its unit, 0 when it is neither. Written once for each of its runs, so never as long as the file has it. */
+function placeOf(attrs: string): string {
+  // (SVG 1.1, 4.2: a coordinate is a number, with a unit or a percent sign after it)
+  const m = /^\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)(em|ex|px|in|cm|mm|pt|pc|%)?\s*$/i.exec(unescape(valueOf(attrs, 'x') ?? '0'));
+  const v = m ? Number(m[1]) : NaN;
+  return Number.isFinite(v) ? `${v}${m![2] ?? ''}` : '0';
+}
 
 /**
  * A text's direction said in the text itself, as resvg reads neither `direction` nor `unicode-bidi`: it orders
@@ -165,10 +180,12 @@ const PLACES = /\sd?x=(["'])[^"']*\d[\s,]+[-+.\d]/;
 function bidiMarks(attrs: string): { attrs: string; open: string; close: string; rtl: boolean; forced: boolean } {
   const [dir, noDir] = takeSaid(attrs, 'direction'), [bidi, noBidi] = takeSaid(noDir, 'unicode-bidi');
   const rtl = dir === 'rtl', forced = /override$/.test(bidi ?? '');
-  if ((!rtl && !forced) || PLACES.test(attrs)) return { attrs, open: '', close: '', rtl, forced };
+  if ((!rtl && !forced) || hasPlaces(attrs)) return { attrs, open: '', close: '', rtl, forced };
   let out = noBidi;
   if (rtl) {
-    const [said, noAnchor] = takeSaid(out, 'text-anchor'), anchor = said ?? 'start';
+    const [said, noAnchor] = takeSaid(out, 'text-anchor');
+    // (only a word SVG has for it, as it is written back; any other counts as not said)
+    const anchor = said === 'middle' || said === 'end' ? said : 'start';
     out = noAnchor + (anchor === 'end' ? '' : ` text-anchor="${anchor === 'start' ? 'end' : anchor}"`);
   }
   return { attrs: out, open: forced ? (rtl ? '\u202E' : '\u202D') : '\u202B', close: '\u202C', rtl, forced };
@@ -201,7 +218,7 @@ function runWidth(r: { face: Face; text: string }, kern: (a: string, b: string) 
  * size may come from what it is in.
  */
 function placedRuns(runs: { face: Face; text: string }[], attrs: string, kern: (a: string, b: string) => number): string {
-  const x = /\sx=(?:"([^"]*)"|'([^']*)')/.exec(attrs), at = attr(unescape(x?.[1] ?? x?.[2] ?? '0'));
+  const at = placeOf(attrs);
   const widths = runs.map((r) => runWidth(r, kern)), total = widths.reduce((a, b) => a + b, 0);
   const [anchor] = takeSaid(attrs, 'text-anchor');
   let to = anchor === 'end' ? -total : anchor === 'middle' ? -total / 2 : 0;
@@ -227,6 +244,8 @@ export interface FittedSvg {
 export function fitFonts(svg: string): FittedSvg {
   const used = new Map<string, Face>();
   const missing = new Set<string>();
+  // (accents looked for and not found, with the fonts they were looked for in: another text's font may have one)
+  const lacked = new Set<string>();
   const plainRegular = familyFaces('arimo', false, false);
   // (keyed as the faces used below are, so a face is given to resvg once)
   for (const f of plainRegular.slice(0, 1)) used.set(f.family + '|' + f.font.postScriptName, f);
@@ -239,16 +258,17 @@ export function fitFonts(svg: string): FittedSvg {
   };
   const fitTexts = (src: string): string => src.replace(/<text\b([^>]*)>([^<]*)<\/text>/g, (_all, given: string, body: string) => {
     const { attrs, open, close, rtl, forced } = bidiMarks(given);
-    const fam = /\bfont-family="([^"]*)"/.exec(attrs)?.[1] ?? '';
+    const fam = valueOf(attrs, 'font-family') ?? '';
     // (single- or double-quoted, as svg.ts and the EMF and object pictures write it)
     const first = firstFamilyOf(unescape(fam)) || 'Arial';
-    const bold = /\bfont-weight="(bold|[6-9]00)"/.test(attrs), italic = /\bfont-style="(italic|oblique)"/.test(attrs);
+    const bold = /^(bold|[6-9]00)$/.test(valueOf(attrs, 'font-weight') ?? ''), italic = /^(italic|oblique)$/.test(valueOf(attrs, 'font-style') ?? '');
     const pkg = packageOf(first);
     const own = familyFaces(pkg, bold, italic);
     const plain = pkg === 'arimo' ? [] : familyFaces('arimo', bold, italic);
     // (Wingdings' letters are its signs: as the PDF does, they are put as the Unicode characters they show)
     const text = symbolFontText(unescape(body), first);
     const kana = hasKana(text);
+    const inFonts = `${pkg}|${bold}|${italic}|${kana}|`;
     const cut = (text: string) => {
       const runs: { face: Face; text: string }[] = [];
       for (const ch of text) {
@@ -256,11 +276,11 @@ export function fitFonts(svg: string): FittedSvg {
         const last = runs[runs.length - 1];
         let pick: Face | undefined;
         // (an accent already found missing isn't looked for again: it goes with its letter, an empty box)
-        if (last && (FOLLOWS.test(ch) || (MARK.test(ch) && (last.face.font.glyph(c) || missing.has(ch))))) pick = last.face;
+        if (last && (FOLLOWS.test(ch) || (MARK.test(ch) && (last.face.font.glyph(c) || lacked.has(inFonts + ch))))) pick = last.face;
         else {
           for (const f of candidates(own, plain, ch, kana)) if (f.font.glyph(c)) { pick = f; break; }
           if (!pick) {
-            if (!FOLLOWS.test(ch)) missing.add(ch);
+            if (!FOLLOWS.test(ch)) { missing.add(ch); lacked.add(inFonts + ch); }
             pick = last?.face ?? own[0] ?? plain[0];
           }
         }
@@ -272,11 +292,11 @@ export function fitFonts(svg: string): FittedSvg {
       return runs;
     };
     const runs = cut(text);
-    const rest = attrs.replace(/\s*\bfont-family="[^"]*"/, '');
+    const rest = attrs.replace(ATTRIBUTE, (all, key: string) => (key === 'font-family' ? '' : all));
     // (a text with a place for each letter is shaped a letter at a time already; one moved by dx is left as it is)
-    if (runs.length > 1 && !PLACES.test(attrs) && !/\sdx=/.test(attrs) && mayJoin(text)) {
+    if (runs.length > 1 && !hasPlaces(attrs) && valueOf(attrs, 'dx') === undefined && mayJoin(text)) {
       const chars = [...text], none = chars.map(() => 0);
-      const seen = forced ? shapeArabic(rtl ? chars.reverse() : chars, none).chars.join('') : visualText(text, none, rtl).text;
+      const seen = forced ? (rtl ? forcedRtlText(text) : shapeArabic(chars, none).chars.join('')) : visualText(text, none, rtl).text;
       const placed = cut(seen), kind = pkg === 'arimo' ? 'sans' : pkg === 'tinos' ? 'serif' : null;
       const kern = (a: string, b: string) => (kind ? kernUnits(a, b, kind, bold, italic) / UNITS_PER_EM : 0);
       return `<text${rest} font-family="${attr(placed[0].face.family)}">${placedRuns(placed, attrs, kern)}</text>`;

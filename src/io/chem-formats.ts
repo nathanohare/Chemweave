@@ -3138,7 +3138,9 @@ function scaled(scene: FScene, bond: number, yDown = false): FScene {
   };
 }
 
-const att = (v: string | number) => xmlChars(String(v)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const att = (v: string | number, instead?: string) => xmlChars(String(v), instead).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** A label as an attribute: a character XML has no place for becomes U+FFFD, as leaving it out of "D\u0001" would make the label deuterium. */
+const attLabel = (v: string) => att(v, '\ufffd');
 
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how
@@ -3170,7 +3172,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     const r = /^R(\d+)$/.exec(a.sym);
     const el = z !== undefined ? a.sym : r || a.sym === 'R' ? 'R' : mrv ? 'R' : 'Du';
     // (a label kept as an alias: Marvin's mrvAlias; in CML the atom's label)
-    const label = z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && !mrv ? `<label value="${att(a.sym)}"/>` : '';
+    const label = z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && !mrv ? `<label value="${attLabel(a.sym)}"/>` : '';
     // enhanced stereo as ChemAxon's mrvStereoGroup (abs, and1, or2), in plain CML too: CML has no mark of its own
     const enh = a.enh ? (a.enh.type === 'abs' ? 'abs' : `${a.enh.type}${a.enh.group ?? 1}`) : '';
     // CML's hydrogenCount (plain CML; Marvin works its own out): the hydrogens on an element, drawn ones included
@@ -3195,7 +3197,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       a.map && mrv ? ` mrvMap="${a.map}"` : '',
       // (hydrogens the drawing states, as Marvin's mrvValence: the atom's whole valence)
       mrv && a.hCount !== undefined && z !== undefined ? ` mrvValence="${a.hCount + Math.round(sums.get(i) ?? 0)}"` : '',
-      z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && mrv ? ` mrvAlias="${att(a.sym)}"` : '',
+      z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && mrv ? ` mrvAlias="${attLabel(a.sym)}"` : '',
       enh ? ` mrvStereoGroup="${enh}"` : '',
       attach,
     ].join('');
@@ -3234,7 +3236,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     const inG = new Set(g.atoms);
     const near = bondIndicesAt(byAtom, inG);
     const bonded = near.some((j) => inG.has(m.bonds[j].a) !== inG.has(m.bonds[j].b));
-    lines.push(`${indent}  <molecule molID="${id}_${k + 1}" id="sg${first}_${k + 1}" role="SuperatomSgroup" title="${att(g.label)}">`, `${indent}    <atomArray>`);
+    lines.push(`${indent}  <molecule molID="${id}_${k + 1}" id="sg${first}_${k + 1}" role="SuperatomSgroup" title="${attLabel(g.label)}">`, `${indent}    <atomArray>`);
     g.atoms.forEach((i, j) => lines.push(atomXml(m.atoms[i], i, `${indent}      `, j === 0 && bonded ? ' sgroupAttachmentPoint="1"' : '')));
     lines.push(`${indent}    </atomArray>`);
     const inner = near.map((i) => [m.bonds[i], i] as const).filter(([b]) => inG.has(b.a) && inG.has(b.b));

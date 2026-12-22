@@ -416,8 +416,16 @@ function svgRootTag(t: string): string | null {
     } else break;
   }
   // (from the first element on: a file whose root isn't svg has the first svg in it measured, as before)
-  // (an attribute's quoted text may hold a ">")
-  return /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i.exec(t.slice(at))?.[0] ?? null;
+  const rest = t.slice(at), start = rest.search(/<svg\b/i);
+  if (start < 0) return null;
+  // (an attribute's quoted text may hold a ">". Gone through once: a file of thousands of "<svg" with no ">" is not
+  // looked through again from each of them)
+  for (let i = start; i < rest.length; i++) {
+    const c = rest[i];
+    if (c === '>') return rest.slice(start, i + 1);
+    if (c === '"' || c === "'") { i = rest.indexOf(c, i + 1); if (i < 0) return null; }
+  }
+  return null;
 }
 
 /**

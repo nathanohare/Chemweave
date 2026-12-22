@@ -20,6 +20,8 @@ const mul = (p: M, q: M): M => [
   p[4] * q[0] + p[5] * q[2] + q[4], p[4] * q[1] + p[5] * q[3] + q[5],
 ];
 const num = (v: number): string => String(Math.round(v * 1000) / 1000);
+/** A number of a transform, to nine figures: a picture far bigger than its place has a scale three decimals make 0. */
+const fine = (v: number): string => String(Number(v.toPrecision(9)));
 
 export interface EmfPlusHelpers {
   /** RGBA pixels (top row first) as a PNG file. */
@@ -201,7 +203,7 @@ export function playEmfPlus(chunks: Uint8Array[], frame: [number, number, number
     // times would otherwise copy it thousands of times)
     const pic = img.ref ? `<use href="#${img.ref}"/>`
       : `<image${ix || iy ? ` x="${num(ix)}" y="${num(iy)}"` : ''} width="${num(img.w)}" height="${num(img.h)}" preserveAspectRatio="none" href="${img.href}" id="${img.ref = `emfpimg${clipIdStart}_${++imageIds}`}"/>`;
-    const el = `<g transform="matrix(${m.map(num).join(' ')})"${crop}>${pic}</g>`;
+    const el = `<g transform="matrix(${m.map(fine).join(' ')})"${crop}>${pic}</g>`;
     body.push(clip ? `<g clip-path="url(#${clip})">${el}</g>` : el);
     images++;
   };

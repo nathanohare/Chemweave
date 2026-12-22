@@ -13879,7 +13879,7 @@ function pickedPictureSvg(): Promise<{ svg: string; missed: number } | null> {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  if (o?.kind !== 'picture' || o.crop || o.rot) return Promise.resolve(null);
+  if (o?.kind !== 'picture' || (o.crop && !o.chart) || o.rot) return Promise.resolve(null);
   return documentPictureSvgToShare(o);
 }
 

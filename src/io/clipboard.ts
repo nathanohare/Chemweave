@@ -24,7 +24,7 @@ import { NOTHING_TO_COPY } from '../editor/can-run';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, type TableData } from '../model';
-import { withoutBook } from '../sheet/chart-box';
+import { withoutBook, type ChartBox } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
@@ -39,6 +39,7 @@ import { fitPasted, typicalBondLength } from './fit-drawing';
 export { fitPasted, typicalBondLength };
 import { fxDrawingLoading, fxDrawingReady, unreadFills } from '../render/fx-ready';
 import { hasFx } from '../render/picture-fx';
+import { chartPictureAs } from '../render/chart-box-paint';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx, type Picture } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
@@ -1030,8 +1031,9 @@ export function leftOutOfPages(cropped: number, effects: number, tense: 'were' |
  * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
  * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
  */
-export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean; /** A chart: drawn from its data now, as on the page, not the picture kept with it. */ chart?: ChartBox }): Promise<{ svg: string; missed: number } | null> {
   const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
+  if (o.chart) o = { ...o, ...chartPictureAs(o.chart, w, h, o.src) };
   if (hasFx(o.fx)) {
     const d = new Doc();
     d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));

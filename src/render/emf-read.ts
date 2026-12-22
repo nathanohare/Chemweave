@@ -335,6 +335,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   const body: string[] = [];
   let clipIds = 0;
   let drawn = 0, images = 0;
+  // of `drawn`, the backgrounds of texts (ETO_OPAQUE): alone they don't say the ordinary records hold the drawing
+  let backs = 0;
   let openClip: string | null = null;
 
   // logical units → page → device
@@ -639,7 +641,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   const letters = (ref: [number, number], codes: number[], wide: boolean, options: number, r: [number, number, number, number], dx: number[]) => {
     // ETO_OPAQUE: the rectangle filled with the background color first, text or not (programs fill a plain rectangle by drawing no text)
     const rectOk = r[2] > r[0] && r[3] > r[1];
-    if (options & 0x2 && rectOk) fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 });
+    if (options & 0x2 && rectOk) { fill(rectPath(r[0], r[1], r[2], r[3]), { color: s.bkColor, opacity: 1 }); backs++; }
     const f = s.font;
     const symbol = /^symbol$/i.test(f.face);
     // characters (joining surrogate pairs), each with its advance
@@ -648,7 +650,11 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       let c = codes[i];
       if (c === 0) continue;
       let d = dx[i] ?? 0;
-      if (wide && c >= 0xd800 && c < 0xdc00 && i + 1 < codes.length) { c = 0x10000 + ((c - 0xd800) << 10) + (codes[i + 1] - 0xdc00); d += dx[i + 1] ?? 0; i++; }
+      if (wide && c >= 0xd800 && c < 0xe000) {
+        // (half a pair without its other half, in a damaged file, is a replacement character)
+        const low = c < 0xdc00 ? codes[i + 1] : undefined;
+        if (low !== undefined && low >= 0xdc00 && low < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00); d += dx[i + 1] ?? 0; i++; } else c = 0xfffd;
+      }
       const ch = symbol ? symbolChar(c) : wide ? String.fromCodePoint(c) : c >= 0x80 && c < 0xa0 ? String.fromCharCode(WIN1252[c - 0x80] ?? c) : String.fromCharCode(c);
       chars.push(ch < ' ' ? ' ' : ch);
       adv.push(d);
@@ -1024,13 +1030,17 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   }
   flush();
   if (openClip) body.push('</g>');
-  if (!drawn && plus.length) {
+  // (a background fills its rectangle even where the letters over it can't be drawn, being glyph numbers: then the EMF+
+  // has the drawing, over what the backgrounds filled)
+  if (drawn === backs && plus.length) {
     const metafile = (b: Uint8Array) => (depth < MOST_DEEP ? playEmf(b, depth + 1) : null);
     const got = playEmfPlus(plus, [fx, fy, fw, fh], { png: rgbaToPng, base64, metafile }, clipIds);
     defs.push(...got.defs);
     body.push(...got.body);
     drawn += got.images;
     images += got.images;
+    // (and the picture is what the EMF+ drew, not its background: a photo is still a photo)
+    if (got.images) images += backs;
   }
   if (!drawn) return null;
   const W = fw / pxPerPt, H = fh / pxPerPt;

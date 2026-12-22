@@ -382,3 +382,13 @@ export function visualText(text: string, widths: number[], rtl = false): { text:
     widths: order.map((i) => ws[i]),
   };
 }
+
+/**
+ * A text every character of which runs right to left (`unicode-bidi: bidi-override` with `direction: rtl`), in the order
+ * it is seen, left to right: Arabic joined in the order it is written, then all of it turned round, each accent still after
+ * its letter and brackets mirrored (UAX #9, rules L2 to L4 with every level 1).
+ */
+export function forcedRtlText(text: string): string {
+  const { chars } = shapeArabic([...text], []), levels = chars.map(() => 1);
+  return marksAfterBase(byLevels(levels), chars, levels).map((i) => MIRROR[chars[i]] ?? chars[i]).join('');
+}

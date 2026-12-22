@@ -636,6 +636,51 @@ export function itemBounds(items: Item[]): { x1: number; y1: number; x2: number;
   return x1 === Infinity ? null : { x1, y1, x2, y2 };
 }
 
+/**
+ * `box` (what a picture shows) made bigger where a mitered corner's point reaches past it: itemBounds counts a line half
+ * its width around its points, and a sharp corner's point goes up to its limit times as far. The point is
+ * (width / 2) / sin(angle / 2) from the corner, or cut off flat when that is past the limit (SVG 1.1, 11.4). The box
+ * is given back as it was when every point is inside it already, as it is in an ordinary drawing.
+ */
+export function mitersInside<B extends { x1: number; y1: number; x2: number; y2: number }>(items: readonly Item[], box: B): B {
+  let { x1, y1, x2, y2 } = box;
+  for (const it of items) {
+    if (it.kind !== 'path' || it.stroke?.join !== 'miter') continue;
+    const half = it.stroke.width / 2, limit = Math.max(1, it.stroke.miter ?? 10), cut = it.clip;
+    /** The corner at (x, y) of a line arriving in direction `a` and leaving in direction `b`. */
+    const corner = (x: number, y: number, a: Way | null, b: Way | null) => {
+      if (!a || !b) return;
+      // (the angle between the sides: the first turned round, and the second; its half's sine from their cosine)
+      const sin = Math.sqrt(Math.max(0, (1 + a.x * b.x + a.y * b.y) / 2));
+      const ox = a.x - b.x, oy = a.y - b.y, l = Math.hypot(ox, oy);
+      if (!(sin * limit >= 1) || l < 1e-9) return;
+      let px = x + (ox / l) * (half / sin), py = y + (oy / l) * (half / sin);
+      if (cut) { px = Math.min(cut.x2, Math.max(cut.x1, px)); py = Math.min(cut.y2, Math.max(cut.y1, py)); }
+      if (px < x1) x1 = px; if (py < y1) y1 = py; if (px > x2) x2 = px; if (py > y2) y2 = py;
+    };
+    // (where the line stands, how it arrived there, and how the line it is part of set out from its start)
+    let x = 0, y = 0, sx = 0, sy = 0, came: Way | null = null, first: Way | null = null;
+    for (const s of it.segs) {
+      if (s.k === 'M') { x = sx = s.x; y = sy = s.y; came = first = null; continue; }
+      const to = s.k === 'Z' ? { x: sx, y: sy } : s;
+      // (a curve leaves towards its first control point and arrives from its last, or the next one along where they are the same)
+      const leaves = s.k === 'C' ? way(x, y, s.x1, s.y1) ?? way(x, y, s.x2, s.y2) ?? way(x, y, s.x, s.y) : way(x, y, to.x, to.y);
+      const arrives = s.k === 'C' ? way(s.x2, s.y2, s.x, s.y) ?? way(s.x1, s.y1, s.x, s.y) ?? way(x, y, s.x, s.y) : leaves;
+      // (a piece of no length is no side: the one before it still leads here)
+      if (leaves) { corner(x, y, came, leaves); first ??= leaves; came = arrives; }
+      x = to.x; y = to.y;
+      if (s.k === 'Z') { corner(x, y, came, first); came = first = null; }
+    }
+  }
+  return x1 === box.x1 && y1 === box.y1 && x2 === box.x2 && y2 === box.y2 ? box : { ...box, x1, y1, x2, y2 };
+}
+type Way = { x: number; y: number };
+/** The direction from one point to another, 1 long; null when they are the same. */
+function way(x: number, y: number, tx: number, ty: number): Way | null {
+  const l = Math.hypot(tx - x, ty - y);
+  return l > 1e-9 ? { x: (tx - x) / l, y: (ty - y) / l } : null;
+}
+
 /** A text item drawn by its outline (strokeText) over the same text just filled: left out where outlines can't be drawn. */
 export function outlineOfPrevious(items: readonly Item[], i: number): boolean {
   const it = items[i], prev = items[i - 1];
