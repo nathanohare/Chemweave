@@ -9,3 +9,4 @@ Fixed: Spreadsheet: with Wrap on, a word longer than its column goes on to the n
 Fixed: Spreadsheet: Totals Row is no longer left checked when there is no room for the row.
 Fixed: Spreadsheet: the formula bar shows the SMILES of a structure just pasted, drawn or changed without selecting the cell again.
 Fixed: Spreadsheet cells with structures, copied into a document or onto a slide, keep the drawn structures in the table instead of turning them into SMILES text.
+Fixed: Spreadsheet: a text box copied from a slide or drawing pastes into a cell as text, not as a small picture.

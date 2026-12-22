@@ -10,7 +10,7 @@ import { PROPERTIES } from '../src/sheet/properties';
 import { chartFromRange } from '../src/sheet/chart';
 import { CellError } from '../src/sheet/values';
 import { Workbook } from '../src/sheet/workbook';
-import { Doc, type Entity, type TableData } from '../src/model';
+import { Doc, type Contents, type Entity, type TableData, type TextRun } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { layoutTable } from '../src/table';
 import { refitTableFigures, tableContents } from '../src/editor/table-figs';
@@ -489,4 +489,46 @@ describe('1579 ▸ cells with a structure copied into a document or onto a slide
     const small = tableWithStructures(rows, doc.style, { ...o, area: { x1: 0, y1: 0, x2: 400, y2: layoutOf(table).height - 4 } });
     expect(layoutOf(small.table).height).toBeLessThan(layoutOf(table).height - 4);
   }, 60000);
+});
+
+describe('1579 ▸ a text box from a slide pasted into a cell', () => {
+  const box = (runs: TextRun[], y = 0) => ({ id: y + 1, x: 0, y, runs, justify: 'left' as const });
+  const drawing = (over: Partial<Contents>): Contents => ({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [], ...over });
+  const put = async (d: Contents, what: 'all' | 'values' = 'all') => {
+    const r = rig(['Sheet1'], { readCells: async () => ({ drawing: d, foreign: true }) });
+    await r.mode.paste(null, what);
+    return r;
+  };
+
+  it('puts the words in as text', async () => {
+    const r = await put(drawing({ captions: [box([{ text: 'Total yield 72', size: 20, formula: true }])] }));
+    const cell = r.wb.sheet.cell(0, 0)!;
+    expect(cell.input).toBe('Total yield 72');
+    expect(cell.structure).toBeUndefined();
+    expect(r.flashes.join()).not.toContain('structure');
+    r.wb.undo();
+    expect(r.wb.sheet.cell(0, 0)?.input).toBeUndefined();
+    // (Paste Values too: they are values)
+    expect((await put(drawing({ captions: [box([{ text: '72' }])] }), 'values')).wb.sheet.values.get(0)).toBe(72);
+  });
+
+  it('gives each paragraph a row, and keeps bold and lowered text', async () => {
+    const r = await put(drawing({ captions: [box([{ text: 'second' }], 50), box([{ text: 'K', italic: true }, { text: 'd', sub: true }, { text: ' (nM)\nlast', bold: true }])] }));
+    const s = r.wb.sheet;
+    expect([0, 1, 2].map((i) => s.cell(i, 0)?.input)).toEqual(['Kd (nM)', 'last', 'second']);
+    expect(s.cell(0, 0)!.runs).toEqual([{ text: 'K', italic: true }, { text: 'd', pos: 'sub' }, { text: ' (nM)', bold: true }]);
+  });
+
+  it('goes in as text from Split view too', () => {
+    const r = rig();
+    r.mode.putStructure(drawing({ captions: [box([{ text: 'Total yield 72' }])] }));
+    expect(r.wb.sheet.cell(0, 0)?.input).toBe('Total yield 72');
+    expect(r.wb.sheet.cell(0, 0)?.structure).toBeUndefined();
+  });
+
+  it('is still a drawing when there is more than text', async () => {
+    const outline = { id: 9, kind: 'rect' as const, x1: 0, y1: 0, x2: 40, y2: 20 };
+    const r = await put(drawing({ captions: [box([{ text: 'heat' }])], shapes: [outline] }));
+    expect(r.wb.sheet.cell(0, 0)?.structure).toBeDefined();
+  });
 });

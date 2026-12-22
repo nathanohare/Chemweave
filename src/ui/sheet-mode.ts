@@ -33,6 +33,7 @@ import { hasWildcard } from '../chem/formula';
 import { parsePasted, toDelimited } from '../sheet/csv';
 import { SheetChem } from '../sheet/sheet-chem';
 import { isBlankDrawing, shownStructure, structurePrint } from '../sheet/structure-doc';
+import { textOfDrawing } from '../sheet/drawing-text';
 import { StructurePictures } from './structure-pictures';
 import { askProperties, PropertyChoice, type HammettChoice, type HammettColumn, type HammettSetup, type PropertyAnswer } from './property-dialog';
 import { attachRefs, refAtoms, refLabel, refMarks } from '../sheet/hammett-refs';
@@ -2642,6 +2643,9 @@ export class SheetMode {
     if (isBlankDrawing(contents)) { this.host.flash('There is nothing to insert into the cell.'); return; }
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
+    // (only text drawn: its words, as pasting it gives)
+    const words = textOfDrawing(contents);
+    if (words && r + words.rows <= MAX_ROWS) { this.edit('Insert Text', (sh) => sh.paste({ row: r, col: c }, words)); v.focus(); return; }
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
     this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
@@ -2679,6 +2683,8 @@ export class SheetMode {
         block = null;
       }
     }
+    // (a text box copied from a slide is its words, not a structure)
+    if (!block && got.drawing) block = textOfDrawing(got.drawing);
     if (!block && !got.drawing && got.text !== undefined && got.text !== '') {
       const rows = parsePasted(got.text);
       const width = maxOf(rows.map((x) => x.length));
