@@ -1,4 +1,4 @@
-// Decision (the maintainer, 2026-12-22): a file never holds an ion that is not drawn. Ions typed as
+// Decision (coordinators #1609, the maintainer, 2026-12-22): a file never holds an ion that is not drawn. Ions typed as
 // text are written once each; when they leave a charge, a chemical warning and the message after the
 // save say so, and nothing is changed. Also: a carbene drawn as a triplet starts at multiplicity 3 in
 // xTB Refine and the QM input (a triplet has 2S + 1 = 3, IUPAC Gold Book "multiplicity",

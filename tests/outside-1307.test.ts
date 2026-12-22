@@ -319,7 +319,7 @@ describe('a typed ion grouped with a structure, recheck follow-up', () => {
     cap(doc, 'Br-', c.x + 460, c.y);
     expect(drawingSpecies(doc).map((s) => s.text).sort()).toEqual(['Br', 'Cl']);
     const smi = (await molSmiles(writeMolFile(doc).text))!;
-    const want = RDKit.get_mol('[Na+].[Cl-].[Mg+2].[Br-]');
+    const want = RDKit.get_mol('[Na+].[Cl-].[Mg+2].[Br-]'); // (no source needed: the four ions as drawn above)
     try { expect(smi).toBe(want.get_smiles()); } finally { want.delete(); }
   });
   it('Mg²⁺ grouped with one Cl⁻ beside Na⁺ with one Br⁻ typed loose: each ion once, as drawn', async () => {

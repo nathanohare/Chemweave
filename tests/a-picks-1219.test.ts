@@ -447,7 +447,7 @@ describe('one rule for the typed species a whole drawing counts', () => {
     const a = center(al);
     cap(al, 'Cl-', a.x + 60, a.y);
     cap(al, 'Cl-', a.x - 120, a.y);
-    expect(await molSmiles(writeMolFile(al).text)).toBe(canonical('[Al+3].[Cl-].[Cl-]'));
+    expect(await molSmiles(writeMolFile(al).text)).toBe(canonical('[Al+3].[Cl-].[Cl-]')); // (no source needed: the three ions as drawn above)
     // one pyridinium with SO4 2−: as drawn, charge −1; drawn twice, the salt is balanced
     const doc = drawn(PYRIDINIUM);
     const p = center(doc);

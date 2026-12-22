@@ -1,4 +1,4 @@
-// Decision (the maintainer, 2026-12-22): a chiral C–N axis (an N-aryl lactam's) is labeled Ra or Sa
+// Decision (coordinators #1609, the maintainer, 2026-12-22): a chiral C–N axis (an N-aryl lactam's) is labeled Ra or Sa
 // only where the drawing marks it with a wedge.
 // The expected labels are read by hand by IUPAC 2013 recommendations, P-93.5.1: seen from the
 // naphthalene end, that end's higher group to its lower, then the far end's higher group, clockwise is Ra.
