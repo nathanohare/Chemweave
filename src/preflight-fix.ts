@@ -26,7 +26,7 @@ function needIn(box: Rect, where: Rect[], sizes: number[], want: number): number
   return f;
 }
 
-/** Runs made bigger by `f` (runs with no size take `base` first). */
+/** Runs made bigger by `f` (runs with no size take `base`, the size they are drawn at, first). */
 const bigger = (runs: TextRun[], f: number, base: number): TextRun[] => runs.map((r) => ({ ...r, size: round2((r.size ?? base) * f) }));
 
 /** Enlarge the text a finding found too small. True when anything changed. */
@@ -42,7 +42,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const f = needIn(box, where, sizes, want);
       if (f <= 1.0001) continue;
       where.forEach((r, i) => { if (overlaps(r, box)) used.add(i); });
-      doc.updateCaption(c.id, { runs: bigger(c.runs, f, doc.style.captionSize) });
+      doc.updateCaption(c.id, { runs: bigger(c.runs, f, (c.ph ? doc.textStyles?.[c.ph]?.size : undefined) ?? doc.style.captionSize) });
       changed = true;
     }
     for (const s of [...doc.shapes.values()]) {
@@ -51,7 +51,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const f = needIn(box, where, sizes, want);
       if (f <= 1.0001) continue;
       where.forEach((r, i) => { if (overlaps(r, box)) used.add(i); });
-      doc.updateShape(s.id, { text: { ...s.text, runs: bigger(s.text.runs, f, doc.style.captionSize) } });
+      doc.updateShape(s.id, { text: { ...s.text, runs: bigger(s.text.runs, f, doc.textStyles?.body?.size ?? doc.style.captionSize) } });
       changed = true;
     }
     // what is left over the structures is their atom labels: the drawing's label size grows
@@ -128,9 +128,10 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
   const bad = (f: string | undefined) => !!f && off.has(f.trim().toLowerCase());
   let changed = false;
   doc.edit('Change Fonts to Arial', () => {
-    const fixRuns = (runs: TextRun[]) => runs.some((r) => bad(r.font)) ? runs.map((r) => (bad(r.font) ? { ...r, font: 'Arial' } : r)) : null;
+    // (`base`: the font a slide's title or text takes from the master where its runs have none)
+    const fixRuns = (runs: TextRun[], base?: string) => runs.some((r) => bad(r.font ?? base)) ? runs.map((r) => (bad(r.font ?? base) ? { ...r, font: 'Arial' } : r)) : null;
     for (const c of [...doc.captions.values()]) {
-      const runs = fixRuns(c.runs);
+      const runs = fixRuns(c.runs, c.ph ? doc.textStyles?.[c.ph]?.font : undefined);
       if (runs) { doc.updateCaption(c.id, { runs }); changed = true; }
     }
     for (const s of [...doc.shapes.values()]) {

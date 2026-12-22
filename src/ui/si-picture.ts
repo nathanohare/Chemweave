@@ -32,8 +32,8 @@ const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 export const PICTURE_MIME: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
 const extOf = (name: string): string => name.slice(name.lastIndexOf('.') + 1).toLowerCase();
 
-/** What a picture method gives with `deferWrite`: the picture is chosen, and written by `writePending` (in the change's own step of Undo). */
-export const PENDING_PICTURE = 'pending:';
+/** What a picture method gives with `deferWrite` starts with this: the picture is chosen, and written by `writePending` (in the change's own step of Undo). */
+const PENDING_PICTURE = 'pending:';
 
 export class SiPictures {
   /**
@@ -42,18 +42,20 @@ export class SiPictures {
    */
   constructor(private host: SiPictureHost, private deferWrite = false) {}
 
-  private pending: { name: string; bytes: Uint8Array; others: Record<string, Uint8Array> } | null = null;
+  /** The pictures chosen and not written yet, by what they were given as (a second can be chosen while the first waits for its turn). */
+  private pending = new Map<string, { name: string; bytes: Uint8Array; others: Record<string, Uint8Array> }>();
+  private count = 0;
 
   private add(name: string, bytes: Uint8Array, others: Record<string, Uint8Array> = {}): Promise<string> {
-    if (this.deferWrite) { this.pending = { name, bytes, others }; return Promise.resolve(PENDING_PICTURE + name); }
+    if (this.deferWrite) { const got = `${PENDING_PICTURE}${++this.count}:${name}`; this.pending.set(got, { name, bytes, others }); return Promise.resolve(got); }
     return this.host.project.addSectionPicture(this.host.section, name, bytes, others);
   }
 
-  /** The picture chosen with `deferWrite`, written now: its path in the section's folder. */
-  writePending(): Promise<string> {
-    const p = this.pending;
+  /** A picture chosen with `deferWrite` (`got`: what its method gave), written now: its path in the section's folder. */
+  writePending(got: string): Promise<string> {
+    const p = this.pending.get(got);
     if (!p) return Promise.reject(new Error('No picture was chosen.'));
-    this.pending = null;
+    this.pending.delete(got);
     return this.host.project.addSectionPicture(this.host.section, p.name, p.bytes, p.others);
   }
 

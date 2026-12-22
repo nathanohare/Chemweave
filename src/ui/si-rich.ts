@@ -74,7 +74,7 @@ export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string)
   return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
 }
 
-const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
+export const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
 
 /** A figure's or table's tag in the text (with the host's objectTitle). */
 function objectTag(div: HTMLElement, kind: 'figure' | 'table', id: string, host: SiRichHost): void {
@@ -266,6 +266,26 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
   return out.length ? out : [{ runs: [] }];
 }
 
+/** Whether the text selected in a box takes in a figure's or table's tag: nothing is pasted or put over it. */
+export function selectionHasTag(box: HTMLElement): boolean {
+  const sel = getSelection();
+  if (!sel?.rangeCount || sel.isCollapsed || !box.contains(sel.anchorNode) && !box.contains(sel.focusNode)) return false;
+  const r = sel.getRangeAt(0);
+  return [...box.querySelectorAll(':scope > .si-object-line')].some((t) => r.intersectsNode(t));
+}
+
+/**
+ * A command's text (a symbol, Keep Text Only) typed over the selection of an SI box, as a paste of
+ * it goes: a one-line box takes the lines as one, and a figure's or table's tag is never replaced.
+ */
+export function typeInto(box: HTMLElement, text: string, flash: (m: string) => void): void {
+  if (selectionHasTag(box)) { flash(KEEP_TAGS); return; }
+  const t = text.replace(/\uFFFC/g, '');
+  // (a table's cell takes a paste as one line too: si-table.ts)
+  const oneLine = box.classList.contains('si-rich') && (!box.classList.contains('si-multi') || !!box.closest('.si-table-card .si-tgrid'));
+  document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
+}
+
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
   readonly el: HTMLDivElement;
@@ -321,6 +341,8 @@ export class SiRichBox {
         this.host.pasteObject(e, (p) => this.place(at, p));
         return;
       }
+      // (over a figure's or table's tag: refused, as typing is; the browser sends no beforeinput for what is put in below)
+      if (selectionHasTag(el)) { this.host.refused?.(KEEP_TAGS); return; }
       // (after a drawing copied here that the browser would not put on the clipboard, never paste older clipboard text)
       if (refused) {
         this.host.refused?.('There is no text to paste: the drawing copied last has none.');
@@ -705,7 +727,17 @@ export class SiRichBox {
     const sel = getSelection();
     const r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
     if (r && this.el.contains(r.startContainer)) {
-      r.deleteContents();
+      if (selectionHasTag(this.el)) {
+        // (never over a figure's or table's tag, nor inside one: after the lines selected)
+        r.collapse(false);
+        const tag = (r.endContainer instanceof Element ? r.endContainer : r.endContainer.parentElement)?.closest('.si-object-line');
+        if (tag) {
+          const line = document.createElement('div');
+          tag.after(line);
+          r.setStart(line, 0);
+          r.collapse(true);
+        }
+      } else r.deleteContents();
       r.insertNode(node);
       r.setStartAfter(node);
       r.collapse(true);
@@ -804,6 +836,8 @@ export class SiRichBox {
     const before = (node.textContent ?? '').slice(0, end);
     const m = /@([^\s@]*)$/.exec(before);
     if (!m) { this.closeMenu(); return; }
+    // (the "@…" as it is now: what is chosen takes its place, wherever in it the caret has gone since)
+    const start = end - m[0].length;
     const q = m[1].toLowerCase();
     const hits = list.filter((c) => !q || c.label.toLowerCase().startsWith(q) || c.text.toLowerCase().includes(q)).slice(0, 8);
     if (!hits.length) { this.closeMenu(); return; }
@@ -819,11 +853,9 @@ export class SiRichBox {
       b.querySelector('span')!.textContent = c.text;
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', () => {
+        if (!this.el.contains(node) || (node.textContent ?? '').slice(start, end) !== m[0]) { this.closeMenu(); return; }
         const range = document.createRange();
-        // (where the “@” was typed, not where the caret is now)
-        // (and only while what was typed is still there: the text can have changed under the menu)
-        if (!node.isConnected || (node.textContent ?? '').slice(end - m[0].length, end) !== m[0]) { this.closeMenu(); return; }
-        range.setStart(node, end - m[0].length);
+        range.setStart(node, start);
         range.setEnd(node, end);
         range.deleteContents();
         const chip = document.createElement('span');
@@ -844,9 +876,17 @@ export class SiRichBox {
     menu.style.left = `${r.left}px`;
     menu.style.top = `${r.bottom + 4}px`;
     popupHost(this.el).append(menu);
+    // (the caret gone from the "@…", by a click or the arrows: nothing to choose for)
+    const moved = (): void => { if (sel.anchorNode !== node || sel.anchorOffset <= start || sel.anchorOffset > end) this.closeMenu(); };
+    document.addEventListener('selectionchange', moved);
+    this.menuGone = () => document.removeEventListener('selectionchange', moved);
   }
 
+  private menuGone: (() => void) | null = null;
+
   private closeMenu(): void {
+    this.menuGone?.();
+    this.menuGone = null;
     this.menu?.remove();
     this.menu = null;
   }

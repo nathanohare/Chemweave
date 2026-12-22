@@ -73,6 +73,8 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
       r.setAttribute('aria-selected', String(on));
     }
   };
+  /** The item picked, in the part of the list that shows. */
+  const reveal = (): void => list.querySelector('.si-trash-row.on')?.scrollIntoView?.({ block: 'nearest' });
   const draw = async (): Promise<void> => {
     entries = await listTrash(p);
     if (!entries.some((x) => x.id === picked)) picked = entries[0]?.id ?? '';
@@ -105,6 +107,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
       list.append(r);
     }
     update();
+    reveal();
   };
   // (each thing done here is one step of Undo, named as its button; `sure` asks first, before the step begins, so nothing saved while the question is open joins it)
   // (one at a time: a double-click or a held Enter on a row doesn't start a second Restore of what the first is putting back)
@@ -153,7 +156,7 @@ export async function openTrash(p: SiProject, changed: (message: string) => void
     if (ev.key === 'Enter') { void doRestore(); return; }
     const i = entries.findIndex((x) => x.id === picked);
     const next = entries[Math.max(0, Math.min(entries.length - 1, i + (ev.key === 'ArrowUp' ? -1 : 1)))];
-    if (next) { picked = next.id; update(); }
+    if (next) { picked = next.id; update(); reveal(); }
   });
   list.tabIndex = 0;
   d.addEventListener('close', () => d.remove());

@@ -399,6 +399,7 @@ export class SiSpectraPage {
   }
 
   private renderList(): void {
+    const keys = this.list.contains(document.activeElement);
     this.list.replaceChildren();
     if (!this.entries.length) { this.list.append(el('p', 'muted si-note', 'No spectra yet: add them in the compound’s Spectra field.')); return; }
     this.entries.forEach((e, i) => {
@@ -413,6 +414,8 @@ export class SiSpectraPage {
       b.addEventListener('click', () => { this.index = i; this.remember(); this.render(); });
       this.list.append(b);
     });
+    // (the keys stay in the list, on the spectrum chosen)
+    if (keys) this.list.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
   }
 
   /**
@@ -599,7 +602,61 @@ export class SiSpectraPage {
     else await this.set('struct_scale', scale);
   }
 
+  /** Saves of the settings' boxes typed in and not left yet (commit). */
+  private flushers: (() => void)[] = [];
+  /** Goes up each time the settings are drawn: a box of an earlier drawing saves nothing more. */
+  private drawn = 0;
+  private drawnFor = '';
+
+  /** Save what is being typed in the settings (Save, Undo, closing, another page chosen): the saves join the project's queue. */
+  commit(): void { for (const f of [...this.flushers]) f(); }
+
+  /** A box saved when it is left, and by commit(). */
+  private typed(box: HTMLInputElement, save: () => void): void {
+    const drawn = this.drawn;
+    // (its default value: what is saved, or on its way to be)
+    const flush = (left = false): void => {
+      if (drawn !== this.drawn) return;
+      // (a number not finished: "1e", or cleared to type another. It is saved when it is left, and what can't be read is put back then)
+      if (box.type === 'number' && !box.value) {
+        if (!left) return;
+        if (box.validity?.badInput) { box.value = box.defaultValue; return; }
+      }
+      if (box.value === box.defaultValue) return;
+      box.defaultValue = box.value;
+      save();
+    };
+    box.addEventListener('change', () => flush(true));
+    // (one drawn again while it was typed in has its text put back, which the browser reports no change for;
+    // another window chosen leaves the box the keys' own, so it isn't left yet)
+    box.addEventListener('blur', () => { if (document.activeElement !== box) flush(true); });
+    this.flushers.push(() => flush());
+  }
+
+  /** The settings, drawn again; the keys stay in the control they were in, with what was typed in it and not saved yet. */
   private renderSettings(): void {
+    const e = this.current;
+    const at = document.activeElement;
+    const on = at instanceof HTMLElement && this.settings.contains(at) ? at : null;
+    const key = on?.dataset.key ?? '';
+    const typing = on instanceof HTMLInputElement && (on.type === 'text' || on.type === 'number') ? { was: on.defaultValue, now: on.value, from: on.type === 'text' ? on.selectionStart : null, to: on.type === 'text' ? on.selectionEnd : null } : null;
+    const shown = e ? `${e.key}/${e.file}/${e.page}/${this.scope}` : '';
+    const stay = shown === this.drawnFor;
+    this.drawnFor = shown;
+    this.drawn++;
+    this.flushers = [];
+    this.drawSettings();
+    if (!on || !stay) return;
+    const control = (k: string): HTMLElement | undefined => [...this.settings.querySelectorAll<HTMLElement>('[data-key]')].find((x) => x.dataset.key === k);
+    const back = control(key) ?? control(key.replace(/^reset:/, ''));
+    back?.focus({ preventScroll: true });
+    if (!typing || !(back instanceof HTMLInputElement)) return;
+    // (text saved while it is typed: the space at its end, which isn't saved, stays in the box)
+    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) back.value = typing.now;
+    if (typing.from !== null) back.setSelectionRange(typing.from, typing.to);
+  }
+
+  private drawSettings(): void {
     const e = this.current;
     this.settings.replaceChildren();
     if (!e) return;
@@ -648,8 +705,13 @@ export class SiSpectraPage {
         box.min = String(s.min);
         box.max = String(s.max);
         if (s.step) box.step = String(s.step);
-        box.value = String(Math.round(Number(v) * s.k! * 100) / 100);
-        box.addEventListener('change', () => { const n = Number(box.value); if (Number.isFinite(n)) void this.set(s.key, clean({ [s.key]: n / s.k! })[s.key] ?? DEFAULTS[s.key]); });
+        box.defaultValue = String(Math.round(Number(v) * s.k! * 100) / 100);
+        this.typed(box, () => {
+          // (emptied: it follows the section again)
+          if (!box.value.trim()) { void this.reset(s.key); return; }
+          const n = Number(box.value);
+          if (Number.isFinite(n)) void this.set(s.key, clean({ [s.key]: n / s.k! })[s.key] ?? DEFAULTS[s.key]);
+        });
         input = box;
         cell.append(name, box, el('span', 'si-plabel', s.unit ?? ''));
       } else {
@@ -661,9 +723,11 @@ export class SiSpectraPage {
         cell.append(name, box);
       }
       input.disabled = ro;
+      input.dataset.key = s.key;
       if (isOwn && !ro) {
         const x = el('button', 'si-spectra-reset', '×');
         x.type = 'button';
+        x.dataset.key = `reset:${s.key}`;
         x.title = manual ? 'Put the box back in its automatic position' : 'Use the Spectra section’s setting';
         x.setAttribute('aria-label', `Reset ${s.reset ?? s.label.replace(/[ -](?!to )[a-z]/g, (w) => w.toUpperCase())}`);
         x.addEventListener('click', (ev) => { ev.preventDefault(); void (manual ? this.undrag() : this.reset(s.key)); });
@@ -678,10 +742,11 @@ export class SiSpectraPage {
       const cell = el('label', 'si-part si-spectra-text');
       cell.title = tip;
       const box = el('input');
-      box.value = String(e.item[key] ?? '');
+      box.defaultValue = String(e.item[key] ?? '');
       box.placeholder = auto;
       box.disabled = ro;
-      box.addEventListener('change', () => void (async () => {
+      box.dataset.key = `text:${key}`;
+      this.typed(box, () => void (async () => {
         const v = box.value.trim();
         if (v) e.item[key] = v; else delete e.item[key];
         await this.host.act(() => this.p.saveCompound(this.host.compound));

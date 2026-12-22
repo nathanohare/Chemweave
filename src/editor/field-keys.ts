@@ -93,6 +93,33 @@ export function watchFieldTyping(root: Document = document): void {
   root.addEventListener('change', (e) => { if (isTypingField(e.target) && !e.target.closest('.doc-find')) settleField(e.target); }, true);
 }
 
+/** What the Undo and Redo keys' handler needs from the app. */
+export interface HistoryKeyHooks {
+  /** Is something in front whose own keys don't undo (an SI project, Slide Sorter, a Notes Page view)? */
+  active(e: KeyboardEvent): boolean;
+  /** Does the text box the keys are in answer the key itself? (Not given: always.) */
+  fieldKeeps?(el: HTMLElement, redo: boolean): boolean;
+  lookup(chord: string, e: KeyboardEvent): string | undefined | null;
+  undo(): void;
+  redo(): void;
+}
+
+/**
+ * The window's handler for the keys set for Undo and Redo where the drawing that answers them
+ * elsewhere is covered. A text box keeps its own undo while it has
+ * something to undo (fieldKeeps), and a window its keys.
+ */
+export function historyKeyHandler(h: HistoryKeyHooks): (e: KeyboardEvent) => void {
+  return (e) => {
+    if (e.defaultPrevented || !h.active(e) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+    const chord = chordOf(e), act = chord ? h.lookup(chord, e) : null;
+    if (act !== 'command undo' && act !== 'command redo') return;
+    if (isTypingField(e.target) && (h.fieldKeeps?.(e.target, act === 'command redo') ?? true)) return;
+    e.preventDefault();
+    if (act === 'command undo') h.undo(); else h.redo();
+  };
+}
+
 /** What the file keys' handler needs from the app. */
 export interface FieldKeyHooks {
   /** The action set for a chord in one of the app's key maps ("command save"), if any. */
