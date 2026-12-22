@@ -1880,12 +1880,12 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
     // on slides, structures can take the slide master's bond length; elsewhere they keep their size
     const deck = deckNow();
-    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, below the title
     const area = slideContentArea(), b = got.doc.bounds(), L = typicalBondLength(got.doc);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
+      if (k < 0.999) fitPasted(got.doc, doc.style, L * k, doc.textStyles);
     }
     // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
     // where the paste goes is taken first, as the window moves the pointer off the page)
@@ -1897,7 +1897,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const keep = pick === 'keep';
     const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
@@ -4836,12 +4836,12 @@ const liveHost: LiveHost = {
     try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
     if (isEmpty(src)) throw new Error('The drawing to add is empty.');
     const deck = deckNow();
-    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, as a paste is
     const area = slideContentArea(), b = src.bounds(), L = typicalBondLength(src);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(src, doc.style, L * k);
+      if (k < 0.999) fitPasted(src, doc.style, L * k, doc.textStyles);
     }
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
@@ -16503,7 +16503,7 @@ splitInsert.addEventListener('click', async () => {
     sheetMode?.putStructure(part.contents());
   } else {
     const deck = deckNow();
-    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     const here = sameDrawing('The structure', 'inserted');
     if (!(await labelsAllowPaste(part, 'inserted')) || here.left()) return;
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);

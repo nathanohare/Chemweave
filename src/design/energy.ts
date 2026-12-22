@@ -23,6 +23,7 @@ import { repeatBracketsIn, repeatBracketsOf } from '../chem/move-structure';
 import { keepLabels, readLabels } from './frame-labels';
 import { maxOf, minOf } from '../io/min-max';
 import { fixedText } from '../ui/minus-text';
+import { plainText } from '../richtext';
 import { freshGroups } from '../editor/groups';
 
 /** A species at one column: its name and energy (null: this pathway has nothing in that column). */
@@ -1375,6 +1376,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     const f = old.frame;
     // (its lines as drawn, to find the plot of a diagram whose file kept no margins; below)
     const lines = old.energy && !old.energy.margins ? f.shapes.flatMap((s) => { const sh = doc.shapes.get(s); return sh?.kind === 'line' ? [sh] : []; }) : [];
+    // (its texts as they were, those of the species' structures among them; below)
+    const texts = f.captions.flatMap((c) => doc.captions.get(c) ?? []);
     for (const c of f.captions) doc.removeCaption(c);
     for (const r of f.arrows) doc.removeArrow(r);
     for (const s of f.shapes) {
@@ -1699,9 +1702,16 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         return { ...look, ...at, id: mine?.id ?? nextShape++, ...(g !== undefined ? { grp: g } : {}), ...(pair !== undefined ? { bracketPair: pair } : {}) } as Shape;
       }) : rest.splice(0);
       if (rest.length) changed = true;
+      // (a text of the structure typed over where it is; its looks alone are kept with the diagram's other labels, keepLabels)
+      const captions = c.captions.map((t) => {
+        const live = texts.find((x) => Math.abs(x.x - t.x - off.x) < 0.05 && Math.abs(x.y - t.y - off.y) < 0.05);
+        if (!live || plainText(live.runs) === plainText(t.runs)) return t;
+        changed = true;
+        return { ...t, runs: structuredClone(live.runs) };
+      });
       if (changed) {
         const ownSet = new Set(own);
-        fresh.set(q, { ...c, atoms, bonds, shapes: [...c.shapes.filter((sh) => !had.has(sh.id) && (!ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh)))), ...signs, ...nowBrackets] });
+        fresh.set(q, { ...c, atoms, bonds, captions, shapes: [...c.shapes.filter((sh) => !had.has(sh.id) && (!ownSet.has(sh) || (left.includes(sh) && !gone.includes(sh)))), ...signs, ...nowBrackets] });
       }
     }
     if (fresh.size) {

@@ -36,16 +36,21 @@ export const scaleSpacing = (r: TextRun, k: number): Pick<TextRun, 'spacing'> =>
  * relative to its own style, so they are converted: labels, lines and text keep the look they
  * had where they came from. With `bondLength`, the drawing is first resized so its bonds are
  * that long (structures pasted on slides take the slide master's bond length); its text and
- * arrowheads grow or shrink with it. Changes `src`, a drawing just read from the clipboard.
+ * arrowheads grow or shrink with it. `toText`: the text styles of the slide it goes on (the
+ * document's textStyles), so shape text with no size of its own, which is in the body text's size
+ * there, goes on following it when that is the size it had. Changes `src`, a drawing just read
+ * from the clipboard.
  */
-export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
+export function fitPasted(src: Doc, to: DocStyle, bondLength?: number, toText: Doc['textStyles'] = null): void {
   const L = typicalBondLength(src);
-  scalePasted(src, to, bondLength && L ? bondLength / L : 1);
+  scalePasted(src, to, bondLength && L ? bondLength / L : 1, toText);
 }
 
 /** fitPasted, with the drawing resized `k` times: for one with no bonds to go by too (text and arrows only). */
-export function scalePasted(src: Doc, to: DocStyle, k: number): void {
+export function scalePasted(src: Doc, to: DocStyle, k: number, toText: Doc['textStyles'] = null): void {
   const from = src.style;
+  // (shape text with no size of its own is in the slide master's body size on a slide, else in the caption size)
+  const bodyFrom = src.textStyles?.body?.size ?? from.captionSize, bodyTo = toText?.body?.size ?? to.captionSize;
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
   const differs = (x: number, y: number) => Math.abs(x - y) > 1e-3;
@@ -70,7 +75,7 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
   });
   const ka = (k * from.labelSize) / to.labelSize, kb = (k * from.lineWidth) / to.lineWidth;
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
-  if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize)) return;
+  if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize) && near(bodyFrom, bodyTo)) { src.textStyles = toText; return; }
   const at = (p: Vec): Vec => ({ x: p.x * k, y: p.y * k });
   const rel = (s: number | undefined, f: number) => (near((s ?? 1) * f, 1) ? undefined : (s ?? 1) * f);
   const run = (r: TextRun): TextRun => {
@@ -81,8 +86,13 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
   };
   // (a shape's text keeps a size of its own as its own: with none it takes the slide master's body
   // size on a slide, not the caption size, so a size dropped for being the caption size would
-  // change it; coordinators #1133, from #1094. Text with no size of its own is as captions' is)
-  const shapeRun = (r: TextRun): TextRun => (r.size === undefined ? run(r) : { ...r, size: r.size * k, ...scaleSpacing(r, k) });
+  // change it; coordinators #1133, from #1094. Text with no size of its own keeps the size it showed
+  // at, left to the target's own when that is the same)
+  const shapeRun = (r: TextRun): TextRun => {
+    const { size: _s, ...rest } = r;
+    const own = r.size === undefined && near(bodyFrom * k, bodyTo) ? {} : { size: (r.size ?? bodyFrom) * k };
+    return { ...rest, ...own, ...scaleSpacing(r, k) };
+  };
   const len = (v: number | undefined) => (v === undefined ? undefined : v * k);
   const para = (p: ParaStyle): ParaStyle => scalePara(p, k);
   // what is stuck to a structure stays stuck: where it was put and the lengths it is measured in grow with it
@@ -126,7 +136,7 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
     t.restoreContents(c);
     t.style = { ...from };
     t.textStyles = src.textStyles;
-    scalePasted(t, to, k);
+    scalePasted(t, to, k, toText);
     return t.contents();
   };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
@@ -186,4 +196,5 @@ export function scalePasted(src: Doc, to: DocStyle, k: number): void {
     }
   });
   src.style = { ...to };
+  src.textStyles = toText;
 }
