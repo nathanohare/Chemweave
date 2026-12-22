@@ -1,8 +1,8 @@
 // Finding the structures on a page (File > Import > Import Structures from PDF): the page is drawn, the
 // lines of prose are rubbed out (the PDF says where its text is), and what ink is left is grouped
 // into blobs, each drawing on its own. Atom labels (O, N, OMe, CO2Et) are short and aren't prose,
-// so they stay with their structure. Blobs too small, too thin (arrows, rules) or too big (a
-// whole-page picture) are passed over; the reader then judges the rest, and pictures that turn
+// so they stay with their structure. Blobs too small, too thin (arrows, rules) or, on a page, too
+// big (a whole-page picture) are passed over; the reader then judges the rest, and pictures that turn
 // out not to be structures are put aside on the review screen.
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -16,8 +16,9 @@ export function isProse(s: string): boolean {
 /**
  * The drawings on a page: `ink` is 1 where the page is dark (w × h), `prose` the boxes of its
  * prose. `gap` is how far apart two strokes can be and still be one drawing (pixels).
+ * `picture`: it is one picture, not a page, so a drawing may fill most of it.
  */
-export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[], gap: number, labels: Box[] = []): Box[] {
+export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[], gap: number, labels: Box[] = [], picture = false): Box[] {
   const m = ink.slice();
   // ink that is the PDF's own short text (atom labels, reagents written over an arrow)
   const lettered = new Uint8Array(w * h);
@@ -39,7 +40,7 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
     for (let x = 0; x < w; x++) if (m[row + x]) { const k = grow + Math.floor(x / c); grid[k] = 1; count[k]++; if (lettered[row + x]) text[k]++; }
   }
   const label = new Int32Array(gw * gh).fill(-1);
-  const boxes: (Box & { ink: number; text: number })[] = [];
+  const boxes: (Box & { ink: number; text: number; id: number })[] = [];
   const reach = 2;
   for (let s = 0; s < gw * gh; s++) {
     if (!grid[s] || label[s] >= 0) continue;
@@ -67,18 +68,30 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
         }
       }
     }
-    boxes.push({ x: x1 * c, y: y1 * c, w: Math.min(w, (x2 + 1) * c) - x1 * c, h: Math.min(h, (y2 + 1) * c) - y1 * c, ink: inked, text: texted });
+    boxes.push({ x: x1 * c, y: y1 * c, w: Math.min(w, (x2 + 1) * c) - x1 * c, h: Math.min(h, (y2 + 1) * c) - y1 * c, ink: inked, text: texted, id });
   }
   const small = gap * 4;
   const big = (b: Box) => b.w >= small && b.h >= small * 0.6;
-  const kept = boxes
+  const fills = (b: Box) => b.w * b.h >= w * h * 0.5;
+  let found = boxes
     .filter(big)
     .filter((b) => Math.max(b.w / b.h, b.h / b.w) < 6)
-    .filter((b) => b.w * b.h < w * h * 0.5)
+    .filter((b) => picture || !fills(b))
     // a drawing is mostly paper: solid blocks (photos, filled panels) are not structures
     .filter((b) => b.ink / (b.w * b.h) < 0.35)
     // mostly letters (conditions, a table, a heading): a structure is mostly bonds
-    .filter((b) => b.text < b.ink * 0.55)
+    .filter((b) => b.text < b.ink * 0.55);
+  // one that fills most of a picture with others inside its box: lines drawn round them (a border, a
+  // table's grid, a catalytic cycle's ring) are passed over; a structure (a macrocycle, a long
+  // chain) is read with what lies in its box
+  for (const b of found.filter(fills)) {
+    const inside = found.filter((o) => o !== b && o.x >= b.x && o.y >= b.y && o.x + o.w <= b.x + b.w && o.y + o.h <= b.y + b.h);
+    if (!inside.length) continue;
+    const own = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !!m[y * w + x] && label[Math.floor(y / c) * gw + Math.floor(x / c)] === b.id;
+    const out = new Set<Box>(ruled(b, (gx, gy) => (label[gy * gw + gx] === b.id ? count[gy * gw + gx] : 0), c, reach) || smoothRound(b, own, gap) ? [b] : inside);
+    found = found.filter((o) => !out.has(o));
+  }
+  const kept = found
     .map(({ x, y, w: bw, h: bh }) => ({ x, y, w: bw, h: bh }));
   // labels a little apart from their bonds (Me, H, OH, a charge) belong to the drawing beside them
   const bits = boxes.filter((b) => !big(b));
@@ -98,4 +111,92 @@ export function findDrawings(ink: Uint8Array, w: number, h: number, prose: Box[]
     }
   }
   return kept.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+/**
+ * Whether a drawing is ruled lines (a border, a table's grid): most of its ink lies on level or
+ * upright lines that go most of the way across its box. Bonds are short beside the whole drawing.
+ * `at` gives the ink in a cell of the coarse grid (`c` pixels), `reach` the gap a dashed line may have.
+ */
+function ruled(b: Box & { ink: number }, at: (gx: number, gy: number) => number, c: number, reach: number): boolean {
+  const gx0 = Math.floor(b.x / c), gy0 = Math.floor(b.y / c), nx = Math.ceil(b.w / c), ny = Math.ceil(b.h / c);
+  const on = new Uint8Array(nx * ny);
+  const lines = (many: number, long: number, cell: (line: number, i: number) => number) => {
+    for (let line = 0; line < many; line++) {
+      for (let i = 0; i < long; i++) {
+        if (!at(gx0 + (cell(line, i) % nx), gy0 + Math.floor(cell(line, i) / nx))) continue;
+        let end = i;
+        for (let j = i + 1; j < long && j - end <= reach; j++) if (at(gx0 + (cell(line, j) % nx), gy0 + Math.floor(cell(line, j) / nx))) end = j;
+        if (end - i + 1 >= 0.6 * long) for (let j = i; j <= end; j++) on[cell(line, j)] = 1;
+        i = end;
+      }
+    }
+  };
+  lines(ny, nx, (y, x) => y * nx + x);
+  lines(nx, ny, (x, y) => y * nx + x);
+  let level = 0;
+  for (let k = 0; k < on.length; k++) if (on[k]) level += at(gx0 + (k % nx), gy0 + Math.floor(k / nx));
+  return level >= 0.5 * b.ink;
+}
+
+/**
+ * Whether a drawing is one smooth round line (a circle, an oval, or a good part of one, with
+ * arrowheads or not, as round a catalytic cycle): an oval is fitted to its ink, and most of the ink
+ * runs along the oval. A ring of bonds is straight between its corners, so little of it does.
+ */
+function smoothRound(b: Box & { ink: number }, own: (x: number, y: number) => boolean, gap: number): boolean {
+  const pts: [number, number][] = [];
+  const step = Math.max(1, Math.floor(b.ink / 1500));
+  let n = 0;
+  for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) if (own(x, y) && n++ % step === 0) pts.push([x, y]);
+  if (pts.length < 20) return false;
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rx = b.w / 2, ry = b.h / 2;
+  // A x² + B y² + C x + D y = 1 over the box made 2 by 2, twice: again without what is off the first (an arrowhead)
+  let fit: number[] | null = null;
+  const off = (u: number, v: number, [A, B, C, D]: number[]) => A * u * u + B * v * v + C * u + D * v - 1;
+  for (let pass = 0; pass < 2; pass++) {
+    const M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]);
+    for (const [x, y] of pts) {
+      const u = (x - cx) / rx, v = (y - cy) / ry;
+      if (fit && Math.abs(off(u, v, fit)) > 0.12) continue;
+      const q = [u * u, v * v, u, v, 1];
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) M[i][j] += q[i] * q[j];
+    }
+    const got = solve(M);
+    if (!got || got[0] <= 0 || got[1] <= 0) return false;
+    fit = got;
+  }
+  const [A, B, C, D] = fit!;
+  const r = Math.max(4, Math.min(Math.round(gap), Math.round(Math.min(b.w, b.h) / 12)));
+  let along = 0;
+  for (const [x, y] of pts) {
+    const u = (x - cx) / rx, v = (y - cy) / ry;
+    if (Math.abs(off(u, v, fit!)) > 0.12) continue;
+    // the way the line goes here, and the way the oval does
+    let k = 0, sx = 0, sy = 0, xx = 0, yy = 0, xy = 0;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy > r * r || !own(x + dx, y + dy)) continue;
+      k++; sx += dx; sy += dy; xx += dx * dx; yy += dy * dy; xy += dx * dy;
+    }
+    const line = 0.5 * Math.atan2(2 * (xy - (sx * sy) / k), xx - (sx * sx) / k - yy + (sy * sy) / k);
+    const oval = Math.atan2((2 * A * u + C) / rx, -(2 * B * v + D) / ry);
+    if (Math.abs(Math.sin(line - oval)) < 0.12) along++;
+  }
+  return along >= 0.65 * pts.length;
+}
+
+/** Four equations (each with its right side last) solved; null when they have no one answer. */
+function solve(M: number[][]): number[] | null {
+  for (let i = 0; i < 4; i++) {
+    let top = i;
+    for (let r = i + 1; r < 4; r++) if (Math.abs(M[r][i]) > Math.abs(M[top][i])) top = r;
+    [M[i], M[top]] = [M[top], M[i]];
+    if (Math.abs(M[i][i]) < 1e-9) return null;
+    for (let r = 0; r < 4; r++) {
+      if (r === i) continue;
+      const f = M[r][i] / M[i][i];
+      for (let j = i; j < 5; j++) M[r][j] -= f * M[i][j];
+    }
+  }
+  return M.map((row, i) => row[4] / row[i]);
 }

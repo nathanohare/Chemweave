@@ -38,6 +38,7 @@ import { themeXml } from './xlsx-view';
 import { withoutDoctype } from './xml';
 import { facesToEmbed, newGuid, obfuscate, type FontSource } from './font-embed';
 import { fromDataUrl } from '../render/images';
+import { uprightPicture } from '../render/upright';
 import { pngLookHash } from './png-hash';
 import { chemdrawProg, chemdrawObject, embeddedPart, OLE_REL, OLE_TYPE } from './ole-object';
 import { BULLETS, continuesLine, fitParas, listInfo, paraCount, schemeOf, splitParagraphs, type ListInfo } from '../text/paragraphs';
@@ -51,7 +52,7 @@ import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../d
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev, revText } from '../document/revisions';
-import { officeTarget } from '../links';
+import { officeLink } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
 import { MATH_STRUCTURES, toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
@@ -72,7 +73,7 @@ import {
   BIB_MARK, CHART_NAME, chunkKey, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, textDirection, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE, PICTURE_WORKED_IN_NOTE } from './picture-note';
 import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
@@ -1352,11 +1353,12 @@ class DocxWriter {
     return `<w:sdt><w:sdtPr>${c.head}<w:id w:val="${this.sdtId++}"/>${c.rest}</w:sdtPr>${c.end ? `<w:sdtEndPr>${c.end}</w:sdtEndPr>` : ''}<w:sdtContent>`;
   }
 
-  /** The start of a Word link: to a bookmark here (w:anchor), or through a relationship of the part it is in. */
+  /** The start of a Word link: to a bookmark here (w:anchor), or through a relationship of the part it is in, with the place in that file as its w:anchor. */
   private hyperlinkStart(part: string, link: string): string {
     if (link.startsWith('#')) return `<w:hyperlink w:anchor="${xml(link.slice(1))}" w:history="1">`;
-    const id = this.pkg.relate(part, REL.hyperlink, officeTarget(link), true);
-    return `<w:hyperlink r:id="${id}" w:history="1">`;
+    const { target, place } = officeLink(link);
+    const id = this.pkg.relate(part, REL.hyperlink, target, true);
+    return `<w:hyperlink r:id="${id}"${place ? ` w:anchor="${xml(place)}"` : ''} w:history="1">`;
   }
 
   /** Runs written one by one, with Word links round the ones that link somewhere. */
@@ -2132,9 +2134,9 @@ class DocxWriter {
   private vmlNo = 8193;
   private oleTypes = new Set<string>();
 
-  /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one). */
+  /** A picture's bytes as Word can hold them: a WebP one as PNG (its type unknown, so left out, when it can't be made one), a photo turned by its Exif orientation upright. */
   private async wordPicture(p: { mime: string; bytes: Uint8Array }): Promise<{ mime: string; bytes: Uint8Array }> {
-    if (!AS_PNG.has(p.mime)) return p;
+    if (!AS_PNG.has(p.mime)) return uprightPicture(p, this.deps.svgToPng);
     let png: Uint8Array | null = null;
     try { png = this.deps.pictureToPng ? await this.deps.pictureToPng(p.bytes, p.mime) : null; } catch { png = null; }
     return png ? { mime: 'image/png', bytes: png } : { mime: '', bytes: p.bytes };
@@ -2151,7 +2153,7 @@ class DocxWriter {
       if (got) return got;
     }
     const t = this.t;
-    let blip: string, svgId: string | null = null, size: { w: number; h: number }, name: string, smiles: string | null = null;
+    let blip = '', svgId: string | null = null, size: { w: number; h: number }, name: string, smiles: string | null = null;
     // a picture's Picture Format settings, its cropping, and its original when the blip has effects worked in
     let fx: PictureFx | undefined, crop: { l: number; t: number; r: number; b: number } | undefined, layer: string | null = null;
     // a diagram in the document's own text: Word gets its shapes as a group (the picture for older Words)
@@ -2197,16 +2199,24 @@ class DocxWriter {
       let baked: Uint8Array | null = null;
       // (a picture that can't be worked in is saved as it is: a converter that throws at once, not only one that rejects, is no aborted save)
       if (bakedPart(o.fx) && this.deps.bakePicture) { try { baked = await this.deps.bakePicture(o); } catch { baked = null; } }
-      if (ext === 'svg') {
+      if (ext === 'svg' && baked) {
+        // (the original beside it is a plain copy of the SVG; without one it goes in as worked in, not left out)
+        const plain = this.deps.svgToPng ? await this.svgPng(bytes, size, 300 / 72, false) : null;
+        if (plain) layer = this.media(main, plain, 'png');
+        else this.deps.warn?.(PICTURE_WORKED_IN_NOTE);
+      } else if (ext === 'svg') {
         // Word shows the SVG; older versions the PNG beside it
         if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }
         const k = 300 / 72;
         const png = await this.svgPng(bytes, size, k);
         if (!png) return '';
         blip = this.media(main, png, 'png');
-        if (!baked) svgId = this.media(main, bytes, 'svg');
-      } else blip = this.media(main, bytes, ext);
-      if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
+        svgId = this.media(main, bytes, 'svg');
+      } else {
+        blip = this.media(main, bytes, ext);
+        if (baked) layer = blip;
+      }
+      if (baked) blip = this.media(main, baked, 'png');
       fx = o.fx;
       crop = o.crop;
       if (fx?.bg?.tol !== undefined) (this.model.pictureTol ??= {})[id] = fx.bg.tol;

@@ -131,7 +131,7 @@ describe('F1013, F1050: Data Table and Outline Settings keep help behind the tit
     const wb = new Workbook(['Data']);
     const s = wb.sheet;
     const view = { wb, sheet: s, sel: { range: { r1: 0, c1: 0, r2: 3, c2: 3 }, active: { r: 0, c: 0 } }, commitEdit() {}, goSheet() {}, select() {}, refresh() {}, focus() {}, place: () => undefined };
-    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(s)), flash: vi.fn() });
+    const ui = new SheetAnalysis({ view: view as never, edit: (l, fn) => wb.edit(l, () => fn(s)), editSheet: () => true, flash: vi.fn() });
     ui.dataTableWindow();
     const d = [...document.querySelectorAll('dialog.tool-window')].pop()!;
     expect(d.querySelector('h2')!.textContent).toContain('Data Table');
@@ -142,7 +142,7 @@ describe('F1013, F1050: Data Table and Outline Settings keep help behind the tit
   it('Outline Settings is in Title Case, with its help in the "i"', () => {
     const wb = new Workbook(['Data']);
     const view = { wb, sheet: wb.sheet, sel: { range: { r1: 0, c1: 0, r2: 0, c2: 0 } } };
-    const ui = new SheetOutline({ view: view as never, edit: () => {}, flash: () => {}, table: () => null });
+    const ui = new SheetOutline({ view: view as never, edit: () => {}, editSheet: () => true, flash: () => {}, table: () => null });
     ui.settings();
     const d = [...document.querySelectorAll('dialog.tool-window')].pop()!;
     expect(d.querySelector('h2')!.firstChild!.textContent).toBe('Outline Settings');

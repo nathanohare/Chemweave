@@ -111,7 +111,7 @@ import { clipboardChemistryText, molfileOrSmiles, ownMolfile } from './chem/text
 import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './ui/command-modes';
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { cappedScale } from './ui/picture-scale';
-import { TEXT_OBJECT_FILE, objectFile, watchObjectFile } from './ui/watch-object-file';
+import { TEXT_OBJECT_FILE, downloadObjectFile, objectFile, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, groupedIons, placeSpecies, saltFragment, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -6778,6 +6778,7 @@ const ws: Workspace = new Workspace(doc, {
   // (a box that takes its text only when left, such as a sheet's text box, is left first, so the tab reads unsaved)
   closing: () => { leaveTypedBox(); finishTab(); },
   typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
+  typingCell: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingCell(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform still being drawn ends in it)
   paneLeave: () => { editor.finishUnfinished(); editor.closeCaption(); },
   // (a canvas beside a document or sheet reloaded from disk: at the zoom and scroll it had there)
@@ -9076,11 +9077,8 @@ function objectPictureOf(name: string, bytes: Uint8Array, icon: boolean): Promis
 async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed: (bytes: Uint8Array) => void): Promise<string | null> {
   // (the watch for its saves ends with the tab the object is in: a closed tab has nobody to hand the changes to)
   const tab = ws.mainOf(ws.active);
-  // (the extension of the name as it is saved: "notes.txt." is a .txt file)
-  const ext = /\.([^.\\/]+)$/.exec(file.name.replace(/[ .]+$/, ''))?.[1] ?? 'bin';
   if (!isTauri()) {
-    await writeFile({ kind: 'none' }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
-    return `${file.name} was downloaded: in a browser it can't open in its program or bring changes back here (the desktop app does both).`;
+    return downloadObjectFile(file.name, (name, extension) => writeFile({ kind: 'none' }, name, file.bytes, { description: name, extension, mime: 'application/octet-stream' }));
   }
   // (written under its name made safe and cut to Windows' 255 characters: "notes.txt." is written
   // as "notes.txt", so which kind of file it is comes from the name written, as Windows opens it)
@@ -9098,11 +9096,11 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   try {
     const dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
-    await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: written.extension, mime: 'application/octet-stream' }, { own: true });
+    await writeFile({ kind: 'path', path }, written.name, file.bytes, { description: written.name, extension: written.extension, mime: 'application/octet-stream' }, { own: true });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
   } catch (e) {
-    return `Could not open ${file.name}: ${String(e)}`;
+    return `Could not open ${written.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
   watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
@@ -11832,9 +11830,10 @@ templateChem.toStructure = async (smiles, wb) => {
 
 /**
  * Cells to the clipboard: our own copy (formulas, structures and formats), an HTML table (Excel
- * and Word keep bold, colours and borders) and tab-separated text.
+ * and Word keep bold, colours and borders) and tab-separated text. 'text' when a browser took only
+ * the text, which can't say it is this copy (a pending Cut needs that to move the cells).
  */
-async function writeCells(own: string, text: string, html: string): Promise<void> {
+async function writeCells(own: string, text: string, html: string): Promise<void | 'text'> {
   forgetCopy();
   if (nativeClipboard) {
     const enc = new TextEncoder();
@@ -11845,6 +11844,7 @@ async function writeCells(own: string, text: string, html: string): Promise<void
     await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
   } catch {
     await navigator.clipboard.writeText(text);
+    return 'text';
   }
 }
 
@@ -13971,6 +13971,7 @@ const siAccess: SiAccess = {
     if (had && (await had.view) === null && siCompiled.get(link.path) === had) siCompiled.delete(link.path);
     await rereadLinkedSi(link.path, true);
   },
+  saved: async (link) => { const p = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path))?.si; if (p) await siMode?.saved(p); },
   openCompound: (link, key) => {
     const tab = ws.tabs.find((t) => !!t.si && samePath(t.si.key, link.path));
     if (tab) { openSiCompound(tab, key); return; }
@@ -14155,9 +14156,11 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
     if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
     const h = await nativeFirst(['HTML Format']);
     const html = h ? fromCfHtml(h[1]) : undefined;
-    if (text || html) return { text, html };
+    if (text) return { text, html };
+    // (HTML with no text, as a web page's Copy Image puts beside its picture: both, and the document takes the picture when the HTML gives nothing)
     const p = await readNativeClipboard();
-    return p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {};
+    if (p.kind === 'drawing') return drawn(p.doc);
+    return { ...(html ? { html } : {}), ...(p.kind === 'picture' ? { picture: { bytes: p.bytes, mime: p.mime, size: p.size } } : {}) };
   }
   const text = e ? e.clipboardData?.getData('text/plain') ?? '' : await navigator.clipboard.readText().catch(() => '');
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
@@ -14172,7 +14175,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   const cells = e ? null : copiedCellsHtml(text);
   if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
-  return {};
+  return p?.kind === 'nothing' && p.html ? { html: p.html } : {};
 }
 
 /** The structure picked in the document, as a drawing (for Copy as SMILES, Molfile and CDXML). */
@@ -16053,6 +16056,12 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
+// Escape ends a pending Cut or Copy in a sheet wherever the keys are (the ribbon, the formula bar), as it does in the grid;
+// in a window or an open menu it only closes that
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !sheetActive() || cellEdit || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+  sheetMode?.escapeCopy();
+});
 // Undo and Redo in the SI Project tab, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
 // on the keys set for them (a text box keeps its own undo while typing)
 const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;

@@ -8,7 +8,7 @@ import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
-import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { SYMBOLS } from './chem/elements';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -25,6 +25,7 @@ import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
+import { drawnHaptoKekule, type HaptoKekule } from './chem/hapto-kekule';
 
 /**
  * 'dative' is a coordinate bond, drawn as an arrow from the donor (a1) to the acceptor (a2).
@@ -2060,8 +2061,16 @@ const GUIDES_ENTRY = 2;
 type DocGuides = import('./editor/guides').CanvasGuides | null;
 /** The undo entry ('y' kind) that holds the ChemDraw objects kept with the drawing (Doc.kept). */
 const KEPT_ENTRY = 3;
-type KeptObject = { xml: string; refs: Record<string, string> };
-const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+type KeptObject = { xml: string; refs: Record<string, string>; ole?: number };
+const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ ...x, refs: { ...x.refs } }));
+
+/** The kept ChemDraw objects in data from a file or the clipboard: text and names as text, anything else left out. */
+export function soundKept(raw: unknown): KeptObject[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is KeptObject => !!k && typeof k === 'object' && typeof k.xml === 'string'
+    && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'))
+    .map((k) => ({ xml: k.xml, refs: { ...k.refs }, ...(Number.isSafeInteger(k.ole) ? { ole: k.ole } : {}) }));
+}
 /** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
 const keptKeyCache = new WeakMap<KeptObject, string>();
 /** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
@@ -2120,7 +2129,7 @@ export const keptElementId = (xml: string): string | null => /^\s*<[\w:]+[^>]*?\
 export interface AtomWatch { ids: Set<number>; all: boolean }
 
 /** Everything in a drawing, as plain lists (see Doc.contents). */
-export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
+export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[]; kept?: KeptObject[] }
 
 /** What a torsional energy chart was called before it was a chart. */
 const OLD_TORSION_NAME = 'Torsional energy diagram';
@@ -2200,9 +2209,10 @@ export class Doc {
    * ChemDraw objects this program doesn't show but keeps for writing back (plain bracketed groups,
    * chemical properties): each one's XML, and which of the drawing's things ("a12", "s5") the
    * ids in it named, so a writer can point them at those things again. A structure (fragment) is
-   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
+   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts). One that names nothing, read in a
+   * ChemDraw object from PowerPoint, says which object it goes with (`ole`, that object's OleMark id).
    */
-  kept: { xml: string; refs: Record<string, string> }[] = [];
+  kept: KeptObject[] = [];
   /**
    * R/S and E/Z labels from the chemistry engine (not saved, not undone): the window's drawing has
    * live ones, a copy the ones it was made with, and any other drawing (a slide not showing, a
@@ -2398,6 +2408,7 @@ export class Doc {
     this.restores++;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.haptoMemo = null;
     this.longMemo = null;
     this.chartMemo = null;
     forgetAromaticRings(this);
@@ -3286,12 +3297,14 @@ export class Doc {
     return {
       atoms: [...this.atoms.values()].map(clone), bonds: [...this.bonds.values()].map(clone), captions: [...this.captions.values()].map(clone),
       arrows: [...this.arrows.values()].map(clone), shapes: [...this.shapes.values()].map(clone),
+      ...(this.kept.length ? { kept: copyKept(this.kept) } : {}),
     };
   }
 
   /** Put back what `contents` copied, outside the undo history (the slide deck's own history does this). */
   restoreContents(c: Contents): void {
     this.bulk(() => {
+      this.kept = soundKept(c.kept);
       for (const id of [...this.bonds.keys()]) this.rawSet('b', id, null);
       for (const id of [...this.atoms.keys()]) this.rawSet('a', id, null);
       for (const k of ['c', 'r', 's'] as const) for (const id of [...this.mapOf(k).keys()]) this.rawSet(k, id, null);
@@ -3357,12 +3370,18 @@ export class Doc {
   valenceSum(atomId: number): number {
     const a = this.atoms.get(atomId);
     const rad = a ? radicalElectrons(a) : 0;
-    let own = 0, toMetal = 0, aromatic = 0;
+    // An odd ligand bonded to a metal through its middle (η⁵-cyclopentadienyl, η³-allyl, a
+    // carboxylate's O–C–O) counts as the molfile writer writes it, whatever orders its bonds were
+    // drawn with: one Kekulé form, and one atom the anion, with one bond fewer to give (the CH2 at an
+    // allyl's end, the O of a formate), so the drawing's formula is the file's.
+    const hapto = this.haptoWritten();
+    let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
       if (outsideValence(b)) continue;
-      if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
-      else { own += b.order; if (b.order === 1.5) aromatic++; }
+      const order = hapto?.kekule.get(bid) ?? b.order;
+      if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
+      else { own += order; if (order === 1.5) aromatic++; }
     }
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
@@ -3383,74 +3402,19 @@ export class Doc {
       // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
-    // An O or S at the end of a chain bonded η³ to a metal through its middle (a carboxylate's or
-    // dithiocarboxylate's O–C–O, CpFe(η³-O2CH)) is one end of the anion's π-system: it carries no
-    // hydrogen, as the molfile writer writes it (one O the anion, the other C=O), so it shows O, not OH.
-    if (a && own === 1 && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenEnd(atomId)) own += 1;
-    // (and the chain's middle atom drawn with single bonds to both ends, the C of formate drawn O–C–O,
-    // takes the double bond to one end the writer gives it: CH, not CH2)
-    else if (a && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenMiddle(atomId)) own += 1;
     return own + toMetal + rad;
   }
 
   /**
-   * Is the atom the middle of a three-atom chain bonded η³ to a metal, single bonds to both ends,
-   * one end of which is an O, S, Se or Te that takes no hydrogen there (haptoChalcogenEnd)?
+   * The Kekulé forms of the odd ligands bonded to a metal through their middle, as the molfile
+   * writer writes them (chem/hapto-kekule.ts). Worked out once for each version of the drawing.
    */
-  private haptoChalcogenMiddle(atomId: number): boolean {
-    const centres = this.centresOf.get(atomId);
-    if (!centres) return false;
-    return centres.some((cid) => {
-      const c = this.atoms.get(cid);
-      if (!c?.multi || c.variable || c.multi.length !== 3) return false;
-      const ends = c.multi.filter((m) => m !== atomId);
-      const toEnds = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b) && ends.includes(b.a1 === atomId ? b.a2 : b.a1));
-      return toEnds.length === 2 && toEnds.every((b) => b.order === 1) && ends.some((e) => this.haptoChalcogenEnd(e));
-    });
+  private haptoWritten(): HaptoKekule | null {
+    if (!this.centresOf.size) return null;
+    if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: drawnHaptoKekule(this) };
+    return this.haptoMemo.got;
   }
-
-  /**
-   * Is the atom an O, S, Se or Te with one single bond that ends a three-atom chain bonded η³ to a
-   * metal through its middle (valenceSum), one the molfile writer writes out with this atom as the
-   * anion or doubly bonded (toMolfile's solve)? Only where that can be done: no atom of the chain
-   * charged (the writer leaves such a chain as drawn), and the middle atom and the other end each
-   * with room for one more bond by ETA_LIGAND_VALENCE and no double bond out of the chain, so an
-   * O–S–O, O–P(CH3)–O or O–O–O chain keeps the hydrogens it had.
-   */
-  private haptoChalcogenEnd(atomId: number): boolean {
-    const a = this.atoms.get(atomId)!;
-    if (![8, 16, 34, 52].includes(a.z) || a.label || a.charge || a.radical) return false;
-    const centres = this.centresOf.get(atomId);
-    if (!centres) return false;
-    const own = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b));
-    if (own.length !== 1 || own[0].order !== 1) return false;
-    const next = own[0].a1 === atomId ? own[0].a2 : own[0].a1;
-    /** An uncharged atom of the chain, plain or its bare symbol, with room for one more bond (a double bond in the chain). */
-    const room = (id: number, members: number[]) => {
-      const x = this.atoms.get(id);
-      if (!x || x.charge || (x.label && x.label !== SYMBOLS[x.z]) || !Object.hasOwn(ETA_LIGAND_VALENCE, x.z)) return false;
-      let used = 0;
-      for (const bid of this.adj.get(id) ?? []) {
-        const b = this.bonds.get(bid)!;
-        const o = b.a1 === id ? b.a2 : b.a1;
-        if (outsideValence(b) || isMetalAtom(this.atoms.get(o))) continue;
-        if (members.includes(o)) { used += 1; continue; }
-        if (b.order >= 2) return false;
-        used += b.order === 1.5 ? 1 : b.order;
-      }
-      return used + 1 <= ETA_LIGAND_VALENCE[x.z];
-    };
-    return centres.some((cid) => {
-      const c = this.atoms.get(cid);
-      if (!c?.multi || c.variable || c.multi.length !== 3 || !c.multi.includes(next)) return false;
-      const members = c.multi;
-      // (the middle is the atom bonded to both ends: the one this atom is bonded to)
-      const other = members.find((m) => m !== atomId && m !== next)!;
-      if (!(this.adj.get(next) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return (b.a1 === next ? b.a2 : b.a1) === other && !outsideValence(b); })) return false;
-      if (members.some((m) => this.atoms.get(m)?.charge) || !room(next, members) || !room(other, members)) return false;
-      return (this.adj.get(cid) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return isMetalAtom(this.atoms.get(b.a1 === cid ? b.a2 : b.a1)); });
-    });
-  }
+  private haptoMemo: { version: number; got: HaptoKekule | null } | null = null;
 
   /**
    * Does this unlabeled ring N (or P) between two aromatic bonds carry an H, as pyrrole's does and

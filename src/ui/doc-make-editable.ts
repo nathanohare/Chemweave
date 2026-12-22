@@ -12,7 +12,7 @@ import { plainMeasure } from '../chem/reaction';
 import type { DocStyle } from '../style';
 import { STYLE_PRESETS } from '../drawing-styles';
 import type { ReadResult } from '../recognise/reader';
-import { shownPart, type Pixels } from '../recognise/picture';
+import { shownPart, whitePaper, type Pixels } from '../recognise/picture';
 import { editableFromParts, readFrame, type Editable, type PartRead, type PictureLook, type StyleChoice } from '../recognise/editable';
 import { strokeWidthPx } from '../recognise/measure';
 import { partPixels, schemeParts } from '../recognise/leftover';
@@ -63,6 +63,8 @@ export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerP
   // (only the part the crop leaves showing: what it hides is never read)
   p = shownPart(p, o.crop);
   if (!p) return null;
+  // (gray or tinted paper made white: taken for ink, it would join all the strokes into one mark)
+  p = whitePaper(p);
   return { p, ptPerPx: (o.w * pictureScale(o.scale)) / p.width };
 }
 
@@ -273,13 +275,17 @@ function scaledAbout(c: Contents, k: number, cx: number, cy: number): Contents {
   if (!(k > 0) || Math.abs(k - 1) < 1e-6) return c;
   const x = (v: number) => cx + (v - cx) * k, y = (v: number) => cy + (v - cy) * k;
   return {
+    ...c,
     atoms: c.atoms.map((a) => ({ ...a, x: x(a.x), y: y(a.y) })),
-    bonds: c.bonds,
     captions: c.captions.map((a) => ({ ...a, x: x(a.x), y: y(a.y) })),
     arrows: c.arrows.map((r) => ({ ...r, tail: { x: x(r.tail.x), y: y(r.tail.y) }, head: { x: x(r.head.x), y: y(r.head.y) }, headLength: r.headLength * k, headWidth: r.headWidth * k })),
     shapes: c.shapes.map((s) => ({ ...s, x1: x(s.x1), y1: y(s.y1), x2: x(s.x2), y2: y(s.y2) })),
   };
 }
+
+/** A box in the drawing's points made k times as big about (cx, cy). */
+const boxAbout = <B extends { x: number; y: number; w: number; h: number }>(b: B, k: number, cx: number, cy: number): B =>
+  ({ ...b, x: cx + (b.x - cx) * k, y: cy + (b.y - cy) * k, w: b.w * k, h: b.h * k });
 
 /**
  * The same structure in the other style (nothing is read again); null when it can't be redone.
@@ -304,16 +310,22 @@ export async function restyle(d: Drawing, choice: StyleChoice, ds: DocStyle): Pr
     // what was put right by hand stays, drawn at the other style's bond length (about the middle of the picture) and in its look
     const to = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
     const k = was.at.w > 0 ? to.at.w / was.at.w : 1;
-    const sized = scaledAbout(d.contents, k, was.at.x + was.at.w / 2, was.at.y + was.at.h / 2);
-    return { ...d, contents: withLook(sized, choice === 'match' ? fp.look! : null, ds, true), fromPicture: { ...fp, style: choice } };
+    // (the picture's place, the size it is in the new style, and a figure's area with it)
+    const cx = fp.at.x + fp.at.w / 2, cy = fp.at.y + fp.at.h / 2;
+    const sized = scaledAbout(d.contents, k, cx, cy);
+    return { ...d, contents: withLook(sized, choice === 'match' ? fp.look! : null, ds, true), ...(d.frame ? { frame: boxAbout(d.frame, k, cx, cy) } : {}), fromPicture: { ...fp, style: choice, at: { ...fp.at, x: cx - to.at.w / 2, y: cy - to.at.h / 2, w: to.at.w, h: to.at.h } } };
   }
   const e = turnedLike(editableOf(fp.parts, shown.p, shown.ptPerPx, choice, ds, fp.texts), fp.picture);
   const made = drawingFor(fp.picture, e, choice, fp.parts, { w: shown.p.width, h: shown.p.height }, fp.texts);
+  // a figure's area: over the picture where it was, made the size the picture is now
+  const kf = fp.at.w > 0 ? e.at.w / fp.at.w : 1;
+  const frame = d.frame && { ...d.frame, x: e.at.x + (d.frame.x - fp.at.x) * kf, y: e.at.y + (d.frame.y - fp.at.y) * kf, w: d.frame.w * kf, h: d.frame.h * kf };
   // what the structure has as an object (where it floats, its look, size, turn, names) stays as it is now; so does tracing and the alt text, cleared or not
   const { alt: _alt, wordPr: _wordPr, float: _float, look: _look, ...rest } = made;
   return {
     ...rest,
     ...(d.float ? { float: structuredClone(d.float) } : {}),
+    ...(frame ? { frame } : {}),
     ...(d.look ? { look: d.look } : {}),
     ...(d.alt ? { alt: d.alt } : {}),
     ...(d.wordPr ? { wordPr: { ...d.wordPr } } : {}),
