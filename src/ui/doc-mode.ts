@@ -57,7 +57,7 @@ import { DocSiPanel, DocSiUI, whyNotInHeader, type SiAccess } from './doc-si';
 import { paintCanRun } from './can-run';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
 import { compareMessage, compareTitle, titlesKeptMessage } from '../document/compare-names';
-import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, pastedMarks, placeLink, placeName, removeBookmark } from '../document/bookmarks';
+import { addBookmark, bookmarkPara, bookmarksOf, docPlaces, pastedInnerMarks, pastedMarks, placeLink, placeName, removeBookmark, takenParas, withoutTaken } from '../document/bookmarks';
 import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
@@ -1364,6 +1364,8 @@ export class DocumentMode {
   }
 
   private undoStep(redo: boolean): void {
+    // (text cut may be back in its place: pasted now it is a copy)
+    if (this.clip) delete this.clip.moved;
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
@@ -2590,6 +2592,9 @@ export class DocumentMode {
   }
 
   private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox, made: Record<number, DocObject> = {}): void {
+    const from0 = f.textEd;
+    // (cells dragged across are a table made here: `made`)
+    sel = Object.keys(made).length ? sel : { runs: sel.runs, paras: takenParas(sel.paras, from0.text, from0.start, from0.end) };
     const objects: Record<number, DocObject> = {};
     // with the structures in any table's cells
     const add = (id: number) => {
@@ -2695,7 +2700,7 @@ export class DocumentMode {
         // (else no own copy: an older one, of the same words copied elsewhere, isn't what a paste of these means)
         this.clip = null; this.clipJson = null;
       }
-      if (cut) ed.replaceSelection([], undefined, 'cut');
+      if (cut) this.cutText(ed);
       return;
     }
     // cells dragged across
@@ -2804,7 +2809,37 @@ export class DocumentMode {
       });
       return;
     }
-    if (cut) ed.replaceSelection([], undefined, 'cut');
+    if (cut) this.cutText(ed);
+  }
+
+  /** Takes the selected text out once it is copied (keepOwnCopy): the copy is that text itself, until it is pasted or the cut undone. */
+  private cutText(ed: TextEditing): void {
+    const last = ed.start > 0 && ed.text[ed.start - 1] !== '\n' ? ed.selected().paras.at(-1) : undefined, gone = !ed.track?.();
+    ed.replaceSelection([], undefined, 'cut');
+    if (this.clip) this.clip.moved = { gone, ...(last && gone ? { back: { runs: ed.t.runs, at: ed.start, last } } : {}) };
+  }
+
+  /** Whether this paste puts back text cut from this document (its first paste); it is a copy from then on. */
+  private pasteMoves(own: OwnCopy, f: DocFile): { own: OwnCopy; moved: OwnCopy['moved'] } {
+    const { moved } = own, ed = f.textEd, back = moved?.back;
+    if (this.clip) delete this.clip.moved;
+    if (!moved || own.from !== this.docKey(f)) return { own, moved: undefined };
+    const there = back && ed.t.runs === back.runs && ed.start === back.at && ed.end === back.at;
+    return { own: there ? { ...own, paras: [...own.paras.slice(0, -1), back.last] } : own, moved };
+  }
+
+  /** The document a cut is pasted back into, without the marks it left there. */
+  private withoutLeft(t: DocText, own: OwnCopy, moved: OwnCopy['moved']): DocText { return moved?.gone && own.paras.length > 1 ? withoutTaken(t, own.paras) : t; }
+
+  /** Puts text pasted from this window's own copy in the text typed into, with its marks (`moved`: pasteMoves). */
+  private pasteMarked(f: DocFile, ed: TextEditing, runs: TextRun[], paras: ParaStyle[], moved: OwnCopy['moved'], kind: string | null): void {
+    if (paras.length < 2) { ed.replace(ed.start, ed.end, runs, undefined, kind); return; }
+    if (moved?.gone && ed !== f.ed) {
+      // (the cell or box typed into has its text apart from the document's)
+      const held = withoutTaken({ ...f.t, runs: ed.t.runs, paras: ed.t.paras, objects: {} }, paras).paras;
+      if (held.some((p, i) => p !== ed.t.paras[i])) ed.update({ ...ed.t, paras: held }, kind);
+    }
+    ed.replace(ed.start, ed.end, runs, moved ? paras : pastedMarks(paras, f.t, ed.t, ed.start, ed.end), kind);
   }
 
   /**
@@ -2875,7 +2910,7 @@ export class DocumentMode {
       const t = text0 || read?.text || '';
       const r = h ? htmlToRich(h) : null;
       const before = box.ed.t;
-      if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
+      if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? pastedMarks(r.paras, f.t, box.ed.t, box.ed.start, box.ed.end) : undefined);
       else if (t) box.ed.pastePlain(t);
       // (this window's copy from the document's text: its fields and tables came as their text)
       if (own && !plain && kind && !this.pasteRefused(f, box.ed, before, !!(r ? rt.plainText(r.runs) : t))) {
@@ -2957,7 +2992,7 @@ export class DocumentMode {
       const runs = rich.runs.map((r) => ({ ...r, size: r.size ?? base.size, font: r.font ?? base.font }));
       const style = styleOf(f.t, ed.currentPara());
       const paras = rich.paras.length > 1 ? rich.paras.map((p) => ({ ...p, align: p.align ?? (style.align === 'left' ? undefined : style.align), spaceAfter: p.spaceAfter ?? style.spaceAfter })) : undefined;
-      ed.replaceSelection(rt.normalizeRuns(runs), paras);
+      ed.replaceSelection(rt.normalizeRuns(runs), paras && pastedMarks(paras, f.t, ed.t, ed.start, ed.end));
       const left = leftOutNote(h);
       if (left) this.host.flash(left, 8000);
       return;
@@ -2996,7 +3031,8 @@ export class DocumentMode {
     const f = this.file!;
     const b = f.box!;
     if (own.from !== this.docKey(f)) own = refsAsHere(own, f.t.references);
-    own = { ...own, objects: shownTextFor(own.objects, own.references, f.t.references) };
+    const { own: mine, moved } = this.pasteMoves(own, f);
+    own = { ...mine, objects: shownTextFor(own.objects, own.references, f.t.references) };
     const { ids, objects: all } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
     // (only the figures and fields placed join the document: none left over that nothing shows)
     const objects = { ...f.t.objects };
@@ -3018,11 +3054,11 @@ export class DocumentMode {
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
-    const next = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
+    const next = this.withoutLeft({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, own, moved);
     // (the box's text joins the paste's step of Undo)
     // (with nothing to put in, only the protection tells whether a protected document turned the paste away)
     if (!this.pasteWith(next, () => {
-      f.joinBox(() => b.ed.replace(b.ed.start, b.ed.end, rt.normalizeRuns(runs), own.paras.length > 1 ? pastedMarks(own.paras, f.t, b.ed.t, b.ed.start, b.ed.end) : undefined, 'edit'));
+      f.joinBox(() => this.pasteMarked(f, b.ed, rt.normalizeRuns(runs), own.paras, moved, 'edit'));
     }) && (runs.length || f.t.protect?.edit !== 'trackedChanges')) return;
     // a header's typing goes on in the same step, as after Insert; a note's or text box's starts
     // again from here, so the paste is the document's step of Undo alone (not also one of the
@@ -3088,8 +3124,10 @@ export class DocumentMode {
     // (a citation copied before its reference was changed, or from another document whose copy of it
     // differs, shows this document's reference, not a reference manager's text of the old one)
     if (own.from !== this.docKey(f)) own = refsAsHere(own, f.t.references);
-    own = { ...own, objects: shownTextFor(own.objects, own.references, f.t.references) };
-    const { ids, objects } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
+    const { own: mine, moved } = this.pasteMoves(own, f);
+    own = { ...mine, objects: shownTextFor(own.objects, own.references, f.t.references) };
+    const { ids, objects: brought } = pastedObjects(f.t, own.objects, own.from === this.docKey(f));
+    const objects = moved ? brought : pastedInnerMarks(f.t, brought, new Set([...ids.values()].filter((id) => !f.t.objects[id])));
     // a pasted reference keeps pointing at its pasted caption, or at the caption it pointed to here
     const remap = (runs: TextRun[]) => runs.map((r) => (r.obj !== undefined ? { ...r, obj: ids.get(r.obj) } : r)).filter((r) => r.obj !== undefined || !r.text.includes(OBJECT_CHAR));
     for (const [, id] of ids) {
@@ -3121,10 +3159,10 @@ export class DocumentMode {
     const cited = new Set([...placed].flatMap((id) => { const o = objects[id]; return o?.kind === 'cite' ? o.refs : []; }));
     const have = new Set((f.t.references ?? []).map((r) => r.id));
     const adding = (own.references ?? []).filter((r) => !have.has(r.id) && cited.has(r.id));
-    const next = { ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText;
+    const next = this.withoutLeft({ ...f.t, objects, ...(adding.length ? { references: [...(f.t.references ?? []), ...adding] } : {}) } as DocText, own, moved);
     if (b) {
       if (!this.pasteWith(next, () => {
-        f.joinBox(() => b.ed.replace(b.ed.start, b.ed.end, runs, own.paras.length > 1 ? pastedMarks(own.paras, f.t, b.ed.t, b.ed.start, b.ed.end) : undefined, 'edit'));
+        f.joinBox(() => this.pasteMarked(f, b.ed, runs, own.paras, moved, 'edit'));
         b.recorded = false;
       })) return;
       this.cellAgain();
@@ -3132,7 +3170,7 @@ export class DocumentMode {
       return;
     }
     const ed = f.ed;
-    this.pasteWith(next, () => ed.replace(ed.start, ed.end, runs, own.paras.length > 1 ? pastedMarks(own.paras, f.t, ed.t, ed.start, ed.end) : undefined, null));
+    this.pasteWith(next, () => this.pasteMarked(f, ed, runs, own.paras, moved, null));
   }
 
   // ---------------------------------------------------------------- views (View > Views, Split, Read Mode)

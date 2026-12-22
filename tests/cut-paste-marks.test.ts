@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { docMode } from './doc-mode-harness';
-import type { DocText } from '../src/document/document';
+import { OBJECT_CHAR, newDocument, type DocText } from '../src/document/document';
 import type { ParaStyle } from '../src/model';
 import { decideEverywhere } from '../src/document/revisions';
 import * as rt from '../src/richtext';
@@ -73,7 +73,92 @@ describe('a marked paragraph cut whole', () => {
   }, 60000);
 });
 
+describe('index entries and citations that read the same in two paragraphs', () => {
+  const same = (n: string): ParaStyle => ({ ...marked('X'), marks: [n] });
+  it('are all kept when text is cut and pasted back', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [same('A'), same('B'), bare]);
+    const was = shown(f.t);
+    take('cut', 5, 14);
+    await paste();
+    expect(shown(f.t)).toEqual(was);
+  }, 60000);
+  it('are all kept when a paragraph is pasted before one', async () => {
+    const { f, take, paste } = await open(['Plain', 'Alpha', 'Beta', 'End'], [bare, same('A'), same('B'), bare]);
+    take('cut', 0, 12);
+    await paste(0);
+    expect(shown(f.t)).toEqual(['Plain[||]', 'Alpha[A|X|X]', 'Beta[B|X|X]', 'End[||]']);
+  }, 60000);
+  it('are all kept when a line typed before one with Track Changes is rejected', async () => {
+    const { f } = await open(['Alpha', 'Beta', 'End'], [same('A'), same('B'), bare], { track: true } as never);
+    const was = shown(f.t);
+    f.ed.setCaret(6, false);
+    f.ed.type('New\n');
+    expect(shown(decideEverywhere(f.t, false))).toEqual(was);
+  }, 60000);
+});
+
+describe('a marked paragraph pasted into or after other text', () => {
+  it('brings its marks, wherever it goes', async () => {
+    for (const [at, want] of [[2, ['PlAlpha', 'ain', 'End']], [5, ['PlainAlpha', '', 'End']], [9, ['Plain', 'EndAlpha', '']]] as [number, string[]][]) {
+      const { f, take, paste } = await open(['Alpha', 'Plain', 'End'], [marked('A'), bare, bare]);
+      take('cut', 0, 6);
+      await paste(at);
+      expect(shown(f.t), `at ${at}`).toEqual(want.map((w) => w + (w.endsWith('Alpha') ? on('A') : '[||]')));
+    }
+  }, 90000);
+  it('cut in part takes the marks of the paragraphs it has the start of', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare]);
+    take('cut', 5, 14);
+    await paste(11);
+    expect(shown(f.t)).toEqual([`Alpha two${on('A')}`, 'E one[||]', `Betand${on('B')}`]);
+  }, 60000);
+  it('cut from partway to the end of its line, with the line break, leaves each its own', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare]);
+    const was = shown(f.t);
+    take('cut', 5, 10);
+    await paste();
+    expect(shown(f.t)).toEqual(was);
+  }, 60000);
+  it('cut the same way and pasted elsewhere takes no other paragraph\'s marks', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare]);
+    take('cut', 5, 10);
+    await paste(15);
+    expect(shown(f.t)).toEqual(['AlphaBeta two[A+B|A+B|A+B]', 'E one[||]', 'nd[||]']);
+  }, 60000);
+  it('is one step of Undo, and one more for the cut', async () => {
+    const { f, take, paste } = await open(['Alpha one', 'Beta two', 'End'], [marked('A'), marked('B'), bare]);
+    const was = shown(f.t);
+    take('cut', 5, 14);
+    const cut = shown(f.t);
+    await paste(11);
+    f.ed.undo();
+    expect(shown(f.t)).toEqual(cut);
+    f.ed.undo();
+    expect(shown(f.t)).toEqual(was);
+  }, 60000);
+});
+
 describe('a bookmark on text that is copied', () => {
+  it('stays on the text copied when the copy goes right before, into or after it', async () => {
+    const paras = [marked('A'), marked('B'), bare];
+    const a = await open(['Alpha', 'Beta', 'End'], paras);
+    a.take('copy', 0, 6);
+    await a.paste(0);
+    expect(shown(a.f.t)).toEqual(['Alpha[|A|A]', `Alpha${on('A')}`, `Beta${on('B')}`, 'End[||]']);
+    const b = await open(['Alpha', 'Beta', 'End'], paras);
+    b.take('copy', 0, 10);
+    await b.paste(10);
+    expect(shown(b.f.t)).toEqual([`Alpha${on('A')}`, 'BetaAlpha[B|B+A|B+A]', 'Beta[|B|B]', 'End[||]']);
+  }, 60000);
+  it('in a table cell stays there, and the copy of the table has none', async () => {
+    const table = { cols: [100], rows: [[{ runs: [{ text: 'Cell' }], paras: [marked('T')] }]] };
+    const { f, take, paste } = await open(['', 'End'], [bare, bare], { runs: [{ text: OBJECT_CHAR, obj: 1 }, { text: '\nEnd' }], objects: { 1: { kind: 'table', table } } } as never);
+    take('copy', 0, 2);
+    await paste(5);
+    const names = Object.values(f.t.objects).map((o) => (o.kind === 'table' ? o.table.rows[0][0].paras?.[0] : undefined)).map((p) => [p?.marks ?? [], p?.xe?.length]);
+    expect(names).toEqual([[['T'], 1], [[], 1]]);
+  }, 60000);
+
   it('stays on the text copied, and the copy has none', async () => {
     const { f, take, paste } = await open(['Alpha', 'Plain', 'End'], [marked('A'), bare, bare]);
     take('copy', 0, 6);
@@ -104,4 +189,15 @@ describe('a marked paragraph cut and pasted with Track Changes on', () => {
     expect(shown(decideEverywhere(f.t, false))).toEqual(was);
     expect(shown(decideEverywhere(f.t, true))).toEqual(was);
   }, 60000);
+});
+
+describe('thousands of marked paragraphs put in with Track Changes', () => {
+  it('are rejected in time in step with their number', () => {
+    const n = 20000, lines = Array.from({ length: n }, (_x, i) => ({ text: `Line ${i}\n`, ...(i % 2 ? { rev: 'ins|Researcher|2026-02-02T00:00:00Z' } : {}) }));
+    const t = { ...newDocument(), runs: lines, paras: Array.from({ length: n + 1 }, (_x, i) => ({ xe: [{ main: `Entry ${i % 50}` }] })) } as unknown as DocText;
+    const start = performance.now();
+    expect(decideEverywhere(t, false).paras).toHaveLength(n / 2 + 1);
+    // (a generous limit; about 90 s when each compared itself with all the others)
+    expect(performance.now() - start).toBeLessThan(10000);
+  }, 200_000);
 });

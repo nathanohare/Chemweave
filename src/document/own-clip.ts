@@ -19,6 +19,8 @@ import { withoutBook, type ChartBox } from '../sheet/chart-box';
 export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<number, DocObject>; references?: Reference[]; /** Which open document it was copied from (so a compound number pasted back into it stays the same compound). */ from?: string;
   /** Copied in a header or footer, a note or a text box (not the document's text or a table cell): pasted into a box of the same kind, its figures and fields come back with it. */
   box?: OwnBox;
+  /** Cut, and not pasted yet (this window's copy only): the first paste takes its bookmarks, index entries and marked citations along; `gone`: its text was deleted, not only marked so by Track Changes. */
+  moved?: { gone: boolean; /** Where it was cut from partway into a line, and the style of its last paragraph: pasted right back, that one's marks are its own again. */ back?: { runs: TextRun[]; at: number; last: ParaStyle } };
   /** The text each field showed where it was copied (this window's copy only): a field the box it is pasted into can't hold goes in as that text. */
   shown?: Record<number, string>;
   /** Its figures and fields in text the markup view left out when it was copied (a tracked deletion in No Markup): what a paste leaves out is not said of them. */

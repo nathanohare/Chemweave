@@ -195,20 +195,28 @@ export function paraAfterDeleted(first: ParaStyle, left: ParaStyle): ParaStyle {
 export function withMarksOf(p: ParaStyle, ...others: (ParaStyle | null | undefined)[]): ParaStyle {
   const from = others.filter((o): o is ParaStyle => !!(o?.marks || o?.xe || o?.ta));
   if (!from.length) return p;
-  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])], ta: [...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])] });
+  return cleanPara({ ...p, marks: [...new Set([...(p.marks ?? []), ...from.flatMap((o) => o.marks ?? [])])], xe: [...new Set([...(p.xe ?? []), ...from.flatMap((o) => o.xe ?? [])])], ta: [...new Set([...(p.ta ?? []), ...from.flatMap((o) => o.ta ?? [])])] });
 }
 
-/** A paragraph's style without the bookmarks (by name, in any case), index entries and marked citations that `others` have too. */
-export function withoutMarksOf(p: ParaStyle, others: readonly ParaStyle[]): ParaStyle {
-  if (!p.marks && !p.xe && !p.ta) return p;
-  const names = new Set<string>(), xe = new Set<string>(), ta = new Set<string>();
-  for (const o of others) {
-    for (const m of o.marks ?? []) names.add(m.toLowerCase());
-    for (const x of o.xe ?? []) xe.add(JSON.stringify(x));
-    for (const x of o.ta ?? []) ta.add(JSON.stringify(x));
+/** The bookmarks (by name, in any case), index entries and marked citations of some paragraphs, for withoutMarks. */
+export interface HeldMarks { names: Set<string>; entries: Set<object> }
+export function marksOf(paras: Iterable<ParaStyle | null | undefined>, { names, entries }: HeldMarks = { names: new Set(), entries: new Set() }): HeldMarks {
+  for (const p of paras) {
+    for (const m of p?.marks ?? []) names.add(m.toLowerCase());
+    for (const x of p?.xe ?? []) entries.add(x);
+    for (const x of p?.ta ?? []) entries.add(x);
   }
-  if (!names.size && !xe.size && !ta.size) return p;
-  return cleanPara({ ...p, marks: p.marks?.filter((m) => !names.has(m.toLowerCase())), xe: p.xe?.filter((x) => !xe.has(JSON.stringify(x))), ta: p.ta?.filter((x) => !ta.has(JSON.stringify(x))) });
+  return { names, entries };
+}
+
+/**
+ * A paragraph's style without the marks in `held`. A bookmark is known by its name, as there is one of each; an index entry
+ * or marked citation is the entry itself, not one that reads the same: a word is often marked in many paragraphs (Mark All).
+ */
+export function withoutMarks(p: ParaStyle, held: HeldMarks): ParaStyle {
+  const has = (x: object) => held.entries.has(x);
+  if (!p.marks?.some((m) => held.names.has(m.toLowerCase())) && !p.xe?.some(has) && !p.ta?.some(has)) return p;
+  return cleanPara({ ...p, marks: p.marks?.filter((m) => !held.names.has(m.toLowerCase())), xe: p.xe?.filter((x) => !has(x)), ta: p.ta?.filter((x) => !has(x)) });
 }
 
 /**
@@ -237,9 +245,6 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
   if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
-  // (cutting across two paragraphs left the marks of both on the one they became: pasted back, each paragraph takes its own again)
-  const pastes = !!insertedParas && breaks > 0;
-  if (pastes) base = withoutMarksOf(base, insertedParas.slice(atStart ? 0 : 1, endsLine ? breaks : breaks + 1));
   const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
@@ -272,6 +277,11 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     mid[0] = cleanPara({ ...got, ...keep });
     if (below) mid[breaks] = withMarksOf(mid[breaks], base);
     else mid[0] = withMarksOf(mid[0], base);
+  } else if (insertedParas?.[0] && breaks > 0) {
+    // (pasted after other text, the first pasted paragraph is part of that one now: its marks with it)
+    mid[0] = withMarksOf(mid[0], insertedParas[0]);
+    // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
+    if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
