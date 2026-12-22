@@ -20,3 +20,4 @@ Fixed: Canvas: Show/Hide Explicit Hydrogens keeps a hydrogen that a mechanism ar
 Fixed: Canvas: undoing or deleting the atom a curved arrow is being drawn from no longer causes an error.
 Fixed: Canvas: Clean Up Arrow keeps the size of a small arrow's head when the arrow line is thicker than the bonds, and never changes a head size set by hand.
 Fixed: Canvas: Flip Arrow Bend, Reverse Direction and Flip Horizontal or Vertical keep the width and height handles of an arc arrow that is not part of a circle.
+Fixed: Canvas: a circled charge that gives its atom a hydrogen, as on an amine drawn N, is placed clear of that hydrogen.

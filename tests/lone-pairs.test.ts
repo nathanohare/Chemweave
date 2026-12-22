@@ -310,3 +310,13 @@ describe('Show/Hide Lone Pairs', () => {
     expect(pairs(doc, n)).toHaveLength(1);
   });
 });
+
+describe('a circled charge', () => {
+  it('is placed round its atom as the charge leaves it, clear of a hydrogen it adds', () => {
+    // (a trisubstituted nitrogen given a plus becomes an ammonium N with one H)
+    const x = center(7, [150, 30, 270]);
+    let seen: { charge: number; hidden: boolean } | null = null;
+    x.doc.edit('Charge', () => applyCharge(x.doc, x.id, 1, true, (a) => { seen = { charge: a.charge, hidden: !!a.hideCharge }; return { x: a.x, y: a.y - 6 }; }));
+    expect(seen).toEqual({ charge: 1, hidden: true });
+  });
+});
