@@ -48,6 +48,7 @@ import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
+import { addInk } from './editor/stacking';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
@@ -303,6 +304,7 @@ import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
 import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
+import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
 import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
@@ -316,7 +318,8 @@ import { SettingsWindow, type SettingsAlias, type SettingsHost, type SettingsPag
 import { appearanceSettingsPage } from './ui/appearance-settings';
 import { fileTypesPage, FILE_TYPES } from './ui/file-types-page';
 import { watchRibbons, registerRibbon, fitRibbons, setRibbonCollapsed, ribbonCollapsed, repaintArrows, foldWhen } from './ui/ribbon-fit';
-import { CANVAS_TABS, CanvasRibbon } from './ui/canvas-ribbon';
+import { CANVAS_TABS, CanvasRibbon, INK_TIPS } from './ui/canvas-ribbon';
+import { inkOptions } from './ui/draw-tab';
 import { AnalysisBox, WarningsBox } from './ui/canvas-ribbon-boxes';
 import { pageTitleStrip, placeTitleBar, placeWindowButtons, titleBarPlace } from './ui/title-bar';
 import { canScaleUi, setUiScale, stepUiScale, uiScale, UI_SCALES } from './ui/ui-scale';
@@ -798,10 +801,23 @@ const SELECT_TOOLS: PaletteDef = {
   columns: 2,
 };
 
+/** Draw ▸ Drawing Tools, for a toolbox of your own (Customize Toolboxes): the toolbox as it comes has no cell free. */
+const INK_TOOLS: PaletteDef = {
+  palette: 'ink',
+  title: 'Ink',
+  items: [
+    { name: 'ink-pen', title: INK_TIPS.pen },
+    { name: 'ink-highlighter', title: INK_TIPS.highlighter },
+    { name: 'ink-eraser', title: INK_TIPS.eraser },
+  ],
+  columns: 3,
+};
+
 const TOOL_GROUPS: ToolbarItem[][] = [
   [
     SELECT_TOOLS,
     { name: 'eraser', title: 'Eraser' },
+    INK_TOOLS,
   ],
   [
     { name: 'bond-single', title: 'Single bond. Click a bond: single, double, triple' },
@@ -974,6 +990,11 @@ function moTemplate(cmd: string, molecule?: string): PlateData {
   return spec ? { ...plate, mo: { ...spec, labelBack: 'white' } } : plate;
 }
 
+/** The Ink groups on every mode's Draw tab. */
+const inkRows: HTMLElement[] = [...document.querySelectorAll<HTMLElement>('[data-ink-options]')];
+/** The Draw tab's buttons, each pressed while its tool is in use. */
+const DRAW_TOOLS: Record<string, string> = { 'draw-select': 'select', 'draw-lasso': 'lasso', 'ink-eraser': 'ink-eraser', 'ink-pen': 'ink-pen', 'ink-highlighter': 'ink-highlighter' };
+for (const b of document.querySelectorAll<HTMLElement>('.rb-panel:is([data-sl-panel="draw"], [data-dz-panel="draw"]) button[data-cmd]')) b.querySelector('.rb-icon')!.innerHTML = commandIcon(b.dataset.cmd!) ?? '';
 const canvasRibbon = new CanvasRibbon({
   command: (cmd, arg) => {
     if (cmd === 'mo-diagram' && arg) { void plateFigure('mo', null, undefined, arg); return; }
@@ -991,6 +1012,7 @@ const canvasRibbon = new CanvasRibbon({
   hasTool: (name) => name in TOOLS,
   icon: (it) => ('cmd' in it ? commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd] ?? ICONS[it.cmd] : ICONS[it.tool]),
   textGroups: (font, paragraph) => { canvasTextRows = { font, paragraph }; },
+  inkGroup: (row) => { inkRows.push(row); },
   pasteMenu: (r) => pasteOptions(r),
   itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); else if (cmd === 'align-hcenter' || cmd === 'align-vcenter') alignMenu(r); },
 }, $('#sheet-ribbon'));
@@ -1102,8 +1124,16 @@ function showGuides(): void {
   if (m === 'design') $<HTMLInputElement>('#dz-guides').checked = guidesOn.design;
 }
 
+const inkShown = inkRows.map((row) => inkOptions(row, { now: () => editor.inkNow(), set: (pen, patch) => { editor.setInkLook(pen, patch); showInk(); storeSettings(); } }));
+/** The Draw tab as things are: the tool pressed, and the options of the pen in use or the ink selected. */
+function showInk(): void {
+  for (const f of inkShown) f();
+  for (const [cmd, tool] of Object.entries(DRAW_TOOLS)) for (const b of document.querySelectorAll(`.ribbon button[data-cmd="${cmd}"]`)) b.setAttribute('aria-pressed', String(editor.toolName === tool));
+  for (const b of document.querySelectorAll('[data-cmd="pen-draws-ink"]')) b.setAttribute(b.closest('.ribbon') ? 'aria-pressed' : 'aria-checked', String(editor.options.penInk));
+}
 editor.onToolChange = (name) => {
   toolbar.setActive(name);
+  showInk();
   for (const b of document.querySelectorAll<HTMLElement>('.tb-tool')) b.classList.toggle('active', b.dataset.tool === name);
   designLib?.setActive(name);
   toolStep = 0;
@@ -6994,7 +7024,7 @@ function showContextTabs(): void {
   const picture = picked.some((x) => x.kind === 'picture');
   const mode = ws.active.mode;
   // a shape picked: the status bar says how to type in it (back to the tool's hint after)
-  const geo = picked.some((x) => x.kind === 'geo') && !editor.typingCaption;
+  const geo = picked.some((x) => x.kind === 'geo' && !isInk(x)) && !editor.typingCaption;
   if (geo !== geoHintOn) {
     geoHintOn = geo;
     if (geo) setHint('Double-click the shape to type in it.');
@@ -10484,7 +10514,7 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
     const indices = [...ink.keys()].filter((i) => i >= 0 && i < d.slides.length);
     if (!indices.length) return;
     d.editSlides('Keep ink', indices, (sd, i) => {
-      for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) sd.addShape(sh); }
+      for (const st of ink.get(i) ?? []) { const sh = inkShape(st); if (sh) addInk(sd, sh); }
     });
     ws.noteChange(ws.tabs.find((t) => t.deck === d));
     editor.requestScene();
@@ -14213,7 +14243,7 @@ let rightClickAt = { left: 0, bottom: 0 };
 
 /** The design shapes picked (the ones Shape Styles and Shape Effects change). */
 function pickedGeo(): Shape[] {
-  return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram);
+  return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram && !isInk(x));
 }
 
 /** The ribbon or menu button pressed last (a drop-down it opens goes under it, a copy in a group of your own too). */
@@ -14721,6 +14751,13 @@ const COMMANDS: Record<string, () => unknown> = {
     showKeypad(!keypadShowing());
     $('[data-cmd="atom-keypad"]')?.setAttribute('aria-checked', String(keypadShowing()));
   },
+  'draw-select': () => pickTool('select'),
+  'draw-lasso': () => pickTool('lasso'),
+  // (picked again, the pen is put down)
+  'ink-pen': () => pickTool(editor.toolName === 'ink-pen' ? 'select' : 'ink-pen'),
+  'ink-highlighter': () => pickTool(editor.toolName === 'ink-highlighter' ? 'select' : 'ink-highlighter'),
+  'ink-eraser': () => pickTool(editor.toolName === 'ink-eraser' ? 'select' : 'ink-eraser'),
+  'pen-draws-ink': () => { editor.options.penInk = !editor.options.penInk; showInk(); storeSettings(); },
   'dark-page': () => { showDark(!dark.on); storeSettings(); },
   'dark-colours': () => settingsWindow.open('dark'),
   'zoom-in': () => editor.zoomBy(1.25),
@@ -17218,6 +17255,7 @@ async function toolboxPreferences(): Promise<void> {
       { value: 'auto', label: 'Automatic' },
       { value: 'on', label: 'On (larger touch targets)' },
       { value: 'off', label: 'Off' }] },
+    { name: 'penInk', label: 'Pen Always Draws Ink', type: 'checkbox', value: String(editor.options.penInk) },
   ], { ok: 'Save', preview: { title: 'Preview', draw: (v) => toolboxPreview(v.look === 'simple' ? 'simple' : 'classic', (['grid', 'raised', 'both'].includes(v.cells) ? v.cells : 'off') as ToolCells, {
     ribbon: [...document.querySelectorAll('.canvas-ribbon > .rb-panel svg.ci-ic')].slice(0, 12),
     tools: [...document.querySelectorAll('.toolbox .tool > svg')].slice(0, 8),
@@ -17239,6 +17277,8 @@ async function toolboxPreferences(): Promise<void> {
   setOneColumnTools(r.oneCol === 'true');
   showToolTips(r.tips === 'true');
   if (r.touch === 'auto' || r.touch === 'on' || r.touch === 'off') setTouchMode(r.touch);
+  editor.options.penInk = r.penInk === 'true';
+  showInk();
   storeSettings();
 }
 
@@ -17470,6 +17510,8 @@ function currentSettings(): Settings {
     groupTips: labelTips.enabled,
     toolTips: toolTip.enabled,
     touchMode: touchMode(),
+    penInk: editor.options.penInk,
+    inkLooks: editor.inkLooks,
     chemTyping: typingPrefs.chemistry,
     autoChemRules: { ...DEFAULT_SETTINGS.autoChemRules, ...typingPrefs.autoChemRules },
     stereoItalic: typingPrefs.stereoItalic,
@@ -17759,6 +17801,9 @@ function applySettings(s: Settings): void {
   showGroupTips(s.groupTips);
   showToolTips(s.toolTips);
   setTouchMode(s.touchMode);
+  editor.options.penInk = s.penInk;
+  editor.inkLooks = structuredClone(s.inkLooks);
+  showInk();
   modeColours = s.modeColours;
   applyModeColours(ws.active.mode, modeColours);
   keymap.setOverrides(s.hotkeys);
@@ -19898,7 +19943,7 @@ function drawingMenu(): MenuItem[] {
     ...(shapes.some((x) => x.chart) ? [{ cmd: 'edit-chart', label: 'Edit Chart…' }] : []),
     ...(shapes.length === 1 && shapes[0].kind === 'picture' ? [{ cmd: 'alt-text', label: 'Alt Text…' }] : []),
     // (Design keeps fill and effects on its ribbon: Home and Shape Format)
-    ...(shapes.some((x) => x.kind === 'geo' && !x.diagram) && ws.active.mode !== 'design' ? [
+    ...(shapes.some((x) => x.kind === 'geo' && !x.diagram && !isInk(x)) && ws.active.mode !== 'design' ? [
       { cmd: 'shape-styles-here', label: 'Shape Style…' },
       { label: 'Shape Effects', items: effectsMenu() },
       { label: 'Shape Fill', items: [{ cmd: 'shape-picture-fill', label: 'Picture…' }, { cmd: 'shape-no-picture-fill', label: 'No Picture' }] },
@@ -21435,9 +21480,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'toolboxes', group: 'Appearance and Workspace', title: 'Ribbon, Toolboxes and Bars',
-    words: 'toolbox ribbon classic simplified one row two rows collapse auto fold menu bar file tabs title bar text formatting bar scroll bars icons icon set classic chemdraw color category shapes cells grid lines raised bevel button size tooltips touch mode stylus pen',
+    words: 'toolbox ribbon classic simplified one row two rows collapse auto fold menu bar file tabs title bar text formatting bar scroll bars icons icon set classic chemdraw color category shapes cells grid lines raised bevel button size tooltips touch mode stylus pen ink draw',
     open: toolboxPreferences,
-    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode']),
+    reset: () => resetSettingsKeys(['canvasRibbon', 'ribbonAutoFold', 'menusInFile', 'tabsInMenu', 'titleBar', 'textBar', 'scrollBars', 'iconSet', 'iconLook', 'shapeInk', 'toolCells', 'toolboxScale', 'oneColumnTools', 'toolTips', 'touchMode', 'penInk', 'inkLooks']),
   },
   {
     id: 'canvas-view', group: 'Appearance and Workspace', title: 'Canvas Page and Navigation',
@@ -22446,7 +22491,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

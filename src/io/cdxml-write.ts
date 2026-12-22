@@ -41,6 +41,7 @@ import { atomDrawn, frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
 import { macPrintInfo, paperOf, SHEETS } from './cdxml-print';
 import { pageExtent, pageCount, pageTag } from '../page-grid';
+import { isInk } from '../design/ink';
 import { geoDef, isPathId, shapeOutline, isPenId, moveSteps, outlineParts, shapeTextArea, turnSteps, type GeoStep } from '../design/geo';
 import { FADE, tint } from '../colours';
 import { fillInk, mix, ringShadowGroups, ringShadowSize, shadowLook } from '../render/fills';
@@ -2845,7 +2846,8 @@ class CdxmlWriter {
     }
     if (s.filled) {
       const fc = fillInk(s);
-      const ink = s.fill === 'faded' ? tint(fc, FADE) : fc;
+      // (ChemDraw has no see-through colors: highlighter ink is as it looks on white)
+      const ink = s.fill === 'faded' ? tint(fc, FADE) : isInk(s) && s.transparency ? mix(fc, '#ffffff', Math.min(1, s.transparency)) : fc;
       // an icon's holes (each part is filled on its own in ChemDraw) are painted over in white
       if (def.icon && s.kind === 'geo') for (const p of outlineParts(out.body)) curves(p.steps, 'fill', p.depth % 2 ? '#ffffff' : ink);
       else curves(out.body, 'fill', ink);
