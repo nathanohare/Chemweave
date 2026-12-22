@@ -865,6 +865,7 @@ aside {
 #side-content h3, .cr-lent h3 { font-size: var(--fs-sm); font-weight: 600; margin: 2px 0 4px; }
 .style-row { display: grid; grid-template-columns: 1fr 138px; align-items: center; gap: 8px; margin: 3px 0; }
 label.style-row.check { display: flex; gap: 6px; }
+.style-checks { display: flex; flex-wrap: wrap; column-gap: 16px; }
 .para-subhead { margin: 8px 0 3px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
 /* groups of settings in the Style panel that fold away (a highlight's fill, outline, shadow…) */
 details.style-group { margin: 4px 0; border-top: 1px solid var(--line); padding-top: 3px; }

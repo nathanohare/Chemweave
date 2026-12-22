@@ -1420,13 +1420,19 @@ function pinnedTo(s: Shape, atoms: ReadonlySet<number>): boolean {
 /**
  * True when `more` can be the counter-ion of the structure `had` in a salt: they are not both of the
  * same sign, and either they carry opposite charges or one is uncharged (an anion drawn without its
- * charge, as acetate beside Na+) and lies right beside the other, within about a bond length.
+ * charge, as acetate beside Na+, and not a salt of its own) and lies right beside the other, within
+ * about a bond length.
  */
 export function saltPartner(doc: Doc, had: Set<number>, more: Set<number>): boolean {
   const charge = (atoms: Set<number>) => [...atoms].reduce((t, id) => t + (doc.atoms.get(id)?.charge ?? 0), 0);
   const a = charge(had), b = charge(more);
   if (a * b < 0) return true;
   if (a * b > 0 || (a === 0 && b === 0)) return false;
+  // (the uncharged one is a counter-ion drawn without its charge unless it is a salt that nets to 0
+  // already, two or more separate charged ions, which takes no charged stray lying beside it;
+  // coordinators #1174. A charge pair inside one structure, a nitro group's N+ and O−, an N-oxide
+  // or a zwitterion, still makes a counter-ion drawn neutral, as a nitrobenzoate beside Na+)
+  if ((a === 0 && isSalt(doc, had)) || (b === 0 && isSalt(doc, more))) return false;
   const box = (atoms: Set<number>) => {
     let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
     for (const id of atoms) { const p = doc.atoms.get(id); if (p) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); } }
@@ -1439,6 +1445,23 @@ export function saltPartner(doc: Doc, had: Set<number>, more: Set<number>): bool
   for (const id of had) {
     const p = doc.atoms.get(id);
     if (p && Math.hypot(Math.max(0, q.x1 - p.x, p.x - q.x2), Math.max(0, q.y1 - p.y, p.y - q.y2)) <= reach) return true;
+  }
+  return false;
+}
+
+/** Whether `atoms` hold two or more separately bonded fragments each with a net charge (ions of a salt). */
+function isSalt(doc: Doc, atoms: Set<number>): boolean {
+  const seen = new Set<number>();
+  let ions = 0;
+  for (const id of atoms) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    let q = 0;
+    for (const x of doc.fragmentOf(id)) {
+      if (!atoms.has(x)) continue;
+      seen.add(x);
+      q += doc.atoms.get(x)?.charge ?? 0;
+    }
+    if (q !== 0 && ++ions >= 2) return true;
   }
   return false;
 }
@@ -1590,13 +1613,15 @@ function sameHeldProps(a: object, b: object, skip: ReadonlySet<string>): boolean
 function sameHeldStructure(doc: Doc, frame: Shape, atomIds: Set<number>, c: Contents): { atoms: Set<number>; captions: number[] } | null {
   // (signs stuck to it are the same when each is still there, stuck to one of its atoms)
   if (c.arrows.length || c.atoms.length !== atomIds.size || !c.atoms.length) return null;
-  // (and none added or taken off; where it sits beside its atom is in its pin, which moves with it)
-  if (!c.shapes.every((s) => { const cur = doc.shapes.get(s.id); return !!cur && pinnedTo(cur, atomIds) && sameHeldProps(s, cur, SKIP_SHAPE_XY); })) return null;
-  if ([...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds)).length !== c.shapes.length) return null;
   if (!c.atoms.every((a) => atomIds.has(a.id))) return null;
   const a0 = c.atoms[0], cur0 = doc.atoms.get(a0.id);
   if (!cur0) return null;
   const dx = cur0.x - a0.x, dy = cur0.y - a0.y;
+  // (and none added or taken off, each where it was beside its atoms: a sign moved round its atom
+  // in the item's structure editor, and nothing else, is a change; coordinators #1174)
+  const sameAt = (s: Shape, cur: Shape) => [[s.x1, cur.x1, dx], [s.y1, cur.y1, dy], [s.x2, cur.x2, dx], [s.y2, cur.y2, dy]].every(([was, now, by]) => Math.abs(now - was - by) <= 1e-3);
+  if (!c.shapes.every((s) => { const cur = doc.shapes.get(s.id); return !!cur && pinnedTo(cur, atomIds) && sameHeldProps(s, cur, SKIP_SHAPE_XY) && sameAt(s, cur); })) return null;
+  if ([...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds)).length !== c.shapes.length) return null;
   for (const a of c.atoms) {
     const cur = doc.atoms.get(a.id);
     if (!cur || Math.abs(cur.x - a.x - dx) > 1e-4 || Math.abs(cur.y - a.y - dy) > 1e-4 || !sameHeldProps(a, cur, SKIP_XY)) return null;

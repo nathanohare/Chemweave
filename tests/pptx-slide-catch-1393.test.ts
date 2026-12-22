@@ -19,10 +19,15 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { itemsToEmf, withDrawing } from '../src/render/emf';
 import { dataUrl } from '../src/render/images';
 
+const mediaFault = { on: false };
 vi.mock('../src/deck/animation', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/deck/animation')>();
   return {
     ...real,
+    readMediaTiming: (...a: Parameters<typeof real.readMediaTiming>) => {
+      if (mediaFault.on) throw new TypeError('a fault in the reader');
+      return real.readMediaTiming(...a);
+    },
     readTransition: (root: Element, ...rest: unknown[]) => {
       if ((root.textContent ?? '').includes('Faulty slide')) throw new TypeError('a fault in the reader');
       return (real.readTransition as (...a: unknown[]) => unknown)(root, ...rest);
@@ -171,6 +176,48 @@ describe('PowerPoint reader ▸ a slide that fails part way, with the rest of wh
     expect([...s.contents.shapes.values()].filter((x) => x.kind === 'table')).toHaveLength(1);
     const groups = [...s.contents.atoms.values()].filter((a) => a.enhStereo).map((a) => a.enhStereo!.group).sort();
     expect(groups).toEqual([1, 2]);
+  });
+});
+
+describe('PowerPoint reader ▸ a slide that fails part way, its media, highlight animations and own items', () => {
+  const wav = `data:audio/wav;base64,${btoa('RIFF\u0024\u0000\u0000\u0000WAVEfmt ')}`;
+  const picOpts: PptxOptions = { async picture(x) { const box = x.bounds(); return box ? { png: PNG, svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', box } : null; }, async svgToPng() { return PNG; } };
+  /** A slide with a sound muted at half volume, and a structure whose highlighted atom appears on a click. */
+  const bytesOf = async (text: string) => {
+    const d = Deck.blank(new Doc());
+    const doc = new Doc();
+    doc.bulk(() => {
+      alanine(doc, 400);
+      const a = [...doc.atoms.values()][0];
+      doc.updateAtom(a.id, { highlight: '#ffff00' });
+      doc.addShape({ kind: 'picture', src: dataUrl(PNG, 'image/png'), x1: 80, y1: 300, x2: 120, y2: 340, video: { src: wav, audio: true, vol: 0.5, mute: true } } as never);
+      doc.addCaption({ x: 600, y: 400, runs: [{ text }], justify: 'left' });
+    });
+    const id = [...doc.atoms.values()][0].id;
+    const anims = [{ target: { kind: 'highlight' as const, id }, effect: 'appear' as const, start: 'click' as const, dur: 0, delay: 0 }];
+    return writePptx({ size: d.size, master: d.master, slides: [{ id: 1, layout: 'blank', doc, notes: '', anims, ownItems: true }] }, picOpts);
+  };
+  const seen = (got: ReturnType<typeof readPptx>) => {
+    const s = got.slides[0];
+    const sound = s.contents.shapes.find((x) => x.video);
+    return { sound: [sound?.video?.vol, sound?.video?.mute], anims: s.anims?.map((a) => a.target.kind), ownItems: s.ownItems };
+  };
+
+  it('come back as on a slide read whole', async () => {
+    const whole = seen(readPptx(await bytesOf('Whole slide')));
+    expect(whole).toEqual({ sound: [0.5, true], anims: ['highlight'], ownItems: true });
+    const got = readPptx(await bytesOf('Faulty frame'));
+    expect(got.warnings.some((w) => w.startsWith('Part of slide 1'))).toBe(true);
+    expect(seen(got)).toEqual(whole);
+  });
+
+  it('are named in the note when they can\'t be read', async () => {
+    mediaFault.on = true;
+    try {
+      const got = readPptx(await bytesOf('Faulty frame'));
+      expect(got.warnings.find((w) => w.startsWith('Part of slide 1'))).toContain('video and sound settings');
+      expect(seen(got).anims).toEqual(['highlight']);
+    } finally { mediaFault.on = false; }
   });
 });
 

@@ -134,6 +134,11 @@ export function markerLength(line: string): number {
   return i;
 }
 
+/** Whether a paragraph's stored text is a figure's, table's or picture's line (with any alignment before it). */
+export function isObjectLine(line: string): boolean {
+  return OBJECT.test(line.replace(ALIGN, ''));
+}
+
 /**
  * The text of stored markup with its markers taken out, and where each of its characters is in
  * the stored text (`at[i]`: the place of `plain[i]`; an escaped character is at its own place,
