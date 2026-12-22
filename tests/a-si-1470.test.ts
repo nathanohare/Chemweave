@@ -341,8 +341,10 @@ describe('an older figure caption moved while its picture can’t be printed', (
     await p.folder.writeText(PREVIEW_FORMAT_FILE, previewFormatsJson(addFormat([], sectionSrc(s.id), printed, at, at + 6, { color: '#0055aa' })));
     expect(await p.liftSectionCaptions(s)).toBe(true);
     expect((await readPreviewFormats(p.folder)).map((f) => f.src)).toEqual([captionSrc(s.id, 'figure', 'f-example')]);
-    // (and a figure that can't be printed still prints no caption)
-    expect((await compileSi(p, host, { kind: 'section', id: s.id })).targets).toEqual([]);
+    // (and it prints under “Picture missing”, looks and all: the maintainer's decision of 2026-12-21)
+    const got = await compileSi(p, host, { kind: 'section', id: s.id });
+    expect(got.targets).toMatchObject([{ kind: 'figure' }]);
+    expect(got.doc.runs.filter((r) => r.color === '#0055aa').map((r) => r.text).join('')).toBe('Figure');
   });
 });
 
