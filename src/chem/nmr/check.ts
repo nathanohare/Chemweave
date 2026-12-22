@@ -9,10 +9,8 @@ import { bracketCloses, bracketStop, multParts, plainDelta, plainDigits, plainMi
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
 import { reportSolvent } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
+import { ATOM_LABEL, NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
 
-/** A bracket that holds only the label of the atom a shift is of: "C=O)", "CH3)", "Cq)", "C-2)", "ArH)", "OCH3)". */
-const ATOM_LABEL = /^\s{0,3}(?:(?:Ar-?|[ONS])?C(?:=[ONSC]|H[23]?|q|O|N|F3|-?\d{1,2}['′]?)?|Ar-?H|[ON]H2?)\s{0,3}\)/;
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
 function wholeNumberPeak(t: string): boolean {
@@ -215,7 +213,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
       // (the heading's own numbers are none: a frequency, a temperature, "of 3 (major isomer)")
       const t = withoutHeadingNote(withoutFrequencies(withoutFrequencyBrackets(x)));
       // (a ratio's colon, "dr 3:1", starts no list)
-      const d = t.search(/δ/), colon = t.search(/:(?!\d)|(?:^|\D):/);
+      const d = t.search(/δ/), colon = t.search(/:(?!\d)|(?:^|\D):|:(?=\d{1,3}\s{0,3}\()/);
       // (after a δ or a colon the list has started: a number with any bracket is a peak, "170 (C=O)"; with neither, a heading may still be
       // all there is, so only a bracket that looks like a peak's details counts: "7 (s, 1H)", not "of 3 (R = 4-MeOC6H4)",
       // "3 (major isomer, 60%)" or "5 (crude)"; outside review of PR #1269)
@@ -302,6 +300,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // list: "δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)")
   // (but a δ after the header's comma, "(101 MHz, CDCl3), δ 171, 60", is the heading: outside review of PR #1290)
   if (delta >= 0 && (!/,\s*$/.test(body.slice(0, delta)) || /^[\s,]*$/.test(body.slice(0, delta)))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
+  // (and with a space before the H or C, "δ H7 (s, 1H)", where a proton's or carbon's details show that the number is the shift)
+  body = body.replace(/^\s{1,3}[HC](?=[-−]?\d{1,3}(?:\.\d{1,3})?\s{0,3}\(\s{0,3}(?:\d{1,3}\s{0,3}[HC]|(?:br\s{0,3})?[sdtqm]{1,4})\b)/, '');
   // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
   body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
   // (a δC or δH written again later in the list before a label with its shift in brackets, "δC1
@@ -367,8 +367,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (!m[1].includes('.') && !m[3] && !run) continue;
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       const whole = m[3] ? peakBracket(body, m.index + m[0].length, closes) : null;
-      // (a number no carbon's shift can be, "1234" in "170, 1234, 128, 21", is passed over with its bracket, and the run goes on after it)
-      if (a < -50 || a > 260) { if (whole) re.lastIndex = whole.end; if (run) runEnd = re.lastIndex; continue; }
+      // (a number no carbon's shift can be, "1234" in "170, 1234, 128, 21", is passed over with its bracket, and the run goes on after a bare
+      // one between commas; not "; 310 (M+), 105, 77")
+      if (a < -50 || a > 260) { if (whole) re.lastIndex = whole.end; if (run && !whole && /^\s{0,3},\s{0,3}$/.test(gap)) runEnd = re.lastIndex; continue; }
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: whole ? body.slice(m.index, whole.end) : m[0], ...(whole ? readParen(whole.details, nuc) : {}) };
       if (whole) re.lastIndex = whole.end;
       else if (MULTIPLET_LETTER.test(body.slice(re.lastIndex, re.lastIndex + 5))) re.lastIndex++;

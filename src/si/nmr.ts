@@ -72,12 +72,14 @@ export const solventOf = (text: string, header = headerSolvent(text)): string =>
 
 /** The D2O a sample was shaken with to exchange its OH and NH, no solvent of the spectrum: "exchanges in D2O", "exchange
  *  checked with D2O", "D2O exchangeable", "D2O shake". */
-const EXCHANGE = /exchang[a-z]{0,8}\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|D2O[\s-]{1,3}(?:exchang|shak)[a-z]{0,8}/gi;
-/** A part of the preamble that compares with the literature, up to its comma: "cf. lit. CD3OD". */
-const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare|literature|lit\.)\s{1,3}[^,;()δ]{1,60}/gi;
+const EXCHANGE = /exchang[a-z]{0,8}\s{1,3}(?:(?!and\s)[a-z]{1,12}\s{1,3}){0,2}(?:in|with|by|on|upon)\s{1,3}(?:[a-z]{1,12}\s{1,3}){0,2}D2O(?![A-Za-z\d])|(in\s{1,3})?D2O[\s-]{1,3}(?:exchang|shak)[a-z]{0,8}/gi;
+/** A text without its exchanges (EXCHANGE); "in D2O exchangeable protons are not seen" names the solvent. */
+const withoutExchange = (t: string): string => t.replace(EXCHANGE, (w: string, solvent?: string) => (solvent ? w : ' '));
+/** A solvent of the preamble that belongs to a literature comparison, up to its comma: "cf. lit. CD3OD,". */
+const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}[,;])/gi;
 
 /** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
- *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first named in the
+ *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first deuterated one, or the first named, in the
  *  rest of the text, outside the brackets of a peak ("exchanges in D2O") and before a literature comparison ("lit. in DMSO-d6"). The
  *  "in" rule is for the preamble only (outside review of PRs #1262 and #1269). One reader for the SI Project checks and the spectrum
  *  pages. */
@@ -87,7 +89,7 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // (each part of the header and the preamble read only up to where it turns to a reference, as the header's own reader
   // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
   // (never a literature comparison's bracket in the preamble, "cf. lit. (300 MHz, acetone)", as Check NMR Data reads it)
-  const where = withoutReferences(`${head ? `${head.before}, ${head.after}, ` : ''}${withoutLiteratureBrackets(t.slice(0, preambleEnd(t))).replace(LITERATURE_PART, ' ')}`.replace(EXCHANGE, ' '));
+  const where = withoutReferences(withoutExchange(`${head ? `${head.before}, ${head.after}, ` : ''}${withoutLiteratureBrackets(t.slice(0, preambleEnd(t))).replace(LITERATURE_PART, ' ')}`));
   const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
   // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
   // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
@@ -98,9 +100,9 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // it may be, "TMS as internal standard in CDCl3"; outside review of PR #1315)
   // (nor one named as the external one, "CDCl3 as the external reference", "C6D6 (0.5 mL) used as external lock": its name goes
   // with the reference)
-  const rest = withoutOutsideReferences((lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:\([^()]{0,40}\)\s{1,3})?(?:(?:used|added|sealed|solution|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?(?=external\s)/gi, ' ')).replace(EXCHANGE, ' ').replace(/(\d)\s{0,3}(?:ppm\s{0,3})?\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
+  const rest = withoutExchange(withoutOutsideReferences((lit < 0 ? t : t.slice(0, lit)).replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:\([^()]{0,40}\)\s{1,3})?(?:(?:used|added|sealed|solution|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?(?=external\s)/gi, ' '))).replace(/(\d)\s{0,3}(?:ppm\s{0,3})?\((?:[^()]|\([^()]*\))*\)/g, '$1 ')
     .replace(/[^\s,;()[\]]{1,40}\s{1,3}(?:(?:used|added|employed|signal|peak)\s{1,3}){0,2}as\s{1,3}(?:(?:an?|the)\s{1,3})?internal\s{1,3}(?:standard|reference)/gi, ' ');
-  return preferredSolvent(where) ?? findSolvent(rest);
+  return preferredSolvent(where) ?? preferredSolvent(rest, false);
 }
 
 /** The solvent the report's header names, "(400 MHz, CDCl3)" or "(acetone, 400MHz)", read as Check NMR Data
@@ -488,10 +490,12 @@ function unlabelled(data: string, afterDelta: boolean): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
-  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*(?:\s|:))(?!\d{1,3}[a-z'′]*\s{0,3}[:=/]|\d{1,2}[a-z'′]*\s{1,3}[−-]?\d{1,3}\.\d)/, '');
+  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*(?:\s|:))(?!\d{1,3}[a-z'′]*\s{0,3}[:=/]|\d{1,2}[a-z'′]*\s{1,3}[−-]?\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|\d{1,3}[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
   return data
+    // (an atom's label with a space before its number and none of ":" or "=" after it, "C 1 171.36")
+    .replace(/(^\s*|[,;]\s*)[CH]\s{1,3}\d{1,2}[a-z'′]{0,2}\s{1,3}(?=[−-]?\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     // (an atom's label with a space before its number, or several with a slash or comma, with a ":" or "=" after it: "C 1: 171.36",
     // "C1/3: 171.36", "C2, 6 = 128.4")
     .replace(/(^\s*|[,;]\s*)[CH](?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′]{0,2}(?:\s{0,2}[/,]\s{0,2}[CH]?-?\d{1,3}[a-z'′]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
@@ -550,7 +554,7 @@ export function peaks(text: string): Peak[] {
     if (data.startsWith('(', mEnd)) {
       const close = closes(mEnd);
       // (a bracket never closed, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)": its details are what follows its "(" up to the next peak,
-      // a bare decimal after its Hz or the end, as Check NMR Data reads it, so its multiplicity and count are kept; outside review
+      // a bare decimal (bracketStop) or the end, as Check NMR Data reads it, so its multiplicity and count are kept; outside review
       // of PR #1269)
       const stop = bracketStop(data, mEnd + 1, close >= 0 ? close : data.length, close < 0);
       if (stop >= 0) { details = (close < 0 ? data.slice(mEnd + 1, stop).replace(/\)\s*$/, '') : data.slice(mEnd + 1, stop)).trim(); pos = stop; base = stop; }

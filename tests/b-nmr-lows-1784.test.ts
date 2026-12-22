@@ -37,17 +37,14 @@ describe('NMR report lows, 2026-12-22', () => {
     expect(namedSolvent('1H NMR δ 5.1 ppm (s, 1H, exchanges in D2O)')).toBeNull();
     expect(namedSolvent('1H NMR δ 5.1 (s, 1H, exchanges in D2O')).toBeNull();
     expect(namedSolvent('1H NMR cf. lit. CD3OD, δ 5.1 (s, 1H)')).toBeNull();
-    expect(namedSolvent('1H NMR in D2O, δ 5.1 (s, 1H)')?.name).toBe('D2O');
-  });
-  it('the first solvent named after the peaks is the one read', () => {
-    expect(namedSolvent('1H NMR δ 5.1 (s, 1H); solvent DMSO, washed with D2O')?.name).toBe('DMSO-d6');
     expect(namedSolvent('1H NMR solvent DMSO, exchange checked with D2O, δ 5.1 (s, 1H)')?.name).toBe('DMSO-d6');
+    expect(namedSolvent('1H NMR in D2O, δ 5.1 (s, 1H)')?.name).toBe('D2O');
   });
   it('thousands of brackets never closed are read quickly', () => {
     const n = 20000, long = H + '1.2 (s, 1H, '.repeat(n), t0 = performance.now();
     expect(checked(long)[0]).toHaveLength(n);
     expect(listed(long)).toHaveLength(n);
-    // (quadratic before: over 15 s; well under 1 s now, with room for a slow machine)
+    // (quadratic before, one pass now, with room for a slow machine)
     expect(performance.now() - t0).toBeLessThan(5000);
   }, 60000);
   it('shifts after a bracket never closed and with no J are read', () => {
@@ -74,5 +71,37 @@ describe('NMR report lows, 2026-12-22', () => {
     for (const r of ['CDCl3/CD3OD 9.5/0.5', 'CDCl3–CD3OD 9.5:0.5', '9.5/0.5 CDCl3/CD3OD', 'CDCl3/CD3OD 100/1']) both(`${C}${r}, 170.5, 21.0`, [170.5, 21]);
     // (two shifts that make 10 with no mixture beside them are shifts)
     expect(listed(`${C}170.5, 7.3/2.7`)).toEqual([170.5, 7.3, 2.7]);
+  });
+  // The reviewers' cases: what these fixes must leave as it was.
+  it('keeps what the solvent readers read right', () => {
+    const solvent = (t: string) => namedSolvent(`1H NMR ${t}`)?.name;
+    expect(solvent('δ 5.1 (s, 1H); residual DMSO at 2.62; recorded in CDCl3')).toBe('CDCl3');
+    expect(solvent('cf. Figure S1. Spectrum in DMSO-d6: δ 5.1 (s, 1H)')).toBe('DMSO-d6');
+    expect(solvent('(400 MHz) in agreement with the literature in CDCl3: δ 7.26 (s, 1H)')).toBe('CDCl3');
+    expect(solvent('(400 MHz) in D2O exchangeable protons not observed δ 5.1 (s, 1H)')).toBe('D2O');
+    expect(solvent('δ 5.1 (s, 1H); the sample was exchanged and dissolved in D2O')).toBe('D2O');
+  });
+  it('keeps peaks with details written another way', () => {
+    both('1H NMR (400 MHz, CDCl3) δ 7,26 (d 8 Hz, 2H)', [7.26]);
+    for (const d of ['d 8.2 Hz, 2H', 's each, 6H', 'm with shoulder, 2H', 't-like, 1H']) both(`1H NMR (400 MHz, CDCl3) 7 (${d}), 2 (s, 3H)`, [7, 2]);
+    expect(checked('1H NMR (400 MHz, CDCl3) major isomer 7 (m), 2 (s)')).toEqual([[7, 2]]);
+    expect(checked('13C NMR (101 MHz, CDCl3) of 3:170 (CO2Me), 128 (Ar). 13C NMR (126 MHz, DMSO-d6) of 4:171 (CO2Me), 129 (Ar)')).toHaveLength(2);
+    both('1H NMR (400 MHz, CDCl3) δ H7 (s, 1H), 2.10 (s, 3H)', [7, 2.1]);
+  });
+  it('keeps the peaks of a list in a bracket with one ")" too few', () => {
+    both('13C NMR (101 MHz, CDCl3, δ 170.5 (C=O), 128.4 (2C, 60.5 (CH2), 21.0 (CH3))', [170.5, 128.4, 60.5, 21]);
+    both(`${H}7.26 (d, J = 8 Hz, 2H, 3.50 (sept, J = 7 Hz, 1H)), 0.90 (t, 3H)`, [7.26, 3.5, 0.9]);
+    both(`${H}7.26 (d, J = 8.0(2) Hz, 2H, 2.10 (s, 3H)`, [7.26, 2.1]);
+    both(`${C}162.3 (d, J = 245.0 Hz, 130.1, 2C, 115.4`, [162.3, 130.1, 115.4]);
+    both(`${H}7.26 (dd, 8.0, 2.0, 1H, 1.20 (s, 3H)`, [7.26, 1.2]);
+  });
+  it('keeps two shifts with a slash between that make 100, and numbers that are no list', () => {
+    both('13C NMR (101 MHz, DMSO-d6) δ 170.5, 55.3/44.7, 21.0', [170.5, 55.3, 44.7, 21]);
+    both(`${C}170.5, major/minor 60.5/39.5, 21.0`, [170.5, 60.5, 39.5, 21]);
+    expect(checked(`${C}171, 128, 21; 310 (M+), 105, 77`)).toEqual([[171, 128, 21]]);
+    for (const r of ['CDCl3/CD3OD 4.0/1.0', 'CDCl3/CD3OD = 9.5/0.5 (v/v)']) both(`${C}${r}, 170.5, 21.0`, [170.5, 21]);
+  });
+  it('reads labels with whole shifts and lists of labels', () => {
+    for (const label of ['C 1 171.36, C 2 60.49', 'C1 171, C2 60', 'C2, 6 = 128.4, 21.0']) expect(listed(C + label), label).toHaveLength(2);
   });
 });

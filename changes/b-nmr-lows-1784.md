@@ -3,7 +3,6 @@ Fixed: A compound's number followed by a solvent, a temperature or a name in bra
 Fixed: Check NMR Data keeps two reports of whole-number shifts apart when their peaks say "quint" or "C=O" in brackets.
 Fixed: Check NMR Data keeps the frequency and solvent of a report that gives a diastereomer ratio such as "dr 3:1" before the compound's number.
 Fixed: The SI Project no longer takes the D2O of "exchanges in D2O", or the solvent of a literature comparison, for the solvent of the spectrum.
-Fixed: When only the text after the peaks names a solvent, the SI Project reads the first one named.
 Fixed: A long NMR report with many brackets that are never closed is now read quickly.
 Fixed: Shifts after a bracket that is never closed are read even when the bracket gives no coupling.
 Fixed: Check NMR Data keeps two reports apart when their first shifts are whole numbers right after δH or δC, such as "δH7 (s, 1H)".

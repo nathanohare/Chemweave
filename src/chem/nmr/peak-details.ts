@@ -1,3 +1,5 @@
+import { ATOM_LABEL, PEAK_DETAILS_START } from './frequency';
+
 /** Multiplicities as written in any case: s, d, dd, ddt, quint, sept, m … */
 const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap(?!p))\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
 /** Octets, nonets and compound multiplicities with a p, sext, sept, oct or non part (dsept, dp, dquint,
@@ -227,10 +229,18 @@ export const NEXT_PEAK = /(?:[,;]\s{0,3}|\.\s{1,3}|\s{1,3})-?\d+(?:\.\d+)?(?:\s{
 /** Where a bracket never closed ends before a bare decimal, ", 128.5" (sticky, at the comma or semicolon): not a J value of its own,
  *  whose Hz may come only after the values that follow it ("J = 245.0 Hz, 21.0, 8.5 Hz"), nor a count ("0.5 H") or a number with
  *  the peak's count after it ("J = 8.0 Hz, 2.0, 2H"). */
-export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}(?:,\s{0,3}\d{1,3}\s{0,3})?[HC]\b)/y;
+export const NEXT_BARE_SHIFT = /[,;]\s{0,3}-?\d+\.\d+(?!\d)(?!(?:\s{0,3}(?:,|and|&)\s{0,3}\d{1,4}(?:\.\d{1,4})?(?![\d.])){0,6}\s{0,3}[Hh][Zz])(?!\s{0,3}[HC](?![a-z])|\s{0,3},\s{0,3}\d{1,3}\s{0,3}H\b)/y;
 
-/** A whole peak's details after their "(", both a multiplicity and a count of H: "s, 3H)", "d, J = 8.0 Hz, 2H)", "2H, d". */
-const WHOLE_DETAILS = /\s{0,3}(?:(?:(?:br|app)\.?\s{0,3})?[sdtqpmh]{1,6}\s{0,3}[,;][^()]{0,60}(?:\([^()]{0,30}\)[^()]{0,60})?[^()\w.]\d{1,3}\s{0,3}H\b|\d{1,3}\s{0,3}H\s{0,3}[,;]\s{0,3}(?:(?:br|app)\.?\s{0,3})?[sdtqpmh]{1,6}(?![A-Za-z\d-]))/y;
+/** A value's uncertainty in its last digit, "8.0(2)", from the "(" on (sticky): no peak's details. */
+const UNCERTAINTY = /\(\d{1,2}\)/y;
+/** A multiplicity whose couplings may follow it with no J, "dd, 8.0, 2.0", at the start of a peak's details. */
+const COUPLED = /^\s{0,3}(?:(?:br|app)\.?\s{0,3})?[dtqph]/;
+/** Whether what follows a number's "(" inside a closed bracket shows that the number is a peak of its own: a peak's details, or for a
+ *  decimal its atom's label. */
+const peakInside = (text: string, at: number, open: number): boolean => {
+  const details = text.slice(open, open + 40);
+  return PEAK_DETAILS_START.test(details) || (ATOM_LABEL.test(details) && text.slice(at, open).includes('.', 1));
+};
 
 /** The place of the ")" that closes the "(" at a place of the text, -1 for one never closed: every bracket paired in one pass, so
  *  a long list of brackets never closed is read in linear time. */
@@ -247,12 +257,12 @@ export function bracketCloses(text: string): (open: number) => number {
 /**
  * Where a peak's bracket, from `from` to `to` in `text`, stops short of what follows it (-1 for none): at the
  * next peak, "7.26 (d, J = 8 Hz, 2H, 1.25 (s, 3H)", at any depth of brackets inside it, or, with `unclosed`, at a bare
- * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2", or with no J in it, "162.3 (2C, 128.5, 77.2". A bracket
- * that is closed holds what is written in it, "J = 8.0(2) Hz", "3 (minor)": it stops only at a peak with its own multiplicity and
- * count, the list being in a bracket itself, "(δ 7.26 (d, 2H, 1.25 (s, 3H))". One reader for Check NMR Data and the SI Project checks.
+ * decimal after its Hz, "162.3 (d, J(C,P) = 245.0 Hz, 128.5, 77.2", or with no coupling in it, "162.3 (2C, 128.5, 77.2". A bracket
+ * that is closed holds what is written in it, "J = 8.0(2) Hz", "3 (minor)": it stops only at a number with a
+ * peak's details of its own (peakInside), the list being in a bracket itself, "(δ 7.26 (d, 2H, 1.25 (s, 3H))". One reader for Check NMR Data and the SI Project checks.
  */
 export function bracketStop(text: string, from: number, to: number, unclosed: boolean): number {
-  let hz = false, coupling = false;
+  let hz = false, coupling = COUPLED.test(text.slice(from, from + 16));
   for (let i = from; i < to; i++) {
     const ch = text[i];
     if (ch === 'J') coupling ||= !/[A-Za-z]/.test(text[i - 1] ?? '');
@@ -261,9 +271,9 @@ export function bracketStop(text: string, from: number, to: number, unclosed: bo
     if (comma || ch === '.' || /\s/.test(ch)) {
       NEXT_PEAK.lastIndex = i;
       if (NEXT_PEAK.test(text)) {
-        if (unclosed) return i;
-        WHOLE_DETAILS.lastIndex = NEXT_PEAK.lastIndex;
-        if (WHOLE_DETAILS.test(text)) return i;
+        const open = NEXT_PEAK.lastIndex;
+        UNCERTAINTY.lastIndex = open - 1;
+        if (!UNCERTAINTY.test(text) && (unclosed || peakInside(text, i, open))) return i;
       }
     }
     if (unclosed && comma && (hz || !coupling)) {
