@@ -612,9 +612,12 @@ export const reviewers = (t: WithObjects): string[] => [...documentColours(t).ke
 /**
  * The text as a markup view shows it (for copying it to other programs): what the view hides
  * taken out, and the paragraphs a hidden paragraph mark joins taking the first one's style, as
- * cutting that text would.
+ * cutting that text would; in Original, with the look each word had before its formatting was changed.
  */
-export const shownOnly = <T extends Revisable>(t: T, view: ReviewView): T => cutGone(t, (r) => goneInView(r, view));
+export function shownOnly<T extends Revisable>(t: T, view: ReviewView): T {
+  if (view.mode === 'original' && t.runs.some((r) => r.fmt)) t = { ...t, runs: rt.normalizeRuns(t.runs.map((r) => { const f = parseFmt(r.fmt); return f ? revertFmt(r, f.old) : r; })) };
+  return cutGone(t, (r) => goneInView(r, view));
+}
 
 /** The same with every text in it (text boxes, notes, table cells, headers and footers), without what the view leaves out (`gone`). */
 export const withoutGone = <T extends WithObjects>(t: T, gone: (r: TextRun) => boolean): T => everywhere(t, (x) => cutGone(x, gone));

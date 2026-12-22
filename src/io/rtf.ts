@@ -2110,7 +2110,7 @@ class RtfWriter {
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
+      if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.fields)) this.tocTargets.add(e.para);
       if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.fields)) this.tocTargets.add(e.para);
     }
     // (a link to a heading by its paragraph, as the link window picks one: to the same bookmark)
@@ -2439,7 +2439,7 @@ class RtfWriter {
     // (no page numbers here, so the field is marked to be worked out again, \\flddirty, as docx-write's w:dirty)
     const fieldAt = (instr: string, result: string) => this.field(instr, result, true) + last;
     if (o.kind === 'toc' || o.kind === 'tof') {
-      const entries = o.kind === 'toc' ? tocEntries(t, o.levels) : tofEntries(t, o.name, this.fields);
+      const entries = o.kind === 'toc' ? tocEntries(t, o.levels, this.fields) : tofEntries(t, o.name, this.fields);
       const links = o.kind === 'tof' || !o.noLinks;
       const instr = o.kind === 'toc' ? ` TOC \\o "1-${o.levels}"${links ? ' \\h' : ''} \\z \\u ` : o.name ? ` TOC \\h \\z \\c "${captionSwitch(o.name)}" ` : ' TOC \\h \\z \\t "Caption,1" ';
       return fieldAt(instr, lines(entries.map((e) => {

@@ -566,7 +566,7 @@ class DocxWriter {
     this.shown = savedFieldTexts(t, pages ? (p) => pages[p] ?? '' : undefined, counted === undefined ? undefined : Math.max(1, counted), gone, this.seqCounts);
     this.charStyles = charStylesOf(t);
     for (const o of Object.values(t.objects)) {
-      if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels)) this.tocTargets.add(e.para);
+      if (o.kind === 'toc' && !o.noLinks) for (const e of tocEntries(t, o.levels, this.shown)) this.tocTargets.add(e.para);
       if (o.kind === 'tof') for (const e of tofEntries(t, o.name, this.shown)) this.tocTargets.add(e.para);
     }
     let foot = 0, end = 0;
@@ -1370,7 +1370,7 @@ class DocxWriter {
    */
   private contents(levels: number, ps: ParaStyle, look?: (TocLook | null)[], links = true): string {
     const t = this.t;
-    const entries = tocEntries(t, levels);
+    const entries = tocEntries(t, levels, this.shown);
     const pages = this.pages;
     const st = styleOf(t, undefined);
     const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
