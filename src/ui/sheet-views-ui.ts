@@ -3,6 +3,7 @@
 
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { askConfirm } from './confirm';
 import type { Sheet } from '../sheet/workbook';
 import { captureView, applyView, type SheetViewOpts } from '../sheet/views';
 
@@ -86,12 +87,19 @@ export class SheetViews {
     }, 'primary');
     list.addEventListener('dblclick', () => show.click());
     w.button('Add…', () => { w.close(); this.addView(); });
-    const del = w.button('Delete', () => {
+    let asking = false;
+    const del = w.button('Delete', () => void (async () => {
       const v = wb.customViews[list.selectedIndex];
-      if (!v || !confirm(`Delete the view "${v.name}"?`)) return;
+      if (!v || asking) return;
+      asking = true;
+      const yes = await askConfirm(`Delete the view "${v.name}"?`, 'Delete');
+      asking = false;
+      if (!yes) return;
+      // (another file may be showing by the time the answer comes)
+      if (this.view.wb !== wb || !wb.customViews.includes(v)) return;
       this.host.edit('Delete View', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
       fill();
-    });
+    })());
     w.button('Close', () => w.close());
     fill();
     w.show();
@@ -106,11 +114,13 @@ export class SheetViews {
     const g = w.group('Include in view');
     const print = w.check('Print settings', true, g);
     const hidden = w.check('Hidden rows, columns and filter settings', true, g);
-    w.actions('Save View', () => {
+    w.actions('Save View', async () => {
       const n = name.value.trim();
       if (!n) return 'Give the view a name.';
       const was = wb.customViews.find((v) => v.name.toLowerCase() === n.toLowerCase());
-      if (was && !confirm(`A view named "${was.name}" exists. Replace it?`)) return false;
+      if (was && !await askConfirm(`A view named "${was.name}" exists. Replace it?`, 'Replace')) return false;
+      // (another file may be showing by the time the answer comes)
+      if (this.view.wb !== wb || (was && !wb.customViews.includes(was))) return undefined;
       const active = this.view.sheet!;
       const v = captureView(wb, n, {
         printSettings: print.checked, hiddenAndFilters: hidden.checked,
