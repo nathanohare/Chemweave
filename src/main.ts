@@ -267,7 +267,7 @@ import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from '.
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -308,7 +308,7 @@ import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
@@ -17006,6 +17006,12 @@ async function drawingPreferences(): Promise<void> {
     { name: 'charges', label: 'Charges from the + and − keys', value: editor.options.circledCharges ? 'circled' : 'plain', short: true,
       options: [{ value: 'plain', label: 'In the label' }, { value: 'circled', label: 'In a circle' }], inline: (v) => chargeSwatch(v === 'circled', doc.style),
       help: 'Charges already drawn keep their formatting; the circle tools on the Object toolbox always draw a circled charge.' },
+    { name: 'chargesClear', label: 'Move charges out of the way of bonds', type: 'checkbox', value: String(chargePrefs.clear),
+      inline: (v) => chargeClearSwatch(v === 'true', doc.style),
+      help: 'A charge that a bond would run into moves to a clear place around its atom, above it where there is room, so the bond keeps its length as the structure turns. Off: the charge stays at the top right and the bond stops short of it.' },
+    { name: 'chargesOutside', label: 'Place charges outside rings', type: 'checkbox', value: String(chargePrefs.outside),
+      inline: (v) => chargeOutsideSwatch(v === 'true', doc.style),
+      help: 'The charge of an atom in a ring of up to 8 atoms, such as the N⁺ of a pyridinium, goes outside the ring.' },
     { name: 'ionCharges', label: 'Add charges to counterions typed as text (BF₄ → BF₄⁻)', type: 'checkbox', value: String(chemText.ionCharges),
       inline: (v) => counterionSwatch(v === 'true', doc.style),
       help: 'Off: a counterion typed without its charge is still recognized as that ion and flagged until its charge is added.' },
@@ -17065,6 +17071,13 @@ async function drawingPreferences(): Promise<void> {
   editor.focalLook = focalPrefs.look;
   setFocalDefault(focalPrefs.dflt);
   editor.options.circledCharges = r.charges === 'circled';
+  if ((r.chargesClear === 'true') !== chargePrefs.clear || (r.chargesOutside === 'true') !== chargePrefs.outside) {
+    chargePrefs.clear = r.chargesClear === 'true';
+    chargePrefs.outside = r.chargesOutside === 'true';
+    doc.allDirty = true;
+    renderer.invalidate(doc);
+    editor.requestScene();
+  }
   chemText.ionCharges = r.ionCharges === 'true';
   chemText.saltGroups = r.saltGroups === 'true';
   const ends = Number(r.bondEnds);
@@ -17676,6 +17689,8 @@ function currentSettings(): Settings {
     methylStyle: editor.options.methylStyle,
     axialStyle: axialStyle.helicity ? 'PM' : 'RaSa',
     circledCharges: editor.options.circledCharges,
+    chargesClear: chargePrefs.clear,
+    chargesOutside: chargePrefs.outside,
     ionCharges: chemText.ionCharges,
     unflaggedWedges: chiralPrefs.unflagged,
     saltGroups: chemText.saltGroups,
@@ -17975,6 +17990,8 @@ function applySettings(s: Settings): void {
   editor.options.methylStyle = s.methylStyle;
   showHelicity(s.axialStyle === 'PM');
   editor.options.circledCharges = s.circledCharges;
+  chargePrefs.clear = s.chargesClear;
+  chargePrefs.outside = s.chargesOutside;
   chemText.ionCharges = s.ionCharges;
   chemText.saltGroups = s.saltGroups;
   chiralPrefs.unflagged = s.unflaggedWedges;
@@ -21640,9 +21657,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
+    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
