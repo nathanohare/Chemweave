@@ -128,8 +128,8 @@ export function labelSmiles(a: Atom, ext: number, bonds?: number): string | null
   // (a − beside the label written in where a later atom or a boron takes it, the O of CH2CO2 or the B of BF3, as
   // the molfile writer has it: the label's written hydrogens, which say so, aren't in the drawn-out group)
   if (a.charge !== -1) return miniSmiles(g);
-  const charged = withLabelCharge(g, a.label, -1, ext);
-  return miniSmiles(charged.atoms[0].charge === g.atoms[0].charge || charged.atoms[0].z === 5 || charged.atoms[0].z === 13 ? { ...charged, bonds: g.bonds } : g);
+  const charged = withLabelCharge(g, a.label, -1, ext), at = charged.atoms.findIndex((x, i) => x.charge !== g.atoms[i].charge);
+  return miniSmiles(at >= 0 && ([5, 13].includes(g.atoms[at].z) || (at > 0 && !!g.atoms[0].hCount)) ? { ...charged, bonds: g.bonds } : g);
 }
 
 /**

@@ -111,7 +111,11 @@ export function signIsTheTexts(text: string, bare: string, charge: number, ext: 
   const typed = labelGraph(text, ext), plain = atomLabelGraph({ label: bare, charge }, ext);
   if (!typed || !plain) return false;
   // (sulfate alone is read whole with its two charges, one on each of two oxygens, which one atom's −2 is not)
-  if ((ext > 0 || Math.abs(charge) === 1) && species(typed) === species(withLabelCharge(plain, bare, charge, ext))) return false;
+  const beside = withLabelCharge(plain, bare, charge, ext);
+  // (a first atom full with its written hydrogens, the CH2 of CH2CO2−, passes the charge on: the same
+  // species either way, and the sign stays in the text, as it was typed)
+  const passed = !!plain.atoms[0].hCount && beside.atoms[0].charge === plain.atoms[0].charge;
+  if ((ext > 0 || Math.abs(charge) === 1) && !passed && species(typed) === species(beside)) return false;
   const charges = (l: readonly (readonly [number, number])[]) => l.filter(([, q]) => q).map((x) => x.join(':')).sort().join(' ');
   return charges(inner) === charges(typed.atoms.map((m) => [m.z, m.charge] as const));
 }
