@@ -39,7 +39,7 @@ export const scaleSpacing = (r: TextRun, k: number): Pick<TextRun, 'spacing'> =>
  * arrowheads grow or shrink with it. `toText`: the text styles of the slide it goes on (the
  * document's textStyles), so shape text with no size of its own, which is in the body text's size
  * there, goes on following it when that is the size it had. Changes `src`, a drawing just read
- * from the clipboard.
+ * from the clipboard, which then has the style `to` and those text styles.
  */
 export function fitPasted(src: Doc, to: DocStyle, bondLength?: number, toText: Doc['textStyles'] = null): void {
   const L = typicalBondLength(src);
@@ -75,7 +75,8 @@ export function scalePasted(src: Doc, to: DocStyle, k: number, toText: Doc['text
   });
   const ka = (k * from.labelSize) / to.labelSize, kb = (k * from.lineWidth) / to.lineWidth;
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-3;
-  if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize) && near(bodyFrom, bodyTo)) { src.textStyles = toText; return; }
+  // (nothing to resize; shape text of a drawing that isn't from a slide goes on having no size of its own)
+  if (near(k, 1) && near(ka, 1) && near(kb, 1) && near(from.captionSize, to.captionSize) && (src.textStyles?.body?.size === undefined || near(bodyFrom, bodyTo))) { src.textStyles = toText; return; }
   const at = (p: Vec): Vec => ({ x: p.x * k, y: p.y * k });
   const rel = (s: number | undefined, f: number) => (near((s ?? 1) * f, 1) ? undefined : (s ?? 1) * f);
   const run = (r: TextRun): TextRun => {

@@ -1707,7 +1707,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
         const live = texts.find((x) => Math.abs(x.x - t.x - off.x) < 0.05 && Math.abs(x.y - t.y - off.y) < 0.05);
         if (!live || plainText(live.runs) === plainText(t.runs)) return t;
         changed = true;
-        return { ...t, runs: structuredClone(live.runs) };
+        const { paras: _p, ...rest } = t;
+        return { ...rest, runs: structuredClone(live.runs), ...(live.paras ? { paras: structuredClone(live.paras) } : {}) };
       });
       if (changed) {
         const ownSet = new Set(own);

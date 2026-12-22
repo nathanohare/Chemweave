@@ -193,12 +193,12 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
       // way). Each hand is folded into its atom and the atoms told apart again, so the centres' hands relative to each other count (a
       // diastereomer), and a centre whose neighbours were alike until then (round a ring) can get its own.
       // a wedged centre's neighbours, each as a direction (a wedge's far end out of the page, a hash's into it)
-      // (only on an atom with three single bonds, as the rest of the program reads it: a mark left on an atom that has since had a
+      // (only on an atom with three bonds, as the rest of the program reads it: a mark left on an atom that has since had a
       // fourth bond is no hydrogen, and would make a fifth neighbour; one of whose three is a hydrogen, ionic, dative or partial bond has
-      // two bonds of its own and two hydrogens, no hand)
+      // two bonds of its own and two hydrogens, no hand, and a carbon with a double bond among them has none either. P=O and S=O centres do)
       const hOf = (x: Atom): number => {
         const ring = around.get(x.id) ?? [];
-        return ring.length === 3 && ring.every((b) => b.order === 1 && !outsideValence(b)) ? H_UP[x.hDot ?? ''] ?? 0 : 0;
+        return ring.length === 3 && ring.every((b) => (b.order === 1 || x.z !== 6) && !outsideValence(b)) ? H_UP[x.hDot ?? ''] ?? 0 : 0;
       };
       const vectors = (x: Atom) => {
         const ring = around.get(x.id) ?? [];
@@ -381,10 +381,9 @@ function structureKeys(c: Contents): { key: string; x: number; y: number; look: 
           if (plain(b)) return [p, q].sort().join(`${b.order}solid`);
           return DIRECTED.has(b.display) ? `${p}${b.order}${look(b)}>${q}` : `${[p, q].sort().join(`${b.order}${b.display}${geometry(b)}`)}`;
         }).sort().join(',');
-        // a mark that makes no hand (on an atom with two bonds of its own, so two hydrogens): as drawn, or all turned over (the same
-        // drawing seen from behind), whichever comes first. Not one left behind on an atom with four bonds, no hydrogen
-        const loose = frag.flatMap((x) => { const up = H_UP[x.hDot ?? '']; return up && !hOf(x) && (around.get(x.id) ?? []).length <= 3 ? [{ s: sig.get(x.id)!, up }] : []; });
-        const marked = !loose.length ? '' : [1, -1].map((way) => loose.map((l) => `${l.s}${l.up * way > 0 ? '+' : '-'}`).sort().join(',')).sort()[0];
+        // a mark that makes no hand (on an atom with two bonds of its own, so two hydrogens): which atoms have one, not whether it is a
+        // dot or a dash, as one hydrogen is up and the other down either way. Not one left behind on an atom with four bonds, no hydrogen
+        const marked = frag.filter((x) => H_UP[x.hDot ?? ''] && !hOf(x) && (around.get(x.id) ?? []).length <= 3).map((x) => sig.get(x.id)).sort().join(',');
         return `${atoms}|${joins}${turns ? `|${turns}` : ''}${marked ? `|H${marked}` : ''}`;
       };
       // a hydrogen drawn as a dot or a dash on such a centre is kept as drawn too, and then the same drawing seen from behind, every one of

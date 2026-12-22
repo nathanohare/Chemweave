@@ -8,6 +8,7 @@ import { Doc, type Bond, type Contents } from '../src/model';
 import type { Reference } from '../src/document/references';
 import { slideDifferences, type SlideView } from '../src/deck/compare';
 import { Deck } from '../src/deck/deck';
+import { mergeReferences } from '../src/deck/slide-refs';
 import { SlideComparePane } from '../src/ui/slide-compare';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { plainMeasure } from '../src/chem/reaction';
@@ -41,6 +42,28 @@ describe('Compare: hydrogens drawn as dots and dashes no hand is worked out from
     expect(slideDifferences(propane('dot'), propane('dot'))).toEqual([]);
     // (CH2 has two hydrogens, one each way: a dot for one or a dash for the other is the same molecule, seen from behind)
     expect(slideDifferences(propane('dot'), propane('dash'))).toEqual([]);
+  });
+
+  it('a mark turned over on one of two such carbons is no change: each has a hydrogen up and one down either way', () => {
+    const butane = (h1: Mark, h2: Mark) => drawn((d) => {
+      const ids = [h1, h2].map((h, i) => d.addAtom(300 + 26 * i, 300 + 15 * i, 6, h ? { hDot: h } as never : {}).id);
+      d.addBond(ids[0], ids[1], 1);
+      d.addBond(ids[0], d.addAtom(274, 315, 6).id, 1);
+      d.addBond(ids[1], d.addAtom(352, 300, 6).id, 1);
+    });
+    expect(slideDifferences(butane('dot', 'dot'), butane('dot', 'dash'))).toEqual([]);
+    expect(slideDifferences(butane('dot', 'dot'), butane('dot', undefined))).toContain('Structure changed');
+  });
+
+  // A phosphorus with P=O, a hydrogen and two other groups is a stereocenter (IUPAC, Nomenclature of Organic Chemistry 2013, chapter P-9)
+  it('a mark turned over on a phosphorus with P=O is still a change', () => {
+    const oxide = (h: Mark) => drawn((d) => {
+      const p = d.addAtom(300, 300, 15, { hDot: h } as never);
+      d.addBond(p.id, d.addAtom(274, 285, 6).id, 1);
+      d.addBond(p.id, d.addAtom(326, 285, 9).id, 1);
+      d.addBond(p.id, d.addAtom(300, 330, 8).id, 2);
+    });
+    expect(slideDifferences(oxide('dot'), oxide('dash'))).toContain('Structure changed');
   });
 
   // A carbon with two single bonds and a hydrogen bond to it has two hydrogens (four bonds to carbon: IUPAC Gold Book,
@@ -119,6 +142,11 @@ describe('Compare: references', () => {
     accept(a, b, 'Changed slide');
     expect(a.references.map((r) => [r.id, r.year, r.volume])).toEqual([['r-aaaaaa', '2010', '29']]);
   });
+
+  it('two copies of a reference this presentation does not have come in as the first, once', () => {
+    const { list, added } = mergeReferences([], [{ ...fulmer, id: 'r-aaaaaa' }, { ...fulmer, id: 'r-bbbbbb', volume: '92' }], true);
+    expect([list.map((r) => r.volume), added.map((r) => r.volume)]).toEqual([['29'], ['29']]);
+  });
 });
 
 const energy = (paths: EnergyData['paths']): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths });
@@ -155,6 +183,18 @@ describe('an energy diagram species changed by hand', () => {
     expect(text().filter((t) => t === 'ethanol').length).toBe(1);
     expect(text()).not.toContain('alcohol');
   });
+
+  it('keeps them when a pathway is added before the structure\'s own, as the Energy Diagram window gives it', () => {
+    const { doc } = diagram();
+    const cap = [...doc.captions.values()].find((c) => c.runs[0].text === 'alcohol')!;
+    doc.edit('type', () => doc.updateCaption(cap.id, { runs: [{ text: 'ethanol' }] }));
+    const [id, s] = [...doc.shapes].find(([, x]) => x.energy)!, mg = s.energy!.margins!;
+    const route = { name: 'Route 2', color: '#111111', points: [{ label: 'X', g: 3 }, { label: 'Y', g: 1 }] };
+    doc.edit('add', () => putEnergy(doc, plainMeasure(doc), { ...s.energy!, paths: [route, ...s.energy!.paths] }, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id));
+    const text = [...doc.captions.values()].map((c) => c.runs.map((r) => r.text).join(''));
+    expect(text.filter((t) => t === 'ethanol').length).toBe(1);
+    expect(text).not.toContain('alcohol');
+  });
 });
 
 describe('text with no size of its own in a slide\'s shape, pasted', () => {
@@ -190,6 +230,14 @@ describe('text with no size of its own in a slide\'s shape, pasted', () => {
     src.textStyles = null;
     const part = extractDrawing(src, null);
     fitPasted(part, to.style, 2 * ACS_1996.bondLength, to.textStyles);
+    expect(size(part)).toBeUndefined();
+  });
+
+  it('from a drawing that is not from a slide, not resized, goes on following the slide\'s body size', () => {
+    const to = slide(), src = slide();
+    src.textStyles = null;
+    const part = extractDrawing(src, null);
+    fitPasted(part, to.style, undefined, to.textStyles);
     expect(size(part)).toBeUndefined();
   });
 

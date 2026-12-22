@@ -443,6 +443,7 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
     taken.add(r.id);
     list.push(r);
     added.push(r);
+    matched.add(r.id);
     ids.set(raw.id, r.id);
   }
   return { list, added, ids, updated };
