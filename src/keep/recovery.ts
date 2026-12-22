@@ -27,6 +27,8 @@ export interface Copyable {
   /** How the tab's own file is written, which its copy (a .cdxml) doesn't say: a molfile as V3000, a .json as Ketcher's (workspace.ts Tab). */
   v3000?: boolean;
   ketJson?: boolean;
+  /** A Word file under an RTF or OpenDocument name, which Save doesn't write over in that format (workspace.ts Tab). */
+  wordInside?: boolean;
   /** The tab's contents as a file of its own kind (name decides how it reopens). */
   copy(): Promise<{ name: string; data: Uint8Array }>;
   /**
@@ -50,6 +52,7 @@ export interface CopiedTab {
   /** As Copyable has them: put back on the tab when it is reopened, so Save writes its file as it was. */
   v3000?: boolean;
   ketJson?: boolean;
+  wordInside?: boolean;
 }
 
 export interface Session {
@@ -137,13 +140,13 @@ export function parseSession(text: string | null): Session | null {
   const tabs = o.tabs.filter((t): t is CopiedTab => !!t && typeof t === 'object' && typeof (t as CopiedTab).file === 'string' && typeof (t as CopiedTab).name === 'string')
     .map((t) => ({ id: Number(t.id) || 0, name: t.name, mode: String(t.mode ?? ''), path: typeof t.path === 'string' ? t.path : null,
       stamp: t.stamp && typeof t.stamp.modified === 'number' && typeof t.stamp.size === 'number' ? { modified: t.stamp.modified, size: t.stamp.size } : null,
-      file: keyPart(t.file), copied: Number(t.copied) || 0, ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}) }));
+      file: keyPart(t.file), copied: Number(t.copied) || 0, ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}), ...(t.wordInside === true ? { wordInside: true } : {}) }));
   const locks = Array.isArray(o.locks) ? o.locks.filter((l): l is string => typeof l === 'string') : [];
   return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
 }
 
-/** A tab's write flags (Copyable's v3000 and ketJson) as its list keeps them: only those set. */
-const flagsOf = (t: { v3000?: boolean; ketJson?: boolean }): { v3000?: true; ketJson?: true } => ({ ...(t.v3000 ? { v3000: true as const } : {}), ...(t.ketJson ? { ketJson: true as const } : {}) });
+/** A tab's write flags (Copyable's v3000, ketJson and wordInside) as its list keeps them: only those set. */
+const flagsOf = (t: { v3000?: boolean; ketJson?: boolean; wordInside?: boolean }): { v3000?: true; ketJson?: true; wordInside?: true } => ({ ...(t.v3000 ? { v3000: true as const } : {}), ...(t.ketJson ? { ketJson: true as const } : {}), ...(t.wordInside ? { wordInside: true as const } : {}) });
 
 /** A session as its list is written (a made-up one's list then holds the names it was given). */
 const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, asked: _asked, ...rest } = s; return rest; };
@@ -209,7 +212,7 @@ export class Recovery {
         if (had && this.tokens.get(t.id) === token) {
           // unchanged, but its name or file may have been changed by Save As
           Object.assign(had, { name: t.name, path: t.path, stamp: t.stamp, mode: t.mode });
-          delete had.v3000; delete had.ketJson;
+          delete had.v3000; delete had.ketJson; delete had.wordInside;
           Object.assign(had, flagsOf(t));
           continue;
         }

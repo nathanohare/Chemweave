@@ -333,7 +333,7 @@ export class Keeper {
   adopt(t: Tab, file: string, data: Uint8Array, token = this.ws.token(t)): void {
     if (this.ended || !t.dirty) return;
     // (`token`: its edit count when it was opened from the copy, so a change since is copied again)
-    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token, v3000: !!t.v3000, ketJson: !!t.ketJson }, file, data).catch(() => {});
+    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token, v3000: !!t.v3000, ketJson: !!t.ketJson, wordInside: !!t.wordInside }, file, data).catch(() => {});
   }
 
   /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
@@ -346,7 +346,7 @@ export class Keeper {
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
       id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
-      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
+      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; }, get wordInside() { return !!t.wordInside; },
     }));
     return this.recovery.copy(tabs).finally(() => this.tellUncopied());
   }
@@ -1035,11 +1035,13 @@ export class Keeper {
             // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
             if (t.v3000) tab.v3000 = true;
             if (t.ketJson) tab.ketJson = true;
+            // (a Word file named .rtf or .odt: Save still asks for a .docx, not written over in that format)
+            if (t.wordInside) tab.wordInside = true;
             opened++;
             // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
             // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
             // (when the new copy couldn't be written, or the app is closing, the old one is kept: it is the only copy)
-            const adopted = !tab.dirty || (!this.ended && await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).then(() => true, () => false));
+            const adopted = !tab.dirty || (!this.ended && await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson, wordInside: !!tab.wordInside }, t.file, bytes).then(() => true, () => false));
             if (adopted) done.push(t);
             else held++;
           }

@@ -54,6 +54,8 @@ export interface RestartTab {
   v3000?: boolean;
   /** A Ketcher file named .json: saved back as Ketcher. */
   ketJson?: boolean;
+  /** A Word file under an RTF or OpenDocument name: Save asks for a .docx. */
+  wordInside?: boolean;
   /** Documents and workbooks: the zoom. */
   zoom?: number;
   si?: RestartSi;
@@ -217,6 +219,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
     if (hooks.paused?.(t)) e.paused = true;
     if (t.v3000) e.v3000 = true;
     if (t.ketJson) e.ketJson = true;
+    if (t.wordInside) e.wordInside = true;
     if (canvasView(t)) {
       const v = t === live ? liveView : t.view ? { view: t.view, fitted: !!t.fitted } : null;
       if (v) { e.view = { ...v.view }; e.fitted = v.fitted; }
@@ -429,6 +432,7 @@ export function parseRestart(text: string | null): RestartList | null {
     if (t.clean === true && e.copy) e.clean = true;
     if (t.v3000 === true) e.v3000 = true;
     if (t.ketJson === true) e.ketJson = true;
+    if (t.wordInside === true) e.wordInside = true;
     const z = num(t.zoom);
     if (z !== undefined && z > 0) e.zoom = z;
     const si = t.si as Record<string, unknown> | undefined;
@@ -635,6 +639,7 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
           if (taken) separate.push(e.name);
           if (e.v3000) t.v3000 = true;
           if (e.ketJson) t.ketJson = true;
+          if (e.wordInside) t.wordInside = true;
           if (!e.clean && bytes) copies.push({ tab: t, file: e.copy, data: bytes, token: hooks.adopt ? ws.token(t) : 0 });
           if (e.paused) hooks.pause?.(t);
           // its file moved, deleted or changed since: AutoSave doesn't write it by itself

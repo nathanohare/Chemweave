@@ -3861,7 +3861,7 @@ export class DocumentMode {
     if (!typed) return;
     // (a bookmark there is by that name as it is: one from another program's file can have a space or a hyphen, or start with a digit)
     const plain = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
-    const there = marks.find((b) => b.name === typed)?.name ?? marks.find((b) => plain(b.name) === plain(typed))?.name;
+    const there = (marks.find((b) => b.name === got.name) ?? marks.find((b) => b.name === typed))?.name ?? marks.find((b) => plain(b.name) === plain(typed))?.name;
     // (put here again, one whose name is a valid one takes its capitals as typed now)
     const name = there !== undefined && !(got.what === 'add' && bookmarkName(there) === there) ? there : bookmarkName(typed);
     if (got.what === 'go') { if (!this.goToPlace(`#${name}`)) this.host.flash(`There is no bookmark called ${name}.`); return; }

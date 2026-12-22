@@ -12,9 +12,18 @@ let answer: { ref: { kind: 'path'; path: string }; name: string } | null = null;
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
   saveFileDialog: async (name: string, types: { extension: string }[]) => { asked.push({ name, first: types[0].extension }); return answer; },
+  pathExists: async () => false,
   writeFile: async (_ref: unknown, name: string) => { written.push(name); },
 }));
 
+const picked = vi.hoisted(() => ({ next: null as unknown }));
+vi.mock('../src/ui/keep-ui', async (orig) => ({ ...(await orig<typeof import('../src/ui/keep-ui')>()), recoverDialog: async () => picked.next }));
+
+import { Keeper } from '../src/keep/keeper';
+import { DEFAULT_KEEP } from '../src/keep/prefs';
+import { parseSession } from '../src/keep/recovery';
+import { keepForRestart, reopenAfterRestart } from '../src/keep/restart';
+import { memoryStore } from '../src/keep/store';
 import { Doc } from '../src/model';
 import { newDocument } from '../src/document/document';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
@@ -60,5 +69,56 @@ describe('Save on a Word file named .rtf or .odt', () => {
     expect(await ws.save()).toBe(true);
     expect(asked).toEqual([]);
     expect(written).toEqual(['Report.rtf']);
+  });
+
+  it('Save Workspace writes it into the folder as .docx', async () => {
+    asked.length = written.length = 0;
+    const ws = workspace();
+    await ws.openBytes(word, 'Report.rtf', at('Report.rtf'));
+    expect(await ws.saveWorkspace('/home/jdoe/set/All.ciworkspace', { copyIn: true, saveChanges: true })).toBe(true);
+    expect(written).toContain('Report.docx');
+    expect(written).not.toContain('Report.rtf');
+  });
+
+  /** Save on the tab showing asks for a .docx and writes nothing over the file. */
+  const asksForDocx = async (ws: Workspace, name: string) => {
+    expect(ws.active.name).toBe(name);
+    asked.length = written.length = 0;
+    answer = null;
+    expect(await ws.save()).toBe(false);
+    expect(asked).toEqual([{ name: 'Report.docx', first: 'docx' }]);
+    expect(written).toEqual([]);
+  };
+  const dirtied = async (name: string) => {
+    const ws = workspace();
+    await ws.openBytes(word, name, at(name));
+    ws.active.document!.edits++;
+    ws.active.dirty = true;
+    return ws;
+  };
+
+  it('still asks after Recover Unsaved Work', async () => {
+    const store = memoryStore();
+    const keeper = (ws: Workspace) => new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, recoveryMinutes: 0 }), setPrefs: () => {}, flash: () => {}, refresh: () => {} }, store);
+    const first = keeper(await dirtied('Report.rtf'));
+    await first.copyNow();
+    const list = first.recovery as unknown as { tabs: Map<number, object> };
+    const session = parseSession(JSON.stringify({ session: 'old', beat: 1, tabs: [...list.tabs.values()] }))!;
+    expect(session.tabs).toHaveLength(1);
+    const ws = workspace(), next = keeper(ws);
+    vi.spyOn(next.recovery, 'read').mockResolvedValue(word);
+    vi.spyOn(next.recovery, 'forget').mockResolvedValue();
+    picked.next = { action: 'reopen', picked: session.tabs.map((tab) => ({ session, tab })) };
+    await (next as unknown as { offer(s: unknown[], atStart: boolean): Promise<void> }).offer([session], false);
+    await asksForDocx(ws, 'Report.rtf');
+  });
+
+  it('still asks after the tabs are reopened by an update', async () => {
+    const store = memoryStore(), hooks = {} as never;
+    await keepForRestart(await dirtied('Report.odt'), store, hooks, 3000);
+    const ws = workspace();
+    await reopenAfterRestart(ws, store, hooks, 4000);
+    ws.activate(ws.tabs.find((t) => t.name === 'Report.odt')!);
+    await asksForDocx(ws, 'Report.odt');
   });
 });

@@ -179,6 +179,21 @@ describe('the Editor pane and Thesaurus over deleted text and ink', () => {
   });
 });
 
+describe('ink in a word changed with Track Changes on', () => {
+  for (const [what, edits] of [['one word', [{ start: 2, end: 7, text: 'quick' }]], ['several words', [{ start: 2, end: 7, text: 'quick' }, { start: 8, end: 11, text: 'walk' }]]] as const) {
+    it(`stays when the change is accepted: ${what}`, () => {
+      const f = new DocFile({ ...newDocument(), runs: [{ text: 'A fa' }, { text: '\uFFFC', obj: 1 }, { text: 'st run' }], paras: [{}], objects: { 1: { kind: 'math', tex: 'x' } } } as never);
+      f.ed.isAnchor = (r) => r.obj === 1;
+      f.ed.track = () => ({ author: 'Researcher', date: '2026-01-02T03:04:05Z' });
+      f.ed.fix(edits.map((e) => ({ ...e })), 'spell');
+      const ink = f.t.runs.find((r) => r.obj === 1);
+      expect(ink).toBeDefined();
+      expect(ink!.rev).toBeUndefined();
+      expect(f.t.runs.filter((r) => r.rev?.startsWith('del')).map((r) => r.text).join('')).toBe(edits.length > 1 ? 'fastrun' : 'fast');
+    });
+  }
+});
+
 describe('Insert ▸ Bookmark with a name another program gave', () => {
   const NAMES = ['Main results', 'part-2', '2nd'];
   const open = async (what: string, name: string) => {
@@ -198,6 +213,14 @@ describe('Insert ▸ Bookmark with a name another program gave', () => {
       expect(gone.f.t.paras[2].marks).toEqual(NAMES.filter((n) => n !== name));
     }, 60000);
   }
+
+  it('Delete takes the one shown when two names differ only by a space at the end', async () => {
+    NAMES.push('part-2 ');
+    try {
+      expect((await open('delete', 'part-2 ')).f.t.paras[2].marks).toEqual(NAMES.slice(0, 3));
+      expect((await open('delete', 'part-2')).f.t.paras[2].marks).toEqual(['Main results', '2nd', 'part-2 ']);
+    } finally { NAMES.pop(); }
+  }, 60000);
 
   it('Add here on a bookmark with a valid name takes the capitals typed now', async () => {
     NAMES.push('results');
