@@ -1095,7 +1095,9 @@ export function captionTexts(doc: Doc): string[] {
     // (a damaged chart, with no axes or cells that aren't text, only loses its own text)
     if (chart) try {
       const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
-      for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title), ...boxData(chart).map((s) => s.name)]) texts.push([{ text: t ?? '' }]);
+      for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
+      // (the titles first: the series of a chart with no axes can't be worked out)
+      for (const s of boxData(chart)) texts.push([{ text: s.name ?? '' }]);
     } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)
