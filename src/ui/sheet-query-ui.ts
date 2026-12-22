@@ -9,6 +9,7 @@
 // fetch from other sites). In a browser a file is read again from the copy picked this session,
 // or asked for again; web pages can be read only where the site allows it.
 
+import { trimChars, trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { answeredWithError, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
@@ -359,7 +360,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = trimEndChars(url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1'), '/').replace(/^.*\//, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
@@ -920,7 +921,7 @@ export class SheetQueries {
 
   /** A sheet name for a query's results: its name, made allowed and not yet used. */
   private sheetName(name: string): string {
-    const b = name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Query';
+    const b = trimChars(name.replace(/[\\/?*[\]:]/g, ' '), "'").trim().slice(0, 31) || 'Query';
     if (!this.wb.sheetNamed(b)) return b;
     for (let n = 2; ; n++) {
       const t = `${b.slice(0, 31 - String(n).length - 3)} (${n})`;

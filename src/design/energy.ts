@@ -21,7 +21,7 @@ import { HARTREE, type QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { repeatBracketsIn, repeatBracketsOf } from '../chem/move-structure';
 import { keepLabels, readLabels } from './frame-labels';
-import { maxOf, minOf } from '../io/min-max';
+import { maxOf, minOf, pushAll } from '../io/min-max';
 import { fixedText } from '../ui/minus-text';
 import { freshGroups } from '../editor/groups';
 
@@ -721,7 +721,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
           drawnBoxes.push(r);
           out.captions.push(...made.captions);
           out.shapes.push(...made.shapes);
-          (out.atoms ??= []).push(...made.atoms);
+          pushAll(out.atoms ??= [], made.atoms);
           (out.species ??= []).push(drawn.atoms.map((a) => made.ids.get(a.id) ?? 0));
           return;
         }

@@ -9,6 +9,7 @@
 
 import { safeFilename } from './ids';
 import { markerLength, parseMarkup, type Run } from './markup';
+import { pushAll } from '../io/min-max';
 
 /** The key a figure's entry or a table's file keeps its caption under. */
 export const CAPTION_KEY = 'caption';
@@ -26,7 +27,7 @@ export function captionRunsOf(markup: string): Run[] {
   const out: Run[] = [];
   parseMarkup(markup).forEach((p, i) => {
     if (i && out.length && p.runs.length) out.push({ text: ' ' });
-    out.push(...p.runs);
+    pushAll(out, p.runs);
   });
   return out;
 }

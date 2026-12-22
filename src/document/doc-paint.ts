@@ -31,6 +31,7 @@ import type { TextRun } from '../model';
 import { linkKind, linkSpans, type LinkSpan } from '../links';
 import { bookmarkPara } from './bookmarks';
 import { tocEntries } from './toc';
+import { pushAll } from '../io/min-max';
 
 /** One piece of a header or footer line: its text, where it goes, and its font (as CSS reads it: quoted, with fallbacks). */
 export interface HfPart { where: 'header' | 'footer'; align: 'left' | 'center' | 'right'; text: string; font: string; size: number; w: number }
@@ -325,13 +326,13 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
     const obj = t.objects[o.id];
     if (obj?.kind !== 'textbox') return;
     const bl = lay.boxes.get(o.id);
-    if (bl) found.push(...layoutLinks(bl, obj.runs, o.x + BOX_PAD.x, boxTextTop(obj, o, bl)));
+    if (bl) pushAll(found, layoutLinks(bl, obj.runs, o.x + BOX_PAD.x, boxTextTop(obj, o, bl)));
   };
   for (const o of lay.objects) if (o.page === p.index) boxLinks(o);
   // (a note's lines are laid out in place)
   for (const n of lay.notes.values()) {
     const obj = t.objects[n.id];
-    if (n.page === p.index && obj?.kind === 'note') found.push(...layoutLinks(n.lay, obj.runs, 0, 0));
+    if (n.page === p.index && obj?.kind === 'note') pushAll(found, layoutLinks(n.lay, obj.runs, 0, 0));
   }
   // each cell where drawDocTable draws it
   for (const [id, tb] of lay.tables) {
@@ -343,7 +344,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
         const cell = obj.table.rows[r]?.[c];
         if (!cl || !cell) return;
         const m = tb.pads[r]?.[c] ?? DEFAULT_MARGINS;
-        found.push(...layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
+        pushAll(found, layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
       });
     });
   }
@@ -351,7 +352,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
   for (const h of hfs) {
     const body = p.hf.bodies?.[h.key];
     if (!body) continue;
-    found.push(...layoutLinks(h.whole, body.runs, 0, 0));
+    pushAll(found, layoutLinks(h.whole, body.runs, 0, 0));
     // (and the text boxes in them)
     for (const o of h.objects) boxLinks(o);
     for (const { id, tb } of h.tables) {
@@ -361,7 +362,7 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hf
         const cell = obj.table.rows[r]?.[c];
         if (!cl || !cell) return;
         const m = tb.pads[r]?.[c] ?? DEFAULT_MARGINS;
-        found.push(...layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
+        pushAll(found, layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
       }));
     }
   }
@@ -487,7 +488,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
         const fr = obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
-        if (pic) ctx.items.push(...(turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o)));
+        if (pic) pushAll(ctx.items, turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o));
       }
       if (look?.frame) {
         c.strokeStyle = look.frameColor ?? '#000';

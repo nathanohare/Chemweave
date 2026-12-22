@@ -11,6 +11,7 @@ import { setLabelFont } from './editor/label-font';
 import { repeatLabelPlace } from './chem/polymer';
 import { arialWidth } from './text-metrics';
 import type { PreflightFix, PreflightIssue, PreflightResult } from './preflight';
+import { pushAll } from './io/min-max';
 
 export interface FixContext {
   /** Where a caption's text is drawn. */
@@ -88,7 +89,8 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const boxes = ctx.atomBoxes ?? ((id: number) => plain.atomBoxes(doc.atoms.get(id)!));
       const plain = plainMeasure(doc);
       for (const a of doc.atoms.values()) {
-        labels.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }, ...boxes(a.id));
+        labels.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y });
+        pushAll(labels, boxes(a.id));
         // a charge drawn beside a carbon with no label
         if (a.charge && a.z === 6) labels.push(grow({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }, doc.style.labelSize * (a.s ?? 1)));
       }
