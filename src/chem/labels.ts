@@ -1,6 +1,7 @@
 // Atom labels: reading label text ("OMe", "CO2Et", "NHBoc"), choosing which way it runs
 // (OH vs HO, CH3 vs H3C), and turning it into atoms for the chemistry engine.
 
+import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { boxInk, inkCut, inPolygon, passParam, rectsOverlap, type Rect, type Vec } from '../geom';
 import { arialWidth } from '../text-metrics';
 import { lineOffsets } from './double-bond-side';
@@ -3513,4 +3514,24 @@ export const CARBONYL_AS_DRAWN: MiniGraph = parseSmiles('C#O');
  */
 export function labelOverValent(label: string, ext = 1, charge = 0): OverValent[] {
   return buildLabel(label, ext, charge).over;
+}
+
+/**
+ * A label with one hydrogen fewer, for a new bond that takes its place: O for OH, HN for H2N, NBoc for NHBoc, BocHN or
+ * BocNH (`group`: a nitrogen with groups, not one element with its hydrogens). Null where the label has none
+ * to give (OMe, NO2), or what would be left can't be read as the same group.
+ */
+export function labelLessOneH(label: string, z: number): { label: string; group: boolean } | null {
+  const t = label.trim(), own = labelHydrogens(labelWithoutCharge(t, z), z);
+  if (own !== null) return own > 0 ? { label: t.replace(/H(\d*)/, (_m, n: string) => (Number(n || 1) > 1 ? `H${Number(n) > 2 ? Number(n) - 1 : ''}` : '')), group: false } : null;
+  // (the nitrogen first, NHBoc, or last, BocHN and BocNH, where one group stands before it)
+  const rest = /^NH(?![a-z\d])(.+)$/.exec(t)?.[1] ?? /^((?:[a-z]-?)?[A-Z][a-z]{0,4})(?:HN|NH)$/.exec(t)?.[1];
+  const was = rest && labelGraph(t, 1);
+  if (!rest || !was) return null;
+  const heavy = (g: MiniGraph) => g.atoms.map((x) => x.z).filter((x) => x !== 1).sort((x, y) => x - y).join();
+  for (const next of [`N${rest}`, `N(${rest})`]) {
+    const g = labelGraph(next, 2);
+    if (g && g.atoms[0]?.z === 7 && heavy(g) === heavy(was) && !labelOverValent(next, 2, 0).length) return { label: next, group: true };
+  }
+  return null;
 }

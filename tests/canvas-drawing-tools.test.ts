@@ -177,7 +177,7 @@ describe('the attachment point tools', () => {
       click('attach-point-star', atom(x));
       expect(attached(doc).map((a) => a.id === x), label).toEqual([!keeps]);
       expect(doc.degree(x), label).toBe(keeps ? 2 : 1);
-      if (keeps) { click('attach-point-star', atom(x)); expect(doc.degree(x), `${label}, clicked again`).toBe(z === 8 ? 2 : 3); }
+      if (keeps) { click('attach-point-star', atom(x)); expect(doc.degree(x), `${label}, clicked again`).toBe(2); }
     }
     const { doc, click, said } = setup();
     const { right } = decalin(doc);
