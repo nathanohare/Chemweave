@@ -63,6 +63,12 @@ describe('the menus\' commands by kind of tab, worked out once', () => {
   });
 });
 
+describe('Flip, Preserve Stereochemistry', () => {
+  it('says that a chiral axis was lost after a Haworth ring is flipped again as an ordinary ring too', () => {
+    expect(fn('function flipSelection(')).toMatch(/editor\.flip\(axis, true, false\);\s*if \(axisLost\(\)\) return;/);
+  });
+});
+
 describe('3-D Model, a view a stereocenter can\u2019t be drawn from', () => {
   it('tells the person to undo the rotation only when there is a rotation step to undo', () => {
     expect(unclearStereoMessage(false, true)).toContain('Undo the 3-D Rotation');
@@ -74,7 +80,7 @@ describe('3-D Model, a view a stereocenter can\u2019t be drawn from', () => {
 
   it('show3dModel passes whether the rotation made a step', () => {
     const b = fn('async function show3dModel(');
-    expect(b).toContain('unclearStereoMessage(false, placed !== stepBefore)');
+    expect(b).toContain('unclearStereoMessage(false, placed !== stepBefore, otherAxis)');
     expect(b).not.toContain('Undo the 3-D Rotation');
   });
 });
