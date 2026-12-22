@@ -79,6 +79,7 @@ const sameLine = (a: string | undefined, b: string | undefined): boolean => {
  * The chart charting a block again, keeping its look and each series' own settings, and a name
  * typed in on the series whose values come from the same column as before (the pane's chart
  * follows rows and columns inserted or deleted, ChartPane.load, so that column is where it is now).
+ * A block too large to chart gives back the chart it was given, the same object.
  */
 export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   // (bounded as Insert's chart is: one far-off cell, ZZ100000 say, would otherwise make a series of every empty
@@ -101,6 +102,11 @@ export function rechart(c: Chart, s: Sheet, r: Range): Chart {
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
 }
+
+/** What the pane says when rechart refuses: Chart All the Data, another chart type, and data that grew. */
+const TOO_LARGE = 'The data is too large to chart all of it, so the chart was kept as it was.';
+const TOO_LARGE_TYPE = 'The data is too large to chart all of it as this type, so the chart kept the cells it had.';
+const TOO_LARGE_GROWN = 'The data is now too large to chart all of it, so the chart keeps the cells it had.';
 
 /** Does the chart chart the whole block (so rows and columns typed beside it should join it)? */
 function chartsWhole(c: Chart, s: Sheet): boolean {
@@ -181,6 +187,8 @@ class ChartPane {
   private charts: SheetCharts | null = null;
   private chart: Chart | null = null;
   private whole = false;
+  /** Whether the data of a chart of all of it has grown too large to chart (said once, until it fits again). */
+  private outgrown = false;
   private lastBlock: Range = { r1: 0, c1: 0, r2: 0, c2: 0 };
   /** The print of what the page has (to tell a change made there, such as Undo, from ours). */
   private committed = '';
@@ -265,9 +273,15 @@ class ChartPane {
     q('[data-act=close]').addEventListener('click', () => this.close(true));
     q('[data-act=whole]').addEventListener('click', () => {
       if (!this.sheet || !this.chart) return;
-      this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet));
+      // (a block still too large to chart once its empty columns are left out keeps the chart as it was, and says so:
+      // nor does the chart follow the data from then on, as one of all of it would)
+      const all = usedBlock(this.sheet);
+      const next = rechart(this.chart, this.sheet, all);
+      if (next === this.chart) { this.flash(TOO_LARGE, 6000); return; }
+      this.chart = next;
       this.whole = true;
-      this.lastBlock = usedBlock(this.sheet);
+      this.outgrown = false;
+      this.lastBlock = all;
       this.changed();
     });
 
@@ -436,6 +450,7 @@ class ChartPane {
     // the data and references are unchanged, ChartBox.book; a change to the look keeps it)
     this.book = start.book;
     this.whole = chartsWhole(this.chart, sheet);
+    this.outgrown = false;
     this.lastBlock = usedBlock(sheet);
     const view = this.grid();
     this.view = view;
@@ -450,8 +465,15 @@ class ChartPane {
     wb.onChange = () => {
       view.refresh();
       const now = usedBlock(sheet);
-      // the data grew or shrank: a chart of all of it follows
-      if (this.whole && this.chart && (now.r2 !== this.lastBlock.r2 || now.c2 !== this.lastBlock.c2)) this.chart = rechart(this.chart, sheet, now);
+      // the data grew or shrank: a chart of all of it follows (grown too large, it keeps its cells and says so once, and
+      // follows again when the data fits)
+      if (this.whole && this.chart && (now.r2 !== this.lastBlock.r2 || now.c2 !== this.lastBlock.c2)) {
+        const next = rechart(this.chart, sheet, now);
+        const refused = next === this.chart;
+        if (refused && !this.outgrown) this.flash(TOO_LARGE_GROWN, 6000);
+        this.outgrown = refused;
+        this.chart = next;
+      }
       this.lastBlock = now;
       this.changed();
     };
@@ -577,7 +599,15 @@ class ChartPane {
     const was = this.whole;
     apply();
     // a chart of all the data takes it as the new kind takes a table (a bubble chart's columns in pairs, a histogram's one column)
-    if (was && this.chart) { this.chart = rechart(this.chart, this.sheet, usedBlock(this.sheet)); this.whole = chartsWhole(this.chart, this.sheet); this.changed(); }
+    // (one the new kind can't take whole, a Sankey chart's levels over a block too large, keeps its data, and says so)
+    if (was && this.chart) {
+      const next = rechart(this.chart, this.sheet, usedBlock(this.sheet));
+      this.whole = next !== this.chart;
+      if (!this.whole) this.flash(TOO_LARGE_TYPE, 6000);
+      this.outgrown = false;
+      this.chart = next;
+      this.changed();
+    }
   }
 
   private usePreset(id: string): void {

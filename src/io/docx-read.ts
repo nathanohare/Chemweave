@@ -34,6 +34,8 @@ import { NS, PackageReader, REL, bytesHash, kid, kids, rAttr, fromEmu, fromEmuOr
 import { hashDistance, pngAverageHash, pngLookHash } from './png-hash';
 import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, imageSize, pictureMime } from '../render/images';
+import { placedSrc } from '../render/upright';
+import { rasterSize } from '../render/image-header';
 import { drawingInEmf } from '../render/emf';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, splitParagraphs, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
@@ -48,7 +50,7 @@ import {
   type WordPane, withFloat,
 } from '../document/document';
 import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
-import { onlyWithoutNumber } from '../document/hf-bodies';
+import { OneSize, onlyWithoutNumber, sizeKind } from '../document/hf-bodies';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
@@ -62,13 +64,13 @@ import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zo
 import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
-import { linkFromTarget, officeTarget } from '../links';
+import { linkFromTarget, linkOnceSaved, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, themeColorHex } from './dml-color';
+import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
+import { applyColorMods, dmlFraction, systemColorHex, themeColorHex } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -296,16 +298,23 @@ function sameLinks(a: TextRun[], b: TextRun[]): boolean {
 function relinked(model: TextRun[], theirs: TextRun[]): TextRun[] | null {
   // (the saved links as the file gives them back: a character a relationship target can't hold is not an edit)
   // (each run's link once, not once per character; a link that is not text, from a damaged model, is no link)
-  const done = new Map<string, string>();
+  const done = new Map<string, string>(), before = new Map<string, string>();
   const back = (l: unknown): string | undefined => {
     if (typeof l !== 'string') return undefined;
     if (l.startsWith('#')) return l;
     let t = done.get(l);
-    if (t === undefined) done.set(l, t = linkFromTarget(officeTarget(l)));
+    if (t === undefined) {
+      done.set(l, t = linkFromTarget(officeTarget(l)));
+      const once = linkOnceSaved(l);
+      if (once !== undefined && once !== t) before.set(once, t);
+    }
     return t;
   };
+  const mine = model.map((r) => ({ ...r, link: back(r.link) }));
+  // (a place in another file as earlier versions saved it, as part of the file's name, is not an edit either)
+  if (before.size) theirs = theirs.map((r) => (r.link && before.has(r.link) ? { ...r, link: before.get(r.link)! } : r));
   const want = linkChars(theirs);
-  if (sameLinks(model.map((r) => ({ ...r, link: back(r.link) })), theirs)) return null;
+  if (sameLinks(mine, theirs)) return null;
   const out: TextRun[] = [];
   let at = 0;
   for (const r of model) {
@@ -2603,7 +2612,7 @@ class DocxReader {
     const anchor = this.a(el, 'anchor');
     const id = rAttr(el, 'id');
     const rel = id ? this.pkg.rels(this.part).get(id) : undefined;
-    if (rel) return linkFromTarget(rel.target) + (anchor ? `#${anchor}` : '');
+    if (rel) return linkFromTarget(rel.target, anchor ?? '');
     return anchor ? `#${anchor}` : undefined;
   }
 
@@ -3505,7 +3514,7 @@ class DocxReader {
     // an older Word's link: HYPERLINK "address" (or \l "bookmark"); the text it shows is the link's
     const hl = hyperlinkParts(ins);
     if (/^HYPERLINK\b/i.test(ins)) {
-      const link = hl ? (hl.file ? linkFromTarget(hl.file) : '') + (hl.mark ? `#${hl.mark}` : '') : undefined;
+      const link = hl ? (hl.file ? linkFromTarget(hl.file, hl.mark) : hl.mark ? `#${hl.mark}` : '') : undefined;
       if (link) { f.before = { link: this.link }; this.link = link; }
       return;
     }
@@ -3765,7 +3774,7 @@ class DocxReader {
     if (c.localName === 'srgbClr') hex = ok(c.getAttribute('val'));
     // (a system color without the color it last was: the window's is white, the rest black; a preset color by its name,
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
-    else if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
+    else if (c.localName === 'sysClr') hex = systemColorHex(c);
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
@@ -3822,13 +3831,14 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
       // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const ours = !!kept && !got.cut && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
+      const ours = !!kept && !got.cut && sameBoxData(kept, got.box, true) && (typeof print !== 'string' || chartPrintMatches(print, got));
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
       const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
       if (ours) rethemed(chosen.chart, this.themeColors());
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
       if (!ours && got.cut) this.warn('chartCut');
+      for (const l of got.lost ?? []) this.warnings.add(chartLostWarning(l));
       if (got.bookTooBig) this.warn('chartBook');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w, shown.h) : null;
       this.emitObject(ctx, { kind: 'picture', src: chartBoxPng(chosen, shown.w, shown.h), w: round(shown.w), h: round(shown.h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(float ? { float } : {}), ...wordPr, ...alt }, r);
@@ -4307,8 +4317,9 @@ class DocxReader {
     const turn = { ...(more.rot ? { rot: more.rot } : {}), ...(more.flipH ? { flipH: true } : {}), ...(more.flipV ? { flipV: true } : {}) };
     const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
     if (inside && this.drawingAt(this.drawingInside(inside), shown, r, ctx, look, float, undefined, turn, keep)) return;
-    const px = imageSize(bytes, mime) ?? undefined;
-    this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
+    const own = dataUrl(bytes, mime), placed = placedSrc(own, more.rot);
+    const px = (placed ? rasterSize(bytes, mime) : imageSize(bytes, mime)) ?? undefined;
+    this.emitObject(ctx, { kind: 'picture', src: placed ?? own, w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
 
   /** The drawing a picture from Chemweave carries, or null when it is damaged (the picture is then kept as a picture). */
@@ -5162,6 +5173,10 @@ class DocxReader {
     /** A first page header or footer of the file's own, under Different First Page, with the other pages' text. */
     let sameText = false;
     const unnumbered: ['firstHeader' | 'firstFooter', HfBody][] = [];
+    // (a plain one in another size than those before it, those taken from the section before included, keeps its paragraphs)
+    const taken = (kind: 'header' | 'footer') => !!prev && !own(kind) && (prev.numbers.startsWith(kind) || [prev, prev.first, prev.even].some((z) => z?.[kind].some((x) => x)));
+    const size = new OneSize(taken('header') || taken('footer') ? !!prev?.fullSize : undefined);
+    const sized = <P extends { rich: boolean; full?: boolean }>(got: P): P => { if (!got.rich && !size.takes(got.full)) got.rich = true; return got; };
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       let part: { page: { zone: number; prefix: string } | null; rich: boolean };
@@ -5172,7 +5187,7 @@ class DocxReader {
         if (prev.bodies?.[kind]) bodies[kind] = prev.bodies[kind];
       } else {
         const from = partOf(kind, 'default');
-        const got = from?.part ?? this.hfPart(null);
+        const got = sized(from?.part ?? this.hfPart(null));
         part = got;
         hf[kind] = got.zones;
         if (got.page) {
@@ -5185,7 +5200,7 @@ class DocxReader {
       // a first page header and footer: Word keeps them without Different First Page too (a later section linked to this one may show them)
       const fp = partOf(kind, 'first');
       if (fp || (titlePg && (prev || own(kind)))) {
-        const f = fp?.part ?? this.hfPart(null);
+        const f = sized(fp?.part ?? this.hfPart(null));
         if (f.page) numberedFirst = true;
         // (a formatted one the same as the other pages' but for its number: known below whether they have one)
         const alike = titlePg && fp && bodies[kind] && !f.page ? bodyOf(fp) : null;
@@ -5201,7 +5216,7 @@ class DocxReader {
       if (oddEven) {
         const ep = partOf(kind, 'even');
         if (ep) {
-          const e = ep.part;
+          const e = sized(ep.part);
           // the same as odd pages' (a section without Different Odd & Even Pages, in a document
           // where another section has it): nothing of its own (coordinators #224)
           const same = !e.rich && !part.rich && e.zones.join('\u0000') === (hf[kind] ?? []).join('\u0000') && e.page?.zone === part.page?.zone && e.page?.prefix === part.page?.prefix;
@@ -5225,6 +5240,7 @@ class DocxReader {
     if (titlePg && firstUsed) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     else if (firstUsed) hf.first = first;
     if (evenUsed) { for (const keep of sameEven) keep(); hf.oddEven = true; hf.even = even; }
+    if (size.full) hf.fullSize = true;
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return { hf, linked: false, titlePg };
   }
@@ -5275,11 +5291,13 @@ class DocxReader {
   }
 
   /** A header or footer: its text at the left, centre and right, and where its page number is. */
-  private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean } {
+  private hfPart(path: string | null): { zones: [string, string, string]; page: { zone: number; prefix: string } | null; rich: boolean; full?: boolean } {
     const zones: [string, string, string] = ['', '', ''];
     const root = this.optionalXml(path, 'damagedHeaders')?.documentElement ?? null;
     if (!root) return { zones, page: null, rich: false };
     let rich = false;
+    // its text is at Normal's size, not at the 10 pt it has when saved here
+    const size1 = new OneSize();
     let page: { zone: number; prefix: string } | null = null;
     let after = '';
     let lines = 0;
@@ -5287,9 +5305,9 @@ class DocxReader {
     let blankAbove = 0, texted = false;
     // and, in a footer, below the last (they lift it up from the bottom of the page)
     let blankBelow = 0;
-    // how the three places' text is shown: in Normal's font, at 10 pt at most (as saved here), or at Normal's size (as Word's header style has it)
+    // how the three places' text is shown: in Normal's font, at 10 pt at most (as saved here), or all at Normal's size (as Word's header style has it)
     const normal = this.paraProps(null).base;
-    const zoneLook = { font: normal.font ?? WORD_FONT, size: Math.min(10, normal.size ?? WORD_SIZE), normal: normal.size ?? WORD_SIZE };
+    const zoneFont = normal.font ?? WORD_FONT, normalSize = normal.size ?? WORD_SIZE;
     for (const p of Array.from(root.getElementsByTagNameNS(this.W, 'p'))) {
       const pPr = kid(p, 'pPr');
       const { p: props } = this.paraProps(pPr);
@@ -5307,8 +5325,10 @@ class DocxReader {
           // text or put a page number in the three places: kept as Word's paragraphs, where it stays hidden)
           if (own.hidden) { rich = true; break; }
           if (!kid(r, 't')) continue;
-          const size = own.size ?? WORD_SIZE;
-          if ((own.font ?? WORD_FONT) !== zoneLook.font || (Math.abs(size - zoneLook.size) > 0.25 && Math.abs(size - zoneLook.normal) > 0.25) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || ownEffects(own)) { rich = true; break; }
+          // (spaces look the same in another font or size, near enough: they decide nothing)
+          const seen = kids(r, 't').some((x) => x.textContent?.trim());
+          const full = seen ? sizeKind(own.size ?? WORD_SIZE, normalSize) : undefined;
+          if ((seen && (own.font ?? WORD_FONT) !== zoneFont) || full === null || !size1.takes(full) || own.bold || own.italic || own.underline || (own.color && own.color !== '#000000') || own.highlight || (own.pos && own.pos !== 'base') || ownEffects(own)) { rich = true; break; }
         }
       }
       // where each tab goes: the three places are a center and a right stop (its style's count too); with any
@@ -5408,7 +5428,7 @@ class DocxReader {
     // (text on more than one line is kept as it is, not run together on one)
     if (lines > 1 || root.getElementsByTagNameNS(this.W, 'tbl').length || root.getElementsByTagNameNS(this.W, 'altChunk').length || (texted && blankAbove > 0) || (texted && blankBelow > 0 && root.localName === 'ftr')) rich = true;
     if (after.trim() && !rich) this.warn('pageText');
-    return { zones, page, rich };
+    return { zones, page, rich, full: size1.full };
   }
 
   // ---------------------------------------------------------------- the document

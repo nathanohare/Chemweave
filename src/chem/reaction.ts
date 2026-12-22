@@ -15,6 +15,7 @@ import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
 import { labelBonds, labelLook, labelSpec, layoutLabel } from './labels';
 import { arialWidth } from '../text-metrics';
+import { labelLetters } from './label-ink';
 import { layoutText } from '../text/layout';
 import { plainText } from '../richtext';
 import { SCHEME_LIMITS } from '../style';
@@ -34,6 +35,8 @@ export interface Item {
   /** A caption that is an arrow's Results line (yield, ee): it can sit further from the arrow. */
   results?: boolean;
   shape?: number;
+  /** Not drawn (hidden in the Selection Pane, or part of a hidden figure): only in a list made with `keepHidden`. */
+  hidden?: boolean;
 }
 
 /**
@@ -45,23 +48,42 @@ export interface Item {
 export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = {}): Item[] {
   const out: Item[] = [];
   const all = !!o.keepHidden;
-  const held = all ? { captions: new Set<number>() } : figureHeld(doc).hidden;
+  const held = figureHeld(doc).hidden;
+  // (in the list for a file, what isn't drawn is marked, so a shown arrow doesn't read it as its own: drawnItems)
+  const mark = (hidden: boolean) => (hidden ? { hidden } : {});
   for (const f of all ? doc.fragments() : shownFragments(doc)) {
     const atoms = [...f];
-    out.push({ ref: 'a' + Math.min(...atoms), box: atomsBox(doc, atoms, m), plus: false, atoms });
+    out.push({ ref: 'a' + Math.min(...atoms), box: atomsBox(doc, atoms, m), plus: false, atoms, ...mark(all && atoms.some((a) => isHidden(doc.atoms.get(a)!) || held.atoms.has(a))) });
   }
   for (const c of doc.captions.values()) {
     const text = plainText(c.runs).trim();
-    if (!text || c.ph || (!all && isHidden(c)) || held.captions.has(c.id)) continue;
-    out.push({ ref: 'c' + c.id, box: m.captionBox(c), plus: isPlus(text), atoms: [], caption: c.id, ...(c.results ? { results: true } : {}) });
+    const hidden = isHidden(c) || held.captions.has(c.id);
+    if (!text || c.ph || (!all && hidden)) continue;
+    out.push({ ref: 'c' + c.id, box: m.captionBox(c), plus: isPlus(text), atoms: [], caption: c.id, ...(c.results ? { results: true } : {}), ...mark(hidden) });
   }
   for (const s of doc.shapes.values()) {
     if ((s.kind === 'picture' || s.kind === 'table' || s.holder) && (all || !isHidden(s))) {
       // (a turned picture by its box as it shows; coordinators #1151)
-      out.push({ ref: 's' + s.id, box: shapeRect(s), plus: false, atoms: [], shape: s.id });
+      out.push({ ref: 's' + s.id, box: shapeRect(s), plus: false, atoms: [], shape: s.id, ...mark(isHidden(s)) });
     }
   }
   return out;
+}
+
+/** Whether an arrow is not drawn: hidden in the Selection Pane, or part of a hidden figure. */
+export const arrowHidden = (doc: Doc, r: Arrow): boolean => isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id);
+
+const drawnMemo = new WeakMap<Item[], Item[]>();
+/**
+ * The items an arrow's roles are read from: a shown arrow reads only what is drawn, as on the canvas,
+ * and a hidden one everything (`items` made with `keepHidden`, for a file or a copy).
+ */
+export function itemsFor(doc: Doc, r: Arrow, items: Item[]): Item[] {
+  if (arrowHidden(doc, r)) return items;
+  // (one list for all the arrows, so their species are worked out once: speciesCache)
+  let drawn = drawnMemo.get(items);
+  if (!drawn) drawnMemo.set(items, drawn = items.some((it) => it.hidden) ? items.filter((it) => !it.hidden) : items);
+  return drawn;
 }
 
 /**
@@ -368,7 +390,7 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
   if (!per || per.doc !== doc || per.arrows.length !== arrows.length || per.arrows.some((a, i) => a !== arrows[i])) {
     per = { doc, arrows, by: new Map() };
     for (const a of arrows) {
-      if (!isStepArrow(doc, a)) continue;
+      if (!isShownStep(doc, a)) continue;
       const st = rolesOf(a, items, bond);
       // (an arrow not yet a step, one with nothing at one end, claims nothing)
       if (!isStep(st)) continue;
@@ -377,7 +399,9 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
     speciesCache.set(items, per);
   }
   const out = new Set<Item | string>();
-  for (const [a, refs] of per.by) if (a !== id) for (const x of refs) out.add(x);
+  // (a hidden arrow takes nothing from a shown one)
+  const me = doc.arrows.get(id), shown = !!me && !arrowHidden(doc, me);
+  for (const [a, refs] of per.by) if (a !== id && !(shown && arrowHidden(doc, doc.arrows.get(a)!))) for (const x of refs) out.add(x);
   return out;
 }
 const speciesCache = new WeakMap<Item[], { doc: Doc; arrows: Arrow[]; by: Map<number, (Item | string)[]> }>();
@@ -446,6 +470,9 @@ export function isStepArrow(doc: Doc, r: Arrow): boolean {
   return isStepArrowAmong(r, doc.chartArrowIds());
 }
 
+/** A step arrow (isStepArrow) that shows: not one hidden in the Selection Pane, alone, with its ChemDraw object or with its figure. */
+export const isShownStep = (doc: Doc, r: Arrow): boolean => isStepArrow(doc, r) && !arrowHidden(doc, r);
+
 /** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
 export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {
   return isReactionArrow(r) && !chartArrowIds.has(r.id);
@@ -456,12 +483,23 @@ export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): 
  * `o.keepHidden`: hidden arrows too, for a file written or copied (schemeItems).
  */
 export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
-  const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  const held = o.keepHidden ? new Set<number>() : figureHeld(doc).hidden.arrows;
-  // (not an arrow hidden in the Selection Pane, which isn't drawn, unless for a file)
-  for (const r of doc.arrows.values()) if (isStepArrow(doc, r) && (o.keepHidden || !isHidden(r)) && !held.has(r.id)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
-  linkRows(all, items, doc.style.bondLength);
-  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
+  const all = arrowRoles(doc, items, o);
+  // (a row that went on, in its file, from one hidden since: what was before its arrow is not shown to lead to it, so it is no step)
+  const hid = !o.keepHidden && [...doc.arrows.values()].some((r) => isStepArrow(doc, r) && !isShownStep(doc, r));
+  return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step && !(hid && !arrow.step.manual && isStep(arrow.step)));
+}
+
+/** reactionSteps before the arrows with nothing at one end are left out: every reaction arrow's roles, the rows linked. */
+export function arrowRoles(doc: Doc, items: Item[], o: { keepHidden?: boolean } = {}): { arrow: Arrow; roles: StepRoles }[] {
+  const bond = doc.style.bondLength;
+  // (not an arrow hidden in the Selection Pane or with its figure, which isn't drawn, unless for a file)
+  const arrows = [...doc.arrows.values()].filter((r) => isStepArrow(doc, r) && (o.keepHidden || !arrowHidden(doc, r)));
+  const all = arrows.map((arrow) => ({ arrow, roles: rolesOf(arrow, itemsFor(doc, arrow, items), bond, doc) }));
+  // (the shown rows go on from each other as drawn; a hidden one from any)
+  const drawn = all.filter((x) => !arrowHidden(doc, x.arrow));
+  linkRows(drawn, drawn.length ? itemsFor(doc, drawn[0].arrow, items) : items, bond);
+  if (drawn.length < all.length) linkRows(all, items, bond, all.filter((x) => arrowHidden(doc, x.arrow)));
+  return all;
 }
 
 /**
@@ -469,16 +507,16 @@ export function reactionSteps(doc: Doc, items: Item[], o: { keepHidden?: boolean
  * goes on from the last product of the row above, as a chemist reads it, but only when that
  * product ends the row directly above (the next row up, not far off, its arrows above the top of
  * this row) and lies to the right of where the arrow starts. Never a step set by hand. Changes
- * the roles given (copies, never an arrow's stored ones).
+ * the roles given (copies, never an arrow's stored ones). `rows`: only these of the steps are changed.
  */
-export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Item[], bond = 30): void {
+export function linkRows(steps: { arrow: Arrow; roles: StepRoles }[], items: Item[], bond = 30, rows = steps): void {
   // (a stored role can name a structure by any of its atoms, not only the one its ref has)
   const find = itemFinder(items);
   const boxOf = (ref: string) => find(ref)?.box;
   const startsOf = new Set(steps.flatMap(({ roles }) => roles.reactants.map((ref) => find(ref) ?? ref)));
   const y = (r: Arrow) => (r.tail.y + r.head.y) / 2;
   const across = (r: Arrow) => Math.abs(r.head.x - r.tail.x) > 2 * Math.abs(r.head.y - r.tail.y);
-  for (const st of steps) {
+  for (const st of rows) {
     const { arrow, roles } = st;
     // (roles set by hand are kept as set: a starting material taken out stays out)
     if (roles.manual || roles.reactants.length || !roles.products.length || !across(arrow)) continue;
@@ -521,15 +559,20 @@ export function neighborsOf(r: Arrow, items: Item[], bond: number): { before: st
  * no text styles yet), else from the drawing's own.
  */
 export function plainMeasure(doc: Doc, styles?: Doc['textStyles']): Measure {
+  const layoutOf = (a: Atom) => {
+    const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
+    if (!spec) return null;
+    // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
+    Object.assign(spec, labelLook(a));
+    const k = a.s ?? 1;
+    return layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
+  };
   return {
+    atomInk: (a: Atom) => labelLetters({ layout: layoutOf(a), allInk: [] }, a),
     atomBoxes(a: Atom): Rect[] {
-      const spec = a.attach || a.multi ? null : labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
-      if (!spec) return [];
-      // (R numbers, marks, a centred or stacked label as the renderer lays it out: outside review)
-      Object.assign(spec, labelLook(a));
-      const k = a.s ?? 1;
-      const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize * k, (t, s) => arialWidth(t, s), a.just);
-      const m = doc.style.marginWidth * k;
+      const lay = layoutOf(a);
+      if (!lay) return [];
+      const m = doc.style.marginWidth * (a.s ?? 1);
       return lay.boxes.map((b) => ({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m }));
     },
     captionBox(c: Caption): Rect {

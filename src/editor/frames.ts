@@ -2,7 +2,7 @@
 // you choose. A frame that follows its contents is refitted at the end of every change, inside
 // the same undo step, so it grows when a structure grows and moves when its contents move.
 
-import type { Doc, Entity, Frame, Shape } from '../model';
+import type { Arrow, Doc, Entity, Frame, Shape } from '../model';
 import type { Rect } from '../geom';
 import { selectionBox, POINTS, rememberingMeasure, pieces, type Measure, type Selection } from './arrange';
 import { shapeBox } from '../objects';
@@ -163,6 +163,7 @@ export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || 
  * The text, arrows and drawn structures of figures (isFigureFrame) that go with a hidden or locked figure: they have
  * no Hide or Lock of their own, so a figure hidden in the Layers panel or the Selection Pane hides
  * them too, and a locked one lets clicks pass through them. `locked` holds the hidden ones as well.
+ * An arrow hidden on its own (Arrow.hidden) is among the arrows of both.
  * Worked out from the frames each time, so a figure drawn again keeps them hidden or locked.
  */
 export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
@@ -199,6 +200,11 @@ export function atomDrawn(doc: Doc, id: number): boolean {
   return !!a && !a.ole?.hidden && !figureHeld(doc).hidden.atoms.has(id);
 }
 
+/** Is this arrow drawn: not part of a hidden figure nor of a ChemDraw object hidden in PowerPoint? */
+export function arrowDrawn(doc: Doc, r: Arrow): boolean {
+  return !r.ole?.hidden && !figureHeld(doc).hidden.arrows.has(r.id);
+}
+
 // (by version and Doc.restores: a version put back by restoreVersion can come round again for another drawing)
 const heldMemo = new WeakMap<Doc, { version: number; restores: number; held: { hidden: FigureParts; locked: FigureParts } }>();
 
@@ -217,6 +223,8 @@ function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
       if (atoms) for (const id of atoms) to.atoms.add(id);
     }
   }
+  // (an arrow hidden on its own isn't drawn, picked or read either)
+  for (const r of doc.arrows.values()) if (r.hidden) { hidden.arrows.add(r.id); locked.arrows.add(r.id); }
   return hidden.captions.size + hidden.arrows.size + hidden.atoms.size + locked.captions.size + locked.arrows.size + locked.atoms.size ? { hidden, locked } : NONE_HELD;
 }
 

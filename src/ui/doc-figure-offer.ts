@@ -7,6 +7,7 @@ import type { Rect } from '../geom';
 import type { DocFile } from '../document/doc-file';
 import { emptyContents, objectOffsets, type DocObject, type DocText, type FigureFrame } from '../document/document';
 import { figures } from '../document/doc-file';
+import type { DocLayout } from '../document/doc-layout';
 import { turnOf } from '../document/arrange';
 import { structureDoc } from '../sheet/structure-doc';
 import { paraAt } from '../text/paragraphs';
@@ -76,6 +77,11 @@ const round = (x: number) => Math.round(x * 100) / 100;
 export async function makeFigures(f: DocFile, ps: Proposal[]): Promise<DocText> {
   // (loaded first: the text is read after it, so what was typed while it loaded is in the figures' document)
   const { insertDrawing } = await import('../io/clipboard');
+  return figuresMade(f, ps, insertDrawing);
+}
+
+/** The same with what it needs loaded: at once, so the text is the one the proposals were worked out for. */
+function figuresMade(f: DocFile, ps: Proposal[], insertDrawing: typeof import('../io/clipboard').insertDrawing): DocText {
   const t = f.t;
   const lay = f.layout();
   const style = t.drawingStyle;
@@ -138,13 +144,15 @@ export class FigureOffer {
   private bar: HTMLDivElement;
   private proposals: Proposal[] | null = null;
   private file: DocFile | null = null;
+  /** The pages the proposals were worked out from. */
+  private previewed: DocLayout | null = null;
   /** A figure's edges being dragged. */
   private drag: { i: number; l: boolean; t: boolean; r: boolean; b: boolean; from: { x: number; y: number }; rect: Rect } | null = null;
   /** Files already offered (once each). */
   private offered = new WeakSet<DocFile>();
 
   constructor(pane: HTMLElement, private hooks: {
-    view(): DocView; apply(t: DocText, kind: string): void; redraw(): void; flash(msg: string): void;
+    view(): DocView; /** Put the document in; false when its protection refused it. */ apply(t: DocText, kind: string): boolean | void; redraw(): void; flash(msg: string): void;
     /** Every pane showing the document (View ▸ Split: two), each of which shows the preview; the active one (view) when not given. */
     views?(): DocView[];
     /** Settings ▸ Preferences: offer on opening a document at all (true unless turned off). */
@@ -183,7 +191,7 @@ export class FigureOffer {
   /** Don't Ask for This File: the file keeps the answer (it is saved in the .docx), so opening it again doesn't offer. */
   private dontAsk(f: DocFile): void {
     this.close();
-    if (!f.t.noFigureOffer) this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures');
+    if (!f.t.noFigureOffer && this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures') === false) return;
     this.hooks.flash('This file won\'t ask again (saved with it). Use All Structures to Figures on the Insert tab later, or turn the offer off for every file in Edit ▸ Settings ▸ Documents, Sheets and Export.');
   }
 
@@ -198,7 +206,33 @@ export class FigureOffer {
 
   private preview(f: DocFile): void {
     this.file = f;
+    this.previewed = f.layout();
     this.proposals = proposeFigures(f);
+    this.showPreview();
+  }
+
+  /**
+   * The pages may have changed while the preview shows (typing, Undo, another view): when they have, the figures are worked out again
+   * where the structures are now, those left out and the edges dragged kept as they were. With no
+   * structure left to make a figure of, the preview goes.
+   */
+  edited(): void {
+    const f = this.file, was = this.proposals;
+    if (!f || !was || f.layout() === this.previewed) return;
+    this.previewed = f.layout();
+    const same = (a: Proposal, b: Proposal) => a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]);
+    this.drag = null;
+    this.proposals = proposeFigures(f).map((p) => {
+      const o = was.find((x) => same(x, p));
+      if (!o) return p;
+      const { min } = p;
+      return { ...p, on: o.on, rect: { x1: min.x1 + o.rect.x1 - o.min.x1, y1: min.y1 + o.rect.y1 - o.min.y1, x2: min.x2 + o.rect.x2 - o.min.x2, y2: min.y2 + o.rect.y2 - o.min.y2 } };
+    });
+    if (this.proposals.length) this.showPreview(); else this.close();
+  }
+
+  private showPreview(): void {
+    if (!this.proposals) return;
     this.paint();
     const n = this.proposals.length;
     this.show(`${n === 1 ? 'One figure' : `${n} figures`}, as shown. Drag a figure's edges or corners to resize it; click its label to exclude or include it.`, [
@@ -208,13 +242,17 @@ export class FigureOffer {
   }
 
   private async accept(): Promise<void> {
-    const f = this.file, ps = this.proposals;
-    if (!f || !ps) return;
+    const f = this.file;
+    if (!f || !this.proposals) return;
+    // (loaded first, and nothing waited for after it: the proposals and the text they go into are of one moment)
+    const { insertDrawing } = await import('../io/clipboard');
+    this.edited();
+    const ps = this.proposals;
+    if (!ps || this.file !== f) return;
     const n = ps.filter((p) => p.on).length;
-    const t = await makeFigures(f, ps);
+    const t = figuresMade(f, ps, insertDrawing);
     this.close();
-    // (another document shown while the figures were made: not put into it; makeFigures reads the
-    // text they go into only once what it waits for has loaded)
+    // (another document shown while that loaded: not put into it)
     if (this.hooks.file && this.hooks.file() !== f) return;
     if (n) this.hooks.apply(t, n === 1 ? 'Convert Structure to Figure' : 'Convert Structures to Figures');
   }

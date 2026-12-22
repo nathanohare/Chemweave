@@ -9,9 +9,9 @@
 // again and the scheme is laid out again, the conditions going with their arrows. A species moved
 // by hand keeps its new place, and the arrows to and from it follow it.
 
-import type { Arrow, Caption, Doc, Entity, Frame, StepRoles, TextRun } from '../model';
+import { scaleInBox, type Arrow, type Caption, type Doc, type Entity, type Frame, type StepRoles, type TextRun } from '../model';
 import { arcCenter, cross, dot, sub, type Rect, type Vec } from '../geom';
-import { scaleOwnWidths } from '../style';
+import { scaleOwnLabels, scaleOwnWidths } from '../style';
 import { chemRuns } from '../text/chemtext';
 import { plainText } from '../richtext';
 import { frameBox, frameMembers } from '../editor/frames';
@@ -1713,11 +1713,11 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   const looks = looksNow(doc, m, id);
   for (const aid of mem.atoms) {
     const a = doc.atoms.get(aid);
-    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    if (a) doc.updateAtom(aid, { ...at(a), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...scaleOwnLabels(a, k) });
   }
   for (const bid of mem.bonds) {
     const bd = doc.bonds.get(bid);
-    if (bd) doc.updateBond(bid, { s: (bd.s ?? 1) * k, ...scaleOwnWidths(bd, k) });
+    if (bd) doc.updateBond(bid, { s: (bd.s ?? 1) * k, ...scaleOwnWidths(bd, k), ...scaleOwnLabels(bd, k) });
   }
   for (const cid of mem.captions) {
     const c = doc.captions.get(cid);
@@ -1729,6 +1729,7 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
       ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}),
       ...(c.lineHeight !== undefined ? { lineHeight: c.lineHeight * k } : {}),
       ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}),
+      ...(c.inBox ? { inBox: scaleInBox(c.inBox, k) } : {}),
       ...(c.paras ? { paras: c.paras.map((p) => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) })) } : {}),
     });
   }
@@ -1944,7 +1945,12 @@ function refitCycle(doc: Doc, read: Pick<SmartRead, 'slots' | 'links'>, gap: num
   const n = read.slots.length, bond = doc.style.bondLength;
   const pts = read.slots.map((sl) => mid(sl.box));
   const boxes = read.slots.map((sl) => ({ x1: sl.box.x1 - gap, y1: sl.box.y1 - gap, x2: sl.box.x2 + gap, y2: sl.box.y2 + gap }));
-  const curves = cycleCurves(pts, boxes, ellipse);
+  // (two species alone can't say which way round the loop goes: it goes on as its arrows, not one
+  // bent by hand, went before, read along the step, whichever end has the head)
+  const r0 = (read.links.find((l) => !l.arrow.bent) ?? read.links[0])?.arrow;
+  const forward = r0 && (r0.headStyle !== 'none' || r0.tailStyle === 'none');
+  const anticlockwise = n === 2 && !!r0 && cross(sub(r0.head, r0.tail), sub(arrowMid(r0), r0.tail)) * (forward ? 1 : -1) > 0;
+  const curves = cycleCurves(pts, boxes, ellipse, anticlockwise);
   const centre = { x: pts.reduce((a, p) => a + p.x, 0) / n, y: pts.reduce((a, p) => a + p.y, 0) / n };
   const move = structureMover(doc);
   read.links.forEach((l, k) => {

@@ -6,15 +6,19 @@
 import { isInkObject } from '../document/ink-objects';
 import { addInfo, setInfo } from './info-tip';
 import type { Justify, ParaStyle } from '../model';
+import { groupOf, unaligned, withFloats } from '../document/arrange';
+import { floatTop } from '../document/doc-layout';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
-  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, modifyStyle, setParaStyle, styleOf,
+  A4, BOX_PAD, COL_GAP, LETTER, FLOAT_GAP, MAX_PAPER, MIN_PAPER, MIN_TEXT, PAGE_NO_ROOM, columnsOf, defaultStyles, pageRefusal, floatOf, lookExtent, lookOf, modifyStyle, setParaStyle, styleOf,
   type DocText, type FigureLook, type Float, type WrapKind, type HeaderFooter, type NamedStyle, type NumberPlace, type PageSetup,
 } from '../document/document';
 import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
+import { cleanBorders } from '../document/para-borders';
 import { spanOf } from '../table';
-import { paraAt } from '../text/paragraphs';
+import * as rt from '../richtext';
+import { fitParas, paraAt, paraCount } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
 
 export interface DocPanelHost {
@@ -24,7 +28,11 @@ export interface DocPanelHost {
   flash?(message: string, ms?: number): void;
   /** Make a change while a header or footer may be typed in: it is finished first (so it doesn't put back what was there when typing began), then typing goes on there. */
   hfChange?(change: () => void): void;
+  /** The same for a change to a style, which reaches the text of the cell, box, note or header typed into. */
+  styleChange?(change: () => void): void;
   editFigure(id: number): void;
+  /** The cells of a table dragged across, whose text the paragraph settings change together (null: only where the caret is). */
+  block?(): { id: number; cells: { r: number; c: number }[] } | null;
   /** The figure or picture picked on its own. */
   picked(): number | null;
   setScale(id: number, scale: number): void;
@@ -185,7 +193,8 @@ export class DocPanel {
     const file = this.host.file();
     if (!file) return;
     const run = () => file.ed.update(f(file.t), kind);
-    if (file.box?.hf && this.host.hfChange) this.host.hfChange(run);
+    if (file.box && / Style$/.test(kind) && this.host.styleChange) this.host.styleChange(run);
+    else if (file.box && this.host.hfChange) this.host.hfChange(run);
     else run();
   }
 
@@ -223,9 +232,24 @@ export class DocPanel {
       const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
       if (id !== null && cur) this.host.setFloat(id, { ...cur, ...patch });
     };
-    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = fieldLength(v, 'in'); if (n !== null) fl({ x: n }); }), 'From the left of the margin (or of the page)');
+    // Across and Down: a group's other figures move as far as the one picked, as when it is dragged
+    const move = (axis: 'x' | 'y', to: number) => {
+      const id = this.host.picked();
+      const f = this.host.file();
+      const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
+      if (!f || id === null || !cur) return;
+      const others = groupOf(f.t, id).filter((x) => x !== id);
+      const by = to - (axis === 'x' ? this.across(f, id, cur).x : cur.y);
+      if (!others.length) { fl(axis === 'x' ? { x: to, align: undefined } : { y: to }); return; }
+      if (!by) return;
+      this.change('Move', (t) => withFloats(t, [id, ...others].map((x): [number, Partial<Float>] => {
+        const g = floatOf(t.objects[x])!;
+        return [x, axis === 'x' ? { x: x === id ? to : this.across(f, x, g).x + by, align: undefined } : { y: x === id ? to : g.y + by }];
+      })));
+    };
+    this.row(s, 'Across (in)', this.input('fig-x', (v) => { const n = fieldLength(v, 'in'); if (n !== null) move('x', n); }), 'From the left of the margin (or of the page)');
     this.row(s, '… from', this.select('fig-xfrom', [['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('x', v)));
-    this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, 'in'); if (n !== null) fl({ y: n }); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
+    this.row(s, 'Down (in)', this.input('fig-y', (v) => { const n = fieldLength(v, 'in'); if (n !== null) move('y', n); }), 'From the top of its paragraph (it moves with that text), of the margin, or of the page');
     this.row(s, '… from', this.select('fig-yfrom', [['para', 'Paragraph'], ['margin', 'Margin'], ['page', 'Page']], (v) => this.refrom('y', v)));
     this.row(s, 'Text gap (pt)', this.input('fig-gap', (v) => { const n = fieldLength(v, 'pt'); if (n !== null) fl({ gap: Math.max(0, n), gapTop: undefined, gapBottom: undefined, gapRight: undefined }); }), `Room kept between it and the text around it (Word's is ${FLOAT_GAP} pt, 0.13 in)`);
     const look = (patch: Partial<FigureLook>) => { const id = this.host.picked(); if (id !== null) this.host.setLook(id, patch); };
@@ -257,15 +281,17 @@ export class DocPanel {
     const f = this.host.file();
     const cur = id !== null ? floatOf(f?.t.objects[id]) : undefined;
     if (!f || id === null || !cur) return;
-    const lay = f.layout();
+    // (the printed pages, whatever view shows: a view without pages has one long page of its own)
+    const lay = f.printLayout();
     const placed = lay.objects.find((o) => o.id === id);
     if (!placed) return;
     // the margins of the page the figure is on (its section's own), as the layout measures them
     const pg = lay.pages[placed.page]?.setup ?? f.t.page;
     const pageTop = lay.pages[placed.page]?.top ?? 0;
     if (axis === 'x') {
-      const abs = cur.xFrom === 'page' ? cur.x : cur.x + pg.left;
-      this.host.setFloat(id, { ...cur, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
+      const at = this.across(f, id, cur);
+      const abs = cur.xFrom === 'page' ? at.x : at.x + pg.left;
+      this.host.setFloat(id, { ...at, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
       return;
     }
     const at = [...lay.paraTops.entries()].find(([, t]) => t.page === placed.page);
@@ -274,16 +300,26 @@ export class DocPanel {
       if (cur.yFrom === 'page') return cur.y;
       if (cur.yFrom === 'margin') return cur.y + pg.top;
       const para = this.anchorPara(f, id);
-      const top = para !== null ? lay.paraTops[para] : at?.[1];
+      const top = para !== null ? floatTop(lay, para, id) : at?.[1];
       return (top ? top.y - pageTop : pg.top) + cur.y;
     })();
     if (from === 'page') this.host.setFloat(id, { ...cur, yFrom: 'page', y: at0 });
     else if (from === 'margin') this.host.setFloat(id, { ...cur, yFrom: 'margin', y: at0 - pg.top });
     else {
       const para = this.anchorPara(f, id);
-      const top = para !== null ? lay.paraTops[para] : null;
+      const top = para !== null ? floatTop(lay, para, id) : null;
       this.host.setFloat(id, { ...cur, yFrom: undefined, y: at0 - (top ? top.y - pageTop : pg.top) });
     }
+  }
+
+  /** A floating figure's place with its `x` where it is shown: one lined up in the margins or on the page keeps an old one. */
+  private across(f: DocFile, id: number, fl: Float): Float {
+    if (!fl.align) return fl;
+    const lay = f.layout();
+    const placed = lay.objects.find((o) => o.id === id);
+    const [l, , r] = lookExtent(lookOf(f.t.objects[id]));
+    const page = (placed ? lay.pages[placed.page]?.setup : undefined) ?? f.t.page;
+    return unaligned(fl, (lay.sizes.get(id)?.w ?? 0) + l + r, page);
   }
 
   /** The paragraph a floating figure belongs to (where its character is). */
@@ -386,6 +422,11 @@ export class DocPanel {
       indent: p.indent ?? 0,
       firstLine: p.firstLine ?? 0,
       keepNext: !!p.keepNext,
+      keepLines: p.keepLines,
+      noWidow: p.noWidow,
+      rtl: p.rtl,
+      border: cleanBorders(p.border),
+      shade: p.shade,
     };
     this.change('Change Style', (t) => modifyStyle(t, next));
   }
@@ -403,6 +444,10 @@ export class DocPanel {
 
   /** Whether these indents leave each selected paragraph room for its text where it is: a column, or the table cell, text box, note, header or footer typed into. */
   indentsOk(f: DocFile, patch: Partial<ParaStyle>): boolean {
+    const block = this.host.block?.(), o = block ? f.t.objects[block.id] : undefined;
+    if (block && o?.kind === 'table') {
+      return block.cells.every(({ r, c }) => { const width = this.cellRoom(f, block.id, r, c), x = o.table.rows[r][c]; return width === null || fitParas(x.paras, paraCount(rt.plainText(x.runs))).every((p) => indentsFit(width, p, { ...p, ...patch })); });
+    }
     const ed = f.textEd, width = this.textRoom(f);
     const [a, b] = ed.selectedParas();
     return ed.t.paras.slice(a, b + 1).every((p) => indentsFit(width, p, { ...p, ...patch }));
@@ -412,13 +457,17 @@ export class DocPanel {
   private textRoom(f: DocFile): number {
     const b = f.box, o = b ? f.t.objects[b.id] : undefined;
     if (b?.hf) { const p = this.section(f.t).page; return Math.max(MIN_TEXT, p.w - p.left - p.right); }
-    if (b?.cell && o?.kind === 'table') {
-      const { r, c } = b.cell, tb = f.layout().tables.get(b.id), m = tb?.pads[r]?.[c];
-      if (tb && m) return tb.xs[c + spanOf(o.table, r, c)] - tb.xs[c] - m.left - m.right;
-    }
+    const cell = b?.cell ? this.cellRoom(f, b.id, b.cell.r, b.cell.c) : null;
+    if (cell !== null) return cell;
     if (b && o?.kind === 'textbox') return o.w - 2 * BOX_PAD.x;
     if (b && o?.kind === 'note') return f.layout().notes.get(b.id)?.w ?? f.layout().textW;
     return this.columnRoom(this.section(f.t).page);
+  }
+
+  /** How wide the text of a table's cell is; null when it isn't on the pages. */
+  private cellRoom(f: DocFile, id: number, r: number, c: number): number | null {
+    const o = f.t.objects[id], tb = f.layout().tables.get(id), m = tb?.pads[r]?.[c];
+    return o?.kind === 'table' && tb && m ? tb.xs[c + spanOf(o.table, r, c)] - tb.xs[c] - m.left - m.right : null;
   }
 
   /** How wide a column is on a page set up so. */
@@ -579,7 +628,7 @@ export class DocPanel {
       put('fig-wrap', fl?.wrap ?? 'inline');
       if (isBox) { put('fig-width', showLength(o.w, 'in')); put('fig-fill', o.fill ?? '#ffffff'); }
       if (fl) {
-        put('fig-x', showLength(fl.x, 'in'));
+        put('fig-x', showLength(this.across(f, id, fl).x, 'in'));
         put('fig-xfrom', fl.xFrom ?? 'margin');
         put('fig-y', showLength(fl.y, 'in'));
         put('fig-yfrom', fl.yFrom ?? 'para');

@@ -1043,6 +1043,7 @@ button.link { border: 0; background: none; padding: 0 2px; color: var(--accent);
 
 /* small question windows (Rotate…, Scale…) */
 dialog.ask { min-width: min(92vw, 340px); }
+dialog.ask:has(.ask-group) { width: min(92vw, 600px); }
 dialog.library-location { width: min(92vw, 560px); box-sizing: border-box; }
 dialog.library-location .ask-form { grid-template-columns: minmax(0, 1fr); }
 dialog.library-location .ask-form > p { margin: 4px 0; }
@@ -1067,6 +1068,12 @@ dialog.si-progress { width: min(92vw, 400px); }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) { display: contents; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > .ask-name { grid-column: 1; max-width: 16em; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > :is(input, select, textarea) { grid-column: 2; }
+/* fields side by side under one name (a header's left, center and right) */
+.ask-form > .ask-group { display: contents; }
+.ask-group > .ask-name { grid-column: 1; align-self: end; padding-bottom: 4px; }
+.ask-group-boxes { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.ask-group-boxes > .ask-row { grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; }
+.ask-group-boxes .ask-name { font-size: var(--fs-xs); color: var(--muted); }
 dialog.ask-compact { width: min(92vw, 340px); }
 dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr); }
 .ask-form > .ask-row.ask-check, .ask-form > .ask-row.ask-wide { margin: 0; max-width: none; }
@@ -1078,6 +1085,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 .ask-row.ask-off > :is(.ask-name, input, select, textarea) { opacity: 0.55; cursor: default; }
 /* (a row built without the ask-name class, as the spreadsheet tool windows build theirs: its label dims too) */
 .ask-row.ask-off > span:first-child { opacity: 0.55; }
+.ask-group.ask-off > .ask-name { opacity: 0.55; cursor: default; }
 .ask-form:has(> .para-border-preview) > .ask-row:is([data-field='top'], [data-field='bottom'], [data-field='left'], [data-field='right'], [data-field='between']) { grid-column: 1; }
 .para-border-preview {
   grid-column: 2; grid-row: 2 / span 5; justify-self: center;
@@ -1086,7 +1094,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 }
 .para-border-edge { position: absolute; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .para-border-edge::after { content: ''; position: absolute; border-color: currentColor; border-style: dashed; border-width: 0; }
-.para-border-edge[aria-pressed='true'] { color: var(--accent); }
+.para-border-edge:is([aria-pressed='true'], [aria-pressed='mixed']) { color: var(--accent); }
 .para-border-edge[aria-pressed='true']::after { border-style: solid; }
 .para-border-top, .para-border-bottom, .para-border-between { left: 12px; right: 12px; height: 16px; }
 .para-border-top { top: 0; }
@@ -3441,6 +3449,7 @@ dialog.equation-dialog textarea { width: 100%; box-sizing: border-box; font: var
   position: absolute; left: 0; top: 0; pointer-events: auto; min-width: 26px; height: 22px; padding: 0 5px;
   border: 1.5px solid var(--who, #d8901f); border-radius: var(--r-tab) var(--r-tab) var(--r-tab) 1px; background: #fff8e8; color: #4a3a12;
   font: 600 var(--fs-xs)/18px var(--ui-font); text-align: center; cursor: grab; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  touch-action: none; /* a finger drags the marker, never scrolls */
 }
 .slide-cmt-marker:active { cursor: grabbing; }
 .slide-cmt-marker.active { background: var(--who, #d8901f); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); }
@@ -4148,7 +4157,7 @@ dialog.show-setup { width: min(94vw, 600px); }
 .shape-style-pop .sst-swatch:focus-visible, .shape-style-pop .sst-swatch:hover { outline: 2px solid var(--accent, #2f6fb0); outline-offset: 1px; }
 
 /* Slides' rulers and guides (View > Ruler, Guides) */
-.slide-ruler { position: absolute !important; z-index: 5; background: var(--ruler-off, #e9e9ec); color: var(--muted, #555); --ruler-page: var(--panel, #ffffff); cursor: default; }
+.slide-ruler { position: absolute !important; z-index: 5; touch-action: none; background: var(--ruler-off, #e9e9ec); color: var(--muted, #555); --ruler-page: var(--panel, #ffffff); cursor: default; }
 .slide-ruler-h { left: 18px !important; top: 0 !important; cursor: row-resize; }
 .slide-ruler-v { left: 0 !important; top: 18px !important; cursor: col-resize; }
 .slide-ruler-corner { position: absolute; left: 0; top: 0; width: 18px; height: 18px; z-index: 5; background: var(--ruler-off, #e9e9ec); }

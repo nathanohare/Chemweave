@@ -271,15 +271,15 @@ export class SheetPage {
     const words = (h: HeaderFooter | undefined, k: keyof HeaderFooter) => codesToWords(h?.[k] ?? '');
     const SUGGEST = ['&[Page]', 'Page &[Page]', 'Page &[Page] of &[Pages]', '&[Tab]', '&[File]', '&[Date]', '&[Time]', '&[Date] &[Time]', 'Confidential', 'Prepared by '];
     const part = (prefix: string, label: string, h: HeaderFooter | undefined, first = false): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
-      name: `${prefix}-${k}`, label: `${label}: ${k}`, value: words(h, k), suggestions: SUGGEST,
+      name: `${prefix}-${k}`, group: label, label: k === 'left' ? 'Left' : k === 'center' ? 'Center' : 'Right', value: words(h, k), suggestions: SUGGEST,
       disabledWhen: first ? (values) => values.first !== 'true' : undefined,
     }));
     const got = await ask('Header and Footer', [
       ...part('h', 'Header', ps.header),
       ...part('f', 'Footer', ps.footer),
       { name: 'first', label: 'Different first page', value: String(!!ps.differentFirst), type: 'checkbox' },
-      ...part('fh', 'First page header', ps.firstHeader, true),
-      ...part('ff', 'First page footer', ps.firstFooter, true),
+      ...part('fh', 'First Page Header', ps.firstHeader, true),
+      ...part('ff', 'First Page Footer', ps.firstFooter, true),
     ], { ok: 'Apply', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
     if (!got) return;
     const read = (prefix: string): HeaderFooter | undefined => {

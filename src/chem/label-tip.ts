@@ -3,12 +3,14 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { LONE_PAIR, givenPairs, labelGivesPair } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
 import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
+import { hapticReading } from './molfile';
+import { metalEnds } from './later-joins';
 
 import { ligandByAbbr } from './ligands';
 
@@ -82,10 +84,12 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
-  const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
+  const given = givenPairs(g, text, { ext: Math.round(sum) });
+  const formula = groupFormula(given ?? g, sum);
   // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
-  // hydrogens as the formula; review of PR #1083)
-  const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
+  // hydrogens as the formula; review of PR #1083; read as Expand Label draws it (drawnComplex), so a
+  // cod or nbd, bonded side-on, is beside its metal, never on it by one carbon)
+  const shown = given ? drawnComplex(g, text, Math.round(sum)) ?? given : g;
   // the bonds to the structure, as * atoms on the label's first atom, or on the atom a bond meets
   // (`joins`, labelTipJoins: the Cl of CH2Cl a metal's line is drawn to)
   const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
@@ -139,7 +143,10 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
   // (N2 or O2 between two atoms: a bond on each of its atoms)
   const bridge = diatomicBridge(doc, a);
   if (bridge) return bonds.map((b) => (b.id === bridge.second ? 1 : 0));
+  const ends = metalEnds(doc, a.id);
   return bonds.map((b) => {
+    const end = ends.get(b.id);
+    if (end) return end.k;
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
     if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return 0;
     return labelJoinAt(a.label, all, at, joinValence(b), true).k ?? 0;
@@ -163,8 +170,12 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // (and a metal's line to a later atom joined as that atom's own bond, the O of CH2CH(Me)O with a Cl
   // on its CH2, is that atom's bond, whatever the label's first atom gives, as the writer saves it)
   const later = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; if (!a.label || a.group || !at || !otherIsMetal(doc, b, a.id)) return false; const j = labelJoinAt(a.label, all, at, joinValence(b), true); return !j.gives && !!j.k; };
-  const ext = bonds.map((b) => ((donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
-  if (ext.length) return ext;
+  const ends = metalEnds(doc, a.id);
+  const ext = bonds.map((b) => (ends.has(b.id) ? (ends.get(b.id)!.gives ? 0 : b.order) : (donor(b) && !later(b)) || gives(b) ? 0 : b.order === 4 ? 1 : b.order));
+  // (an η-bonded ligand's own bonds, a Cp's or an allyl's, share its double bonds however they are
+  // drawn: each counts as a 1½ bond, so CMe is the same group in a ring drawn with single bonds)
+  const haptic = a.label ? hapticReading(doc, a.id) : null;
+  if (ext.length) return haptic ? ext.map((o, i) => (haptic.kekule.has(bonds[i].id) ? 1.5 : o)) : ext;
   // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });

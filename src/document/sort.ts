@@ -7,8 +7,9 @@
 import type { ParaStyle, TableData, TextRun } from '../model';
 import * as rt from '../richtext';
 import { rowHeights } from '../table';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { continuesLine, fitParas, paraCount, reorderedParas, wholeParas } from '../text/paragraphs';
 import { OBJECT_CHAR, type DocText } from './document';
+import { utcAt } from '../utc-date';
 
 export type SortType = 'text' | 'number' | 'date';
 
@@ -57,21 +58,21 @@ export function dateValue(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
   const iso = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
-  if (iso) return Date.UTC(+iso[1], +iso[2] - 1, +iso[3]);
+  if (iso) return utcAt(+iso[1], +iso[2] - 1, +iso[3]);
   // 2026/10/22 (year first: before the US form, which would read it as 26/10/22)
   const ymd = /(\d{4})\/(\d{1,2})\/(\d{1,2})/.exec(t);
-  if (ymd) return Date.UTC(+ymd[1], +ymd[2] - 1, +ymd[3]);
+  if (ymd) return utcAt(+ymd[1], +ymd[2] - 1, +ymd[3]);
   const us = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(t);
-  if (us) { const y = +us[3] < 100 ? 2000 + +us[3] : +us[3]; return Date.UTC(y, +us[1] - 1, +us[2]); }
+  if (us) { const y = us[3].length < 4 && +us[3] < 100 ? 2000 + +us[3] : +us[3]; return utcAt(y, +us[1] - 1, +us[2]); }
   // 22 Oct 2026, 22 October 2026, 22-Oct-2026
   const dmy = /\b(\d{1,2})[ -]([A-Za-z]{3,9})\.?,?[ -](\d{4})\b/.exec(t);
-  if (dmy && monthOf(dmy[2]) >= 0 && +dmy[1] >= 1 && +dmy[1] <= 31) return Date.UTC(+dmy[3], monthOf(dmy[2]), +dmy[1]);
+  if (dmy && monthOf(dmy[2]) >= 0 && +dmy[1] >= 1 && +dmy[1] <= 31) return utcAt(+dmy[3], monthOf(dmy[2]), +dmy[1]);
   // October 22, 2026, Oct. 22 2026
   const mdy = /\b([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})\b/.exec(t);
-  if (mdy && monthOf(mdy[1]) >= 0 && +mdy[2] >= 1 && +mdy[2] <= 31) return Date.UTC(+mdy[3], monthOf(mdy[1]), +mdy[2]);
+  if (mdy && monthOf(mdy[1]) >= 0 && +mdy[2] >= 1 && +mdy[2] <= 31) return utcAt(+mdy[3], monthOf(mdy[1]), +mdy[2]);
   // October 2026, Oct 2026: the first of the month
   const my = /\b([A-Za-z]{3,9})\.?,? (\d{4})\b/.exec(t);
-  if (my && monthOf(my[1]) >= 0) return Date.UTC(+my[2], monthOf(my[1]), 1);
+  if (my && monthOf(my[1]) >= 0) return utcAt(+my[2], monthOf(my[1]), 1);
   return null;
 }
 
@@ -136,7 +137,7 @@ const sortText = (runs: TextRun[]) => rt.plainText(runs).split(OBJECT_CHAR).join
 
 /**
  * Paragraphs `first` to `last` of a document put in order, each with its own formatting and
- * paragraph settings. Bookmarks, page breaks and section breaks stay where they were (with the
+ * paragraph settings and its lines after a line break (sorted on the first). Bookmarks, page breaks and section breaks stay where they were (with the
  * place, not the text), as Word keeps a section's start where it is.
  */
 export function sortParagraphs(t: DocText, first: number, last: number, o: SortOptions): DocText {
@@ -151,19 +152,32 @@ export function sortParagraphs(t: DocText, first: number, last: number, o: SortO
       if (piece) bodies[bodies.length - 1].push({ ...r, text: piece });
     });
   }
-  const from = Math.max(0, first + (o.header ? 1 : 0)), to = Math.min(n - 1, last);
-  if (to <= from) return t;
-  const span = Array.from({ length: to - from + 1 }, (_, k) => from + k);
+  // a paragraph moves whole, with its lines after a line break (Shift+Enter)
+  const [f0, l0] = wholeParas(paras, Math.max(0, first), Math.min(n - 1, last));
+  const groups: number[][] = [];
+  for (let p = f0; p <= l0; p++) { if (p > f0 && continuesLine(paras[p - 1], paras[p])) groups[groups.length - 1].push(p); else groups.push([p]); }
+  if (o.header) groups.shift();
+  if (groups.length < 2) return t;
   // empty paragraphs (none to sort on) stay out of the way at the end, as Word drops them to the bottom
-  const order = sortOrder(span.map((p) => sortText(bodies[p] ?? [])), o).map((k) => span[k]);
+  const order = sortOrder(groups.map((g) => sortText(bodies[g[0]] ?? [])), o).map((k) => groups[k]);
   const kept = (p: ParaStyle): Partial<ParaStyle> => ({ pageBreak: p.pageBreak, colBreak: p.colBreak, section: p.section, marks: p.marks });
   const moved = (p: ParaStyle): ParaStyle => { const { pageBreak: _a, colBreak: _b, section: _c, marks: _d, ...rest } = p; return rest; };
+  const lines = order.flat();
+  // (in their new order, none carrying on a paragraph that isn't its own)
+  const sorted = reorderedParas(paras.map(moved), [...paras.slice(0, groups[0][0]).keys(), ...lines]).slice(groups[0][0]);
   const newParas = paras.slice();
   const place = Array.from({ length: n }, (_, p) => p);
-  order.forEach((src, k) => {
-    const at = span[k];
-    newParas[at] = { ...moved(paras[src]), ...Object.fromEntries(Object.entries(kept(paras[at])).filter(([, v]) => v !== undefined)) };
-    place[at] = src;
+  let at0 = groups[0][0];
+  order.forEach((g, k) => {
+    // (what stays with the place: that of the paragraph that was here, on the first line of the one that is now, with the bookmarks of its other lines)
+    const was = groups[k];
+    const marks = [...new Set(was.flatMap((p) => paras[p].marks ?? []))];
+    const stays = { ...kept(paras[was[0]]), marks: marks.length ? marks : undefined };
+    g.forEach((src, i) => {
+      const at = at0++;
+      newParas[at] = i ? sorted[at - groups[0][0]] : { ...sorted[at - groups[0][0]], ...Object.fromEntries(Object.entries(stays).filter(([, v]) => v !== undefined)) };
+      place[at] = src;
+    });
   });
   // each paragraph moves with its own line break (its look, and any tracked change on it); only
   // the paragraphs sorted change, and the text outside them stays exactly as it was

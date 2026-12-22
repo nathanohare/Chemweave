@@ -107,7 +107,12 @@ function figureDetails(s: Shape): Record<string, unknown> {
   const p = s.plate;
   if (p?.kind === 'tlc') return { lanes: p.lanes.map((l) => `${l.label}: ${l.marks}`), note: p.note, stain: p.look, showRf: p.rf, lines: p.lines, labels: p.labels };
   if (p?.kind === 'gel') return { lanes: p.lanes.map((l) => `${l.label}${l.ladder ? ' (marker)' : ''}: ${l.marks}`), note: p.note, dye: p.look, unit: p.unit, showSizes: p.sizes, labels: p.labels };
-  if (p?.kind === 'mo' && p.mo) return { titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`) };
+  if (p?.kind === 'mo' && p.mo) return {
+    titles: p.mo.titles, levels: p.mo.levels.map((l) => `${l.column} ${l.label} ×${l.n} ${l.electrons}e`),
+    energies: p.mo.levels.map((l) => l.e),
+    sources: p.mo.levels.map((l) => [l.from ?? '', l.fromSide ?? '']),
+    relative: !!p.mo.relative,
+  };
   if (p?.kind === 'crystal' && p.crystal) {
     const c = p.crystal;
     // (its geometry as a short hash: atoms' places to 0.001 Å, the bonds, the cell and the data table)
@@ -189,7 +194,7 @@ function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
   return {
     head: back ? a.tailStyle : a.headStyle, tail: back ? a.headStyle : a.tailStyle, headType: a.headType, line: a.line,
     ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
-    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
+    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(a.hidden ? { hidden: true } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
   };
 }
 
@@ -213,6 +218,8 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.pattern ? { pattern: s.pattern, ...(col(s.patternColor) ? { patternColor: col(s.patternColor) } : {}), ...(s.patternSize !== undefined ? { patternSpacing: r2(s.patternSize) } : {}), ...(s.patternTransparency ? { patternTransparency: r2(s.patternTransparency) } : {}) } : {}),
     ...(s.dashed ? { dashed: true } : {}), ...(s.dotted ? { dotted: true } : {}),
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
+    ...(s.lineTransparency ? { lineTransparency: r2(s.lineTransparency) } : {}),
+    ...(s.hidden ? { hidden: true } : {}), ...(s.link ? { link: s.link } : {}),
     ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
   };
 }

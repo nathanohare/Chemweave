@@ -1,0 +1,2 @@
+Fixed: Document: choosing a heading level in the Outlining tab's Level box while typing in a table cell, text box or note no longer replaces its text with the whole document.
+Fixed: Document: styles, Promote, Demote, Move Up or Down, Expand and Collapse used while typing in a table cell, text box, note or header no longer change a paragraph elsewhere in the document; they are gray there, and say to click the document's text first.

@@ -132,6 +132,7 @@ export const COMMAND_ICONS: Record<string, string> = {
   highlight: svg('<path d="M3 15.5L13 5.5" stroke-width="7" stroke-opacity="0.35"/><path d="M3 15.5L13 5.5"/><path d="M13 5.5l7 4"/>'),
   'remove-highlight': svg('<path d="M3 15.5L13 5.5" stroke-width="7" stroke-opacity="0.35"/><path d="M3 15.5L13 5.5"/><path d="M15 15l6 6M21 15l-6 6"/>'),
   'chain-ends': svg('<polyline points="2,16 6,12 10,16"/>' + txt(17, 15.5, 'Me', 8.5)),
+  'lone-pairs': svg(txt(12, 13, 'O', 11) + '<circle cx="9.5" cy="4.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="14.5" cy="4.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="9.5" cy="20.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="14.5" cy="20.5" r="1.3" fill="currentColor" stroke="none"/>'),
   'explicit-h': svg('<line x1="3" y1="18" x2="10" y2="11"/>' + txt(15, 11, 'H', 10)),
   'aromatic-circles': svg(hex(12, 12.5, 8.5) + '<circle cx="12" cy="12.5" r="4.6"/>'),
   'stereo-labels': svg(txt(12, 15.5, 'R/S', 9, 700)),

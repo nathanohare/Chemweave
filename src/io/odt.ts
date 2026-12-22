@@ -13,6 +13,7 @@ import * as rt from '../richtext';
 import { countChanges, decideEverywhere } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
 import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { uprightPicture } from '../render/upright';
 import { cropKeeps } from '../render/crop';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { stackOrder, turnOf } from '../document/arrange';
@@ -24,8 +25,8 @@ import { BOX_PAD, SHADOWS, emptyContents, defaultHeaderFooter, fieldTexts, style
 import { docCellAlign } from '../document/doc-layout';
 import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
-import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
-import { BORDER_SPACE, cleanBorders, sameBox } from '../document/para-borders';
+import { OneSize, bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, sizeKind, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { BORDER_SPACE, cleanBorders, joinsBox } from '../document/para-borders';
 import { defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkSteps } from '../design/ink';
@@ -115,6 +116,8 @@ export const ODT_CAPTION_NOTE = 'Pictures, notes and other objects in table titl
 
 /** The page number formats a field can have (style:num-format), as the document holds them. */
 const PAGE_FORMATS = new Map<string, PageNumFormat>([['1', 'decimal'], ['i', 'lowerRoman'], ['I', 'upperRoman'], ['a', 'lowerLetter'], ['A', 'upperLetter']]);
+/** After z: aa, bb, as numbers are shown here (without it OpenDocument counts on aa, ab). */
+const LETTER_SYNC = ' style:num-letter-sync="true"';
 const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman: 'i', upperRoman: 'I', lowerLetter: 'a', upperLetter: 'A' };
 
 /** The paragraph styles this program saves a table's title and notes in; paragraphs in them next to a table are its title and notes. */
@@ -451,12 +454,13 @@ class OdtReader {
     const titlePg = !!(shown('header-first') || shown('footer-first'));
     const evenUsed = !!(shown('header-left') || shown('footer-left'));
     let firstUsed = false, numberedFirst = false;
+    const size1 = new OneSize();
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       const b = part(kind);
       let at: { zone: number; prefix: string } | null = null;
       if (b && !bodyEmpty(b)) {
-        const p = this.plainHf(b);
+        const p = this.plainHf(b, size1);
         // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
         if (p && !(p.page && hf.numbers !== 'none')) {
           hf[kind] = p.zones;
@@ -466,7 +470,7 @@ class OdtReader {
       if (titlePg) {
         // (a first page without its own header or footer of this kind shows the usual one there)
         const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
-        const p = fb ? this.plainHf(fb) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = fb ? this.plainHf(fb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
         if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
@@ -477,7 +481,7 @@ class OdtReader {
       }
       if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
-        const p = eb ? this.plainHf(eb) : { zones: ['', '', ''] as [string, string, string], page: null };
+        const p = eb ? this.plainHf(eb, size1) : { zones: ['', '', ''] as [string, string, string], page: null };
         // (plain, with the page number, if any, on the other side from odd pages')
         const mirrored = !!p && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
         if (p && mirrored) even[kind] = p.zones;
@@ -495,16 +499,17 @@ class OdtReader {
     const sameAsOthers = !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
     if (titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
+    if (size1.full) hf.fullSize = true;
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return hf;
   }
 
   /**
    * A header or footer as plain text, when that is all it is: one paragraph of unformatted text (its
-   * font and size aside), its parts after each tab (or at its alignment, with none), and at most one
+   * font aside) at Normal's size or 10 pt, the same as those read before it (`size1`), its parts after each tab (or at its alignment, with none), and at most one
    * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
    */
-  private plainHf(b: HfBody): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+  private plainHf(b: HfBody, size1: OneSize): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
     if (rt.plainText(b.runs).includes('\n')) return null;
     const ps = b.paras?.[0] ?? {};
     // (a list item keeps its marker: only its paragraphs say so)
@@ -512,7 +517,10 @@ class OdtReader {
     let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
     const texts: [string, string, string] = ['', '', ''];
     let page: { zone: number; prefix: string } | null = null;
+    const normal = styleOf(this.b.doc, undefined).size, mine = new OneSize();
     for (const r of b.runs) {
+      const full = r.size && (r.obj !== undefined || r.text.trim()) ? sizeKind(r.size, normal) : undefined;
+      if (full === null || !mine.takes(full)) return null;
       if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
       if (r.obj !== undefined) {
         const o = this.b.objects[r.obj];
@@ -529,6 +537,7 @@ class OdtReader {
         texts[zone] += ch;
       }
     }
+    if (!size1.takes(mine.full)) return null;
     return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
   }
 
@@ -1807,7 +1816,7 @@ const placeAttrs = (f: Float): string => `text:anchor-type="paragraph" svg:x="${
 /** Paragraphs in one box with a line between them but none above or below it, which ODF has no border for: the line above each one after the first. */
 const linesBetween = (paras: ParaStyle[]): ParaStyle[] => paras.map((p, i) => {
   const b = cleanBorders(p.border);
-  return b?.between && !b.top && !b.bottom && i > 0 && sameBox(paras[i - 1], p) ? { ...p, border: { ...b, top: b.between } } : p;
+  return b?.between && !b.top && !b.bottom && !p.soft && joinsBox(paras, i) ? { ...p, border: { ...b, top: b.between } } : p;
 });
 
 /** How far each list level is further in than the one above, and its number or bullet hangs (points). */
@@ -1852,7 +1861,7 @@ class OdtWriter {
         const place = `<style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="${left}" fo:text-indent="${pt(-LIST_STEP)}" fo:margin-left="${left}"/></style:list-level-properties>`;
         if (key[0] === 'b') { out += `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${esc([...rest][0] ?? defaultBullet(i))}">${place}</text:list-level-style-bullet>`; continue; }
         const l = levelLabel(schemeOf(rest).levels[i], i + 1);
-        out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}>${place}</text:list-level-style-number>`;
+        out += `<text:list-level-style-number text:level="${i + 1}"${l.before ? ` style:num-prefix="${esc(l.before)}"` : ''}${l.after ? ` style:num-suffix="${esc(l.after)}"` : ''} style:num-format="${l.fmt}"${/a/i.test(l.fmt) ? LETTER_SYNC : ''}${l.shown > 1 ? ` text:display-levels="${l.shown}"` : ''}>${place}</text:list-level-style-number>`;
       }
       out += '</text:list-style>';
     }
@@ -2029,7 +2038,7 @@ class OdtWriter {
         // (1, 2, 3 of its own among i, ii, iii is shown as the document's: pageNumberAs)
         const own = o.instr ? pageSwitchFormat(o.instr) : undefined;
         const fmt = own && own !== 'decimal' ? own : doc;
-        const numFmt = fmt ? ` style:num-format="${NUM_FORMAT_OF[fmt]}"` : '';
+        const numFmt = fmt ? ` style:num-format="${NUM_FORMAT_OF[fmt]}"${/a/i.test(NUM_FORMAT_OF[fmt]) ? LETTER_SYNC : ''}` : '';
         const text = fmt && /^\d+$/.test(shown) ? formatNumber(Number(shown), fmt) : shown;
         const tag = o.code === 'page' ? 'page-number' : 'page-count';
         const field = `<text:${tag}${o.code === 'page' ? ' text:select-page="current"' : ''}${numFmt}>${esc(text)}</text:${tag}>`;
@@ -2076,6 +2085,11 @@ class OdtWriter {
         let png: Uint8Array | null = null;
         try { png = await this.deps.pictureToPng(bytes, 'image/webp'); } catch { png = null; }
         if (png) { bytes = png; ext = 'png'; }
+      }
+      if (ext === 'jpg') {
+        const up = await uprightPicture({ mime: 'image/jpeg', bytes }, this.deps.svgToPng);
+        bytes = up.bytes;
+        if (up.mime === 'image/png') ext = 'png';
       }
       return this.image(bytes, ext, o.w * pictureScale(o.scale), o.h * pictureScale(o.scale), o.alt, r.link, o.float, z);
     }
@@ -2279,7 +2293,7 @@ class OdtWriter {
         else if (!hf.onFirst && hf.numbers !== 'none') {
           // the first page as the others, without its number
           const text = hf.bodies?.[kind];
-          const b = text ? withoutPageFields(text, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+          const b = text ? withoutPageFields(text, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t, hf), textW, newField);
           own.push([`${kind}-first`, bodyEmpty(b) ? null : b, text]);
         }
         // (where one of them has something, each goes in, empty if need be: a first page or even pages without one, and the usual one, which the

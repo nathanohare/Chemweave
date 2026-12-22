@@ -1,0 +1,130 @@
+// Which rows of a sheet an SD file holds as records, and what it leaves out. Small and apart from
+// sheet-files.ts, so the question asked before a save needs no more loaded.
+import type { Sheet } from '../sheet/workbook';
+import { keyOf } from '../sheet/refs';
+import { isError, readTyped, type CellError } from '../sheet/values';
+import { sdValue } from './sd-text';
+
+/** The structure of a cell, or none. */
+type Structured = NonNullable<ReturnType<Sheet['cell']>>['structure'];
+
+/** What a cell shows, as text for a file. */
+// duplicate-ok: the grid's own (sheet-mode.ts) says #BUSY! for a value still being worked out, which no file should hold
+export function cellText(s: Sheet, r: number, c: number): string {
+  const v = s.values.get(keyOf(r, c));
+  if (s.cell(r, c)?.structure) return typeof v === 'string' ? v : '';
+  if (v === undefined || v === null) return '';
+  if (isError(v)) return (v as CellError).code === '#BUSY!' ? '' : (v as CellError).code;
+  return s.shownText(r, c);
+}
+
+/** A data item's header that SD export takes for the records' titles (sdfText). */
+export const TITLE_HEAD = /^(name|compound|title)$/i;
+
+/** The structure column of a sheet: the one with the most structures. */
+export function structureColumn(s: Sheet): number {
+  const count = new Map<number, number>();
+  for (const [k, c] of s.cells) if (c.structure) count.set(k % 16384, (count.get(k % 16384) ?? 0) + 1);
+  let best = -1, n = 0;
+  for (const [c, m] of count) if (m > n) { best = c; n = m; }
+  return best;
+}
+
+/**
+ * A cell as an SD data item: as it shows, except a number typed into the cell and shown in the
+ * format its typing gave it (none, or 1.00E-05 for 1e-5), which is written as typed: 7.50 stays
+ * 7.50, and General's 1.23456789 is written in full. A format chosen for the cell is kept.
+ */
+function sdfItemText(s: Sheet, r: number, c: number): string {
+  const input = s.cell(r, c)?.input;
+  const v = s.values.get(keyOf(r, c));
+  if (input && typeof v === 'number') {
+    const typed = readTyped(input);
+    const fmt = s.styleAt(r, c)?.numFmt;
+    const same = typed.format ? fmt === typed.format : !fmt || fmt === 'General';
+    if (typed.formula === undefined && typed.value === v && same) return input.trim();
+  }
+  return cellText(s, r, c);
+}
+
+/** Marks the title column's entry among a record's data items. */
+export const TITLE = Symbol('title');
+
+/** What an SD file of a sheet holds: its records (row, structure, data items), which column is their title, and whether text above the header row or in a note under the table is left out. Null with no structures. */
+export function sdfPlan(s: Sheet): { records: { r: number; st: Structured; data: (readonly [string | typeof TITLE, string])[] }[]; titleCol: number | undefined; leavesText: boolean } | null {
+  const isHead = (r: number, c: number) => /^structures?$/i.test(s.shownText(r, c).trim());
+  let col = structureColumn(s);
+  // (records with no atoms only: the column headed Structure, as an SD file opens)
+  for (let r = 0; col < 0 && r <= Math.min(s.lastRow, 20); r++) for (let c = 0; col < 0 && c <= s.lastCol; c++) if (isHead(r, c)) col = c;
+  if (col < 0) return null;
+  // the header row: the row whose structure column reads "Structure" (as an SD file opens), above
+  // the first structure; else the frozen header row; else the first row with text and no
+  // structure in the structure column (found upward from the first structure, past blank rows)
+  let first = 0;
+  while (first <= s.lastRow && !s.cell(first, col)?.structure) first++;
+  const hasText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) return true; return false; };
+  let headRow = first - 1;
+  while (headRow >= 0 && !isHead(headRow, col)) headRow--;
+  // (a first record with no atoms has no structure, and must not be taken for the header, so the
+  // frozen row is the header; but a frozen title row over the real header row is not: a row
+  // between it and the first structure that holds only text, in more cells than the frozen row
+  // or under a frozen row of one cell, is the header)
+  const frozen = s.frozen.rows;
+  if (headRow < 0) {
+    let near = first - 1;
+    while (near >= 0 && !hasText(near)) near--;
+    const f = frozen - 1;
+    const filled = (r: number) => { let n = 0; for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim()) n++; return n; };
+    const allText = (r: number) => { for (let c = 0; c <= s.lastCol; c++) if (c !== col && s.shownText(r, c).trim() && typeof s.value(r, c) !== 'string') return false; return true; };
+    headRow = frozen > 0 && f < first && hasText(f) ? f : near;
+    if (headRow === f && near > f && allText(near) && (filled(near) > filled(f) || filled(f) === 1)) headRow = near;
+    // (a row whose only text is a renamed structure column's header, its data columns' headers
+    // left blank, is the header row under a frozen title of one cell: a title is not a header)
+    const colOnly = (r: number) => s.shownText(r, col).trim() !== '' && !hasText(r);
+    if (headRow === f && f >= 0 && filled(f) + (s.shownText(f, col).trim() ? 1 : 0) === 1) {
+      let r = first - 1;
+      while (r > f && !hasText(r) && !colOnly(r)) r--;
+      if (r > f && colOnly(r)) headRow = r;
+    }
+  }
+  const names: [number, string][] = [];
+  for (let c = 0; c <= s.lastCol; c++) {
+    if (c === col) continue;
+    const h = headRow >= 0 ? s.shownText(headRow, c).trim() : '';
+    names.push([c, h || `Column ${c + 1}`]);
+  }
+  const titleCol = names.find(([, h]) => TITLE_HEAD.test(h))?.[0];
+  // the structure column's own header, for text typed there in place of a structure ("pending"). A
+  // text alone in its row over the first structure is a note or a renamed header, unless the column is headed Structure
+  const colHead = headRow >= 0 ? s.shownText(headRow, col).trim() : '', headed = headRow >= 0 && isHead(headRow, col);
+  const records: { r: number; st: Structured; data: (readonly [string | typeof TITLE, string])[] }[] = [];
+  let leavesText = false;
+  for (let r = 0; r < headRow && !leavesText; r++) if (hasText(r) || s.shownText(r, col).trim()) leavesText = true;
+  const last = Math.max(s.lastRow, s.lastDataRow);
+  // (from under the header: records with no structure above the first drawn one are records too)
+  const items = (r: number) => names.map(([c, h]) => [c === titleCol ? TITLE : h, sdfItemText(s, r, c)] as const).filter(([h, v]) => (h === TITLE ? v !== '' : sdValue(v) !== ''));
+  // (the row of the last record written)
+  let lastRecord = -1;
+  // (and of the last one that is a record whatever is in the structure column: one with a structure or another item)
+  let lastSure = last;
+  while (lastSure > headRow && !s.cell(lastSure, col)?.structure && !items(lastSure).length) lastSure--;
+  for (let r = headRow + 1; r <= last; r++) {
+    const st = s.cell(r, col)?.structure;
+    // (the title column's text is the record's title, not a data item; another column of the same header is one)
+    const data: (readonly [string | typeof TITLE, string])[] = items(r);
+    // (nor is one alone in its row under the table, with an empty row between it and the last record: a footnote)
+    const note = !data.length && ((r < first && !headed) || (lastRecord >= 0 && r > lastRecord + 1 && r > lastSure));
+    const instead = st || note ? '' : sdValue(sdfItemText(s, r, col));
+    if (instead) data.push([colHead || 'Structure', instead]);
+    if (note && !st && sdValue(sdfItemText(s, r, col))) leavesText = true;
+    if (!st && !data.length) continue;
+    lastRecord = r;
+    records.push({ r, st, data });
+  }
+  return { records, titleCol, leavesText };
+}
+
+/** Whether an SD file of a sheet would leave out text: a title or notes above its header row, or a note under its table. */
+export function sdfLeavesText(s: Sheet): boolean {
+  return sdfPlan(s)?.leavesText ?? false;
+}

@@ -8,10 +8,11 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, maxValence, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
@@ -20,7 +21,7 @@ import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { reagentPieces } from './stoichiometry';
-import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
+import { isShownStep, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 
 export interface Species {
@@ -282,7 +283,7 @@ function readFormula(body: string, written: number): Species | null {
       g = chargedNitro(g);
       if (!g) return null;
     }
-  } else if (openValence(g)) {
+  } else if (openValence(g) || metalPair(g)) {
     // hydrogens written atom by atom leave the multiple bonds to be worked out (CH2CH2, HCCH)
     g = unsaturated(g);
     if (!g) return null;
@@ -319,6 +320,22 @@ function stillOverValent(g: MiniGraph, given: MiniGraph, over: readonly { atom: 
 /** A copy of a graph to change (the label reader keeps the ones it makes). */
 const copyGraph = (g: MiniGraph): MiniGraph => ({ atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) });
 
+/**
+ * 1 for an aluminum or lead atom with its hydrogens written and a neighbor that is one bond short,
+ * though the valence rule gives neither any hydrogens: it can pair with another (H2PbPbH2, diplumbene),
+ * as tin and silicon do. 0 with two short: a lead(II) atom, whose pair stays its own (HPbPbH has a
+ * single bond, as in ArPbPbAr: Pu, Twamley and Power, J. Am. Chem. Soc. 2000, 122, 3524).
+ */
+function metalFree(g: MiniGraph, i: number): number {
+  const a = g.atoms[i];
+  if (a.dummy || a.hCount === undefined || (a.z !== 13 && a.z !== 82)) return 0;
+  const used = g.bonds.reduce((s, b) => s + (b.a === i || b.b === i ? b.order : 0), 0);
+  return used && (maxValence(a.z, a.charge) ?? 0) - used - a.hCount === 1 ? 1 : 0;
+}
+
+/** Whether two bonded aluminum or lead atoms both have a bond free (metalFree). */
+const metalPair = (g: MiniGraph): boolean => g.bonds.some((b) => b.order === 1 && metalFree(g, b.a) > 0 && metalFree(g, b.b) > 0);
+
 /** How many bonds each atom has free, counting the hydrogens written on it (0 for ones without). */
 function freeValence(g: MiniGraph): number[] {
   const bonds = kekulize(g);
@@ -336,7 +353,10 @@ function freeValence(g: MiniGraph): number[] {
 function unsaturated(g0: MiniGraph): MiniGraph | null {
   const g = copyGraph(g0);
   const free = freeValence(g);
-  for (let pass = 0; pass < 2; pass++) {
+  const metal = g.atoms.map((_, i) => metalFree(g, i));
+  for (let pass = 0; pass < 3; pass++) {
+    // (lead and aluminum last, with what the others leave: the C=C of H2PbCH=CH2 is the vinyl's)
+    if (pass === 2) metal.forEach((n, i) => { free[i] += n; });
     for (const b of g.bonds) {
       if (b.order === 1.5 || b.order >= 3) continue;
       const n = Math.min(free[b.a], free[b.b], 3 - b.order);
@@ -346,7 +366,8 @@ function unsaturated(g0: MiniGraph): MiniGraph | null {
       free[b.b] -= n;
     }
   }
-  return free.some((f) => f > 0) ? null : g;
+  // (lead or aluminum with one left over is left as written, PbH2: neither has a valence it must fill)
+  return free.some((f, i) => f > metal[i]) ? null : g;
 }
 
 /** A neutral N with one O double-bonded and one O on its own (N(=O)O, too many bonds) as the nitro group N⁺(=O)O⁻. */
@@ -503,7 +524,7 @@ export type CaptionReading =
 
 /** Whether a text box is one that may hold a species: one line, not a placeholder, not tied to a structure. */
 function mayHold(c: Caption): boolean {
-  return !c.ph && !c.attach && !c.hidden && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
+  return !c.ph && !c.attach && !isHidden(c) && c.runs.length > 0 && !(c.paras && c.paras.length > 1);
 }
 
 interface Memo {
@@ -540,7 +561,7 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
   if (!doc.arrows.size) return out;
   let items: Item[] | null = null;
   for (const r of doc.arrows.values()) {
-    if (!isStepArrow(doc, r)) continue;
+    if (!isShownStep(doc, r)) continue;
     // one pass over the drawing for all the arrows
     const t = arrowTexts(doc, m, r, items ??= schemeItems(doc, m));
     for (const c of [...t.above, ...t.below, ...t.results]) out.add(c.id);
@@ -567,7 +588,8 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
   // (the text of a hidden figure, an energy diagram's or a Newman projection's, isn't drawn: not read either, figureHeld)
-  else if (figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
+  // (nor one hidden in the Selection Pane, or with its ChemDraw object, set to Chemical or not)
+  else if (isHidden(c) || figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {

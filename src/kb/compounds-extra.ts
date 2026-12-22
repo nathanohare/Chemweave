@@ -19,4 +19,4 @@ registerRecords(EXTRA_RECORDS);
 /** The SMILES were made canonical by RDKit when the table was built: SMILES search needn't redo them. */
 const canonical = (row: Record<string, Cell>): Record<string, Cell> => { CANONICAL_ROWS.add(row); return row; };
 
-export const extraConstantRows = (): Record<string, Cell>[] => EXTRA_RECORDS.filter((r) => r.mp || r.bp || r.density || r.flash || r.vp).map((r) => canonical(constantsRow(r)));
+export const extraConstantRows = (): Record<string, Cell>[] => EXTRA_RECORDS.filter((r) => r.mw || r.mp || r.bp || r.density || r.flash || r.vp).map((r) => canonical(constantsRow(r)));

@@ -5,6 +5,7 @@
 // the code before the fix, where this module doesn't exist.)
 
 import { docMode } from './doc-mode-harness';
+import { objectRun } from '../src/document/document';
 import { beforeAll, describe, it, expect, vi } from 'vitest';
 import { strToU8, zlibSync } from 'fflate';
 import { readDocx } from '../src/io/docx-read';
@@ -143,9 +144,10 @@ describe('notes about ChemDraw objects made drawings in an open document', () =>
   // (document mode is large: loaded before the tests' own time starts)
   beforeAll(async () => { await import('../src/ui/doc-mode'); }, 60000);
   const picture = (bytes: Uint8Array) => ({ kind: 'picture' as const, src: dataUrl(PNG, 'image/png'), w: 120, h: 60, embed: { prog: PROG, data: dataUrl(bytes, 'application/octet-stream'), part: 'ole' as const, ext: 'bin' } });
-  const open = async (objects: Record<number, ReturnType<typeof picture>>) => {
+  // (each object is in the text, but those in `deleted`)
+  const open = async (objects: Record<number, ReturnType<typeof picture>>, deleted: number[] = []) => {
     const flashed: string[] = [];
-    const got = await docMode({ objects } as never, {
+    const got = await docMode({ objects, runs: [{ text: 'Text ' }, ...Object.keys(objects).map(Number).filter((id) => !deleted.includes(id)).map((id) => objectRun(id, {}))] } as never, {
       flash: (m: string) => { flashed.push(m); },
       chemdrawDrawing: (data: Uint8Array) => {
         const { doc, stats } = readCdxml(cdxToCdxml(data));
@@ -165,6 +167,11 @@ describe('notes about ChemDraw objects made drawings in an open document', () =>
     expect(f.t.objects[2].kind).toBe('picture');
     expect(said.join(' ')).toMatch(/^1 ChemDraw object couldn't be read and stays unchanged\. .*“Xq”/);
     expect(flashed).toEqual([]);
+  });
+
+  it('are not one that was deleted from the text', async () => {
+    const { dm, f } = await open({ 1: picture(new Uint8Array([1, 2, 3])) }, [1]);
+    expect(dm.convertChemdrawObjects(f)).toEqual([]);
   });
 
   it('are no message when there is nothing to say', async () => {

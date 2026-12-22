@@ -8,7 +8,7 @@ import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
-import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { SYMBOLS } from './chem/elements';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -18,12 +18,14 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
-import { layoutText, PPT_SINGLE } from './text/layout';
+import { labelCharge } from './label-charge';
+import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
+import { drawnHaptoKekule, type HaptoKekule } from './chem/hapto-kekule';
 
 /**
  * 'dative' is a coordinate bond, drawn as an arrow from the donor (a1) to the acceptor (a2).
@@ -313,6 +315,36 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
   if (!g || !head || head.dummy || head.z !== 6 || head.charge) return false;
   const own = g.bonds.filter((b) => b.a === 0 || b.b === 0);
   return !own.some((b) => b.order !== 1) && drawn + own.length + (head.hCount ?? 0) < 4;
+}
+
+/**
+ * The charge on a ring's carbon itself, plain or labeled: its own, one typed in its label (CH−, CMe−),
+ * or one given to the whole label that no other atom of it takes: C, CMe or CNH2 with a −, whose
+ * hydrogens are written, not CCO2 with one, whose carboxylate takes it (negativeChargeSite). 0 for
+ * any atom but carbon, for a contracted group, and for a carbon with no p orbital free for the ring
+ * (CH2, CMe2).
+ */
+export function ringCarbonCharge(a: Atom): number {
+  if (a.z !== 6) return 0;
+  if (!a.label) return a.charge;
+  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z !== 6) return 0;
+  if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
+  if (!a.charge || labelCharge(a.label)) return head.charge;
+  // (its ring bonds, one of them double: the writer's count)
+  const used = g.atoms.map((_, i) => (i ? 0 : 3));
+  for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
+  const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+}
+
+/**
+ * Whether the charge given to a labeled atom is its ring carbon's, a cyclopentadienide's, however the
+ * ring is drawn (a circle or double bonds), for the molfile writer, a group's SMILES and Expand Label.
+ */
+export function labelChargeOnRing(doc: Doc, a: Atom): boolean {
+  return !!a.label && a.charge < 0 && doc.inOddAromaticRing(a.id) && ringCarbonCharge(a) === a.charge;
 }
 
 /**
@@ -743,6 +775,37 @@ export function captionBase(style: { captionFont: string }): TextBase | undefine
   return f && !/^arial$/i.test(f) ? { font: f } : undefined;
 }
 
+/** How wide text is, for putting it in the middle or at the bottom of its box: the app gives its own fonts' widths (measureText); Arial's otherwise. */
+let boxMeasure: Measure = (t, s, _f, st) => arialWidth(t, s, st.includes('bold'));
+export const setBoxMeasure = (m: Measure): void => { boxMeasure = m; };
+
+/** How far below its box's top a caption's first baseline goes (see InBox): the text laid out as slides lay it out, `base` its placeholder's look. */
+export function inBoxDy(c: Omit<Caption, 'id'>, at: BoxText, base: TextBase | undefined, size: number): number {
+  // (with no text, where its first line will be)
+  const text = c.runs.some((r) => r.text) ? c.runs : [{ text: 'X' }];
+  const lay = layoutText({ ...c, runs: applyBase(text, base), single: PPT_SINGLE }, base?.size ?? size, boxMeasure);
+  const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : base?.size ?? size;
+  const spare = (c.boxH ?? 0) - at.t - at.b - (lay.box.y2 - lay.box.y1);
+  return at.t + (at.anchor === 'ctr' ? spare / 2 : at.anchor === 'b' ? spare : 0) + PPT_ASCENT * first;
+}
+
+/** What a change to a caption must hold for its text to be put in its box again. */
+const IN_BOX_KEYS = ['runs', 'paras', 'wrap', 'boxH', 'fit', 'cols', 'colGap', 'lineHeight', 'lineSpacing', 'inBox'] as const;
+
+/** A caption with its text put where it goes in its box (InBox), the box where it is. */
+export function putInBox<C extends Omit<Caption, 'id'>>(c: C, base: TextBase | undefined, size: number): C {
+  if (!c.inBox || c.boxH === undefined) return c;
+  const dy = inBoxDy(c, c.inBox, base, size);
+  const by = dy - c.inBox.dy;
+  if (Math.abs(by) < 1e-6) return c;
+  // (turned text: along the box's own side, as it turns about its start)
+  const a = ((c.rot ?? 0) * Math.PI) / 180;
+  return { ...c, x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: { ...c.inBox, dy } };
+}
+
+/** A box's margins made bigger or smaller with it. */
+export const scaleInBox = (b: InBox, k: number): InBox => ({ ...b, l: b.l * k, t: b.t * k, r: b.r * k, b: b.b * k, dy: b.dy * k });
+
 export function applyBase(runs: TextRun[], base: TextBase | undefined): TextRun[] {
   if (!base) return runs;
   return runs.map((r) => {
@@ -1009,7 +1072,19 @@ export interface Caption {
    * text) while the box's width, height, fit, direction and turn are unchanged here.
    */
   pbox?: string;
+  /** Slides: where the text sits in its box of height boxH, as PowerPoint puts it there; left out, the text starts at the box's top left corner. */
+  inBox?: InBox;
 }
+
+/** A PowerPoint text box's margins, in points, and which way its text is lined up in it, up and down (Top when left out). */
+export interface BoxText { l: number; t: number; r: number; b: number; anchor?: 'ctr' | 'b' }
+
+/**
+ * Text in a PowerPoint box: `x` and `wrap` of the caption are inside the left and right margins, and
+ * its first baseline is `dy` below the box's top. Text in the middle or at the bottom of its box is
+ * put there again whenever it, or its box, changes (Doc.updateCaption); the box stays where it is.
+ */
+export interface InBox extends BoxText { dy: number }
 
 /**
  * The shape of a highlight: discs and round-ended bands (round), or straight bands with sharp
@@ -1126,6 +1201,8 @@ export type ArrowHead = 'none' | 'full' | 'halfLeft' | 'halfRight';
 export interface Arrow {
   /** Slides: its name in PowerPoint's Selection Pane, where it was given one (not PowerPoint's own "Straight Arrow Connector 3"). */
   name?: string;
+  /** Hidden (Selection Pane): not drawn, printed or picked, but kept and saved (figureHeld lists it with a hidden figure's arrows). */
+  hidden?: boolean;
   /** Auto-Animate Steps: things with the same piece number move as one piece in the slide show (and are one picture in PowerPoint). */
   piece?: number;
   /** Part of a ChemDraw object from PowerPoint: saved back to PowerPoint as that object, which opens in ChemDraw (OleMark). */
@@ -1380,6 +1457,8 @@ export interface Shape {
   lineWidth?: number;
   /** See-through amount of the fill, 0 (solid) to 1 (clear). */
   transparency?: number;
+  /** See-through amount of the outline of a box, oval, line or design shape, 0 (solid) to 1 (clear). */
+  lineTransparency?: number;
 
   /** x1, y1 is the top left corner; for a table x2, y2 follow from its layout and are kept up to date when it changes. */
   x1: number;
@@ -1606,6 +1685,9 @@ export function dataFrameKind(s: Pick<Shape, DataFrameKind>): DataFrameKind | nu
 
 /** Is this shape the invisible frame of a drawing kept as data (its fill and outline aren't its own)? */
 export const isDataFrame = (s: Pick<Shape, DataFrameKind>): boolean => dataFrameKind(s) !== null;
+
+/** Can a click on this shape do something in the slide show (Action Settings)? A design shape, an action button, or a plain box or oval; not a diagram, a table, or a frame round other things. */
+export const takesAction = (s: Shape): boolean => (s.kind === 'geo' || ((s.kind === 'rect' || s.kind === 'oval') && !s.picture && !s.frame)) && !isDataFrame(s);
 
 /**
  * Can this shape be turned to any angle (Slides and Design, and an orbital's lobes anywhere),
@@ -1986,8 +2068,16 @@ const GUIDES_ENTRY = 2;
 type DocGuides = import('./editor/guides').CanvasGuides | null;
 /** The undo entry ('y' kind) that holds the ChemDraw objects kept with the drawing (Doc.kept). */
 const KEPT_ENTRY = 3;
-type KeptObject = { xml: string; refs: Record<string, string> };
-const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+type KeptObject = { xml: string; refs: Record<string, string>; ole?: number };
+const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ ...x, refs: { ...x.refs } }));
+
+/** The kept ChemDraw objects in data from a file or the clipboard: text and names as text, anything else left out. */
+export function soundKept(raw: unknown): KeptObject[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is KeptObject => !!k && typeof k === 'object' && typeof k.xml === 'string'
+    && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'))
+    .map((k) => ({ xml: k.xml, refs: { ...k.refs }, ...(Number.isSafeInteger(k.ole) ? { ole: k.ole } : {}) }));
+}
 /** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
 const keptKeyCache = new WeakMap<KeptObject, string>();
 /** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
@@ -2046,7 +2136,7 @@ export const keptElementId = (xml: string): string | null => /^\s*<[\w:]+[^>]*?\
 export interface AtomWatch { ids: Set<number>; all: boolean }
 
 /** Everything in a drawing, as plain lists (see Doc.contents). */
-export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
+export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[]; kept?: KeptObject[] }
 
 /** What a torsional energy chart was called before it was a chart. */
 const OLD_TORSION_NAME = 'Torsional energy diagram';
@@ -2126,9 +2216,10 @@ export class Doc {
    * ChemDraw objects this program doesn't show but keeps for writing back (plain bracketed groups,
    * chemical properties): each one's XML, and which of the drawing's things ("a12", "s5") the
    * ids in it named, so a writer can point them at those things again. A structure (fragment) is
-   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
+   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts). One that names nothing, read in a
+   * ChemDraw object from PowerPoint, says which object it goes with (`ole`, that object's OleMark id).
    */
-  kept: { xml: string; refs: Record<string, string> }[] = [];
+  kept: KeptObject[] = [];
   /**
    * R/S and E/Z labels from the chemistry engine (not saved, not undone): the window's drawing has
    * live ones, a copy the ones it was made with, and any other drawing (a slide not showing, a
@@ -2324,6 +2415,7 @@ export class Doc {
     this.restores++;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.haptoMemo = null;
     this.longMemo = null;
     this.chartMemo = null;
     forgetAromaticRings(this);
@@ -2942,8 +3034,8 @@ export class Doc {
    * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
    * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
    * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
-   * depth is set to the nearest that reads the other way round in 3-D too (a later turn keeps it),
-   * or dropped (the picture then decides) where none does. Review of #795.
+   * depth is set to agree with the picture in 3-D too, or dropped with its 3-D position when
+   * no depth within reach agrees. Review of #795.
    */
   private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
     // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
@@ -2958,6 +3050,10 @@ export class Doc {
       const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
       const p0 = picture(was), p1 = picture(now);
       if (!p0 || !p1 || p0 === p1) continue;
+      // (nearly in line with the bond, as all are seen edge-on, the picture shows no side: a nudge there changes nothing)
+      const off = (n: number) => Math.abs((now[1][0] - now[0][0]) * (now[n][1] - now[0][1]) - (now[1][1] - now[0][1]) * (now[n][0] - now[0][0])) / (Math.hypot(now[1][0] - now[0][0], now[1][1] - now[0][1]) || 1);
+      const [o1, o2] = [off(2), off(3)].sort((a, b) => a - b).map((d) => d / (this.style.bondLength || 14.4));
+      if (o2 < 0.1 || (o1 < 0.05 && o2 < 0.25)) continue;
       // (E or Z as the picture now shows it)
       const want = p1;
       // the neighbour to set: one that moved (or the first)
@@ -2965,17 +3061,24 @@ export class Doc {
       const L = Math.hypot(was[1][0] - was[0][0], was[1][1] - was[0][1], was[1][2] - was[0][2]) || 1;
       // (the depth nearest the one that puts it in the plane of the bond and the other end's
       // neighbour, so a flat alkene stays flat and a later turn's picture shows what its depths
-      // say; within two bonds of where it was)
+      // say; prefer a change within two bonds of where it was)
       const [e, f, o] = k === 2 ? [now[0], now[1], now[3]] : [now[1], now[0], now[2]];
       const ax = [f[0] - e[0], f[1] - e[1], f[2] - e[2]], ov = [o[0] - e[0], o[1] - e[1], o[2] - e[2]];
       const nrm = [ax[1] * ov[2] - ax[2] * ov[1], ax[2] * ov[0] - ax[0] * ov[2], ax[0] * ov[1] - ax[1] * ov[0]];
       const z0 = now[k][2];
-      const flat = Math.abs(nrm[2]) > 0.05 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
+      const flat = Math.abs(nrm[2]) > 1e-9 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
       const zs = [flat, z0];
       for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
       const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
+      // A foreshortened bond can need a larger change to reach its plane. Nearly edge-on,
+      // the intersection can be arbitrarily far away, so bound this last try as well.
+      if (Number.isFinite(flat) && Math.abs(flat - z0) <= 8 * L && !near.includes(flat)) near.push(flat);
       const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
-      if (best !== now[k][2]) this.updateAtom(four[k], { depth: best });
+      if (best === undefined) this.updateAtom(four[k], { depth: undefined, xyz: undefined });
+      else if (best !== z0) {
+        const a = at[k]!;
+        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
+      }
     }
   }
 
@@ -3060,7 +3163,20 @@ export class Doc {
     const c = this.captions.get(id);
     if (!c) return;
     this.touch('c', id);
-    this.rawSet('c', id, { ...c, ...patch, id });
+    const next: Caption = { ...c, ...patch, id };
+    this.rawSet('c', id, next.inBox && IN_BOX_KEYS.some((k) => k in patch) ? this.inItsBox(next) : next);
+  }
+
+  private inItsBox(c: Caption): Caption {
+    return putInBox(c, c.ph ? this.textStyles?.[c.ph] : undefined, this.style.captionSize);
+  }
+
+  /** The slide's text styles changed (the slide master's): text in the middle or at the bottom of its box is put there again. Not an undo step of its own. */
+  settleText(): void {
+    for (const c of [...this.captions.values()]) {
+      const next = c.ph ? this.inItsBox(c) : c;
+      if (next !== c) this.rawSet('c', c.id, next);
+    }
   }
 
   removeCaption(id: number): void {
@@ -3081,7 +3197,9 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
+    // (a new curve is no longer the arc of an ellipse the last one was, unless it comes with its own)
+    const reshaped = 'bez' in patch && patch.bez !== a.bez && !('ellipse' in patch) && a.ellipse;
+    this.rawSet('r', id, arcInBounds({ ...a, ...patch, ...(reshaped ? { ellipse: undefined } : {}), id }));
   }
 
   removeArrow(id: number): void {
@@ -3186,12 +3304,14 @@ export class Doc {
     return {
       atoms: [...this.atoms.values()].map(clone), bonds: [...this.bonds.values()].map(clone), captions: [...this.captions.values()].map(clone),
       arrows: [...this.arrows.values()].map(clone), shapes: [...this.shapes.values()].map(clone),
+      ...(this.kept.length ? { kept: copyKept(this.kept) } : {}),
     };
   }
 
   /** Put back what `contents` copied, outside the undo history (the slide deck's own history does this). */
   restoreContents(c: Contents): void {
     this.bulk(() => {
+      this.kept = soundKept(c.kept);
       for (const id of [...this.bonds.keys()]) this.rawSet('b', id, null);
       for (const id of [...this.atoms.keys()]) this.rawSet('a', id, null);
       for (const k of ['c', 'r', 's'] as const) for (const id of [...this.mapOf(k).keys()]) this.rawSet(k, id, null);
@@ -3257,18 +3377,25 @@ export class Doc {
   valenceSum(atomId: number): number {
     const a = this.atoms.get(atomId);
     const rad = a ? radicalElectrons(a) : 0;
-    let own = 0, toMetal = 0, aromatic = 0;
+    // An odd ligand bonded to a metal through its middle (η⁵-cyclopentadienyl, η³-allyl, a
+    // carboxylate's O–C–O) counts as the molfile writer writes it, whatever orders its bonds were
+    // drawn with: one Kekulé form, and one atom the anion, with one bond fewer to give (the CH2 at an
+    // allyl's end, the O of a formate), so the drawing's formula is the file's.
+    const hapto = this.haptoWritten();
+    let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
       if (outsideValence(b)) continue;
-      if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
-      else { own += b.order; if (b.order === 1.5) aromatic++; }
+      const order = hapto?.kekule.get(bid) ?? b.order;
+      if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
+      else { own += order; if (order === 1.5) aromatic++; }
     }
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
     // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
-    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
-      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
+    // (a carbon labeled with its H or a group counts as the plain one does)
+    if (a && (aromatic >= 2 && aromaticCarbonIon(a.z, ringCarbonCharge(a), aromatic) && this.inOddAromaticRing(atomId)
+      || !a.label && aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
@@ -3282,74 +3409,19 @@ export class Doc {
       // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
-    // An O or S at the end of a chain bonded η³ to a metal through its middle (a carboxylate's or
-    // dithiocarboxylate's O–C–O, CpFe(η³-O2CH)) is one end of the anion's π-system: it carries no
-    // hydrogen, as the molfile writer writes it (one O the anion, the other C=O), so it shows O, not OH.
-    if (a && own === 1 && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenEnd(atomId)) own += 1;
-    // (and the chain's middle atom drawn with single bonds to both ends, the C of formate drawn O–C–O,
-    // takes the double bond to one end the writer gives it: CH, not CH2)
-    else if (a && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenMiddle(atomId)) own += 1;
     return own + toMetal + rad;
   }
 
   /**
-   * Is the atom the middle of a three-atom chain bonded η³ to a metal, single bonds to both ends,
-   * one end of which is an O, S, Se or Te that takes no hydrogen there (haptoChalcogenEnd)?
+   * The Kekulé forms of the odd ligands bonded to a metal through their middle, as the molfile
+   * writer writes them (chem/hapto-kekule.ts). Worked out once for each version of the drawing.
    */
-  private haptoChalcogenMiddle(atomId: number): boolean {
-    const centres = this.centresOf.get(atomId);
-    if (!centres) return false;
-    return centres.some((cid) => {
-      const c = this.atoms.get(cid);
-      if (!c?.multi || c.variable || c.multi.length !== 3) return false;
-      const ends = c.multi.filter((m) => m !== atomId);
-      const toEnds = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b) && ends.includes(b.a1 === atomId ? b.a2 : b.a1));
-      return toEnds.length === 2 && toEnds.every((b) => b.order === 1) && ends.some((e) => this.haptoChalcogenEnd(e));
-    });
+  private haptoWritten(): HaptoKekule | null {
+    if (!this.centresOf.size) return null;
+    if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: drawnHaptoKekule(this) };
+    return this.haptoMemo.got;
   }
-
-  /**
-   * Is the atom an O, S, Se or Te with one single bond that ends a three-atom chain bonded η³ to a
-   * metal through its middle (valenceSum), one the molfile writer writes out with this atom as the
-   * anion or doubly bonded (toMolfile's solve)? Only where that can be done: no atom of the chain
-   * charged (the writer leaves such a chain as drawn), and the middle atom and the other end each
-   * with room for one more bond by ETA_LIGAND_VALENCE and no double bond out of the chain, so an
-   * O–S–O, O–P(CH3)–O or O–O–O chain keeps the hydrogens it had.
-   */
-  private haptoChalcogenEnd(atomId: number): boolean {
-    const a = this.atoms.get(atomId)!;
-    if (![8, 16, 34, 52].includes(a.z) || a.label || a.charge || a.radical) return false;
-    const centres = this.centresOf.get(atomId);
-    if (!centres) return false;
-    const own = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b));
-    if (own.length !== 1 || own[0].order !== 1) return false;
-    const next = own[0].a1 === atomId ? own[0].a2 : own[0].a1;
-    /** An uncharged atom of the chain, plain or its bare symbol, with room for one more bond (a double bond in the chain). */
-    const room = (id: number, members: number[]) => {
-      const x = this.atoms.get(id);
-      if (!x || x.charge || (x.label && x.label !== SYMBOLS[x.z]) || !Object.hasOwn(ETA_LIGAND_VALENCE, x.z)) return false;
-      let used = 0;
-      for (const bid of this.adj.get(id) ?? []) {
-        const b = this.bonds.get(bid)!;
-        const o = b.a1 === id ? b.a2 : b.a1;
-        if (outsideValence(b) || isMetalAtom(this.atoms.get(o))) continue;
-        if (members.includes(o)) { used += 1; continue; }
-        if (b.order >= 2) return false;
-        used += b.order === 1.5 ? 1 : b.order;
-      }
-      return used + 1 <= ETA_LIGAND_VALENCE[x.z];
-    };
-    return centres.some((cid) => {
-      const c = this.atoms.get(cid);
-      if (!c?.multi || c.variable || c.multi.length !== 3 || !c.multi.includes(next)) return false;
-      const members = c.multi;
-      // (the middle is the atom bonded to both ends: the one this atom is bonded to)
-      const other = members.find((m) => m !== atomId && m !== next)!;
-      if (!(this.adj.get(next) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return (b.a1 === next ? b.a2 : b.a1) === other && !outsideValence(b); })) return false;
-      if (members.some((m) => this.atoms.get(m)?.charge) || !room(next, members) || !room(other, members)) return false;
-      return (this.adj.get(cid) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return isMetalAtom(this.atoms.get(b.a1 === cid ? b.a2 : b.a1)); });
-    });
-  }
+  private haptoMemo: { version: number; got: HaptoKekule | null } | null = null;
 
   /**
    * Does this unlabeled ring N (or P) between two aromatic bonds carry an H, as pyrrole's does and

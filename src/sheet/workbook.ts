@@ -18,7 +18,7 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized } from './evaluate';
+import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
@@ -33,7 +33,7 @@ const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
-import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus } from './refs';
+import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
@@ -841,7 +841,7 @@ export class Sheet {
       if (look) st = mergeStyle(look as CellStyle, st);
     }
     const cf = this.condLook(row, col);
-    if (cf && (cf.fill || cf.color || cf.bold || cf.italic || cf.underline)) {
+    if (cf && (cf.fill || cf.color || cf.bold !== undefined || cf.italic !== undefined || cf.underline !== undefined)) {
       st = mergeStyle(st, { fill: cf.fill, color: cf.color, bold: cf.bold, italic: cf.italic, underline: cf.underline });
     }
     return st;
@@ -3029,7 +3029,8 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
     const key = a.v.toUpperCase();
     return locals.has(key) ? locals.get(key) : named(a.v);
   };
-  const walk = (x: Node): void => {
+  // (`given`: what a LAMBDA called where it is written gets for its parameters)
+  const walk = (x: Node, given?: (RefToken | undefined)[]): void => {
     switch (x.t) {
       case 'fn':
         if (x.name === 'LET' && x.args.length >= 3 && x.args.length % 2 === 1) {
@@ -3049,7 +3050,7 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           // a LAMBDA's parameters hide the LET names they share a name with: they stand for what the call gives
           const parent = locals;
           locals = new Map(parent);
-          for (const p of x.args.slice(0, -1)) if (p.t === 'name') locals.set(p.v.toUpperCase(), undefined);
+          x.args.slice(0, -1).forEach((p, i) => { if (p.t === 'name') locals.set(p.v.toUpperCase(), given?.[i]); });
           walk(x.args[x.args.length - 1]);
           locals = parent;
           break;
@@ -3059,12 +3060,12 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
         }
-        x.args.forEach(walk);
+        x.args.forEach((a) => walk(a));
         break;
-      case 'call': walk(x.f); x.args.forEach(walk); break;
+      case 'call': walk(x.f, x.args.map(ref)); x.args.forEach((a) => walk(a)); break;
       case 'bin': walk(x.l); walk(x.r); break;
       case 'neg': case 'pct': case 'at': walk(x.x); break;
-      case 'arr': x.rows.forEach((r) => r.forEach(walk)); break;
+      case 'arr': x.rows.forEach((r) => r.forEach((a) => walk(a))); break;
       default: break;
     }
   };
@@ -3082,8 +3083,14 @@ const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=
 const VOLATILE = new RegExp(`\\b(?:${VOLATILE_FUNCTIONS.join('|')})\\s*\\(`, 'i');
 /** Functions that can read cells their formula's text does not name. */
 const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
-/** How many times formulas using INDIRECT or OFFSET are worked out again, to catch up with the cells they turned out to read. */
+/** How many times formulas using INDIRECT or OFFSET are worked out again at least, while the references they make go on changing. */
 const VOLATILE_PASSES = 4;
+/** How many formulas are worked out at most in the passes after those (references that never settle, such as OFFSET by a random number, use it once per graph). */
+const CHAIN_WORK = 10_000;
+/** Where an array spilled, to compare. */
+const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
+/** How many links between formulas are followed at most to order the ones using INDIRECT and OFFSET (settleVolatile); past it they keep the order they had. */
+const MADE_LINKS = 4_000_000;
 /**
  * How many times every cell is worked out at most while arrays spill into more or fewer cells:
  * each time can find one more formula reading cells an array spills into (a chain of arrays, each
@@ -3198,6 +3205,8 @@ interface Graph {
   volatile: number[];
   /** Formulas using INDIRECT or OFFSET, whose references can change during a trial. */
   dynamic: number[];
+  /** Set when the formulas using INDIRECT or OFFSET did not settle (settleVolatile), so no more passes are spent on them. */
+  restless?: boolean;
   bounds: { lastRow: number; lastCol: number; lastData: number }[];
 }
 
@@ -3386,11 +3395,12 @@ export class Workbook {
 
   /**
    * Make a change that the person may still turn down (Goal Seek's answer, Solver's): a step like
-   * any other, with a way to take it back as if it had never been made, leaving nothing to undo or
-   * redo. `made` is false when the change altered nothing, so there is no step to take back.
+   * any other, with a way to take it back as if it had never been made: nothing more to undo, and
+   * what could be redone before it can be redone again. `made` is false when the change altered nothing, so there is no step to take back.
    */
   preview<T>(label: string, fn: () => T, before?: Place): { result: T; made: boolean; applied(): boolean; retract(): boolean } {
     const top = this.undoList[this.undoList.length - 1];
+    const undo = this.undoList.slice(), redo = this.redoList.slice();
     const result = this.edit(label, fn, before);
     const entry = this.undoList[this.undoList.length - 1];
     const made = entry !== undefined && entry !== top;
@@ -3404,10 +3414,17 @@ export class Workbook {
         // undone meanwhile (Ctrl+Z while its window stayed open): only the step to redo is left to drop,
         // with the steps made on top of it (they sit under it in the list, having been undone before it)
         const at = this.redoList.indexOf(entry);
-        if (at >= 0) { this.redoList.splice(0, at + 1); return true; }
+        if (at >= 0) {
+          const back = this.redoList.slice(at + 1);
+          this.redoList = [...redo, ...back];
+          this.undoList = undo.slice(0, undo.length - back.length);
+          return true;
+        }
         // something else was done since: the step stays, and the caller puts the cells back by hand
         if (this.undoList[this.undoList.length - 1] !== entry) return false;
-        this.undoList.pop();
+        // (the lists as they were: making the step emptied Redo and, at the limit, pushed the oldest step out)
+        this.undoList = undo;
+        this.redoList = redo;
         for (let i = entry.changes.length - 1; i >= 0; i--) this.applyChange(entry.changes[i], 'before');
         // (counted as a change, so a file saved while the preview showed is known to differ)
         this.edits++;
@@ -4083,41 +4100,143 @@ export class Workbook {
     return changed;
   }
 
+  /** The references INDIRECT and OFFSET make while a formula is worked out, when settleVolatile asks for them. */
+  private madeRefs: { s: Sheet; r: Range }[] | null = null;
+
+  /**
+   * These formulas with each after those it reads, by its text and by what its INDIRECT and OFFSET
+   * pointed at (`made`); the ones reading each other in a ring last, as they were (`ring`: those, and any reading its own cell). Null when there are too many links to follow.
+   */
+  private orderByMade(g: Graph, work: number[], made: Map<number, { s: Sheet; r: Range }[]>): { order: number[]; ring: Set<number> } | null {
+    const place = new Map(work.map((i, at) => [i, at]));
+    const bySheet = new Map<Sheet, { at: Map<number, number>; all: { i: number; row: number; col: number; spill?: Range }[] }>();
+    for (const i of work) {
+      const n = g.nodes[i];
+      if (n.link) continue;
+      let of = bySheet.get(n.s);
+      if (!of) bySheet.set(n.s, (of = { at: new Map(), all: [] }));
+      of.at.set(n.key, i);
+      of.all.push({ i, row: rowOf(n.key), col: colOf(n.key), spill: n.s.spills.get(n.key) });
+    }
+    const arrays = new Map([...bySheet].map(([s, of]) => [s, of.all.filter((x) => x.spill)]));
+    const ring = new Set<number>();
+    const readers = new Map<number, number[]>(), waits = new Uint32Array(work.length);
+    let links = 0;
+    const link = (from: number, to: number) => {
+      if (from === to) { ring.add(from); return; }
+      links++;
+      waits[place.get(to)!]++;
+      const l = readers.get(from);
+      if (l) l.push(to); else readers.set(from, [to]);
+    };
+    for (const i of work) for (const j of g.dependents[i]) if (place.has(j)) link(i, j);
+    for (const [i, refs] of made) {
+      if (!place.has(i)) continue;
+      for (const { s, r } of refs) {
+        const of = bySheet.get(s);
+        if (!of) continue;
+        const cells = (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+        if (cells <= of.all.length) {
+          links += cells;
+          for (let row = r.r1; row <= r.r2; row++) for (let col = r.c1; col <= r.c2; col++) { const from = of.at.get(keyOf(row, col)); if (from !== undefined) link(from, i); }
+        } else {
+          links += of.all.length;
+          for (const x of of.all) if (inRange(r, x.row, x.col)) link(x.i, i);
+        }
+        for (const x of arrays.get(s)!) if (rangesOverlap(x.spill!, r)) link(x.i, i);
+        if (links > MADE_LINKS) return null;
+      }
+    }
+    const out = work.filter((_, at) => !waits[at]);
+    for (let k = 0; k < out.length; k++) for (const j of readers.get(out[k]) ?? []) if (!--waits[place.get(j)!]) out.push(j); // bounded: each formula goes in once
+    if (out.length < work.length) {
+      const done = new Set(out), left = work.filter((i) => !done.has(i));
+      out.push(...left);
+      // (of those left, not the ones that only read a ring: taken off from the last reader back)
+      const inside = new Set(left), into = new Map<number, number[]>(), reads = new Map<number, number>();
+      for (const i of left) for (const j of readers.get(i) ?? []) { const l = into.get(j); if (l) l.push(i); else into.set(j, [i]); reads.set(i, (reads.get(i) ?? 0) + 1); }
+      const ends = left.filter((i) => !reads.get(i));
+      while (ends.length) { // bounded: each formula is taken off once
+        const j = ends.pop()!;
+        inside.delete(j);
+        for (const i of into.get(j) ?? []) { const n = reads.get(i)! - 1; reads.set(i, n); if (!n) ends.push(i); }
+      }
+      for (const i of inside) ring.add(i);
+    }
+    return { order: out, ring };
+  }
+
   /**
    * INDIRECT and OFFSET read cells their formula's text doesn't name, so they may have been
-   * worked out before those cells were. Work them out again, with the formulas that read them, in
-   * the same order, until nothing changes.
+   * worked out before those cells were. Work them out again, with the formulas that read them, each
+   * after the cells it turned out to read, until nothing changes.
    */
   private settleVolatile(g: Graph, roots = g.volatile, held?: Set<string>): void {
     if (!roots.length) return;
-    const todo = new Set<number>();
-    const stack = [...roots];
-    while (stack.length) {
-      const i = stack.pop()!;
-      // (`held`: cells a trial puts values in, which keep them even when they hold formulas)
-      if (todo.has(i) || g.loop[i] || held?.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`)) continue;
-      todo.add(i);
-      for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
-    }
-    const list = [...todo].sort((a, b) => g.rank[a] - g.rank[b]);
-    for (let pass = 0; pass < VOLATILE_PASSES; pass++) {
-      let changed = false;
-      for (const i of list) {
+    // those formulas and the ones that read them, in order
+    const withReaders = (from: number[]): number[] => {
+      const todo = new Set<number>();
+      const stack = [...from];
+      while (stack.length) {
+        const i = stack.pop()!;
+        // (`held`: cells a trial puts values in, which keep them even when they hold formulas)
+        if (todo.has(i) || g.loop[i] || held?.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`)) continue;
+        todo.add(i);
+        for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
+      }
+      return [...todo].sort((a, b) => g.rank[a] - g.rank[b]);
+    };
+    const list = withReaders(roots);
+    /** The cells each formula's INDIRECT and OFFSET pointed at when it was last worked out. */
+    const made = new Map<number, { s: Sheet; r: Range }[]>();
+    let work = list, left = CHAIN_WORK, ordered = false;
+    // (a ring of formulas each reading the next that settles in as many passes as it has formulas is none; one that
+    // goes on changing uses its own result, and shows it)
+    let ring = new Set<number>(), turns = 0;
+    const circular = new Set<number>();
+    const keptRefs = this.madeRefs;
+    // bounded: VOLATILE_PASSES, then until CHAIN_WORK formulas have been worked out
+    for (let pass = 0; pass <= VOLATILE_PASSES + CHAIN_WORK; pass++) {
+      let changed = false, moved = false;
+      const restless: number[] = [];
+      for (const i of work) {
+        if (circular.has(i)) continue;
         const n = g.nodes[i];
         const before = n.s.values.get(n.key);
         const beforeFailure = n.s.chemistryFailures.get(n.key);
         const spillBefore = spilledValues(n.s, n.key);
         const spilledBefore = n.s.spills.get(n.key);
+        this.madeRefs = [];
         this.evaluateNode(n);
+        const had = made.get(i) ?? [], refs = this.madeRefs;
+        if (had.length || refs.length) made.set(i, refs);
+        if (had.length !== refs.length || refs.some((x, k) => x.s !== had[k].s || !sameRange(x.r, had[k].r)) || spillText(spilledBefore) !== spillText(n.s.spills.get(n.key))) moved = true;
         const after = n.s.values.get(n.key);
         // an array whose own cell is the same can still have changed in the cells it spills into
         if (sameShown(before, after) && beforeFailure === n.s.chemistryFailures.get(n.key)
           && sameSpill(spillBefore, spilledValues(n.s, n.key))) continue;
         changed = true;
+        if (ring.has(i)) restless.push(i);
         this.forgetChangedIdentities(n, spilledBefore);
       }
-      if (!changed) break;
+      turns = moved || !restless.length ? 0 : turns + 1;
+      if (turns > ring.size) {
+        for (const i of restless) { const n = g.nodes[i]; circular.add(i); this.unspill(n.s, n.key); n.s.values.set(n.key, ERR.circ()); }
+        turns = 0;
+        continue;
+      }
+      // done when nothing changed, or when each was worked out after the cells it turned out to read
+      if (!changed || (ordered && !moved && !restless.length)) break;
+      if (pass >= VOLATILE_PASSES && (g.restless || (left -= work.length) < 0)) { g.restless = true; break; }
+      // again, in the order the cells read say (only the INDIRECT and OFFSET formulas and their
+      // readers now: a NOW elsewhere changes at every pass)
+      if (!pass) { const dynamic = new Set(g.dynamic); work = withReaders(roots.filter((i) => dynamic.has(i))); }
+      const next = this.orderByMade(g, work, made);
+      ordered = !!next;
+      work = next?.order ?? work;
+      ring = next?.ring ?? ring;
     }
+    this.madeRefs = keptRefs;
     for (const i of list) g.nodes[i].s.valuesGen++;
   }
 
@@ -4727,7 +4846,7 @@ export class Workbook {
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return tree instanceof CellError ? tree : evaluate(shiftTree(tree, row - home.row, col - home.col), host);
+      return tree instanceof CellError ? tree : this.withNames(() => evaluate(shiftTree(tree, row - home.row, col - home.col), host));
     } catch (e) {
       return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
     }
@@ -4745,7 +4864,7 @@ export class Workbook {
     try {
       const host = this.hostFor(s);
       host.home = { row, col };
-      return evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host);
+      return this.withNames(() => evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host));
     } catch (e) {
       return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
     }
@@ -4803,9 +4922,9 @@ export class Workbook {
     this.watching = !!this.tableWatch?.nodes.has(n);
     try {
       if (tree instanceof CellError) v = tree;
-      else if (n.def) v = evaluate(tree, host);
+      else if (n.def) v = this.withNames(() => evaluate(tree, host));
       else {
-        const a = evaluateArg(tree, host);
+        const a = this.withNames(() => evaluateArg(tree, host));
         const block = s.cells.get(n.key)?.array;
         if (block && block.rows * block.cols > 1) v = this.spill(s, n.key, fillBlock(a, block.rows, block.cols));
         else v = isMulti(a) && !block ? this.spill(s, n.key, a) : tidyValue(isBlock(a) ? rowsOf(a)[0][0] : a);
@@ -4907,6 +5026,19 @@ export class Workbook {
   private hosts = new WeakMap<Sheet, EvalHost>();
   /** Names being worked out (a name that uses itself is an error, not a hang). */
   private namesBusy = new Set<DefinedName>();
+  /** How many times a name was found using itself (a name's answer found inside such a loop isn't kept). */
+  private nameLoops = 0;
+  /** The names' answers for the formula being worked out now (withNames); null outside one. */
+  private nameMemo: Map<DefinedName, ReturnType<typeof evaluateArg>> | null = null;
+  /**
+   * Work out one formula (a cell's, or one of conditional formatting, data validation, a dashboard or a preview),
+   * each name it uses once: afresh for each formula, as the cells the names read may have changed since the last one.
+   */
+  private withNames<T>(work: () => T): T {
+    const outer = this.nameMemo;
+    this.nameMemo = new Map();
+    try { return work(); } finally { this.nameMemo = outer; }
+  }
   /** Which molecule each cell of a block holds, kept while the sheets are worked out (DUPLICATE asks once per row). */
   private identityCache = new Map<string, { s: Sheet; R: Range; rows: (string | CellError | null)[][]; failure?: ChemistryEngineError }>();
   /** The keys of identityCache by sheet and column, to forget only the blocks holding cells that changed. */
@@ -5008,6 +5140,7 @@ export class Workbook {
         return out.length ? out : [[null]];
       },
       hasSheet: (name) => !!this.sheetNamed(name),
+      madeRef: (r) => { const s = this.madeRefs && sheetOf(r.sheet); if (s) this.madeRefs!.push({ s, r: refRange(r) }); },
       sameSheet: (a, b) => { const x = sheetOf(a); return !!x && x === sheetOf(b); },
       sumColumn: (sheet, col, r1, r2) => {
         const s = sheetOf(sheet);
@@ -5053,12 +5186,22 @@ export class Workbook {
       name: (nm) => {
         const d = resolveName(this.liveNames(), nm, home);
         if (!d) return undefined;
-        if (this.namesBusy.has(d)) return ERR.ref(`The name ${d.name} refers to itself`);
+        if (this.namesBusy.has(d)) { this.nameLoops++; return ERR.ref(`The name ${d.name} refers to itself`); }
+        // (a name used many times in one formula, or by names it uses, is worked out once for it: names that use the
+        // next 40 times over four levels would otherwise be worked out 40⁴ times; not one
+        // worked out inside a name loop, whose answer depends on where it began. No function here gives a new answer at
+        // each use; one that did, a random number, would have to keep the names that reach it out of this)
+        const memo = this.nameMemo;
+        const kept = memo?.get(d);
+        if (kept !== undefined) return kept;
         const tree = this.parse(d.formula.startsWith('=') ? d.formula : '=' + d.formula);
         if (tree instanceof CellError) return tree;
         this.namesBusy.add(d);
+        const loops = this.nameLoops;
         try {
-          return evaluateArg(tree, h!);
+          const v = evaluateArg(tree, h!);
+          if (memo && this.nameLoops === loops) memo.set(d, v);
+          return v;
         } finally {
           this.namesBusy.delete(d);
         }
