@@ -1773,11 +1773,12 @@ export class SheetView {
           ctx.fillStyle = style.fill;
           ctx.fillRect(x - 1, y - 1, w + 1, h + 1);
         }
-        if (look?.bar) this.drawDataBar(look.bar, x, y, w, h);
+        // (a row too short to hold one, under 4 px, shows none)
+        if (look?.bar && h >= 4) this.drawDataBar(look.bar, x, y, w, h);
         if (look?.icon) { const sz = Math.min(14 * z, h - 4); if (sz > 0) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, sz); }
         if (s.sparklines.length) {
           const sp = sparklineAt(s.sparklines, rr, cc);
-          if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
+          if (sp && h >= 4) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
         }
         contents.push(() => {
         if (cell?.structure) this.drawStructure(cell.structure, x, y, w, h, style, budget);
@@ -2133,6 +2134,7 @@ export class SheetView {
   private drawFilterButton(x: number, y: number, w: number, h: number, on: boolean): void {
     const ctx = this.ctx;
     const s = Math.min(16, h - 4);
+    if (s <= 0) return; // (a row too short to hold it)
     const bx = x + w - s - 3, by = y + h - s - 2;
     ctx.fillStyle = on ? this.accent() : '#f3f4f6';
     ctx.strokeStyle = '#9aa3b5';
@@ -2161,6 +2163,7 @@ export class SheetView {
     const rect = this.cellRect(h.r, h.c);
     if (!rect) return null;
     const size = Math.min(16, rect.h - 4);
+    if (size <= 0) return null;
     return x >= rect.x + rect.w - size - 3 && y >= rect.y + rect.h - size - 2 ? h.c : null;
   }
 

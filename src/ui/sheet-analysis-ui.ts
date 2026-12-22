@@ -743,7 +743,7 @@ export class SheetAnalysis {
   solverWindow(): void {
     const s = this.view.sheet;
     if (!s || s.dashboard) return;
-    const m: SolverModel = modelFromNames(this.wb.names, s) ?? defaultModel();
+    const m: SolverModel = this.keptModels.get(s) ?? modelFromNames(this.wb.names, s) ?? defaultModel();
     const w = this.window('Solver Parameters', 'solver-window');
     const obj = w.ref('Set Objective:', m.objective.replace(/^=/, '') || (s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : ''), undefined, ONE_CELL);
     const goal = w.radios('goal', [['max', 'Max'], ['min', 'Min'], ['value', 'Value Of:']], m.goal);
@@ -859,8 +859,13 @@ export class SheetAnalysis {
     return key(next) !== key(this.wb.names) ? next : null;
   }
 
-  /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step. */
-  private saveSolverModel(s: Sheet, mm: SolverModel): void {
+  /** Models of runs taken back while there were steps to redo: kept here, since a step of their own would clear those. */
+  private keptModels = new WeakMap<Sheet, SolverModel>();
+
+  /** Keep the model on its own (Close, a failed run, Cancel in Solver Results), as one step; after an answer is taken back (`keepRedo`), not over the steps that can be redone. */
+  private saveSolverModel(s: Sheet, mm: SolverModel, keepRedo = false): void {
+    if (keepRedo && this.wb.canRedo()) { this.keptModels.set(s, mm); return; }
+    this.keptModels.delete(s);
     // (the model belongs to the sheet it was set up on; not kept when that sheet or workbook is no longer the one showing)
     if (!this.wb.sheets.includes(s)) return;
     const next = this.solverNames(s, mm);
@@ -909,7 +914,7 @@ export class SheetAnalysis {
       if (finished) return;
       finished = true;
       show(false);
-      this.saveSolverModel(s, m);
+      this.saveSolverModel(s, m, true);
     };
     w.actions('Apply', () => {
       finished = true;

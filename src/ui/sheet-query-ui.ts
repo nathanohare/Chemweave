@@ -26,7 +26,7 @@ import {
   TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
-import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
+import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, wouldReplaceProperty, wouldTrimAdded, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
 import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
@@ -844,13 +844,25 @@ export class SheetQueries {
       const p = sizeProblem(resultRange({ row: 0, col: 0 }, t, 0, false));
       if (p) return p;
     } else if (target.kind === 'here') {
-      const own = place && place.sheet === target.sheet ? place.table : null;
-      const R = resultRange(target.at, t, own ? addedColumns(target.sheet, own, t, old ?? q).length : 0, !!own?.totals);
-      const p = loadProblem(target.sheet, R, own);
-      if (p) return p;
-      const cover = wouldCover(target.sheet, R, own);
-      const trim = wouldTrimAdded(target.sheet, own, t, old ?? q);
-      if (cover || trim) {
+      // (looked at again after each question: a refresh, or rows put in, may have resized or moved the table
+      // while it was open, and what was agreed to must still be what is written)
+      // bounded: every turn past the first waits for the person's answer to a question about a table that changed
+      for (let agreed = ''; ;) {
+        const loaded = wb.queries.find((x) => x.id === q.id) ?? old ?? q;
+        if (place) {
+          place = queryTable(wb, loaded);
+          if (place) target = { kind: 'here', sheet: place.sheet, at: { row: place.table.range.r1, col: place.table.range.c1 } };
+        }
+        const { sheet, at } = target;
+        if (!wb.sheets.includes(sheet)) return `${q.name} was not loaded: the sheet it was going on was deleted.`;
+        const own = place?.table ?? null;
+        const R = resultRange(at, t, own ? addedColumns(sheet, own, t, loaded).length : 0, !!own?.totals);
+        const p = loadProblem(sheet, R, own);
+        if (p) return p;
+        const cover = wouldCover(sheet, R, own) || wouldReplaceProperty(sheet, at, t, own, loaded);
+        const trim = wouldTrimAdded(sheet, own, t, loaded);
+        const asks = JSON.stringify([cover, trim, R, own?.range]);
+        if ((!cover && !trim) || asks === agreed) break;
         const note = cover && trim
           ? `The results would overwrite existing cell data (${cellName(R.r1, R.c1)}:${cellName(R.r2, R.c2)}) and remove rows from columns added to this table by hand. Replace it?`
           : cover
@@ -859,6 +871,8 @@ export class SheetQueries {
         const ok = await ask(cover ? 'Replace the cells?' : 'Remove extra rows?', [], { ok: cover ? 'Replace' : 'Remove', note });
         if (!ok) return false;
         if (this.wb !== wb) return moved;
+        v.commitEdit();
+        agreed = asks;
       }
     }
     const connectionOnly = target.kind === 'none';
@@ -880,7 +894,8 @@ export class SheetQueries {
           own = place && place.sheet === sheet ? place : null;
         }
         // the columns it loaded before the edit tell the ones added by hand, which stay
-        const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: old?.loaded ?? next.loaded, formats: old?.formats ?? next.formats });
+        const was = fresh ? undefined : wb.queries.find((x) => x.id === q.id) ?? old;
+        const got = writeResult(sheet, at, t, own?.table ?? null, { ...next, loaded: was?.loaded ?? next.loaded, formats: was?.formats ?? next.formats });
         if (!own) fitWidths(sheet, at, t);
         errors = got.errors;
         next = { ...next, table: got.table.name, loaded: got.cols, formats: got.formats };
@@ -934,21 +949,24 @@ export class SheetQueries {
    * when the query has gone. It is worked out for `wb`, the workbook the results were read for,
    * which may not be the one showing now.
    */
-  private refreshPlan(wb: Workbook, q: Query, t: QTable, token: symbol): { problem: string } | { label: string; cover: boolean; trim: boolean; write: () => string | null } | null {
+  private refreshPlan(wb: Workbook, q: Query, t: QTable, token: symbol): { problem: string } | { label: string; cover: boolean; trim: boolean; asks: string; write: () => string | null } | null {
     const cur = wb.queries.find((x) => x.id === q.id);
     if (!cur) return null;
     // (results read for steps since changed, or overtaken by a later refresh, would put back what that one wrote)
     if (!this.stillCurrent(wb, q, token)) return { problem: `${q.name} was not refreshed: it was changed or refreshed again while its source was read.` };
     const place = queryTable(wb, cur);
     if (!place) {
-      return { label: 'Refresh', cover: false, trim: false, write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
+      return { label: 'Refresh', cover: false, trim: false, asks: '', write: () => { wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString() } : x))); return null; } };
     }
     const at = { row: place.table.range.r1, col: place.table.range.c1 };
     const R = resultRange(at, t, addedColumns(place.sheet, place.table, t, cur).length, !!place.table.totals);
     const p = loadProblem(place.sheet, R, place.table);
     if (p) return { problem: `${q.name}: ${p}` };
+    const cover = wouldCover(place.sheet, R, place.table) || wouldReplaceProperty(place.sheet, at, t, place.table, cur);
+    const trim = wouldTrimAdded(place.sheet, place.table, t, cur);
     return {
-      label: `Refresh ${q.name}`, cover: wouldCover(place.sheet, R, place.table), trim: wouldTrimAdded(place.sheet, place.table, t, cur),
+      // (`asks`: what a question about it is about, so one whose answer comes after the table changed is asked again)
+      label: `Refresh ${q.name}`, cover, trim, asks: JSON.stringify([cover, trim, R, place.table.range]),
       write: () => {
         const got = writeResult(place.sheet, at, t, place.table, cur);
         wb.setQueries(wb.queries.map((x) => (x.id === q.id ? { ...x, refreshed: new Date().toISOString(), loaded: got.cols, formats: got.formats } : x)));
@@ -978,10 +996,10 @@ export class SheetQueries {
     // cover or remove is judged with it
     const v = this.host.view;
     v.commitEdit();
-    const plan = this.refreshPlan(wb, q, t, token);
+    let plan = this.refreshPlan(wb, q, t, token);
     if (!plan) return null;
     if ('problem' in plan) return plan.problem;
-    if (plan.cover || plan.trim) {
+    while (plan.cover || plan.trim) {
       if (quiet) {
         return plan.cover
           ? `${q.name}: the new results would overwrite cells beside the table. Refresh it individually to replace them.`
@@ -997,6 +1015,14 @@ export class SheetQueries {
       // (the question may have been open while the person went to another workbook, or refreshed or changed the query)
       if (this.wb !== wb) return moved;
       if (!this.stillCurrent(wb, q, token)) return `${q.name} was not refreshed: it was changed or refreshed again while this question was open.`;
+      // worked out again: the table may have been resized or moved meanwhile (asked again when it was)
+      v.commitEdit();
+      const now = this.refreshPlan(wb, q, t, token);
+      if (!now) return null;
+      if ('problem' in now) return now.problem;
+      const same = now.asks === plan.asks;
+      plan = now;
+      if (same) break;
     }
     let said: string | null = null;
     wb.edit(plan.label, () => { said = plan.write(); }, v.place());

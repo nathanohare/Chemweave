@@ -358,6 +358,18 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     expect(wb.canUndo()).toBe(false);
   });
 
+  it('Solver: Cancel gives back what could be redone, and the window still has the model the next time', async () => {
+    const w = solveModel();
+    w.wb.edit('Note', () => w.wb.sheets[0].setInput(5, 3, 'note'));
+    w.wb.undo();
+    button(await solveAgain(w), 'Cancel').click();
+    expect(w.wb.redoLabel).toBe('Note');
+    w.ui.solverWindow();
+    expect(refBoxes(open()).slice(0, 2).map((b) => b.value)).toEqual(['$B$1', '$A$1']);
+    button(open(), 'Close (Keep Model)').click();
+    expect(w.wb.undoLabel).toBe('Solver Model');
+  });
+
   it('Solver: something else edited while the results show: OK still keeps the answer and Undo reaches every step', async () => {
     const { wb, results } = await solve();
     wb.edit('Type', () => wb.sheets[0].setInput(5, 3, 'note'));

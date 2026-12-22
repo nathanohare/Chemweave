@@ -824,8 +824,10 @@ function evolutionary(p: Problem, ctr: Counter): SolveResult {
     });
     // all-different groups: put the values in the order the vector ranks them; groups that share
     // cells are repaired again until they all agree (or a few rounds pass: violation() then says the
-    // answer breaks one, so it is never reported as keeping them)
+    // answer breaks one, so it is never reported as keeping them), or Max Time runs out: many large
+    // groups sharing cells take long to agree
     for (let round = 0; round <= groups.length; round++) {
+      if (round && Date.now() > p.deadline) break;
       let changed = false;
       for (const grp of groups) {
         const order = grp.map((j) => ({ j, v: y[j] })).sort((a, b) => a.v - b.v);

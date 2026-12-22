@@ -65,6 +65,8 @@ export interface EvalHost {
   hammett?(src: { sheet: string | undefined; row: number; col: number } | { smiles: string }, ref: string): HammettResult | CellError;
   /** Does a cell hold a drawn structure (its value is then the structure's SMILES, never a typed formula)? */
   hasStructure?(sheet: string | undefined, row: number, col: number): boolean;
+  /** Told each reference INDIRECT or OFFSET makes while a formula is worked out. */
+  madeRef?(r: RefToken): void;
   /** SUM of one column, rows r1 to r2, from a running total down it; undefined when there is none to use. */
   sumColumn?(sheet: string | undefined, col: number, r1: number, r2: number): number | CellError | undefined;
 }
@@ -83,7 +85,7 @@ export function evaluateArg(n: Node, host: EvalHost): Arg {
   return isBlock(a) ? a : tidyValue(a);
 }
 
-function refRange(r: RefToken): Range {
+export function refRange(r: RefToken): Range {
   const b = r.b ?? r.a;
   return { r1: Math.min(r.a.row, b.row), c1: Math.min(r.a.col, b.col), r2: Math.max(r.a.row, b.row), c2: Math.max(r.a.col, b.col) };
 }
@@ -889,6 +891,11 @@ function blockRef(sheet: string | undefined, r1: number, c1: number, r2: number,
 
 /** OFFSET(reference, rows, columns, [height], [width]): the block moved, and sized. */
 function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
+  const r = offsetRefOf(argNodes, host);
+  if (!isError(r)) host.madeRef?.(r);
+  return r;
+}
+function offsetRefOf(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 3 || argNodes.length > 5) return ERR.value('OFFSET needs a reference, rows and columns, then optionally height and width');
   const base = refOf(argNodes[0], host);
   if (isError(base)) return base;
@@ -909,6 +916,11 @@ function offsetRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
 
 /** INDIRECT("B2"), INDIRECT("Sheet2!A1:C5"), or with FALSE as the second argument "R2C3" (R1C1 style, rows and columns from 1). */
 function indirectRef(argNodes: Node[], host: EvalHost): RefToken | CellError {
+  const r = indirectRefOf(argNodes, host);
+  if (!isError(r)) host.madeRef?.(r);
+  return r;
+}
+function indirectRefOf(argNodes: Node[], host: EvalHost): RefToken | CellError {
   if (argNodes.length < 1 || argNodes.length > 2) return ERR.value('INDIRECT needs the reference as text, and optionally FALSE for R1C1 style');
   const t = scalar(evalNode(argNodes[0], host));
   if (isError(t)) return t;

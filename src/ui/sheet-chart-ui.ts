@@ -428,22 +428,26 @@ export class SheetCharts {
               : null;
     const no = blocked();
     if (no) { this.host.flash(no, 6000); return; }
-    // which cells hold something, so a question answered while more cells filled (as by a background refresh) is asked again
+    // which cells hold something, and what, so a question answered while more cells filled or one changed (as by typing or a background refresh) is asked again
     const filled = (): string => {
       const out: string[] = [];
       for (let r = range.r1; r <= range.r2; r++) {
         for (let col = range.c1; col <= range.c2; col++) {
-          if (cellHoldsContent(sheet.cell(r, col)) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(`${r},${col}`);
+          const cell = sheet.cell(r, col);
+          if (cellHoldsContent(cell) || sheet.spillOwner.has(keyOf(r, col)) || sheet.defAt(r, col)) out.push(JSON.stringify([r, col, cell?.input, cell?.structure?.id, cell?.link]));
         }
       }
       return out.join(' ');
     };
+    // (typing still open goes in first: what the question is about is judged with it)
+    this.view.commitEdit();
     for (let agreed = ''; filled() && filled() !== agreed;) {
       agreed = filled();
       const ok = await ask('Replace the cells?', [], {
         ok: 'Replace',
         note: `The fitted line cells (${rangeName(range)}) would overwrite existing cell data. Replace it?`,
       });
+      if (ok) this.view.commitEdit();
       if (!ok || this.view.wb !== wb || this.view.sheet !== sheet) return;
       const now = blocked();
       if (now) { this.host.flash(now, 6000); return; }
