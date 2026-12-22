@@ -77,7 +77,7 @@ describe('radical dots drawn by Draw Next Intermediate', () => {
     const bond: PushEnd = { kind: 'bond', id: doc.bondBetween(c, cl)!.id };
     for (const to of [c, cl]) {
       const p = pushArrow(doc, plain, bond, { kind: 'atom', id: to })!;
-      doc.edit('arrow', () => doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, pin: pushPins(doc, p), headStyle: 'halfLeft', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }));
+      doc.edit('arrow', () => doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), ...(p.ellipse ? { ellipse: p.ellipse } : {}), pin: pushPins(doc, p), headStyle: 'halfLeft', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }));
     }
     // the app's measure remembers each label by atom (where it was drawn), as the renderer does
     const m = { ...plain, atomBoxes: (a: Atom) => plain.atomBoxes(doc.atoms.get(a.id) ?? a) };

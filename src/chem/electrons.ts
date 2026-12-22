@@ -19,7 +19,7 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
-import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalFormula, tablePosition, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { metalCarbonyl } from './hapto';
@@ -141,13 +141,6 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   // acetonitrile written from its N, an L ligand as NCMe and MeCN are (ibid.)
   NCCH3: { l: 1, x: 0 },
 });
-
-/** The group number of a d-block (or s- or p-block) metal; f-block metals aren't counted. */
-export function groupNumber(z: number): number | null {
-  const p = tablePosition(z);
-  if (!p || p.row > 7) return null;
-  return p.col;
-}
 
 /** The atoms bonded to `id` (through ordinary bonds and through a ring's middle). */
 function neighbours(doc: Doc, id: number): number[] {
