@@ -136,7 +136,7 @@ In a canvas, the **Home** tab starts as a spreadsheet's does, with **Clipboard**
 
 ### The toolbox on the left
 
-In a canvas, the drawing tools run down the left side: select, eraser, bonds, then text, arrows, mechanism symbols, brackets, shapes and mass fragmentation, then rings and templates. A button with a small arrow in its corner holds a set of related tools: click the corner, click the button a second time, or right-click it to see them all. Rest the mouse on any button to see its name and shortcut key. [Canvas](drawing.md) explains each tool.
+In a canvas, the drawing tools run down the left side: select, eraser, bonds, then text, arrows, chemical symbols, brackets, shapes and mass fragmentation, then rings and templates. A button with a small arrow in its corner holds a set of related tools: click the corner, click the button a second time, or right-click it to see them all. Rest the mouse on any button to see its name and shortcut key. [Canvas](drawing.md) explains each tool.
 
 ### The side panel on the right
 
