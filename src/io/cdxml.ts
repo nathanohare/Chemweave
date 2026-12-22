@@ -1713,7 +1713,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const at = (w: { at: number }) => curves[w.at] as Element | undefined;
     const outline = !line ? undefined : at(line) && !fills(at(line)!) ? at(line) : curves.find((c) => !fills(c)) ?? (whole ? at(line) : undefined);
     const along = outline && curves.find((c) => c !== outline && fills(c) && alike(c, outline));
-    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along;
+    const filling = !fill ? undefined : whole && at(fill) && fills(at(fill)!) ? at(fill) : along
+      // (the outline deleted there: the fill, still where it was)
+      ?? (!outline && at(fill) && fills(at(fill)!) ? at(fill) : undefined);
     const cleared = !!fill && !filling && (whole || !curves[fill.at] || !fills(curves[fill.at]));
     if (cleared && !line) return false;
     const drop = (...keys: (keyof Shape)[]) => { for (const k of keys) delete (s as Record<string, unknown>)[k]; };

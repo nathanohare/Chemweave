@@ -35,6 +35,7 @@ import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } fro
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { markupRuns } from '../render/chart-draw';
+import { boxData } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -1092,7 +1093,7 @@ export function captionTexts(doc: Doc): string[] {
     if (plate) for (const t of [...(plate.labels ? plate.lanes.map((l) => l.label) : []), plate.note]) texts.push([{ text: t ?? '' }]);
     if (chart) {
       const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
-      for (const t of [plain(c.title), plain(c.x.title), plain(c.y.title), plain(c.y2?.title), ...c.series.map((s) => s.name)]) texts.push([{ text: t ?? '' }]);
+      for (const t of [plain(c.title), plain(c.x.title), plain(c.y.title), plain(c.y2?.title), ...boxData(chart).map((s) => s.name)]) texts.push([{ text: t ?? '' }]);
     }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)

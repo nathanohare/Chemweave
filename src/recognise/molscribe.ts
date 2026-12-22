@@ -52,6 +52,8 @@ export interface ReadGraph {
    * orders can differ. Missing: taken to be the same order.
    */
   smilesAtoms?: number[];
+  /** How many atoms the decoder wrote in the SMILES, placed or not: a SMILES reader that finds another number dropped or added one, so its atoms can't be matched to the symbols by count. */
+  smilesAtomCount?: number;
 }
 
 /** ImageNet grey: the picture as the encoder wants it (3 × size × size). `rgba` is the picture already cropped and resized to size × size. */
@@ -121,18 +123,18 @@ export async function graphFrom(run: Pick<Runner, 'edges'>, v: Vocab, d: Decoded
     return p ** (1 / len);
   });
   const k = g.symbols.length;
-  if (!k) return { smiles: g.smiles, symbols: [], coords: [], edges: [], atomScores: [], confidence: 0, smilesAtoms: [] };
+  if (!k) return { smiles: g.smiles, symbols: [], coords: [], edges: [], atomScores: [], confidence: 0, smilesAtoms: [], smilesAtomCount: g.smilesAtomCount };
   const h = new Float32Array(k * dim);
   g.indices.forEach((ix, i) => h.set(hidden.subarray(ix * dim, (ix + 1) * dim), i * dim));
   const P = await run.edges(h, k);
   const { edges, edgeScores } = bondsFrom(P, k);
   let prod = 1;
   for (const row of edgeScores) for (const s of row) prod *= s;
-  return { smiles: g.smiles, symbols: g.symbols, coords: g.coords, edges, atomScores, confidence: tokenScore * Math.sqrt(prod), smilesAtoms: g.smilesAtoms };
+  return { smiles: g.smiles, symbols: g.symbols, coords: g.coords, edges, atomScores, confidence: tokenScore * Math.sqrt(prod), smilesAtoms: g.smilesAtoms, smilesAtomCount: g.smilesAtomCount };
 }
 
 /** The decoder's tokens as SMILES, atoms, their places, and where each atom's hidden state is. */
-export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbols: string[]; coords: [number, number][]; indices: number[]; sizes: number[]; smilesAtoms: number[] } {
+export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbols: string[]; coords: [number, number][]; indices: number[]; sizes: number[]; smilesAtoms: number[]; smilesAtomCount: number } {
   const isX = (t: number) => t >= v.offset && t < v.offset + v.maxx;
   const isY = (t: number) => t >= v.offset + v.maxx;
   const isSym = (t: number) => (t >= v.special && t < v.offset) || t === UNK;
@@ -178,7 +180,7 @@ export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbol
       i = j + 2;
     } else i = j;
   }
-  return { smiles, symbols, coords, indices, sizes, smilesAtoms };
+  return { smiles, symbols, coords, indices, sizes, smilesAtoms, smilesAtomCount: atomsWritten };
 }
 
 /** Each pair's bond, averaging both directions (a wedge from a to b is a hash read from b to a's side the other way round). */

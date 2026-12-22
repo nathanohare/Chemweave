@@ -673,9 +673,6 @@ function compareAt(a: MatchObject[], b: MatchObject[], tolerance: number, dx: nu
   return { rows, matched, alike };
 }
 
-/** The most pairs looked at to find how far the copy moved. */
-const MOST_LOOKS = 300_000;
-
 /**
  * How far the copy as a whole may have moved: none, and the median offset of the objects found in
  * both that are alike in every other way (same kind, text, settings and size). Never from the
@@ -691,15 +688,11 @@ function shifts(a: MatchObject[], b: MatchObject[], tolerance: number): { dx: nu
     return index;
   };
   const originals = byLook(a), copies = byLook(b);
-  // (many objects alike in all but how they are turned are each looked at against the others: past this many
-  // looks the offsets found so far give the median, so a drawing of thousands of them stays quick)
-  let looks = 0;
   const uniqueLike = (index: ReturnType<typeof byLook>, o: MatchObject) => {
     const grid = index.get(o.lookKey);
     if (!grid) return undefined;
     let found: MatchObject | undefined;
     for (const p of grid.within(pointBox(sizePoint(o)), tolerance)) {
-      looks++;
       if (unlike(o, p, tolerance) !== 0) continue;
       if (found) return undefined;
       found = p;
@@ -708,7 +701,6 @@ function shifts(a: MatchObject[], b: MatchObject[], tolerance: number): { dx: nu
   };
   const dxs: number[] = [], dys: number[] = [];
   for (const o of a) {
-    if (looks > MOST_LOOKS) break;
     const like = uniqueLike(copies, o);
     if (!like || !uniqueLike(originals, o)) continue;
     const c = centre(o.box), d = centre(like.box);
