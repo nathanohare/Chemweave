@@ -9635,9 +9635,11 @@ export class Editor {
     };
     if (c) hide(c.id);
     const id = c?.id ?? null;
+    const r = this.r;
     const host = {
       host: this.host,
-      view: this.r.view,
+      // (read as it is used: a zoom or a view restored puts a new one in its place)
+      get view() { return r.view; },
       toScreen: (p: Vec) => this.r.toScreen(p),
       measure: (t: string, size: number, family: string, style: string) => measureText(t, size, family, style),
       defaultSize: base?.size ?? st.captionSize,
@@ -9985,9 +9987,11 @@ export class Editor {
     this.r.geoEdit = id;
     doc.dirtyRects.push(shapeBox(s));
     this.requestScene();
+    const r = this.r;
     const host = {
       host: this.host,
-      view: this.r.view,
+      // (read as it is used: a zoom or a view restored puts a new one in its place)
+      get view() { return r.view; },
       toScreen: (p: Vec) => this.r.toScreen(p),
       measure: (t: string, sz: number, family: string, style: string) => measureText(t, sz, family, style),
       defaultSize: size,
@@ -10088,9 +10092,11 @@ export class Editor {
     };
     this.r.tableEdit = { id, table: t0, part };
     repaint(t0);
+    const r = this.r;
     const host = {
       host: this.host,
-      view: this.r.view,
+      // (read as it is used: a zoom or a view restored puts a new one in its place)
+      get view() { return r.view; },
       toScreen: (p: Vec) => this.r.toScreen(p),
       measure: (t: string, sz: number, family: string, style: string) => measureText(t, sz, family, style),
       defaultSize: size,

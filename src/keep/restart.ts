@@ -131,6 +131,8 @@ function setZoom(t: Tab, zoom: number): void {
 
 /** The start of the copies' names one restart makes (so they are told from an earlier restart's). */
 const stemOf = (made: number) => `t${made.toString(36)}`;
+/** Named as a restart's copies are (the stem, the tab's number and its file type), not a file the system puts in folders (.DS_Store, Thumbs.db, desktop.ini). */
+const isCopyName = (name: string) => /^t[0-9a-z]+-[0-9]+\.[0-9a-z]+$/.test(name);
 
 /** Where a damaged list found by the restart made then is set aside, with its copies. */
 const damagedFolder = (made: number) => `${FOLDER}/${GIVEN_UP}/${keyPart(`damaged-${stemOf(made)}`)}`;
@@ -228,6 +230,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   };
   for (const [place, t] of ws.tabs.entries()) await addMainTab(place, t);
   // (a tab changed while another was being copied: re-copy it, or copy a previously skipped tab that became dirty)
+  let settled = false;
   for (let pass = 0; pass < 3; pass++) {
     for (const t of ws.tabs) if (t.mode !== 'si') ws.noteChange(t);
     let changed = false;
@@ -243,7 +246,15 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
         await copyTab(t, tabs[idx], idx);
       }
     }
-    if (!changed) break;
+    if (!changed) { settled = true; break; }
+  }
+  // (still changing after those passes, as a program writing into it through the live link can: what it holds now isn't in its copy)
+  if (!settled) {
+    for (const t of ws.tabs) {
+      if (t.windowOf || t.mode === 'si') continue;
+      ws.noteChange(t);
+      if (t.dirty && (!at.has(t) || ws.token(t) !== seenToken.get(t)) && !lost.includes(t.name)) lost.push(t.name);
+    }
   }
   // other windows of a document or workbook (View ▸ New Window): opened again from their file's tab, then put back in their place
   for (const [place, t] of ws.tabs.entries()) {
@@ -262,22 +273,48 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   const l = ws.split ? at.get(ws.split.left) : undefined, r = ws.split ? at.get(ws.split.right) : undefined;
   if (l !== undefined && r !== undefined) list.split = [l, r];
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(list));
-  await tidy(store, list);
+  await tidy(store, list, earlier);
   return lost;
 }
 
-/** Delete the copies in the folder that the list doesn't name (lists set aside, in folders of their own, stay). */
-async function tidy(store: KeepStore, list: RestartList): Promise<void> {
-  const named = new Set(list.tabs.flatMap((t) => (t.copy ? [t.copy] : [])));
+/** The copies a list names. */
+const copiesIn = (l: RestartList | null | undefined): string[] => (l?.tabs ?? []).flatMap((t) => (t.copy ? [t.copy] : []));
+/** A file a stopped save left half written: no copy. */
+const halfWritten = (name: string) => name.startsWith('.~saving.') || name.endsWith('.saving');
+
+/**
+ * Once a restart's list is written: its own files that the list doesn't name go, as do those an
+ * earlier list named that this one doesn't, and files left half written. Other copies are from an
+ * update that stopped before its list was: they stay for the next start, which sets them aside and
+ * says so (setAsideUnlisted).
+ */
+async function tidy(store: KeepStore, list: RestartList, was?: RestartList | null): Promise<void> {
+  const named = new Set(copiesIn(list)), old = new Set(copiesIn(was));
+  const mine = `${stemOf(list.made)}-`;
   for (const f of await store.list(FOLDER).catch(() => [])) {
-    if (!f.folder && f.name !== LIST && !named.has(f.name)) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+    if (f.folder || f.name === LIST || named.has(f.name)) continue;
+    if (f.name.startsWith(mine) || old.has(f.name) || halfWritten(f.name)) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
   }
 }
 
-/** Delete the list and its copies (lists set aside stay). */
+/** Delete the list and every copy (lists set aside stay). */
 async function clear(store: KeepStore): Promise<void> {
   for (const f of await store.list(FOLDER).catch(() => [])) {
     if (!f.folder) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+  }
+}
+
+/**
+ * A list is done with (or `keep` has been written in its place): the copies it names go, and the
+ * list itself when nothing takes its place. A copy it doesn't name was written by an update that
+ * stopped before its own list was: nothing here has opened it, so it stays (setAsideUnlisted). A
+ * file a stopped save left half written is no copy, and goes too.
+ */
+async function letGo(store: KeepStore, was: RestartList, keep?: RestartList): Promise<void> {
+  const stays = new Set(copiesIn(keep));
+  const goes = new Set(copiesIn(was).filter((c) => !stays.has(c)));
+  for (const f of await store.list(FOLDER).catch(() => [])) {
+    if (!f.folder && (f.name === LIST ? !keep : halfWritten(f.name) || goes.has(f.name))) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
   }
 }
 
@@ -311,7 +348,7 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
   const aside: RestartList = { ...list, tabs: [...(before?.tabs ?? []), ...moved], active: -1 };
   delete aside.split;
   if (moved.some((t) => t.copy) || !before) await putText(store, listKey, JSON.stringify(aside));
-  if (!left.length) { await clear(store); return { to, left: false }; }
+  if (!left.length) { await letGo(store, list); return { to, left: false }; }
   const stays: RestartList = { ...list, tabs: left, active: -1, asideTries: (list.asideTries ?? 0) + 1 };
   delete stays.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(stays));
@@ -327,9 +364,9 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
  */
 async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number): Promise<string> {
   const to = damagedFolder(now);
-  // (a half-written copy left by a save that stopped, .~saving.<name>, can't be read through the
-  // store, and is no copy: it is left where it is)
-  const files = (await store.list(FOLDER)).filter((f) => !f.folder && f.name !== LIST && !f.name.startsWith('.~saving.'));
+  // (a half-written copy left by a save that stopped, .~saving.<name>, or a file of the system's
+  // may not be readable through the store, and is no copy: it is left where it is)
+  const files = (await store.list(FOLDER)).filter((f) => !f.folder && isCopyName(f.name));
   const got: [string, Uint8Array][] = [];
   for (const f of files) {
     const b = await getChecked(store, `${FOLDER}/${f.name}`);
@@ -340,6 +377,34 @@ async function setAsideDamaged(store: KeepStore, bytes: Uint8Array, now: number)
   for (const [name] of got) await store.remove(`${FOLDER}/${name}`).catch(() => {});
   await store.remove(`${FOLDER}/${LIST}`).catch(() => {});
   return to;
+}
+
+/**
+ * Copies that no list names (an update stopped after copying unsaved tabs, before its list was
+ * written) go into restart/given-up/unlisted-<when>/, where nothing deletes them. `was` is the list
+ * this start read: what it names is not theirs, even a file that couldn't be deleted. Returns that
+ * folder's key, or undefined when there are none. A copy that can't be read stays, for the next
+ * start; so does everything when a list is there that can't be read, as it may name them. A file
+ * not named as copies are isn't one: it is left alone, and nothing is said about it.
+ */
+async function setAsideUnlisted(store: KeepStore, was: RestartList | null, now: number): Promise<string | undefined> {
+  const bytes = await getChecked(store, `${FOLDER}/${LIST}`);
+  const list = bytes ? parseRestart(new TextDecoder().decode(bytes)) : null;
+  if (bytes && !list) return undefined;
+  const named = new Set([...copiesIn(was), ...copiesIn(list)]);
+  const to = `${FOLDER}/${GIVEN_UP}/${keyPart(`unlisted-${stemOf(now)}`)}`;
+  let any = false;
+  for (const f of await store.list(FOLDER)) {
+    if (f.folder || named.has(f.name) || !isCopyName(f.name)) continue;
+    try {
+      const b = await getChecked(store, `${FOLDER}/${f.name}`);
+      if (!b) continue;
+      await store.put(`${to}/${f.name}`, b);
+      any = true;
+    } catch { continue; }
+    await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+  }
+  return any ? to : undefined;
 }
 
 /** The restart list kept before an update, or null (none, or not readable). */
@@ -414,11 +479,11 @@ export async function settleRestart(store: KeepStore): Promise<void> {
   const list = await readList(store);
   if (!list || !list.tabs.some((t) => t.unsecured)) return;
   const rest = list.tabs.filter((t) => !t.unsecured);
-  if (!rest.length) { await clear(store); return; }
+  if (!rest.length) { await letGo(store, list); return; }
   const keep: RestartList = { ...list, tabs: rest, active: -1 };
   delete keep.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
-  await tidy(store, keep);
+  await letGo(store, list, keep);
 }
 
 /**
@@ -445,12 +510,13 @@ export async function forgetRestart(store: KeepStore, made?: number): Promise<vo
   }
   const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));
   // (a list naming no copies is kept only to say where a damaged earlier list was set aside)
-  if (!keep.length && !list.damaged) { await clear(store); return; }
+  // (nor a copy left by an update that stopped before its list was written: the next start sets it aside)
+  if (!keep.length && !list.damaged) { await tidy(store, { ...list, tabs: [] }, list); await store.remove(`${FOLDER}/${LIST}`).catch(() => {}); return; }
   // (the tries made so far and the note about why it didn't install stay with the tabs that stay; the tab positions no longer match, so the split goes)
   const back: RestartList = { ...list, tabs: keep, active: -1 };
   delete back.split;
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(back));
-  await tidy(store, back);
+  await tidy(store, back, list);
 }
 
 export interface RestartResult {
@@ -473,6 +539,8 @@ export interface RestartResult {
   note?: string;
   /** A damaged list from an earlier restart was set aside, with its copies, in this folder of the keep folder. */
   damaged?: string;
+  /** Copies no list named (an update that stopped before its list was written) were set aside in this folder of the keep folder. */
+  unlisted?: string;
   /** The list was tried too often: it was set aside, with its copies, in the keep folder's `aside`. */
   gaveUp?: boolean;
   aside?: string;
@@ -483,11 +551,18 @@ export interface RestartResult {
 /**
  * The first start after an update: open the tabs kept for it, as they were, then forget the list
  * (once the recovery copies have the unsaved tabs). Null when there was nothing kept. Unsaved
- * copies that can't be opened stay for the next start.
+ * copies that can't be opened stay for the next start; those no list names are set aside.
  */
-export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks: RestartHooks): Promise<RestartResult | null> {
+export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks: RestartHooks, now = Date.now()): Promise<RestartResult | null> {
   const list = await readList(store);
-  if (!list) return null;
+  const got = list ? await reopenList(ws, store, hooks, list) : null;
+  const unlisted = await setAsideUnlisted(store, list, now).catch(() => undefined);
+  if (!unlisted) return got;
+  // (with nothing else to say there was no restart to speak of: the recovery copies of the app that stopped are still offered)
+  return { ...(got ?? { opened: 0, missing: [], moved: [], separate: [], failed: [], made: 0, noTabs: true }), unlisted };
+}
+
+async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, list: RestartList): Promise<RestartResult | null> {
   const tries = (list.tries ?? 0) + 1;
   if (tries > MAX_TRIES) {
     // a copy that couldn't be read to set it aside, tried at MAX_TRIES starts: left alone from now on
@@ -646,9 +721,9 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   if (keepIdx.length) {
     const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, unsecured: unsecured.includes(i) ? true : undefined })), active: -1, tries };
     await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
-    await tidy(store, keep);
+    await letGo(store, list, keep);
   } else {
-    await clear(store);
+    await letGo(store, list);
   }
   return { opened: opened.filter((t) => t).length, missing, moved, separate, failed: failed.map((i) => list.tabs[i].name), made: list.made, ...(list.note ? { note: list.note } : {}), ...(list.damaged ? { damaged: list.damaged } : {}), ...(list.tabs.length || !list.damaged ? {} : { noTabs: true }) };
 }

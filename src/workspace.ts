@@ -103,6 +103,8 @@ interface OpenAt {
   /** Asked as the tab opened would come to the front: true keeps it behind (and sets `kept`). */
   keepBehind?: () => boolean;
   kept?: boolean;
+  /** Set when the tab opened isn't the file itself (a damaged drawing opened anyway). */
+  notTheFile?: boolean;
 }
 
 export interface WorkspaceHooks {
@@ -474,8 +476,6 @@ export class Workspace {
   private quiet = false;
   /** Tabs a command still working will come back to (File > Import > Import Structures from PDF): never replaced by a new tab. */
   private held: Tab[] = [];
-  /** The last file opened wasn't the file itself (a damaged drawing opened anyway, a picture as a new drawing). */
-  private notTheFile = false;
   private nextId = 1;
 
   constructor(public host: Doc, private hooks: WorkspaceHooks) {
@@ -967,7 +967,6 @@ export class Workspace {
       return true;
     };
     if (alreadyOpen()) return true;
-    this.notTheFile = false;
     const ext = extensionOf(file);
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
@@ -1020,7 +1019,7 @@ export class Workspace {
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
       const kept: FileRef = recovered ? { kind: 'none' } : ref;
-      this.notTheFile = !!recovered;
+      at.notTheFile = !!recovered;
       if (ok && kept.kind === 'path' && !this.quiet) this.hooks.remember?.(kept.path);
       else if (ok && kept.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(kept.handle);
       const made = at.made ?? this.active;
@@ -1269,7 +1268,7 @@ export class Workspace {
     }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
     // (reloading a file that has been damaged since, say)
-    const own = !this.notTheFile;
+    const own = !at.notTheFile;
     const old = rep;
     if (own) {
       t.ref = as.ref;

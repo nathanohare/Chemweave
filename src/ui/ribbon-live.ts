@@ -330,7 +330,8 @@ export class RibbonLive {
   private ribbonShown(): boolean {
     const el = this.editing?.el;
     if (!el?.isConnected || el.closest('[hidden]')) return false;
-    return typeof el.checkVisibility !== 'function' || el.checkVisibility();
+    // (the File page leaves the ribbon in its place with visibility: hidden, which counts only when asked for)
+    return typeof el.checkVisibility !== 'function' || el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions);
   }
 
   private clearMarks(): void {

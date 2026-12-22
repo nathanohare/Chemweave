@@ -737,9 +737,9 @@ export class DocumentMode {
     return ed.text.slice(ed.start, ed.end);
   }
 
-  /** The Assistant: the document's body text, cut at `max` characters. */
-  documentText(max = 20000): string {
-    return this.file ? this.file.ed.text.slice(0, max) : '';
+  /** The Assistant: the document's body text, whole (what is sent is cut, and said to be, by cappedText). */
+  documentText(): string {
+    return this.file ? this.file.ed.text : '';
   }
 
   /** The last step of Undo in what is being typed in now, to tell whether anything was done since (the Assistant's Undo). */

@@ -12,6 +12,7 @@ import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
+import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
@@ -2648,7 +2649,12 @@ export class SheetMode {
     } else if (got.own) {
       try {
         const o = JSON.parse(got.own);
-        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, wb);
+        if (o?.kind === OWN_KIND) {
+          block = reviveBlock(o.block, o.book, wb);
+          const drawn = (x: CellBlock) => x.cells.reduce((n, row) => n + row.filter((c) => c?.structure).length, 0);
+          const lost = drawn(o.block) - drawn(block);
+          if (lost) this.host.flash(`${lost === 1 ? 'A structure' : `${lost} structures`} on the clipboard could not be read, so ${lost === 1 ? 'its cell is' : 'their cells are'} pasted without ${lost === 1 ? 'it' : 'them'}.`, 7000);
+        }
       } catch {
         block = null;
       }
@@ -3452,11 +3458,17 @@ export function ownClipText(block: CellBlock, wb: Workbook): string {
  * is pasted with it, as from a copy that never left the program.
  */
 export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+  // (another program can write to the clipboard under this name: cells that aren't laid out as ours are not taken)
+  const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1;
+  if (!count(b.rows) || !count(b.cols) || b.cells.length > b.rows || b.cells.some((row) => !Array.isArray(row) || row.length > b.cols)) throw new Error('not cells copied here');
   const out: CellBlock = {
     ...b,
     cells: b.cells.map((row) => row.map((c) => {
-      if (!c) return undefined;
-      const out = { ...c, structure: c.structure ? makeStructure(c.structure.contents, c.structure.source) : undefined };
+      if (!c || typeof c !== 'object') return undefined;
+      // (a structure only when every object in it is sound, as a drawing pasted is checked)
+      const drawn = c.structure ? soundContents(c.structure.contents) : null;
+      const out = { ...c, structure: drawn ? makeStructure(drawn, c.structure!.source) : undefined };
+      if (out.input !== undefined && typeof out.input !== 'string') delete out.input;
       // (a rich value's pointer only as a whole number from 1, and its input only as text)
       const rich = c.rich as { vm?: unknown; input?: unknown } | undefined;
       if (rich !== undefined && !(rich && typeof rich === 'object' && Number.isInteger(rich.vm) && (rich.vm as number) >= 1 && (rich.input === undefined || typeof rich.input === 'string'))) delete out.rich;
