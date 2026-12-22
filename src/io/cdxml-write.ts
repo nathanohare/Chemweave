@@ -27,6 +27,7 @@ import { readMark } from '../chem/label-marks';
 import { labelIsotopeAtom, labelMarksGoTo, withLabelCharge } from '../chem/label-own-marks';
 import { laterJoinValence, metalEnds } from '../chem/later-joins';
 import { layoutText, SINGLE } from '../text/layout';
+import { asDrawn, hybridAtomTag, hybridBondTag, hybridFileCharge } from '../chem/hybrid';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies, loneIon } from '../chem/species';
@@ -36,7 +37,7 @@ import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
@@ -1218,7 +1219,7 @@ class CdxmlWriter {
 
   /** A contracted label keeps the SMILES of its group in a hidden tag (ChemDraw sees the inner fragment). */
   private atomGroup(n: Element, a: Atom): void {
-    for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG, TURN_MORPH_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
+    for (const c of kids(n)) if (c.nodeName === 'objecttag' && [GROUP_TAG, ALT_TAG, MAP_TAG, FOCAL_TAG, ECOUNT_TAG, TURN_MORPH_TAG, HYBRID_TAG].includes(c.getAttribute('Name') ?? '')) n.removeChild(c);
     // (with the label it belongs to: a label retyped in ChemDraw no longer takes this group)
     // (and the text the label is written as, which can differ: OMe running left is MeO, CO2 with a charge CO2−)
     // (read from the label's text as written here, the way the reader matches it: a label kept as
@@ -1231,6 +1232,7 @@ class CdxmlWriter {
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
     if (a.focal) n.appendChild(this.el('objecttag', { TagType: 'String', Name: FOCAL_TAG, Value: 'yes', Visible: 'no' }));
     if (a.ecount && Object.keys(a.ecount).length) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ECOUNT_TAG, Value: JSON.stringify(a.ecount), Visible: 'no' }));
+    if (a.hybrid) n.appendChild(this.el('objecttag', { TagType: 'String', Name: HYBRID_TAG, Value: hybridAtomTag(a), Visible: 'no' }));
     if (a.turnMorph) { const v = this.morphValue(a.turnMorph); if (v) n.appendChild(this.el('objecttag', { TagType: 'String', Name: TURN_MORPH_TAG, Value: v, Visible: 'no' })); }
     this.highlightTag(n, a.highlight, a.hl);
   }
@@ -1446,7 +1448,7 @@ class CdxmlWriter {
   private nodeCore(n: Element, a: Atom, holder?: Element): void {
     const labelled = a.label !== null;
     this.set(n, 'Element', !labelled && a.z !== 6 ? a.z : labelled ? n.getAttribute('Element') : null);
-    this.set(n, 'Charge', a.charge || null);
+    this.set(n, 'Charge', (a.hybrid ? hybridFileCharge(a) : a.charge) || null);
     this.set(n, 'Isotope', a.isotope || null);
     this.set(n, 'color', this.colorAttr(a.color));
     this.set(n, 'LabelSize', a.s && a.s !== 1 ? f2(a.s * this.doc.style.labelSize) : null);
@@ -1458,7 +1460,7 @@ class CdxmlWriter {
     // off, both go, or are "no" where the fragment, page or document turns them on
     const show = !!a.showCarbon && !labelled;
     for (const k of CARBON_ATTRS) this.set(n, k, show ? 'yes' : !labelled && a.z === 6 && this.onAbove(n, k, holder) ? 'no' : null);
-    this.set(n, 'Radical', a.radical ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
+    this.set(n, 'Radical', a.radical && a.hybrid !== true ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
     // a ring-fusion H drawn as a filled (toward the viewer) or hashed (away) dot
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
     this.set(n, 'HDash', a.hDot === 'dash' ? 'yes' : null);
@@ -2261,7 +2263,9 @@ class CdxmlWriter {
     this.set(e, 'BondSpacing', own ? String(+w.bondSpacing.toFixed(2)) : null);
   }
 
-  private patchBond(e: Element, b: Bond, o?: Bond | null): void {
+  private patchBond(e: Element, kept: Bond, was?: Bond | null): void {
+    // (a hybrid's bond goes out as it is drawn, its own order in our tag)
+    const b = asDrawn(kept), o = was && asDrawn(was);
     const fileB = e.getAttribute('B');
     e.setAttribute('B', this.nodeId(b.a1));
     e.setAttribute('E', this.nodeId(b.a2));
@@ -2282,13 +2286,14 @@ class CdxmlWriter {
       let display = DISPLAY[b.display] ?? null;
       if (b.display === 'hydrogen' || b.display === 'ionic') { display = 'Dash'; look.display = b.display; }
       else if (b.display === 'wavyWedge') { display = 'Wavy'; look.display = b.display; }
-      const line2 = b.order === 2 && b.display !== 'dative' && !look.display ? b.line2 : undefined;
+      // (a triple bond's dashed third line only in our tag: ChemDraw has none, and draws a plain triple bond)
+      const line2 = (b.order === 2 || b.order === 3) && b.display !== 'dative' && !look.display ? b.line2 : undefined;
       if (line2) look.line2 = line2;
       // (a dative, hydrogen or ionic look takes the place of a partial bond's order)
       if (b.order === PARTIAL && (b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic')) look.order = PARTIAL;
       this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : (b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : orderAttr(b.order)));
       this.set(e, 'Display', display);
-      this.set(e, 'Display2', dashed || line2 === 'dash' ? 'Dash' : null);
+      this.set(e, 'Display2', dashed || (b.order === 2 && line2 === 'dash') ? 'Dash' : null);
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);
       if (look.display || look.line2 || look.order) e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify(look), Visible: 'no' }));
     }
@@ -2298,7 +2303,7 @@ class CdxmlWriter {
     const fileDisplay = e.getAttribute('Display');
     if (fileDisplay && /^(Wedge|WedgedHash|HollowWedge|WavyWedge)End$/.test(fileDisplay)) e.setAttribute('Display', fileDisplay.replace(/End$/, 'Begin'));
     // (ChemDraw's Right is on the left of B to E as drawn, y running down)
-    const dp = b.order === 2 || b.order === 1.5 ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
+    const dp = b.order === 2 || b.order === 1.5 || (b.order === 3 && b.line2) ? { left: 'Right', right: 'Left', center: 'Center', auto: null }[b.dpos] : null;
     this.set(e, 'DoublePosition', dp);
     this.set(e, 'color', this.colorAttr(b.color));
     this.bondWidthAttrs(e, b);
@@ -2309,6 +2314,8 @@ class CdxmlWriter {
     if (b.spokes) e.appendChild(this.el('objecttag', { TagType: 'String', Name: SPOKES_TAG, Value: 'yes', Visible: 'no' }));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FACE_GUESSED_TAG) e.removeChild(c);
     if (b.faceGuessed) e.appendChild(this.el('objecttag', { TagType: 'String', Name: FACE_GUESSED_TAG, Value: 'yes', Visible: 'no' }));
+    for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === HYBRID_TAG) e.removeChild(c);
+    if (kept.hybrid) e.appendChild(this.el('objecttag', { TagType: 'String', Name: HYBRID_TAG, Value: hybridBondTag(kept), Visible: 'no' }));
     for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === SHAPE_WAVY_TAG) e.removeChild(c);
     if (b.shapeWavy && b.display === 'wavy') e.appendChild(this.el('objecttag', { TagType: 'String', Name: SHAPE_WAVY_TAG, Value: 'yes', Visible: 'no' }));
     this.bondStereo(e, b, true);

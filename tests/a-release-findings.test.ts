@@ -8,7 +8,7 @@ import { ENERGY_DEFAULTS, EnergyData, plotFromBox, putEnergy } from '../src/desi
 import { POINTS } from '../src/editor/arrange';
 import { repeatGroups } from '../src/chem/polymer';
 import { bracketsAround, shapeBox } from '../src/objects';
-import { countElectrons } from '../src/chem/electrons';
+import { countElectrons, ligandKey } from '../src/chem/electrons';
 import { captionTexts, structures } from '../src/cli/ops';
 import type { Series } from '../src/sheet/chart';
 import { newChartBox } from '../src/sheet/chart-box';
@@ -76,6 +76,21 @@ describe('a contracted ligand kept as its anion', () => {
     // salen is a dianion, L2X2: [Fe(salen)]+ is iron(III)
     expect(complex(3, 'salen', '[O-]c1ccccc1C=NCCN=Cc1ccccc1[O-]', 1)).toMatchObject({ oxidation: 3, charge: 1 });
   });
+  it('given by an arrow, keeps the type and charge set by hand in a saved file', () => {
+    // (three acac⁻ by arrows, set to LX with no charge on the complex; the file has them under the type they were read as, L)
+    const doc = new Doc();
+    let m = 0;
+    doc.edit('Draw', () => {
+      m = doc.addAtom(0, 0, 26, { charge: 3, ecount: { charge: 0, types: { 'acac|L': 'LX' } } }).id;
+      for (let i = 0; i < 3; i++) {
+        const a = doc.addAtom(Math.cos((i * 2 * Math.PI) / 3) * L, Math.sin((i * 2 * Math.PI) / 3) * L, 6, { label: 'acac', group: '[O-]C(C)=CC(C)=O' });
+        doc.addBond(a.id, m, 1, 'dative');
+      }
+    });
+    const c = countElectrons(doc, m)[0];
+    expect({ oxidation: c.oxidation, dn: c.dn, electrons: c.electrons, charge: c.charge }).toEqual({ oxidation: 3, dn: 5, electrons: 17, charge: 0 });
+    expect(c.ligands.map((r) => [r.type, r.count, ligandKey(r)])).toEqual([['LX', 3, 'acac|L']]);
+  });
 });
 
 /** CH3-[CH2]n-CH3 drawn flat with square brackets `tall` points past the CH2 above and below. */
@@ -91,8 +106,8 @@ function chain(label: string, tall: number): Contents {
 }
 
 describe('repeat brackets of two structures at one level of an energy diagram', () => {
-  const diagram = (tall: number) => {
-    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, tall) }, { label: 'P', g: -5 - i }] })) };
+  const diagram = (tall: number, second = tall) => {
+    const data: EnergyData = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 260, h: 150, paths: ['4', '6'].map((n, i) => ({ name: `P${i}`, color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'TS', g: 12, drawn: chain(n, i ? second : tall) }, { label: 'P', g: -5 - i }] })) };
     const doc = new Doc();
     let id = 0;
     doc.edit('Energy', () => { id = putEnergy(doc, POINTS, data, { x: 100, y: 100 }); });
@@ -121,7 +136,8 @@ describe('repeat brackets of two structures at one level of an energy diagram', 
   });
 
   it('keep them in a diagram saved with one structure over the other', async () => {
-    const { doc, id, again } = diagram(17);
+   for (const [first17, second17] of [[17, 17], [17, 6], [6, 17]]) {
+    const { doc, id, again } = diagram(first17, second17);
     // (as they were drawn before: the second one's atoms one bond length from the first one's)
     doc.edit('Move', () => {
       const [first, second] = doc.shapes.get(id)!.frame!.speciesAtoms!, y = (ids: number[]) => doc.atoms.get(ids[0])!.y;
@@ -131,11 +147,45 @@ describe('repeat brackets of two structures at one level of an energy diagram', 
       for (const s of mark) doc.updateShape(s.id, { y1: s.y1 + dy, y2: s.y2 + dy });
       doc.moveAtoms(second, 0, dy);
     });
-    expect(held(doc)).not.toEqual(ONE_EACH);
-    again();
-    expect(await formulas(doc, id)).toEqual(BOTH);
-    expect(held(doc)).toEqual(ONE_EACH);
+    for (let i = 0; i < 2; i++) {
+      again();
+      expect(await formulas(doc, id)).toEqual(BOTH);
+      expect(held(doc)).toEqual(ONE_EACH);
+    }
+   }
   });
+
+  it('are not doubled when a structure is deleted and drawn again with another level', async () => {
+    for (const tall of [6, 17]) for (const which of [0, 1]) {
+      const { doc, id, again } = diagram(tall);
+      doc.edit('Delete', () => { for (const x of doc.shapes.get(id)!.frame!.speciesAtoms![which]) doc.removeAtom(x); });
+      for (let i = 0; i < 3; i++) {
+        again();
+        expect(await formulas(doc, id)).toEqual(BOTH);
+        expect(held(doc)).toEqual(ONE_EACH);
+      }
+    }
+  });
+
+  it('do not count for the other structure once an atom is moved out of them, or one of them is deleted', async () => {
+    const byHand: ((doc: Doc, g: ReturnType<typeof repeatGroups>[number]) => void)[] = [
+      (doc, g) => doc.moveAtoms(g.inner, 0, 9), (doc, g) => doc.moveAtoms(g.inner, 0, -40), (doc, g) => doc.removeAtom(g.inner[0]),
+      (doc, g) => doc.removeShape(g.other.id), (doc, g) => doc.removeShape(g.label.id),
+    ];
+    for (const tall of [6, 10, 12, 14, 17, 30]) for (const which of ['4', '6']) for (const [k, change] of byHand.entries()) {
+      const { doc, id, again } = diagram(tall);
+      const other = which === '4' ? 1 : 0;
+      doc.edit('Change', () => change(doc, repeatGroups(doc).find((g) => g.text === which)!));
+      for (let i = 0; i < 4; i++) {
+        again();
+        const what = `${tall} points, ${which}, change ${k}, drawn again ${i + 1}`;
+        expect((await formulas(doc, id))[other], what).toBe(BOTH[other]);
+        expect(repeatGroups(doc).filter((g) => g.inner.length && g.text !== which).map((g) => g.inner.length), what).toEqual([1]);
+        // (moved within its tall brackets, the atom is still theirs)
+        if (repeatGroups(doc).some((g) => g.text === which && g.inner.length)) expect(await formulas(doc, id), what).toEqual(BOTH);
+      }
+    }
+  }, 60_000);
 
   it('brackets emptied by hand stay on the drawing when it is drawn again', () => {
     const { doc, again } = diagram(6);
