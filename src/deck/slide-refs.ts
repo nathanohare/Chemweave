@@ -407,9 +407,9 @@ export function fitEntries(entries: RefEntry[], width: number, height: number, s
  * With `update` (another version of the same file: Compare's Accept), one already there (or one
  * under the same id with the same DOI or title, its year or DOI corrected, or all the same with neither) takes the
  * copied one's details (a corrected year, say), keeping its id and its link to a library item; those
- * are in `updated`.
+ * are in `updated`. `theirs`: every reference of that version, when `from` is only some of them (one slide's at a time).
  */
-export function mergeReferences(into: Reference[], from: Reference[], update = false): { list: Reference[]; added: Reference[]; ids: Map<string, string>; updated: Reference[] } {
+export function mergeReferences(into: Reference[], from: Reference[], update = false, theirs: Reference[] = from): { list: Reference[]; added: Reference[]; ids: Map<string, string>; updated: Reference[] } {
   const list = into.slice();
   const added: Reference[] = [];
   const updated: Reference[] = [];
@@ -428,7 +428,7 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
     if (same) {
       ids.set(raw.id, same.id);
       // (two of the other version's that are one reference here: the one under its own id corrects it, else the first)
-      const second = matched.has(same.id) && raw.id !== same.id;
+      const second = raw.id !== same.id && (matched.has(same.id) || theirs.some((x) => x.id === same.id && !!findDuplicate([x], r)));
       matched.add(same.id);
       if (update && !second && details(cleanRef(structuredClone(same))) !== details(r)) {
         const { live: _live, ...mine } = r;

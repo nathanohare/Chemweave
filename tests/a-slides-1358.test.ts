@@ -66,6 +66,30 @@ describe('Compare: hydrogens drawn as dots and dashes no hand is worked out from
     expect(slideDifferences(oxide('dot'), oxide('dash'))).toContain('Structure changed');
   });
 
+  // A phosphine-borane R₂PH·BH₃ with two different R groups has four different groups on phosphorus: a stereocenter
+  // (IUPAC, Nomenclature of Organic Chemistry 2013, chapter P-9)
+  it('a mark turned over on a phosphorus with a dative bond to boron is still a change', () => {
+    const borane = (h: Mark) => drawn((d) => {
+      const p = d.addAtom(300, 300, 15, { hDot: h } as never);
+      d.addBond(p.id, d.addAtom(274, 285, 6).id, 1);
+      const c = d.addAtom(326, 285, 6);
+      d.addBond(p.id, c.id, 1);
+      d.addBond(c.id, d.addAtom(352, 300, 6).id, 1);
+      d.addBond(p.id, d.addAtom(300, 330, 5).id, 1, 'dative');
+    });
+    expect(slideDifferences(borane('dot'), borane('dash'))).toContain('Structure changed');
+  });
+
+  it('marks on other carbons of a ring are a change, wherever its numbering starts', () => {
+    const ring = (...at: number[]) => drawn((d) => {
+      const ids = [0, 1, 2, 3, 4, 5].map((i) => d.addAtom(300 + 30 * Math.cos((i * Math.PI) / 3), 300 + 30 * Math.sin((i * Math.PI) / 3), 6, at.includes(i) ? { hDot: 'dot' } as never : {}).id);
+      ids.forEach((id, i) => d.addBond(id, ids[(i + 1) % 6], 1));
+    });
+    expect(slideDifferences(ring(0, 1), ring(0, 3))).toContain('Structure changed');
+    expect(slideDifferences(ring(0, 1), ring(0, 2))).toContain('Structure changed');
+    expect(slideDifferences(ring(0, 2), ring(1, 3)).filter((x) => x === 'Structure changed')).toEqual([]);
+  });
+
   // A carbon with two single bonds and a hydrogen bond to it has two hydrogens (four bonds to carbon: IUPAC Gold Book,
   // "tetravalent carbon"), so it is no stereocenter and a dot or a dash on it is one molecule (Clayden, Greeves and
   // Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 14).
@@ -143,6 +167,17 @@ describe('Compare: references', () => {
     expect(a.references.map((r) => [r.id, r.year, r.volume])).toEqual([['r-aaaaaa', '2010', '29']]);
   });
 
+  it('a slide accepted later with only the second copy does not undo the correction', () => {
+    const a = deckOf(['Intro', 'More'], {}, true), b = deckOf(['Intro', 'More']);
+    a.setRefs({ list: [{ ...fulmer, id: 'r-aaaaaa', year: '2001' }] });
+    a.setSlideRefs([0, 1], ['r-aaaaaa']);
+    b.setRefs({ list: [{ ...fulmer, id: 'r-aaaaaa' }, { ...fulmer, id: 'r-bbbbbb', volume: '92' }] });
+    b.setSlideRefs([0], ['r-aaaaaa']);
+    b.setSlideRefs([1], ['r-bbbbbb']);
+    accept(a, b, 'Changed slide', 'Changed slide');
+    expect(a.references.map((r) => [r.id, r.year, r.volume])).toEqual([['r-aaaaaa', '2010', '29']]);
+  });
+
   it('two copies of a reference this presentation does not have come in as the first, once', () => {
     const { list, added } = mergeReferences([], [{ ...fulmer, id: 'r-aaaaaa' }, { ...fulmer, id: 'r-bbbbbb', volume: '92' }], true);
     expect([list.map((r) => r.volume), added.map((r) => r.volume)]).toEqual([['29'], ['29']]);
@@ -162,9 +197,9 @@ const ethanol = (): Contents => {
   return t.contents();
 };
 /** An energy diagram with ethanol drawn for its first level, and what redraws it. */
-const diagram = (doc = new Doc()) => {
+const diagram = (doc = new Doc(), drawn = ethanol()) => {
   const m = plainMeasure(doc);
-  const frame = doc.edit('e', () => putEnergy(doc, m, energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: ethanol() }, { label: 'P', g: -5 }] }]), { x: 100, y: 100 }));
+  const frame = doc.edit('e', () => putEnergy(doc, m, energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn }, { label: 'P', g: -5 }] }]), { x: 100, y: 100 }));
   // (as the Energy Diagram window's OK does, where its plot now is)
   const redraw = (d = doc, id = frame) => {
     const s = d.shapes.get(id)!, mg = s.energy!.margins!;
@@ -182,6 +217,41 @@ describe('an energy diagram species changed by hand', () => {
     for (let i = 0; i < 2; i++) redraw();
     expect(text().filter((t) => t === 'ethanol').length).toBe(1);
     expect(text()).not.toContain('alcohol');
+  });
+
+  const words = (d: Doc) => [...d.captions.values()].map((c) => c.runs.map((r) => r.text).join('')).filter((t) => /ohol|anol|EtOH|SM2/.test(t));
+
+  it('keeps words typed over centered or right-aligned text, whose start moves', () => {
+    for (const justify of ['center', 'right'] as const) {
+      const c = ethanol();
+      Object.assign(c.captions[0], { justify, width: 40 });
+      const { doc, redraw } = diagram(new Doc(), c);
+      const cap = [...doc.captions.values()].find((x) => x.runs[0].text === 'alcohol')!;
+      // (as the caption editor hands it back: 27 wide now, its middle or right end where it was)
+      const x = cap.x + (justify === 'center' ? 6.5 : 13);
+      doc.edit('type', () => doc.updateCaption(cap.id, { x, width: 27, runs: [{ text: 'ethanol' }] }));
+      for (let i = 0; i < 2; i++) redraw();
+      expect(words(doc)).toEqual(['ethanol']);
+      expect([...doc.captions.values()].find((q) => q.runs[0].text === 'ethanol')!.x).toBeCloseTo(x, 1);
+    }
+  });
+
+  it('shows a text as changed in the Structure editor after it was typed over on the diagram', () => {
+    const given = (change: (c: Contents) => void) => {
+      const { doc } = diagram();
+      const cap = [...doc.captions.values()].find((c) => c.runs[0].text === 'alcohol')!;
+      doc.edit('type', () => doc.updateCaption(cap.id, { runs: [{ text: 'ethanol' }] }));
+      const [id, s] = [...doc.shapes].find(([, x]) => x.energy)!, mg = s.energy!.margins!, p = s.energy!.paths[0];
+      const drawn = structuredClone(p.points[0].drawn!);
+      change(drawn);
+      doc.edit('window', () => putEnergy(doc, plainMeasure(doc), { ...s.energy!, paths: [{ ...p, points: [{ ...p.points[0], drawn }, p.points[1]] }] }, { x: s.x1 + mg.l, y: s.y1 + mg.t }, id));
+      return words(doc);
+    };
+    expect(given((c) => { c.captions[0].runs = [{ text: 'EtOH' }]; })).toEqual(['EtOH']);
+    // (not changed there, put elsewhere on the editor's page: as typed on the diagram)
+    expect(given((c) => { for (const o of [...c.atoms, ...c.captions]) { o.x += 50; o.y += 20; } })).toEqual(['ethanol']);
+    expect(given((c) => { c.captions.push({ ...c.captions[0], id: 99, y: 40, runs: [{ text: 'SM2' }] }); }).sort()).toEqual(['SM2', 'ethanol']);
+    expect(given((c) => { c.captions = []; })).toEqual([]);
   });
 
   it('keeps them when a pathway is added before the structure\'s own, as the Energy Diagram window gives it', () => {
