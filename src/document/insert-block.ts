@@ -10,9 +10,10 @@ import { objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, type DocTe
 /**
  * Put `title`, in the look of Heading 1, and object `id` below it: in the caret's paragraph when it
  * is empty, before it with the caret at its start, else after it. With `after`, an empty paragraph
- * follows them there. Gives the title's paragraph.
+ * follows them there. Gives the title's paragraph, or null when a protected
+ * document refused it.
  */
-export function insertTitledBlock(ed: TextEditing, id: number, title: string, after = false): number {
+export function insertTitledBlock(ed: TextEditing, id: number, title: string, after = false): number | null {
   const t = ed.t as DocText;
   const text = ed.text;
   const p = paraAt(text, ed.focus);
@@ -31,9 +32,9 @@ export function insertTitledBlock(ed: TextEditing, id: number, title: string, af
   if (before) {
     // where a section, page or column starts is now the title's; the rest stays the paragraph's own
     const { section: _b, pageBreak: _p, colBreak: _c, clear: _s, ...own } = was;
-    ed.replace(at, at, runs, [{}, {}, cleanPara(own)], null);
+    if (!ed.replace(at, at, runs, [{}, {}, cleanPara(own)], null)) return null;
     ed.update({ ...ed.t, paras: ed.t.paras.map((x, i) => (i === h ? cleanPara({ ...x, marks: undefined, xe: undefined, ta: undefined }) : i === h + 2 ? cleanPara(own) : x)) }, null);
-  } else ed.replace(at, at, runs, undefined, null);
+  } else if (!ed.replace(at, at, runs, undefined, null)) return null;
   let made = setParaStyle(ed.t as DocText, h, h + 1, 'Normal');
   const hr = paraRange(rt.plainText(made.runs), h);
   made = { ...made, runs: rt.applyStyle(made.runs, hr.start, hr.end, head), paras: made.paras.map((x, i) => (i === h ? { ...x, keepNext: true, spaceBefore: 0, spaceAfter: 8 } : x)) };

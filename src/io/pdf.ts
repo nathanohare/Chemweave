@@ -12,6 +12,7 @@ import { hasKana, type FallbackFile, type PdfFallbackSource } from './pdf-fallba
 import { visualText } from '../text/bidi';
 import { fontKind } from '../text/font-measure';
 import { cropFraction } from '../render/crop';
+import { jpegTurn, TURNED } from '../render/image-header';
 
 export interface PdfPage {
   /** Page size in points. */
@@ -35,7 +36,7 @@ export interface PdfHeading { title: string; level: number; y: number }
 
 /** A picture's pixels, ready for a PDF: a JPEG as it is, or red-green-blue bytes and an alpha channel. */
 export type PdfImage =
-  | { kind: 'jpeg'; bytes: Uint8Array; w: number; h: number; components: 1 | 3 | 4; /** An Adobe APP14 segment: four channels stored inverted. */ adobe?: true }
+  | { kind: 'jpeg'; bytes: Uint8Array; w: number; h: number; components: 1 | 3 | 4; /** An Adobe APP14 segment: four channels stored inverted. */ adobe?: true; /** Its Exif orientation (2 to 8), when it is not shown as stored. */ turn?: number }
   | { kind: 'raw'; w: number; h: number; rgb: Uint8Array; alpha: Uint8Array | null };
 
 export interface PdfOptions {
@@ -168,6 +169,14 @@ export function keptPieces(text: string, widths: number[], fonts: EmbeddedFont[]
   return out;
 }
 
+/** The operator that turns a photo as its Exif orientation says, within the unit square PDF draws an image in (y up). */
+function turnOp(turn: number | undefined): string {
+  const m = TURNED[turn ?? 1];
+  if (!m) return '';
+  const [a, b, c, d, e, f] = m;
+  return ` ${[a, -b, -c, d, c + e, 1 - d - f].map(num).join(' ')} cm`;
+}
+
 const SERIF = /times|georgia|cambria|garamond|serif$|book antiqua|palatino/i;
 const MONO = /courier|consolas|mono/i;
 
@@ -181,10 +190,11 @@ export function standardFont(family: string, bold: boolean, italic: boolean): st
 }
 
 /**
- * A JPEG's size and number of colour channels, from its frame header, and whether an Adobe APP14
+ * A JPEG's size as stored and number of colour channels, from its frame header, how it is turned to be
+ * shown (its Exif orientation, when it is), and whether an Adobe APP14
  * segment marks it (Adobe's programs store CMYK inverted; other four-channel JPEGs are plain CMYK).
  */
-export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 | 3 | 4; adobe?: true } | null {
+export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 | 3 | 4; adobe?: true; turn?: number } | null {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let i = 2;
   let adobe = false;
@@ -196,8 +206,8 @@ export function jpegInfo(b: Uint8Array): { w: number; h: number; components: 1 |
     // APP14 "Adobe" (Adobe Technical Note 5116, the DCT filter's Adobe marker)
     if (m === 0xee && b[i + 4] === 0x41 && b[i + 5] === 0x64 && b[i + 6] === 0x6f && b[i + 7] === 0x62 && b[i + 8] === 0x65) adobe = true;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
-      const n = b[i + 9];
-      return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n, ...(adobe ? { adobe: true as const } : {}) } : null;
+      const n = b[i + 9], turn = jpegTurn(b);
+      return n === 1 || n === 3 || n === 4 ? { h: v.getUint16(i + 5), w: v.getUint16(i + 7), components: n, ...(adobe ? { adobe: true as const } : {}), ...(turn > 1 ? { turn } : {}) } : null;
     }
     if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
     i += 2 + v.getUint16(i + 2);
@@ -501,6 +511,8 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
   };
   // each picture is stored once, however many times it shows
   const images = new Map<string, number | null>();
+  /** Photos turned by their Exif orientation, which PDF readers don't look at. */
+  const turns = new Map<number, number>();
   const imageRef = async (src: string): Promise<number | null> => {
     if (images.has(src)) return images.get(src)!;
     let n: number | null = null;
@@ -510,6 +522,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
       // CMYK JPEGs from Adobe programs (an Adobe APP14 segment) store their ink amounts inverted; others don't
       const decode = img.components === 4 && img.adobe ? ' /Decode [1 0 1 0 1 0 1 0]' : '';
       n = o.stream(`/Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} /ColorSpace ${cs} /BitsPerComponent 8${decode} /Filter /DCTDecode`, img.bytes, false);
+      if (img.turn) turns.set(n, img.turn);
     } else if (img?.kind === 'raw') {
       const mask = img.alpha ? o.stream(`/Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} /ColorSpace /DeviceGray /BitsPerComponent 8`, img.alpha) : 0;
       n = o.stream(`/Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} /ColorSpace /DeviceRGB /BitsPerComponent 8${mask ? ` /SMask ${mask} 0 R` : ''}`, img.rgb);
@@ -634,7 +647,7 @@ export async function writePdf(pages: PdfPage[], opts: PdfOptions): Promise<Uint
         if (n) {
           usedImages.add(n);
           // the picture's top row goes at the top
-          ops.push(`${num(W)} 0 0 ${num(-H)} ${num(it.x - c.l * W)} ${num(it.y - c.t * H + H)} cm /I${n} Do`);
+          ops.push(`${num(W)} 0 0 ${num(-H)} ${num(it.x - c.l * W)} ${num(it.y - c.t * H + H)} cm${turnOp(turns.get(n))} /I${n} Do`);
         } else ops.push(`0.85 0.85 0.85 rg ${num(it.x)} ${num(it.y)} ${num(it.w)} ${num(it.h)} re f`);
         ops.push('Q');
       }
