@@ -63,9 +63,12 @@ const COLOR_WORDS = new Set([
 const FUNCTION = /^(?:rgba?(?:\([ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t\n\r\f]*\)|\([ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t\n\r\f]*\)|\([ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t\n\r\f]*\))|hsla?(?:\([ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)[ \t\n\r\f]+(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none)(?:[ \t\n\r\f]*\/[ \t\n\r\f]*(?:[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?|none))?[ \t\n\r\f]*\)|\([ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%(?:[ \t\n\r\f]*,[ \t\n\r\f]*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?)?[ \t\n\r\f]*\)))$/i;
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+/** In lower case, ASCII letters only, as CSS compares its words (a Kelvin sign is no k). */
+export const cssLower = (t: string): string => t.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 /** Whether `t` (trimmed, no longer than a color can be) is a CSS color as written. */
 export function isCssColor(t: string): boolean {
-  return HEX.test(t) || COLOR_WORDS.has(t.toLowerCase()) || CSS_COLOR_NAMES.has(t.toLowerCase()) || FUNCTION.test(t);
+  return HEX.test(t) || COLOR_WORDS.has(cssLower(t)) || CSS_COLOR_NAMES.has(cssLower(t)) || FUNCTION.test(t);
 }
 
 /**
@@ -77,7 +80,7 @@ export function isCssColor(t: string): boolean {
  */
 export function colorChannels(c: string | undefined | null): [number, number, number, number] | null {
   if (!c || typeof c !== 'string') return null;
-  const s = c.trim().toLowerCase();
+  const s = cssLower(c.trim());
   if (s.length > 200) return null;
   if (HEX.test(s)) {
     const d = s.slice(1);

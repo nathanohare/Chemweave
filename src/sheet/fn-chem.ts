@@ -31,7 +31,7 @@ const plainGroup = (group: string) => group.trim().replace(/[\s−–-]/g, '').t
  * A group written with a hyphen or a space between S and O, which says that the O is in the chain: S-OMe, S-O-CH3 and
  * S OMe (S–O–CH3) are not SOMe, the sulfoxide S(=O)CH3. (S-O2Me, with a number after the O, is a sulfone all the same.)
  */
-const S_THEN_O = /^S[\s-]+O(?![\d₂₃])[\s-]*(.*)$/i;
+const S_THEN_O = /^S[\s-]+O(?![\d₂₃])([^]*)$/i;
 const S_OME = HAMMETT.find((h) => h.group === 'S-OMe');
 
 /** Every group of the Knowledge Base's Hammett table, by its name there: what HAMMETT(…,"group") gives. */
@@ -42,7 +42,7 @@ export function hammettSigma(group: string, position = 'para'): number | null {
   // (own names only: toString or constructor isn't a group)
   const own = (k: string) => (Object.hasOwn(ALIASES, k) ? ALIASES[k] : undefined);
   const chain = S_THEN_O.exec(group.trim().replace(/[−–]/g, '-'));
-  const hyphened = chain && /^(?:ME|CH3|CH₃)$/i.test(chain[1]) ? S_OME : undefined;
+  const hyphened = chain && /^[\s-]*(?:ME|CH3|CH₃)$/i.test(chain[1]) ? S_OME : undefined;
   // (the table has no other group of this kind: S-OPh is not SOPh, so it has no value rather than the sulfoxide's)
   if (chain && !hyphened) return null;
   const key = hyphened ? undefined : own(plainGroup(group)) ?? own(group.trim());

@@ -13,6 +13,7 @@
 import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLabel, TextRun } from '../model';
 import { takesAction } from '../model';
 import { chemDrawSafeText } from '../richtext';
+import { colorChannels } from '../render/css-color';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -357,15 +358,15 @@ const NAMED: Record<string, string> = {
   darkyellow: '#808000', olive: '#808000', gray: '#808080', grey: '#808080', darkgray: '#808080', lightgray: '#c0c0c0', silver: '#c0c0c0', black: '#000000', white: '#ffffff',
 };
 
-/** A colour as #rrggbb (from #rgb, #rrggbbaa, rgb(…) or a common name), or null when it isn't one. */
+/**
+ * A highlight's colour as #rrggbb, or null when it isn't one or is fully see-through (no highlight):
+ * Word's names first (its green is not CSS's), then as CSS reads one (css-color.ts colorChannels).
+ */
 function hexColour(c: string): string | null {
   const t = c.trim().toLowerCase();
-  if (/^#[0-9a-f]{6}$/.test(t)) return t;
-  if (/^#[0-9a-f]{8}$/.test(t)) return t.slice(0, 7);
-  if (/^#[0-9a-f]{3}$/.test(t)) return '#' + [...t.slice(1)].map((x) => x + x).join('');
-  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,[^)]*)?\)$/.exec(t);
-  if (rgb) return '#' + rgb.slice(1, 4).map((x) => Math.min(255, Number(x)).toString(16).padStart(2, '0')).join('');
-  return NAMED[t] ?? null;
+  if (Object.hasOwn(NAMED, t)) return NAMED[t];
+  const k = colorChannels(t);
+  return k && k[3] > 0 ? '#' + k.slice(0, 3).map((x) => Math.round(x).toString(16).padStart(2, '0')).join('') : null;
 }
 
 /** The runs with the marks (runMarks) put back, split where a mark starts or ends; marks past the text's end are left out. */

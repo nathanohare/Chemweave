@@ -357,7 +357,7 @@ export function renamed(ttf: Uint8Array, family: string): Uint8Array {
 
 /** The first family a CSS font list names, unquoted. */
 function firstFamilyOf(font: string): string {
-  const m = /^\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^,]+))/.exec(font);
+  const m = /^\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|([^,\s][^,]*))/.exec(font);
   return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').replace(/\\(.)/g, '$1').trim();
 }
 

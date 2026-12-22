@@ -29,6 +29,9 @@ export interface Copyable {
   ketJson?: boolean;
   /** A Word file under an RTF or OpenDocument name, which Save doesn't write over in that format (workspace.ts Tab). */
   wordInside?: boolean;
+  /** Its own AutoSave switch (left out: it follows the option), and whether AutoSave is holding it off until it is saved by hand. */
+  autoSave?: boolean;
+  paused?: boolean;
   /** The tab's contents as a file of its own kind (name decides how it reopens). */
   copy(): Promise<{ name: string; data: Uint8Array }>;
   /**
@@ -53,6 +56,9 @@ export interface CopiedTab {
   v3000?: boolean;
   ketJson?: boolean;
   wordInside?: boolean;
+  /** As Copyable has them: put back too, so AutoSave doesn't write recovered changes over a file it was off for. */
+  autoSave?: boolean;
+  paused?: boolean;
 }
 
 export interface Session {
@@ -140,13 +146,21 @@ export function parseSession(text: string | null): Session | null {
   const tabs = o.tabs.filter((t): t is CopiedTab => !!t && typeof t === 'object' && typeof (t as CopiedTab).file === 'string' && typeof (t as CopiedTab).name === 'string')
     .map((t) => ({ id: Number(t.id) || 0, name: t.name, mode: String(t.mode ?? ''), path: typeof t.path === 'string' ? t.path : null,
       stamp: t.stamp && typeof t.stamp.modified === 'number' && typeof t.stamp.size === 'number' ? { modified: t.stamp.modified, size: t.stamp.size } : null,
-      file: keyPart(t.file), copied: Number(t.copied) || 0, ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}), ...(t.wordInside === true ? { wordInside: true } : {}) }));
+      file: keyPart(t.file), copied: Number(t.copied) || 0, ...flagsOf(t) }));
   const locks = Array.isArray(o.locks) ? o.locks.filter((l): l is string => typeof l === 'string') : [];
   return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
 }
 
-/** A tab's write flags (Copyable's v3000, ketJson and wordInside) as its list keeps them: only those set. */
-const flagsOf = (t: { v3000?: boolean; ketJson?: boolean; wordInside?: boolean }): { v3000?: true; ketJson?: true; wordInside?: true } => ({ ...(t.v3000 ? { v3000: true as const } : {}), ...(t.ketJson ? { ketJson: true as const } : {}), ...(t.wordInside ? { wordInside: true as const } : {}) });
+type Flags = Pick<CopiedTab, 'v3000' | 'ketJson' | 'wordInside' | 'autoSave' | 'paused'>;
+/** How a tab's file is written and its AutoSave switch (Copyable's flags) as its list keeps them: only those set. */
+const flagsOf = (t: Flags): Flags => ({
+  ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}), ...(t.wordInside === true ? { wordInside: true } : {}),
+  ...(typeof t.autoSave === 'boolean' ? { autoSave: t.autoSave } : {}), ...(t.paused === true ? { paused: true } : {}),
+});
+const setFlags = (had: CopiedTab, t: Flags): void => {
+  delete had.v3000; delete had.ketJson; delete had.wordInside; delete had.autoSave; delete had.paused;
+  Object.assign(had, flagsOf(t));
+};
 
 /** A session as its list is written (a made-up one's list then holds the names it was given). */
 const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, asked: _asked, ...rest } = s; return rest; };
@@ -155,6 +169,8 @@ export class Recovery {
   private tabs = new Map<number, CopiedTab>();
   /** Each copied tab's token when it was copied. */
   private tokens = new Map<number, number>();
+  /** The tabs reopened from a copy and not saved since: the copy is all there is of their changes, so it stays with recovery copies switched off too. */
+  readonly reopened = new Set<number>();
   private locks: string[] = [];
   /** The tabs the last round of copies couldn't copy, and why (Keeper tells the person). */
   failed: ReadonlyMap<number, unknown> = new Map();
@@ -212,8 +228,7 @@ export class Recovery {
         if (had && this.tokens.get(t.id) === token) {
           // unchanged, but its name or file may have been changed by Save As
           Object.assign(had, { name: t.name, path: t.path, stamp: t.stamp, mode: t.mode });
-          delete had.v3000; delete had.ketJson; delete had.wordInside;
-          Object.assign(had, flagsOf(t));
+          setFlags(had, t);
           continue;
         }
         // (its name, file and how it is written, read together as the copy starts: a Save As while it is
@@ -236,8 +251,7 @@ export class Recovery {
       for (const [id, c] of [...this.tabs]) {
         if (live.has(id)) continue;
         await this.store.remove(this.key(c.file));
-        this.tabs.delete(id);
-        this.tokens.delete(id);
+        this.forgetTab(id);
       }
       await this.writeManifest();
       // (said after the others are copied and the list is written)
@@ -260,13 +274,77 @@ export class Recovery {
       if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
       this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
       this.tokens.set(t.id, t.token);
+      this.reopened.add(t.id);
       await this.writeManifest();
     });
   }
 
-  /** Say the app is still running (and keep the list of copies current). */
-  beat(): Promise<void> {
-    return this.serial(() => this.writeManifest());
+  /** Say the app is still running (and keep the list of copies current: `now`, the tabs' flags as they are now). */
+  beat(now: (Pick<CopiedTab, 'id' | 'name' | 'path'> & Flags)[] = []): Promise<void> {
+    return this.serial(() => {
+      // (never on a copy made before a Save As, which still names the file before: AutoSave switched on for
+      // the new file would then save that copy over the old one, reopened after a crash)
+      for (const t of now) { const had = this.tabs.get(t.id); if (had && had.name === t.name && had.path === t.path) setFlags(had, t); }
+      return this.writeManifest();
+    });
+  }
+
+  /**
+   * The tab has another file now (Save As, Work on a Copy): its copy, made before that, stops naming the
+   * first one at once. What it holds is not that file's any more, so reopened after a crash it is a file
+   * never saved, whose Save asks where. The next round of copies gives a tab with unsaved changes a copy
+   * with its new file's place.
+   */
+  unfile(id: number, name: string): Promise<void> {
+    return this.serial(async () => {
+      const had = this.tabs.get(id);
+      if (!had || (had.path === null && had.name === name)) return;
+      Object.assign(had, { name, path: null, stamp: null });
+      await this.writeManifest();
+    });
+  }
+
+  private forgetTab(id: number): void {
+    this.tabs.delete(id);
+    this.tokens.delete(id);
+    this.reopened.delete(id);
+  }
+
+  /** Another tab holds what tab `from` held (a window that takes over a document as its first window closes): the copy is that tab's now. */
+  move(from: number, to: number): Promise<void> {
+    return this.serial(async () => {
+      const had = this.tabs.get(from), token = this.tokens.get(from);
+      if (!had || this.tabs.has(to)) return;
+      if (this.reopened.has(from)) this.reopened.add(to);
+      this.forgetTab(from);
+      this.tabs.set(to, { ...had, id: to });
+      if (token !== undefined) this.tokens.set(to, token);
+      await this.writeManifest();
+    });
+  }
+
+  /**
+   * While recovery copies are switched off: delete the copies there are, but for those of the tabs
+   * in `keep` (reopened from a copy and not saved yet: it is all there is of their changes). The
+   * list stays while it names lock files, which a start after a crash takes away.
+   */
+  dropCopies(keep: ReadonlySet<number> = new Set()): Promise<void> {
+    return this.serial(async () => {
+      const gone = [...this.tabs].filter(([id]) => !keep.has(id));
+      if (this.tabs.size === gone.length && !this.locks.length) {
+        this.tabs.clear();
+        this.tokens.clear();
+        this.reopened.clear();
+        await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
+        return;
+      }
+      if (!gone.length) return;
+      for (const [id, c] of gone) {
+        await this.store.remove(this.key(c.file));
+        this.forgetTab(id);
+      }
+      await this.writeManifest();
+    });
   }
 
   /** The lock files this app has beside open files now: written down at once, in case it stops without closing. */

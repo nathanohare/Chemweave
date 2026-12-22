@@ -380,6 +380,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   // own symbol is L
   const lists = new Map<number, { names: string[]; not: boolean }>();
   const nl = parseInt(counts.slice(6, 9), 10) || 0;
+  // budget: one line of the file each
   for (let k = 0; k < nl && i < lines.length && /^\s*\d+ /.test(lines[i]) && !lines[i].startsWith('M  '); k++, i++) {
     const l = lines[i];
     const n = Math.min(parseInt(l.slice(9, 10), 10) || 0, 5);
@@ -427,6 +428,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // the substitution, unsaturation and ring bond counts a query asks for (0: none; BIOVIA CTfile
       // Formats 2020, property block)
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const a = atoms[parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1];
         if (!a) break;
@@ -442,6 +444,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     } else if (l.startsWith('M  RGP')) {
       // M  RGP: the R-group number of each R# atom
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const idx = parseInt(l.slice(10 + k * 8, 13 + k * 8), 10) - 1;
         const v = parseInt(l.slice(14 + k * 8, 17 + k * 8), 10);
@@ -449,6 +452,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       }
     } else if (l.startsWith('M  STY')) {
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) {
         const id = parseInt(l.slice(10 + k * 8, 13 + k * 8), 10);
         const type = l.slice(14 + k * 8, 17 + k * 8).trim();
@@ -460,6 +464,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       const m = mul.get(id);
       const into = l.startsWith('M  SPA') ? m?.parents : sup.get(id)?.atoms ?? m?.atoms;
       const n = parseInt(l.slice(10, 13), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n && into; k++) into.push(parseInt(l.slice(14 + k * 4, 17 + k * 4), 10) - 1);
     } else if (l.startsWith('M  SDI')) {
       // M  SDI sssnn4 x1 y1 x2 y2: a bracket of a multiple group
@@ -468,6 +473,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       if (m && v.every(bracketPlace)) m.brackets.push(v as [number, number, number, number]);
     } else if (l.startsWith('M  SBT')) {
       const n = parseInt(l.slice(6, 9), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) { const m = mul.get(parseInt(l.slice(10 + k * 8, 13 + k * 8), 10)); if (m && parseInt(l.slice(14 + k * 8, 17 + k * 8), 10) === 1) m.round = true; }
     } else if (l.startsWith('M  SMT')) {
       const id = parseInt(l.slice(6, 10), 10);
@@ -477,6 +483,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     } else if (l.startsWith('M  SDS EXP')) {
       // M  SDS EXP n sss …: superatom groups the file shows expanded (their atoms stay)
       const n = parseInt(l.slice(10, 13), 10);
+      // budget: a number of three digits at most (its columns in the line)
       for (let k = 0; k < n; k++) { const g = sup.get(parseInt(l.slice(14 + k * 4, 17 + k * 4), 10)); if (g) g.expanded = true; }
     }
   }
