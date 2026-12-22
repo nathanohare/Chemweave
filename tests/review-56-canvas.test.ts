@@ -253,6 +253,20 @@ describe('brackets that must stay', () => {
       expect(d.brackets.map((id) => ({ ...doc.shapes.get(id)! }))).toEqual(was);
     }
   });
+  it('but go along once the other structure in them was deleted, though the same atoms were moved just before', () => {
+    const { doc, ed } = editor();
+    let d!: Drawn, ion = 0;
+    // (a chloride inside the pair, off the chain: the brackets are round both)
+    doc.edit('build', () => { d = chain(doc, 100, 100); ion = doc.addAtom(100 + L, 104, 17, { charge: -1 }).id; });
+    ed.sel.atoms = new Set(d.atoms);
+    ed.nudge(1, 0);
+    ed.nudge(-1, 0);
+    const at = offsets(doc, d);
+    doc.edit('Delete', () => doc.removeAtom(ion));
+    ed.sel.atoms = new Set(d.atoms);
+    ed.nudge(20, 0);
+    expect(offsets(doc, d)).toEqual(at);
+  });
   it('go once, with both parts, when one pair is round two structures that move together', () => {
     const doc = new Doc(), m = plainMeasure(doc);
     // (two separate atoms in one pair of brackets, both the product of the step: pure geometry)

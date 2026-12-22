@@ -6256,7 +6256,8 @@ export class Editor {
    * The repeat brackets that go with atoms being moved. A structure moved again (the arrow keys pressed one
    * after another, or dragged on) keeps those it was first moved with, though it may now lie over another repeat
    * group, whose brackets enclose some of its atoms and its own some of that one's: remembered as long as the same atoms
-   * are moved, bonded alike and sitting as they did from each other and from the brackets that went along.
+   * are moved, bonded alike and sitting as they did from each other and from the brackets that went along, and every other atom
+   * and bracket is where it was: an ion deleted from inside a pair, or a pair moved by itself, changes whose brackets they are.
    */
   private bracketsMoving(atoms: ReadonlySet<number>): number[] {
     const doc = this.doc;
@@ -6265,11 +6266,14 @@ export class Editor {
     const ids = [...atoms].filter((id) => doc.atoms.has(id)).sort((a, b) => a - b);
     if (!ids.length) return [];
     const o = doc.atoms.get(ids[0])!;
-    // (numbers only: which atoms and brackets there are, and where they sit from the first atom)
+    const others = [...doc.atoms.values()].filter((a) => !atoms.has(a.id));
+    // (numbers only: which atoms and brackets there are, and where they sit, those moved from the first atom, the rest on the page)
     const sit = (brackets: number[]): number[] => [
       ...ids.flatMap((id) => { const a = doc.atoms.get(id)!; return [id, a.x - o.x, a.y - o.y, doc.adj.get(id)?.length ?? 0]; }),
       ...all.flatMap((s) => [s.id, s.repeat ? 1 : 0]),
       ...brackets.flatMap((id) => { const s = doc.shapes.get(id); return s ? [s.x1 - o.x, s.y1 - o.y, s.x2 - o.x, s.y2 - o.y] : []; }),
+      ...others.flatMap((a) => [a.id, a.x, a.y]),
+      ...all.flatMap((s) => (brackets.includes(s.id) ? [] : [s.x1, s.y1, s.x2, s.y2])),
     ];
     const last = this.movedLast;
     if (last?.doc === doc) {
@@ -7091,14 +7095,13 @@ export class Editor {
     const of = c.options.length;
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
-    let pick = c.options[c.k];
+    // (with every other one passed over, the one on the page stays the one the next turn starts from)
     for (let n = 1; n < of; n++) {
-      c.k = (c.k + 1) % of;
-      pick = c.options[c.k];
-      if (this.applyCleanUp(pick) || !this.bracketsHeld) break;
+      const k = (c.k + n) % of;
+      if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
     c.version = this.doc.version;
-    return { k: c.k, of, label: pick[0].label };
+    return { k: c.k, of, label: c.options[c.k][0].label };
   }
 
   /**
