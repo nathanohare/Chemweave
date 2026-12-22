@@ -260,6 +260,15 @@ describe('arrows and charges', () => {
     expect(JSON.stringify(doc.arrows.get(id))).toBe(before);
   });
 
+  it('a circled charge is not put on the letter of an atom two bonds away', () => {
+    // (as the nitrogen of the arenium ion of a nitration, whose + went onto the H of the ring carbon)
+    const doc = new Doc(), m = plainMeasure(doc), n = doc.edit('n', () => doc.addAtom(200, 200, 7).id), L = doc.style.bondLength;
+    const plain = symbolSpot(doc, m, n, [], 4.5).at;
+    const h = doc.edit('h', () => doc.addAtom(plain.x, plain.y, 1).id), box = m.atomBoxes(doc.atoms.get(h)!)[0];
+    const { x, y } = symbolSpot(doc, m, n, [], 4.5).at;
+    expect(x + 2.25 <= box.x1 || x - 2.25 >= box.x2 || y + 2.25 <= box.y1 || y - 2.25 >= box.y2).toBe(true);
+    expect(dist({ x, y }, doc.atoms.get(n)!)).toBeLessThan(L);
+  });
   it('a circled charge on a neighboring atom\'s letter moves to a clear corner, but one an arrow starts from stays', () => {
     const { doc, b, n } = build((at, join) => {
       const b = at(0, 0, 7, { charge: -1, hideCharge: true }), n = at(0.75, 0.75, 8);

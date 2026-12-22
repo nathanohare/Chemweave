@@ -77,7 +77,7 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
   const things: Vec[] = [], charges: Vec[] = [];
   for (const s of shown(doc)) if (s.id !== self && isAtomSymbol(s)) for (const c of [middle(s), { x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]) if (dist(c, a) < 1.5 * L) things.push(c);
   // (and other atoms' charges, which it could be read with)
-  for (const s of shown(doc)) if (s.id !== self && (s.symbol === 'Plus' || s.symbol === 'Minus') && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
+  for (const s of shown(doc)) if (s.id !== self && signReach(doc, s) > 0 && dist(middle(s), a) < 1.5 * L) charges.push(middle(s));
   for (const n of doc.neighbors(id)) if (n.charge && !n.hideCharge) { const b = m.atomBoxes(n); if (b.length > 1) charges.push(middle(b[b.length - 1])); }
   const near = arrows.filter((p) => dist(p, a) < 1.5 * L);
   const others = [...doc.atoms.values()].filter((o) => o.id !== id && dist(o, a) < 2 * L && atomDrawn(doc, o.id)).flatMap((o) => m.atomBoxes(o));

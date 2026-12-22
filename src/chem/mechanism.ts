@@ -1495,7 +1495,13 @@ export function symbolSpot(doc: Doc, m: Measure, id: number, taken: Vec[], size:
   // with nothing round it, the first goes above (where people look for a charge or lone pair)
   let best = { x: 0, y: -1 }, bestOpen = -Infinity;
   const ways = Array.from({ length: 24 }, (_, k) => fromAngle(-90 * DEG + k * 15 * DEG)), beside = behindLabel(doc, m, id);
-  const free = ways.filter((d) => !beside(d));
+  // (nor on another atom's letters, whose charge or lone pair it would seem to be)
+  const others = doc.atomsNear(a, 2 * doc.style.bondLength).filter((o) => o.id !== id && atomDrawn(doc, o.id)).flatMap((o): Rect[] => m.atomBoxes(o));
+  // (nor on a charge or pair already drawn)
+  for (const s of doc.shapes.values()) if (isAtomSymbol(s) && symbolShown(doc, s) && dist(shapeCentre(s), a) < 2 * doc.style.bondLength) others.push({ x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2 });
+  const onAnother = (d: Vec) => { const c = symbolAt(doc, m, id, d, size), r = size / 2; return others.some((b) => b.x1 < c.x + r && b.x2 > c.x - r && b.y1 < c.y + r && b.y2 > c.y - r); };
+  const own = ways.filter((d) => !beside(d)), clear = others.length ? own.filter((d) => !onAnother(d)) : own;
+  const free = clear.length ? clear : own;
   for (const d of free.length ? free : ways) {
     // anything 100° clear is open enough (so a lone pair on an end atom sits off to the side,
     // not straight on from its bond); ties go to the direction nearest straight up, then right
