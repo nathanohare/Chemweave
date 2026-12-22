@@ -29,7 +29,7 @@ import { MasterPanel } from '../src/ui/master-panel';
 import { NotesPageView } from '../src/ui/notes-page-view';
 import { SlideComparePane, viewsOf } from '../src/ui/slide-compare';
 import { depthFractions } from '../src/render/depth-shade';
-import { paraBands } from '../src/deck/playback';
+import { captionGroups, paraBands } from '../src/deck/playback';
 import { otherVersionOfFile } from '../src/deck/other-version';
 import { readPptx } from '../src/io/pptx-read';
 
@@ -370,6 +370,20 @@ describe('Animation marks on the slide', () => {
     expect(moves[1].y - moves[0].y).toBeGreaterThan(15);
     expect(tags.length).toBe(2);
     expect(tags[1].y - tags[0].y).toBeCloseTo(moves[1].y - moves[0].y, 3);
+  });
+
+  it('count a paragraph with a line break in it as one click, as the show plays it', () => {
+    const doc = new Doc();
+    // (a line break: the paragraph it is in goes on, as a PowerPoint file has it)
+    const c = doc.edit('t', () => doc.addCaption({ x: 100, y: 100, runs: [{ text: 'First\nstill first\nSecond' }], paras: [{}, { soft: true }, {}], justify: 'left' }));
+    expect(captionGroups(doc, c.id)).toEqual([[0, 1], [2]]);
+    const said: string[] = [];
+    const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : k === 'fillText' ? (x: string) => said.push(x) : noop), set: () => true }) as unknown as CanvasRenderingContext2D;
+    const anims: Anim[] = [{ ...newAnim({ kind: 'caption', id: c.id }, 'fade'), byPara: true }];
+    const fake = { showsMarkers: true, anims: () => anims, current: () => [], hooks: { doc: () => doc, deck: () => null, selection: noSel } };
+    withMeasure((x, z) => arialWidth(x, z), () => (AnimationUI.prototype as unknown as { drawMarkers(c: CanvasRenderingContext2D, s: number): void }).drawMarkers.call(fake, ctx, 1));
+    expect(said.join(' ')).toMatch(/2/);
+    expect(said.join(' ')).not.toMatch(/3/);
   });
 
   it('stand at the place of an empty paragraph too, not in the slide\'s corner', () => {
