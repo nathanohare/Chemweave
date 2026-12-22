@@ -4,7 +4,7 @@
 // works on the page points and turns them back into that frame at the end.
 
 import type { Arrow } from './model';
-import { type Vec, add, sub, mul, dot, dist, norm, angleOf, fromAngle, snapAngle, arcCenter, boundSweep, DEG } from './geom';
+import { type Vec, add, sub, mul, dot, dist, norm, perp, angleOf, fromAngle, snapAngle, arcCenter, boundSweep, DEG } from './geom';
 import { bezPoints, chordLocal, splitBez, bezAt, bezPathAt } from './objects';
 
 type Path = Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'bez'>>;
@@ -38,6 +38,37 @@ export function pathPoints(r: Path): Vec[] {
     const a = a0 + th * i, b = a + th;
     const p0 = add(center, fromAngle(a, radius)), p3 = i === m - 1 ? r.head : add(center, fromAngle(b, radius));
     out.push(add(p0, mul({ x: -Math.sin(a), y: Math.cos(a) }, k * radius)), sub(p3, mul({ x: -Math.sin(b), y: Math.cos(b) }, k * radius)), p3);
+  }
+  return out;
+}
+
+/**
+ * A line beside a path, `off` from it all the way along (toward perp of the way it runs; negative
+ * for the other side), as a path of its own: one of an equilibrium or retrosynthetic arrow's two
+ * shafts. Beside an arc it is an arc round the same center.
+ */
+export function besidePath(pts: Vec[], off: number): Vec[] {
+  const n = (pts.length - 1) / 3, per = 6;
+  const out: Vec[] = [];
+  let last: Vec = norm(sub(pts[pts.length - 1], pts[0]));
+  // the way a curve leaves its first point (where its control point sits on it, the way to the next one)
+  const way = (p: Vec[]): Vec => {
+    for (const q of p.slice(1)) if (dist(q, p[0]) > 1e-6) return (last = norm(sub(q, p[0])));
+    return last;
+  };
+  for (let k = 0; k < n; k++) {
+    let rest = pts.slice(3 * k, 3 * k + 4);
+    for (let i = per; i > 0; i--) {
+      const [seg, more] = i > 1 ? splitBez(rest, 1 / i) : [rest, rest];
+      rest = more;
+      const a = way(seg), b = mul(way([...seg].reverse()), -1);
+      const p0 = add(seg[0], mul(perp(a), off)), p3 = add(seg[3], mul(perp(b), off));
+      // its controls as much longer or shorter as the piece itself is there
+      const chord = sub(seg[3], seg[0]), c2 = dot(chord, chord);
+      const f = c2 > 1e-12 ? dot(sub(p3, p0), chord) / c2 : 1;
+      const c1 = add(p0, mul(sub(seg[1], seg[0]), f)), c3 = add(p3, mul(sub(seg[2], seg[3]), f));
+      if (out.length) out.push(c1, c3, p3); else out.push(p0, c1, c3, p3);
+    }
   }
   return out;
 }

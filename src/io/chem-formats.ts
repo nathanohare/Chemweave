@@ -35,7 +35,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { cxLeftOutNote, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
+import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1226,16 +1226,17 @@ export function readRxnFile(text: string): FScene | null {
     if (!counts) return null;
     const { nr, np, na } = counts;
     let i = head + 5, k = 0;
-    while (i < lines.length) {
+    while (i < lines.length && !RD_RECORD.test(lines[i])) {
       if (!lines[i].startsWith('$MOL')) { i++; continue; }
       const got = molAt(lines, i + 1);
       if (!got) return null;
       const role: FRole = k < nr ? 'reactant' : k < nr + np ? 'product' : 'agent';
-      if (k < nr + np + na) mols.push({ ...got.mol, role });
+      mols.push({ ...got.mol, role });
       k++;
       i = got.end;
     }
-    if (k < nr + np + na) return null;
+    // (fewer molecules than the counts line names, or more: not read, rather than one left out without a word)
+    if (k < nr + np + (na ?? 0) || (na !== null && k > nr + np + na)) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
   // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)

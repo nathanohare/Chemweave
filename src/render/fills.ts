@@ -5,7 +5,7 @@
 
 import type { Pattern, Shape } from '../model';
 import type { Vec } from '../geom';
-import { FADE, tint } from '../colours';
+import { FADE, SHADE, tint } from '../colours';
 import { flatten, moveSteps, shapeOutline } from '../design/geo';
 
 export const PATTERNS: [Pattern, string][] = [
@@ -360,7 +360,7 @@ export function fillShade(s: Shape): { shaded: boolean; from: string; to: string
   if (!s.filled || (s.fill !== 'shaded' && s.fill !== 'gradient')) return null;
   const c = fillInk(s), shaded = s.fill === 'shaded';
   return {
-    shaded, from: shaded ? tint(c, 0.85) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
+    shaded, from: shaded ? tint(c, SHADE) : c, to: shaded ? c : s.fill2 ?? '#ffffff',
     radial: shaded ? s.kind === 'oval' : !!s.gradRadial, angle: shaded ? 45 : s.gradAngle ?? 90,
   };
 }

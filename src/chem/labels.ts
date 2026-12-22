@@ -934,6 +934,20 @@ export function fitStacked<T extends { stacked?: 'up' | 'down' }>(spec: T, bondD
   return toward > 0.25 ? { ...spec, stacked: spec.stacked === 'up' ? 'down' : 'up' } : spec;
 }
 
+/** The elements hydrogen comes before in a formula: oxygen, sulfur, selenium, tellurium and the halogens. */
+const AFTER_H = new Set(['O', 'S', 'Se', 'Te', 'F', 'Cl', 'Br', 'I', 'At']); // duplicate-ok: an order in formulas, not the NMR panel's atoms whose H exchanges (which has N)
+
+/**
+ * Is this the automatic label of an atom with no bonds that is written hydrogen first: HCl, H2O, H2S,
+ * HS−, H3O+? IUPAC Red Book 2005, IR-4.4.2.1: the symbols go in the order of its Table VI, hydrogen
+ * after nitrogen and carbon (NH3, CH4) and before the elements of groups 16 and 17. OH− and OH• stay
+ * as usually written, which the book allows (IR-4.4.3.1). A label typed by hand stays as typed.
+ */
+export function loneHydrogenFirst(spec: LabelSpec, bonds: number): boolean {
+  const [el] = spec.tokens;
+  return bonds === 0 && spec.hCount > 0 && spec.tokens.length === 1 && el.count === 1 && AFTER_H.has(el.text) && !(el.text === 'O' && spec.hCount === 1);
+}
+
 /**
  * Which way a label runs from its atom: to the right (OH), to the left (HO), or with the
  * H stacked above or below (the NH of a ring).
@@ -943,13 +957,15 @@ export function fitStacked<T extends { stacked?: 'up' | 'down' }>(spec: T, bondD
  * atom has two or more bonds, the H is stacked on the opposite side (pyrrole's NH below).
  * Otherwise the label runs right, or left when the sum leans right at all (HO with a bond 5°
  * right of vertical). When the bonds cancel out (a straight line through the atom), the H
- * goes on the first free side of right, left, above, below.
+ * goes on the first free side of right, left, above, below. An atom with no bonds is written as
+ * in a formula (loneHydrogenFirst).
  */
 export function labelDir(spec: LabelSpec, bondDirs: { x: number; y: number }[], just: 'auto' | 'left' | 'right' = 'auto'): 'right' | 'left' | 'up' | 'down' {
   spec = fitStacked(spec, bondDirs);
   if (spec.stacked) return spec.stacked;
   if (just === 'left') return 'left';
   if (just === 'right') return 'right';
+  if (loneHydrogenFirst(spec, bondDirs.length)) return 'left';
   spec = typedH(spec);
   let sx = 0, sy = 0;
   for (const d of bondDirs) { sx += d.x; sy += d.y; }
@@ -992,12 +1008,13 @@ function bracketUnits(tail: Token[]): Token[][] | null {
  * position, and the rest of the label runs away from the bonds (p. 46).
  */
 export function layoutLabel(spec: LabelSpec, bondDirs: LabelBond[], size: number, measure: Measure, just: 'auto' | 'left' | 'right' = 'auto'): LabelLayout {
+  // (before typedH, which makes a typed SH2 look like an automatic one)
+  const dir = labelDir(spec, bondDirs, just);
   spec = fitStacked(typedH(spec), bondDirs);
   const head = spec.tokens[0];
   const tail = spec.tokens.slice(1);
   const hTok: Token | null = spec.hCount > 0 ? { kind: 'el', text: 'H', count: spec.hCount, charge: '' } : null;
   const chargeText = spec.charge ? (Math.abs(spec.charge) > 1 ? String(Math.abs(spec.charge)) : '') + (spec.charge > 0 ? '+' : '−') : '';
-  const dir = labelDir(spec, bondDirs, just);
 
   const runs: GlyphRun[] = [];
   const boxes: LabelLayout['boxes'] = [];

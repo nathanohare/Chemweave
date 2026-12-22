@@ -26,6 +26,9 @@ export type ToolbarItem = ToolDef | PaletteDef;
 
 interface Palette { def: PaletteDef; button: HTMLButtonElement }
 
+/** A title as it reads inside a sentence: its words in small letters, but not 3-D, NMR or a name with a figure in it. */
+export const inSentence = (title: string): string => title.replace(/\S+/g, (w) => (/^[A-Z][a-z]+\W*$/.test(w) ? w.toLowerCase() : w));
+
 export class Toolbar {
   /** Every tool button on the bar and in toolboxes (a tool can be in several). */
   private buttons: { name: string; def: ToolDef; b: HTMLButtonElement }[] = [];
@@ -131,7 +134,7 @@ export class Toolbar {
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => clearTimeout(timer));
     const more = document.createElement('button');
     more.className = 'more';
-    more.title = `All ${def.title.toLowerCase()}`;
+    more.title = `All ${inSentence(def.title)}`;
     more.setAttribute('aria-label', more.title);
     more.setAttribute('aria-haspopup', 'menu');
     more.addEventListener('click', () => (this.flyoutOwner === pal ? this.close() : this.open(pal)));
@@ -145,7 +148,7 @@ export class Toolbar {
     const t = pal.def.items.find((i) => i.name === this.current.get(pal.def.palette)) ?? pal.def.items[0];
     if (!t) return;
     pal.button.innerHTML = this.icon(pal.def, t.name);
-    this.titleTool(pal.button, t, `. Choose it again, or right-click it, for all ${pal.def.title.toLowerCase()}`);
+    this.titleTool(pal.button, t, `. Choose it again, or right-click it, for all ${inSentence(pal.def.title)}`);
     pal.button.dataset.tool = t.name;
   }
 
