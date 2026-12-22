@@ -1573,11 +1573,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // (each species' own brackets still where the drawing put them are its own, whatever atoms they are round: in a
     // diagram where one structure lies over another, a pair can hold atoms of both, or only the other's)
     const bracketFor = new Map<number, EnergyPoint>(), drawnBrackets = [...doc.shapes.values()].filter((s) => s.kind === 'bracket');
-    if (drawnBrackets.length) for (const { q, d: off } of matched) {
+    // (one emptied by hand, its atoms deleted or moved out, is no longer the structure's: it stays on the drawing)
+    const round = new Set(drawnBrackets.length ? bracketsOf(new Set(doc.atoms.keys())) : []);
+    if (round.size) for (const { q, d: off } of matched) {
       const had = repeatBracketsIn(q.drawn!);
       for (const o of q.drawn!.shapes) {
         if (!had.has(o.id)) continue;
-        const sh = drawnBrackets.find((s) => !bracketFor.has(s.id) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
+        const sh = drawnBrackets.find((s) => round.has(s.id) && !bracketFor.has(s.id) && near(s.x1 - off.x, o.x1) && near(s.y1 - off.y, o.y1) && near(s.x2 - off.x, o.x2) && near(s.y2 - off.y, o.y2));
         if (sh) bracketFor.set(sh.id, q);
       }
     }

@@ -2,7 +2,7 @@
 // anion, and repeat brackets of structures side by side on an energy diagram.
 //
 // CH3-[CH2]4-CH3 is hexane, C6H14 (PubChem CID 8058); with six CH2 it is octane, C8H18 (PubChem CID 356).
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Contents, Doc } from '../src/model';
 import { ENERGY_DEFAULTS, EnergyData, plotFromBox, putEnergy } from '../src/design/energy';
 import { POINTS } from '../src/editor/arrange';
@@ -10,26 +10,43 @@ import { repeatGroups } from '../src/chem/polymer';
 import { bracketsAround, shapeBox } from '../src/objects';
 import { countElectrons } from '../src/chem/electrons';
 import { captionTexts, structures } from '../src/cli/ops';
-import { boxBook, newChartBox } from '../src/sheet/chart-box';
+import type { Series } from '../src/sheet/chart';
+import { newChartBox } from '../src/sheet/chart-box';
 
 const L = 14.4;
 
 describe('the text of a chart', () => {
-  it('has its series\' names, without the data under them being read', () => {
+  const chartDoc = (cells: string[][], series: (first: Series) => Series[]) => {
     const box = newChartBox('column', 200, 120, [['Catalyst', 'Yield (%)'], ['A', '78'], ['B', '85']]);
-    const s = box.chart.series[0];
-    // (a far cell in use: the series are over many cells, nearly all empty)
-    const cells = box.cells.map((r) => [...r]);
-    while (cells.length < 20_000) cells.push([]);
-    cells.push(['', '1']);
-    box.chart.series = Array.from({ length: 300 }, (_, i) => ({ ...s, y: '=Sheet1!$B$2:$B$20001', x: '=Sheet1!$A$2:$A$20001', ...(i ? { name: `Run ${i}` } : {}) }));
+    box.chart.series = series(box.chart.series[0]);
     const doc = new Doc();
     doc.edit('Chart', () => { doc.addShape({ kind: 'chart', x1: 0, y1: 0, x2: 200, y2: 120, chart: { ...box, cells } } as never); });
-    const read = vi.spyOn(boxBook([...doc.shapes.values()][0].chart!).sheet.values, 'get');
-    const texts = captionTexts(doc);
-    expect(read.mock.calls.length).toBeLessThan(1000);
-    read.mockRestore();
-    expect(texts).toEqual(expect.arrayContaining(['Yield (%)', 'Run 1', 'Run 299']));
+    return doc;
+  };
+  /** The text list, and how many times a map (a sheet's cells are one) was read for it. */
+  const listed = (doc: Doc) => {
+    const get = Map.prototype.get;
+    let reads = 0;
+    Map.prototype.get = function (this: Map<unknown, unknown>, key: unknown) { reads++; return get.call(this, key); };
+    try { return { texts: captionTexts(doc), reads }; } finally { Map.prototype.get = get; }
+  };
+
+  it('has its series\' names, without the data under them being read', () => {
+    // (a far cell in use: the series are over many cells, nearly all empty)
+    const cells: string[][] = [['Catalyst', 'Yield (%)'], ['A', '78'], ['B', '85']];
+    while (cells.length < 5000) cells.push([]);
+    cells.push(['', '1']);
+    const doc = chartDoc(cells, (s) => Array.from({ length: 60 }, (_, i) => ({ ...s, y: '=Sheet1!$B$2:$B$5001', x: '=Sheet1!$A$2:$A$5001', ...(i ? { name: `Run ${i}` } : {}) })));
+    const { texts, reads } = listed(doc);
+    expect(texts).toEqual(expect.arrayContaining(['Yield (%)', 'Run 1', 'Run 59']));
+    expect(reads).toBeLessThan(20_000);
+  });
+  it('has the names typed in its cells, without its formulas being worked out', () => {
+    const doc = chartDoc([['Catalyst', 'Yield (%)'], ['A', '=SUM(SEQUENCE(50000))'], ['B', '85']], (s) => [s, { ...s, name: '=Sheet1!$B$2' }]);
+    const { texts, reads } = listed(doc);
+    expect(texts).toEqual(expect.arrayContaining(['Yield (%)', 'Series 2']));
+    expect(texts.join()).not.toContain('1250025000');
+    expect(reads).toBeLessThan(20_000);
   });
 });
 
@@ -91,7 +108,7 @@ describe('repeat brackets of two structures at one level of an energy diagram', 
   const held = (doc: Doc) => repeatGroups(doc).map((g) => `${g.label.repeat}: ${g.inner.length}`).sort();
   const BOTH = ['C6H14', 'C8H18'], ONE_EACH = ['4: 1', '6: 1'];
 
-  it('keep their counts when another level is changed, however tall they are', async () => {
+  it('keep their counts when another level is changed, with taller brackets too', async () => {
     for (const tall of [6, 17, 30]) {
       const { doc, id, again } = diagram(tall);
       expect(held(doc)).toEqual(ONE_EACH);
@@ -118,5 +135,12 @@ describe('repeat brackets of two structures at one level of an energy diagram', 
     again();
     expect(await formulas(doc, id)).toEqual(BOTH);
     expect(held(doc)).toEqual(ONE_EACH);
+  });
+
+  it('brackets emptied by hand stay on the drawing when it is drawn again', () => {
+    const { doc, again } = diagram(6);
+    doc.edit('Delete', () => doc.removeAtom(repeatGroups(doc)[0].inner[0]));
+    again();
+    expect([...doc.shapes.values()].filter((s) => s.kind === 'bracket')).toHaveLength(4);
   });
 });

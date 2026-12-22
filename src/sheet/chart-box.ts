@@ -5,7 +5,7 @@
 // PowerPoint files as their own charts, with the workbook embedded for their Edit Data.
 
 import { Workbook, type Sheet } from './workbook';
-import { Chart, ChartKind, SeriesData, chartData, seriesNames, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
+import { Chart, ChartKind, SeriesData, NameCount, chartData, seriesNames, nameIsRef, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { mapRefs } from './formula';
@@ -95,10 +95,15 @@ export function boxData(b: ChartBox): SeriesData[] {
   return chartData(wb, sheet, b.chart);
 }
 
-/** The names of its series, without reading their data. */
-export function boxSeriesNames(b: ChartBox): string[] {
-  const { wb, sheet } = boxBook(b);
-  return seriesNames(wb, sheet, b.chart);
+/**
+ * The names of its series, without reading their data: as typed in its cells. No formula is worked out for one (a
+ * series named by a formula has only its number), so listing a drawing's text costs no more than reading its file.
+ * `seen`: one count for all the charts of a drawing.
+ */
+export function boxSeriesNames(b: ChartBox, seen?: NameCount): string[] {
+  const typed = b.chart.series.some(nameIsRef) ? b.cells.map((row) => row.map((t) => (/^\s*=/.test(t) ? '' : t))) : [];
+  const { wb, sheet } = boxBook({ ...b, cells: typed });
+  return seriesNames(wb, sheet, b.chart, seen);
 }
 
 /** What is typed in each cell of a sheet, as a box keeps it (trailing empty rows and cells left off). */
