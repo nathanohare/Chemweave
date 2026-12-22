@@ -163,7 +163,10 @@ export type Tool =
   | { kind: 'ink'; ink: InkPen | 'eraser' };
 
 /** Marks put on atoms for mechanisms: a lone pair, a radical's dot, a circled charge, δ+ / δ−, or an orbital's single lobe. */
-export type SymbolKind = 'LonePair' | 'Electron' | 'CirclePlus' | 'CircleMinus' | 'DeltaPlus' | 'DeltaMinus' | 'RadicalCation' | 'RadicalAnion' | 'Plus' | 'Minus' | 'Lobe';
+/** Is this symbol a lone pair, as two dots or a bar? */
+const isPairKind = (kind: SymbolKind): kind is 'LonePair' | 'LonePairBar' => kind === 'LonePair' || kind === 'LonePairBar';
+
+export type SymbolKind = 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus' | 'DeltaPlus' | 'DeltaMinus' | 'RadicalCation' | 'RadicalAnion' | 'Plus' | 'Minus' | 'Lobe';
 
 /** The points of attachment there are commands for: a wavy bond, a star, a numbered diamond and a polymer bead. */
 export type AttachKind = 'Wavy' | 'Star' | 'Numbered' | 'PolymerBead';
@@ -279,6 +282,7 @@ export const TOOLS: Record<string, Tool> = {
   'attach-point-bead': { kind: 'attach', attach: 'PolymerBead' },
   'attach-point-wavy': { kind: 'attach', attach: 'Wavy' },
   'sym-lonepair': { kind: 'symbol', symbol: 'LonePair' },
+  'sym-lonepairbar': { kind: 'symbol', symbol: 'LonePairBar' },
   'sym-radical': { kind: 'symbol', symbol: 'Electron' },
   'sym-plus': { kind: 'symbol', symbol: 'CirclePlus' },
   'sym-minus': { kind: 'symbol', symbol: 'CircleMinus' },
@@ -2759,7 +2763,7 @@ export class Editor {
         return;
       }
       case 'symbol': {
-        const way = d.alt && t.symbol === 'LonePair' ? this.pairGhosts(p, true) : null;
+        const way = d.alt && isPairKind(t.symbol) ? this.pairGhosts(p, true) : null;
         this.placeSymbol(t.symbol, way ? { kind: 'atom', id: way.atom } : h, p, way?.hot ?? undefined);
         return;
       }
@@ -3881,7 +3885,7 @@ export class Editor {
    * that goes round. Null when there are none to offer.
    */
   private pairGhosts(p: Vec, alt: boolean): { atom: number; ways: Vec[]; hot: Vec | null; dot: boolean } | null {
-    const doc = this.doc, t = this.tool, smart = t.kind === 'symbol' && t.symbol === 'LonePair';
+    const doc = this.doc, t = this.tool, smart = t.kind === 'symbol' && isPairKind(t.symbol);
     const curved = this.curvedTool() && !this.liveRoute();
     if ((!smart && !curved) || this.keyHot || this.structuresLocked) { this.ghostAtom = null; return null; }
     const m = this.measure(), L = doc.style.bondLength, one = t.kind === 'arrow' && halfHead(t.style);
@@ -4668,7 +4672,7 @@ export class Editor {
 
   /** How big a symbol is across, for keeping it clear of the label. */
   private symbolSize(kind: SymbolKind): number {
-    if (kind === 'LonePair') return 2.6;
+    if (isPairKind(kind)) return PAIR_SIZE;
     if (kind === 'CirclePlus' || kind === 'CircleMinus' || kind === 'Plus' || kind === 'Minus') return 4.5;
     if (kind === 'RadicalCation' || kind === 'RadicalAnion') return 6.5;
     if (kind === 'DeltaPlus' || kind === 'DeltaMinus') return 0.9 * this.doc.style.bondLength;
@@ -4686,7 +4690,7 @@ export class Editor {
     const atom = h?.kind === 'atom' ? this.doc.atoms.get(h.id) : undefined;
     if (!atom || dist(p, atom) < 0.5) return null;
     const ang = angleOf(sub(p, atom));
-    return fromAngle(d.shift || (d.alt && !(this.tool.kind === 'symbol' && this.tool.symbol === 'LonePair')) ? snapAngle(ang) : Math.round(ang / DEG) * DEG);
+    return fromAngle(d.shift || (d.alt && !(this.tool.kind === 'symbol' && isPairKind(this.tool.symbol))) ? snapAngle(ang) : Math.round(ang / DEG) * DEG);
   }
 
   /**
@@ -4705,7 +4709,7 @@ export class Editor {
     let at = p, dir = { x: 0, y: -1 };
     if (atom && aim) { dir = symbolDir(doc, this.measure(), atom.id, aim); at = symbolAt(doc, this.measure(), atom.id, dir, size); }
     else if (atom) ({ at, dir } = this.openSpot(atom, size));
-    if (atom && kind === 'LonePair') { this.placeLonePair(atom, aim ? dir : undefined); return; }
+    if (atom && isPairKind(kind)) { this.placeLonePair(atom, aim ? dir : undefined, kind); return; }
     doc.edit('Symbol', () => {
       this.sel = emptySel();
       if (delta) {
@@ -4747,7 +4751,7 @@ export class Editor {
         return;
       }
       let box: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>;
-      if (kind === 'LonePair') {
+      if (isPairKind(kind)) {
         // the two dots side by side across the direction they point
         const n = perp(dir);
         box = { x1: at.x - n.x * 1.12, y1: at.y - n.y * 1.12, x2: at.x + n.x * 1.12, y2: at.y + n.y * 1.12 };
@@ -4764,7 +4768,7 @@ export class Editor {
       if (atom && kind === 'Electron' && !atom.radical) doc.updateAtom(atom.id, { radical: 'doublet' });
       if (atom && signed) doc.updateAtom(atom.id, { charge: atom.charge + (plus ? 1 : -1), hideCharge: true });
       // (with its lone pairs or dot drawn, its charge goes by the atom too, not after its hydrogens)
-      if (atom && (kind === 'LonePair' || kind === 'Electron')) chargesByAtoms(doc, this.measure(), [atom.id]);
+      if (atom && kind === 'Electron') chargesByAtoms(doc, this.measure(), [atom.id]);
     });
     this.changed();
   }
@@ -4774,7 +4778,7 @@ export class Editor {
    * number the atom really has, the atom changes to hold it (makeRoomForPair); where it can't, the pair is drawn all the
    * same and the atom's valence is flagged.
    */
-  private placeLonePair(atom: Atom, dir?: Vec): void {
+  private placeLonePair(atom: Atom, dir?: Vec, look?: 'LonePair' | 'LonePairBar'): void {
     const doc = this.doc, id = atom.id;
     let over = false;
     doc.edit('Lone Pair', () => {
@@ -4782,7 +4786,7 @@ export class Editor {
       if (known && !pairsMissing(doc, id)) over = !makeRoomForPair(doc, id, (at, to) => this.setCharge(at, to));
       const m = this.measure();
       this.sel = emptySel();
-      for (const made of drawPairs(doc, m, id, 1, dir)) this.sel.shapes.add(made);
+      for (const made of drawPairs(doc, m, id, 1, dir, look)) this.sel.shapes.add(made);
       // (its charge goes by the atom, not after its hydrogens, and clear of its pairs)
       chargesByAtoms(doc, m, [id]);
     });
@@ -11557,7 +11561,7 @@ export class Editor {
     // the lone pairs an atom has that aren't drawn, offered in gray
     const g = !d && this.pointerInside && !this.captionEd?.isOpen ? this.pairGhosts(this.pointer, this.mods.alt) : null;
     if (g) {
-      const m = this.measure(), look = pairLook(doc, g.atom);
+      const m = this.measure(), look = this.tool.kind === 'symbol' && this.tool.symbol === 'LonePairBar' ? 'LonePairBar' : this.tool.kind === 'symbol' ? 'LonePair' : pairLook(doc, g.atom);
       ctx.save();
       for (const way of g.ways) {
         ctx.globalAlpha = way === g.hot ? 1 : 0.5;
@@ -11602,7 +11606,7 @@ export class Editor {
   }
 
   /** A lone pair, radical dot or circled charge as it will be placed, centred on `at`, pointing along `dir`. */
-  private drawSymbolGhost(ctx: CanvasRenderingContext2D, kind: SymbolKind | 'LonePairBar', at: Vec, dir: Vec): void {
+  private drawSymbolGhost(ctx: CanvasRenderingContext2D, kind: SymbolKind, at: Vec, dir: Vec): void {
     if (kind === 'Lobe') { this.drawLobeGhost(ctx, at, dir); return; }
     ctx.save();
     ctx.fillStyle = ctx.strokeStyle = PREVIEW;

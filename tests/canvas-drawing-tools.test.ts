@@ -284,7 +284,6 @@ describe('what Canvas can draw', () => {
     // (chiral flags are Chemistry ▸ Chiral Flag's; the daggers are text)
     const text: Record<string, string> = { Dagger: '†', DoubleDagger: '‡' };
     for (const k of symbols) {
-      if (k === 'LonePairBar') continue; // a lone pair's "Drawn as" choice in the Side Panel
       if (['Racemic', 'Absolute', 'Relative'].includes(k)) continue;
       expect(tools.some((t) => (text[k] ? t.kind === 'mark' && t.text === text[k] : t.kind === 'symbol' && t.symbol === k)), k).toBe(true);
     }

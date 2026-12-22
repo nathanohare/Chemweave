@@ -704,13 +704,14 @@ const SYMBOLS: PaletteDef = {
   title: 'Chemical Symbols',
   columns: 4,
   groups: [
-    { title: 'Mechanism', items: ['sym-lonepair', 'sym-radical', 'sym-plus', 'sym-minus', 'sym-plain-plus', 'sym-plain-minus', 'sym-delta-plus', 'sym-delta-minus', 'sym-radical-cation', 'sym-radical-anion', 'sym-lobe'] },
+    { title: 'Mechanism', items: ['sym-lonepair', 'sym-lonepairbar', 'sym-radical', 'sym-plus', 'sym-minus', 'sym-plain-plus', 'sym-plain-minus', 'sym-delta-plus', 'sym-delta-minus', 'sym-radical-cation', 'sym-radical-anion', 'sym-lobe'] },
     { title: 'Attachment Points', items: ['attach-point-numbered', 'attach-point-star', 'attach-point-bead', 'attach-point-wavy'] },
     { title: 'H-Dot and H-Dash', items: ['sym-hdot', 'sym-hdash'] },
     { title: 'Text Marks', items: ['sym-dagger', 'sym-ddagger'] },
   ],
   items: [
-    { name: 'sym-lonepair', title: 'Lone pair: click an atom to put one in its most open space, or press on the atom and drag around it to aim it (Alt: 15° steps)' },
+    { name: 'sym-lonepair', title: 'Lone pair: click an atom to add one, and its others make room; press on the atom and drag around it to aim it (Shift: 15° steps). Hold Alt to place one at any angle' },
+    { name: 'sym-lonepairbar', title: 'Lone pair as a bar: click an atom to add one; press on the atom and drag around it to aim it. Hold Alt to place one at any angle' },
     { name: 'sym-radical', title: 'Radical dot: click an atom (it becomes a radical); drag around the atom to aim it' },
     { name: 'sym-plus', title: 'Circled plus: click an atom to give it a + charge shown in a circle; drag around the atom to aim it' },
     { name: 'sym-minus', title: 'Circled minus: click an atom to give it a − charge shown in a circle; drag around the atom to aim it' },

@@ -218,8 +218,8 @@ export function pairAt(doc: Doc, m: Measure, id: number, dir: Vec): { at: Vec; b
   return { at, box: { x1: at.x - n.x * PAIR_HALF, y1: at.y - n.y * PAIR_HALF, x2: at.x + n.x * PAIR_HALF, y2: at.y + n.y * PAIR_HALF } };
 }
 
-/** Draws lone pairs on an atom in standard orientation, `more` of them, or one pointing `dir`. Inside an edit. Gives the new pairs. */
-export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: Vec): number[] {
+/** Draws lone pairs on an atom in standard orientation, `more` of them, or one pointing `dir`, `as` dots or bars. Inside an edit. Gives the new pairs. */
+export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: Vec, as?: 'LonePair' | 'LonePairBar'): number[] {
   const plan = dir ? { move: [], dirs: [dir] } : morePairs(doc, m, id, more), own = pairsOn(doc, id).filter(isLonePair);
   const stick = (s: Shape, at: Vec) => { const pin = makePin(doc, 'atom', [id], at, shapeAxis(s)); if (pin) doc.updateShape(s.id, { pin }); };
   for (const { pair, dir: way } of plan.move) {
@@ -228,7 +228,7 @@ export function drawPairs(doc: Doc, m: Measure, id: number, more: number, dir?: 
     stick(doc.shapes.get(pair.id)!, at);
   }
   // (bars where the atom's own, or all of its structure's, are bars)
-  const look = pairLook(doc, id, own);
+  const look = as ?? pairLook(doc, id, own);
   return plan.dirs.map((way) => {
     const { at, box } = pairAt(doc, m, id, way), s = doc.addShape({ kind: 'symbol', symbol: look, ...box, ...(own[0]?.color ? { color: own[0].color } : {}) });
     stick(s, at);

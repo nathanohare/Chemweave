@@ -9,7 +9,7 @@ import { plainMeasure } from '../src/chem/reaction';
 import { pushArrow, pushPins, symbolPin, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { implicitHydrogens } from '../src/chem/elements';
-import { shapeAxis } from '../src/chem/pins';
+import { makePin, shapeAxis } from '../src/chem/pins';
 import { dist, sub } from '../src/geom';
 
 const L = new Doc().style.bondLength;
@@ -463,4 +463,26 @@ describe('drawing the next intermediate from curved arrows', () => {
     const { errors } = run(doc);
     expect(errors[0].text).toMatch(/doesn't start from a lone pair/);
   });
+});
+
+it('keeps a charge drawn as a plain sign plain in the next intermediate, and only once', () => {
+  // the carbonyl carbon of an acetate takes a π bond's pair back onto its O: CH3–CO2− (O=C–O−, its other resonance form)
+  const doc = new Doc(), l = doc.style.bondLength;
+  const ids = doc.edit('build', () => {
+    const c = doc.addAtom(100, 100, 6).id, o = doc.addAtom(100, 100 - l, 8).id, n = doc.addAtom(100 + 0.87 * l, 100 + 0.5 * l, 8, { charge: -1, hideCharge: true }).id;
+    doc.addBond(c, doc.addAtom(100 - 0.87 * l, 100 + 0.5 * l, 6).id, 1);
+    const co = doc.addBond(c, o, 2).id, cn = doc.addBond(c, n, 1).id;
+    const s = doc.addShape({ kind: 'symbol', symbol: 'Minus', x1: 100 + 1.3 * l, y1: 100 + 0.1 * l, x2: 100 + 1.3 * l + 4.5, y2: 100 + 0.1 * l + 4.5 });
+    doc.updateShape(s.id, { pin: makePin(doc, 'atom', [n], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 })! });
+    return { c, o, n, co, cn };
+  });
+  push(doc, atom(ids.n), { kind: 'bond', id: ids.cn });
+  push(doc, { kind: 'bond', id: ids.co }, atom(ids.o));
+  const { out, errors } = run(doc);
+  expect(errors).toEqual([]);
+  expect([out.atoms.get(ids.o)!.charge, out.atoms.get(ids.n)!.charge]).toEqual([-1, 0]);
+  expect([...out.shapes.values()].filter((s) => s.symbol === 'CircleMinus' || s.symbol === 'CirclePlus')).toHaveLength(0);
+  // one sign at most, and only on the O that has the charge now
+  const signs = [...out.shapes.values()].filter((s) => s.symbol === 'Minus');
+  expect(signs.length).toBe(out.atoms.get(ids.o)!.hideCharge ? 1 : 0);
 });

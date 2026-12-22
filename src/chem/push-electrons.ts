@@ -443,7 +443,10 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
       // (a pair an arrow brings is shown only where the whole structure's are: a leaving group gets its charge alone)
       const nPairs = Math.max(0, Math.min(Math.floor(drawn / 2), showsAll(id) ? Infinity : pairLooks.length - used.size));
-      const circle = now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
+      // (a plain sign moved off its label stays plain: the label's own, put by its atom below)
+      const plain = now.hideCharge && list.some((s) => s.symbol === 'Plus' || s.symbol === 'Minus');
+      if (plain) out.updateAtom(id, { hideCharge: false });
+      const circle = !plain && now.hideCharge && Math.abs(now.charge) === 1 ? (now.charge > 0 ? 'CirclePlus' : 'CircleMinus') : null;
       const taken: Vec[] = [];
       const put = (kind: 'LonePair' | 'LonePairBar' | 'Electron' | 'CirclePlus' | 'CircleMinus', size: number, way?: Vec) => {
         const spot = way ? { dir: way, at: symbolAt(out, pm, id, way, size) } : symbolSpot(out, pm, id, taken, size), { dir, at } = spot;
