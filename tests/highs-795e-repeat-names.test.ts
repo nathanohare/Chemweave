@@ -81,9 +81,12 @@ describe('names, alt text and compound keys draw numbered repeat groups out', ()
     const toName = body('async function structureToName(', 'todo.push(');
     expect(toName).toMatch(/drawnOutMolfile\(doc, salt\.atoms, \{ species: placeSpecies\(doc, salt\.ions, m0\), enhanced: true \}\)/);
     expect(toName).toMatch(/ex\.repeatLeft\) \{ unreadable = REPEAT_LEFT_NAME/);
-    const assistant = body('const smilesOf = async (atoms: Set<number>)', '};');
-    expect(assistant).toMatch(/drawnOutMolfile\(doc, atoms, \{ enhanced: true \}\)/);
-    expect(assistant).toMatch(/ex\.repeatLeft \? null/);
+    // (with its stereo groups, enhanced: true, and its grouped ions: assistantSmilesEach, run in tests/a-structure-1166.test.ts)
+    const assistant = body('const smilesOf = async (frags: Set<number>[])', ';\n');
+    expect(assistant).toMatch(/assistantSmilesEach\(doc, frags, /);
+    const each = readFileSync(join(__dirname, '..', 'src', 'chem', 'assistant-smiles.ts'), 'utf8').replace(/\r\n/g, '\n');
+    expect(each).toMatch(/drawnOutMolfile\(d, sets\[i\], \{ species: placeSpecies\(d, ions, m\), enhanced: true \}\)/);
+    expect(each).toMatch(/ex\.repeatLeft \? null/);
     const find = body('toSmiles: async (text) => {', 'deps: {');
     expect(find).toMatch(/drawnOutMolfile\(d, d\.atoms\.keys\(\), \{ enhanced: true \}\)/);
     expect(find).toMatch(/repeatLeft\) return \{ error: REPEAT_LEFT_SMILES \}/);

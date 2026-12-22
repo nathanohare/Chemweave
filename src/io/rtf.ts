@@ -11,8 +11,9 @@ import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
-import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { COMPOUND, emptyContents, fieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { asLinked, hasFirst, hasTitlePg, linkedHf, linkedInFile, ownFirstPage, sectionsOf, withKeptFirst, type Section } from '../document/sections';
+import { COMPOUND, emptyContents, savedFieldTexts, pruneObjects, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
+import { isInkObject } from '../document/ink-objects';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -32,11 +33,13 @@ import { bibliography } from '../document/references';
 import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
-import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { pagesApart, tablesApart } from '../document/split-tables';
+import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, onlyWithoutNumber, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { docCellAlign } from '../document/doc-layout';
 import { seqShowsOther, type FieldObj } from '../document/fields';
 import { lookBudget, rowAheadIn } from './rtf-look';
+import { linePoints } from '../text/line-spacing';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -148,10 +151,24 @@ export function readRtf(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 
 export { isRtf } from './doc-sniff';
 
+/** A note's or text box's paragraphs with the index entries and citations read in it (`cut`: how many paragraphs were taken off its start). */
+function withListed(paras: ParaStyle[], listed: NoteState['listed'], cut = 0): ParaStyle[] {
+  if (!listed || !paras.length) return paras;
+  const out = paras.map((p) => ({ ...p }));
+  for (const m of listed) {
+    const p = out[Math.min(out.length - 1, Math.max(0, m.para - cut))];
+    if (m.xe) (p.xe ??= []).push(m.xe);
+    if (m.ta) (p.ta ??= []).push(m.ta);
+  }
+  return out;
+}
+
 interface NoteState {
   runs: TextRun[]; depth: number; end: boolean; ps: ParaState; soft: boolean;
   /** A text box's text (\shptxt), not a footnote's: its paragraphs' formatting. */
   box?: boolean; paras: ParaStyle[];
+  /** Its paragraph breaks so far, and the index entries and marked citations in it, each with the paragraph it is in. */
+  breaks?: number; listed?: { para: number; xe?: IndexMark; ta?: AuthorityMark }[];
   /** A header's or footer's text (\header, \footerf...): which one, and the bookmarks of the text's paragraph read before it. */
   hf?: HfKey; marks?: string[];
   /** A header or footer with a \\trowd of its own further on: its \\intbl paragraphs before the row are its cells. */
@@ -478,11 +495,23 @@ class RtfReader {
    * with only some takes the others from the section before, as docx-read reads Word's.
    */
   private sections(doc: DocText, page: PageSetup, firstPage: PageSetup): void {
-    let hfs = this.first.hfs, was = firstPage;
+    let hfs = this.first.hfs, was = firstPage, owner = doc.hf, last = doc.hf, shownFirst = false;
     for (const s of this.later) {
       if (s.at <= 0 || s.at >= doc.paras.length) continue;
       const own = s.hfs.size > 0;
+      // (one with only a first page header and footer of its own, which a linked section's own Different First
+      // Page or Number the First Page can say, is linked, as docx-read reads Word's)
+      const hf = own ? this.headerFooter({ ...s, hfs: new Map([...hfs, ...s.hfs]) }) : owner;
+      const objects = this.b.objects, firstOnly = own && [...s.hfs.keys()].every((k) => k.startsWith('first'));
+      let as = firstOnly ? asLinked(owner, hf, s.titlePg, undefined, objects) : own ? null : linkedInFile(owner, last, s.titlePg, objects);
+      // (or the first page header and footer the section it is linked to kept, where none between has shown another)
+      const kept = !as && firstOnly && !shownFirst ? withKeptFirst(owner, hf) : null;
+      if (kept && (as = asLinked(kept, hf, s.titlePg, undefined, objects))) Object.assign(owner, kept);
+      shownFirst = !!as && (shownFirst || !!linkedHf(owner, as.titlePg, as.firstNumber).firstPage);
+      if (own) last = hf;
+      // (a first page's of its own goes on to a later section without one, linked or not)
       if (own) hfs = new Map([...hfs, ...s.hfs]);
+      if (!as) owner = hf;
       // (its paper and margins: the document's with its own on them; kept on the section only where
       // they differ from the section before's, which a section without its own takes)
       const pg: PageSetup = { ...page, ...s.page };
@@ -492,7 +521,7 @@ class RtfReader {
       const brk: SectionBreak = {
         kind: s.kind,
         ...(differs ? { page: pg } : {}),
-        ...(own ? { hf: this.headerFooter({ ...s, hfs }) } : { titlePg: s.titlePg }),
+        ...(as ?? { hf }),
         ...(s.restart ? { restart: s.pgnStart !== undefined && s.pgnStart >= 0 && s.pgnStart < 1e6 ? Math.round(s.pgnStart) : 1 } : {}),
         ...(format && format !== 'decimal' ? { format } : {}),
       };
@@ -545,10 +574,13 @@ class RtfReader {
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its paragraph, a cell's too (the index
       // and table of authorities read the cells of a table on its paragraph's page), as docx-read keeps them
       const ins = this.field.inst.trim();
-      if (!this.note && /^(XE|TA)\b/i.test(ins)) {
+      if (!this.note?.hf && /^(XE|TA)\b/i.test(ins)) {
         const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
-        if (xe) this.xe.push(xe);
-        if (ta) this.ta.push(ta);
+        // (in a footnote, endnote or text box, on the paragraph of its own text)
+        const n = this.note;
+        if (n && (xe || ta)) (n.listed ??= []).push({ para: n.breaks ?? 0, ...(xe ? { xe } : {}), ...(ta ? { ta } : {}) });
+        else if (xe) this.xe.push(xe);
+        else if (ta) this.ta.push(ta);
       }
       this.field = this.field.outer;
     }
@@ -800,6 +832,7 @@ class RtfReader {
     if (this.note && !this.hfCell()) {
       this.flushHfTable(true);
       this.note.runs.push({ ...this.look(), text: '\n' });
+      this.note.breaks = (this.note.breaks ?? 0) + 1;
       // (a line break in a text box is its next line, as in the body)
       if (this.note.box || this.note.hf) { this.note.paras.push(this.paraStyle()); this.soft = soft; }
       // (in a footnote, each break's kind: the paragraph after a \line is the next line of the one before)
@@ -1196,7 +1229,7 @@ class RtfReader {
         const v = n ?? 0;
         if (v === 0) { this.ps.line = undefined; this.ps.linePt = undefined; this.ps.lineRule = undefined; return; }
         // a multiple of single (with \slmult1), or points, exact when negative
-        this.ps.linePt = Math.abs(v) / TWIP;
+        this.ps.linePt = linePoints(Math.abs(v) / TWIP);
         this.ps.lineRule = v < 0 ? 'exact' : 'atLeast';
         return;
       }
@@ -1233,6 +1266,7 @@ class RtfReader {
         if (this.settleMaybe(true)) return;
         if (this.note && !(this.note.hf && (this.ps.intbl || this.row.length || this.cell.runs.length))) {
           this.note.runs.push({ ...this.look(), text: '\n' });
+          this.note.breaks = (this.note.breaks ?? 0) + 1;
           if (this.note.box || this.note.hf) this.note.paras.push(this.paraStyle());
           this.ps.intbl = undefined;
           return;
@@ -1488,7 +1522,7 @@ class RtfReader {
     const sh = this.shape;
     const count = paraCount(text);
     // (a box's paragraphs are left aligned unless they say more)
-    const clean = fitParas(paras, count).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
+    const clean = withListed(fitParas(paras, count), n.listed).map((p) => Object.fromEntries(Object.entries(p).filter(([k, v]) => v !== undefined && v !== false && !(k === 'align' && v === 'left'))) as ParaStyle);
     const float: Float = {
       wrap: !sh || sh.wr === 2 || sh.wr === 4 || sh.wr === 5 ? 'square' : sh.wr === 1 ? 'topBottom' : sh.behind ? 'behind' : 'front',
       x: sh ? boxLen(sh.l / TWIP, -BOX_MAX, 0) : 0, y: sh ? boxLen(sh.t / TWIP, -BOX_MAX, 0) : 0,
@@ -1604,6 +1638,8 @@ class RtfReader {
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
     let firstUsed = false, evenUsed = false, numberedFirst = false;
+    /** First page headers and footers the same as the other pages' but for the number, and the kinds with something else in it. */
+    const unnumbered: ['firstHeader' | 'firstFooter', HfBody][] = [], ownFirst = new Set<'header' | 'footer'>();
     const places = ['left', 'center', 'right'] as const;
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
@@ -1622,13 +1658,16 @@ class RtfReader {
       // (Different First Page without the first page's own header or footer, or with a blank one,
       // where the other pages have one: a blank one there, as Word shows it)
       if (sec.titlePg && b && !bodyEmpty(b)) firstUsed = true;
-      if (fb && sec.titlePg) {
+      // (kept without Different First Page too, as docx-read does: a section linked to this one may show it)
+      if (fb) {
         const p = this.plainHf(fb, kind === 'footer');
-        if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
+        const b0 = bodies[kind];
+        if (sec.titlePg && b0 && onlyWithoutNumber(fb, b0, this.b.objects)) unnumbered.push([`first${Kind}`, fb]);
+        else if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
-          if (p.zones.some((z) => z)) firstUsed = true;
-        } else if (!bodyEmpty(fb)) { bodies[`first${Kind}`] = fb; firstUsed = true; }
+          if (p.zones.some((z) => z)) { firstUsed = true; ownFirst.add(kind); }
+        } else if (!bodyEmpty(fb)) { ownFirst.add(kind); bodies[`first${Kind}`] = fb; firstUsed = true; }
       }
       const eb = this.facing ? got.get(`even${Kind}`) : undefined;
       if (eb) {
@@ -1643,8 +1682,10 @@ class RtfReader {
     if (sec.titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
     // a first page of its own, unless it is the others' without the number
     // (only where the other pages have a number to leave off: with none, it is a first page of its own, as docx-read reads it)
-    const sameAsOthers = hf.numbers !== 'none' && !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
-    if (sec.titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
+    const others = (kind: 'header' | 'footer', key: 'firstHeader' | 'firstFooter') => unnumbered.some(([k]) => k === key) || (!bodies[key] && !bodies[kind] && first[kind].join('\u0000') === hf[kind].join('\u0000'));
+    const sameAsOthers = hf.numbers !== 'none' && others('header', 'firstHeader') && others('footer', 'firstFooter');
+    if (sec.titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; for (const [key, b] of unnumbered) bodies[key] = b; }
+    else if (!sec.titlePg && ownFirst.size) hf.first = first;
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
     if (Object.keys(bodies).length) hf.bodies = bodies;
     return hf;
@@ -1662,13 +1703,14 @@ class RtfReader {
     let runs = rt.normalizeRuns(n.runs);
     let text = rt.plainText(runs);
     const lead = /^\s*/.exec(text)?.[0].length ?? 0;
+    const cutLead = text.slice(0, lead);
     runs = rt.sliceRuns(runs, lead, text.length);
     text = rt.plainText(runs);
     if (text.endsWith('\n')) runs = rt.sliceRuns(runs, 0, text.length - 1);
     // (each paragraph after the first is after the break before it: the last breaks read, as those at the start and end are cut)
     const count = paraCount(rt.plainText(runs));
     const after = count > 1 ? n.paras.slice(0, n.paras.length - (text.length === rt.plainText(runs).length ? 0 : 1)).slice(-(count - 1)) : [];
-    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: fitParas([{}, ...after], count), ...(n.end ? { end: true } : {}) };
+    const o: DocObject = { kind: 'note', runs: runs.length ? runs : [{ ...this.look(), text: '' }], paras: withListed(fitParas([{}, ...after], count), n.listed, paraCount(cutLead) - 1), ...(n.end ? { end: true } : {}) };
     this.place(o, { ...this.outerLook(), sup: undefined });
   }
 
@@ -1879,6 +1921,8 @@ export interface RtfDeps {
   /** How each paragraph's page is labelled, and how many pages the text has, as laid out here (what a NUMPAGES field shows in the saved file; 1 when not laid out). */
   pages?: string[];
   pageCount?: number;
+  /** Which text the markup view shown leaves out (deleted text in No Markup): it takes no number in the file either. */
+  gone?: (r: TextRun) => boolean;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -1956,7 +2000,10 @@ export async function writeRtf(t: DocText, deps: RtfDeps = {}): Promise<Uint8Arr
   if (settled.accepted) deps.warn?.(RTF_CHANGES_NOTE);
   // (the objects copied: a plain header's page number is made a field object here, for the writing)
   t = { ...t, objects: { ...t.objects } };
-  const w = new RtfWriter(t, deps);
+  // (a table sharing its paragraph with text is split from it: RTF has tables only between paragraphs)
+  const apart = tablesApart(t, false);
+  t = apart.t;
+  const w = new RtfWriter(t, { ...deps, pages: pagesApart(deps.pages, apart.from) });
   const body = await w.body();
   const hf = await w.headersFooters();
   const s = `{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n${w.fontTable()}\n${w.colorTable()}\n${w.styleSheet()}\n${w.listTable()}${w.revTable()}{\\*\\generator Chemweave;}\n` +
@@ -2001,6 +2048,8 @@ export function dttmOf(date: string): number | null {
   return mi + (h << 6) + (d << 11) + (mo << 16) + (y - 1900) * (1 << 20);
 }
 
+/** Said when ink is left out of a saved RTF file. */
+export const RTF_INK_NOTE = 'Ink was left out of the RTF file: save as .docx to keep it.';
 /** Said when a note, a text box or a table is inside another one: RTF keeps one level. */
 export const RTF_NESTED_NOTE = 'Notes, text boxes and tables inside a note, a text box or a table cell were left out of the file: save as .docx to keep them.';
 
@@ -2009,6 +2058,9 @@ function headingLinkPara(link: string | undefined): number {
   const m = link ? /^#heading:(\d+)$/.exec(link) : null;
   return m ? Number(m[1]) : -1;
 }
+
+/** Between two tables with nothing between them, which would open as one: an empty paragraph 1 point high. */
+const TABLE_GAP = '\\pard\\plain\\sl-20\\slmult0\\fs2\\par\n';
 
 class RtfWriter {
   /** What the fields' look-ups work out from the whole text, once for all of a header's or footer's fields. */
@@ -2054,7 +2106,7 @@ class RtfWriter {
 
   constructor(private t: DocText, private deps: RtfDeps) {
     this.pageTotal = pageTotalOf(deps.pages, deps.pageCount) ?? 1;
-    this.fields = fieldTexts(t, this.pageOf, this.pageTotal, undefined, this.seqCounts);
+    this.fields = savedFieldTexts(t, this.pageOf, this.pageTotal, deps.gone, this.seqCounts);
     for (const o of Object.values(t.objects)) if (o.kind === 'ref' && t.objects[o.target]?.kind === 'seq') this.refTargets.add(o.target);
     this.font(styleOf(t, {}).font);
     for (const o of Object.values(t.objects)) {
@@ -2348,6 +2400,9 @@ class RtfWriter {
   }
   /** A later section's own format (undefined for 1, 2, 3), once its start is written; null before. */
   private sectFormat: PageNumFormat | undefined | null = null;
+  /** The document's sections, worked out once. */
+  private secsOf?: Section[];
+  private get secs(): Section[] { return (this.secsOf ??= sectionsOf(this.t)); }
 
   /** A page number's format switch (\\* roman...), when the section's page numbers aren't 1, 2, 3. */
   private pageSwitch(): string {
@@ -2447,8 +2502,8 @@ class RtfWriter {
     if (o.kind === 'bib') {
       const base: TextRun = { ...r, obj: undefined, link: undefined };
       const entries: string[] = [];
-      for (const e of bibliography(this.t)) {
-        entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
+      for (const e of bibliography(this.t, this.deps.gone)) {
+        entries.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, smallCaps: p.smallCaps, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
       }
       // (plain text, every one: Word's BIBLIOGRAPHY field would be redone from Word's own source list, empty
       // here, and a reference manager's (Zotero's, Mendeley's, EndNote's) from citation fields RTF doesn't keep)
@@ -2464,10 +2519,12 @@ class RtfWriter {
       try {
         const paras = splitParagraphs(o.runs);
         // (a line after a line break stays in its paragraph: \\line)
-        const groups = lineGroups(fitParas(o.paras, paras.length));
+        // (its index entries and marked citations with it, as the body's)
+        const noteParas = fitParas(o.paras, paras.length);
+        const groups = lineGroups(noteParas);
         for (let k = 0; k < groups.length; k++) {
-          inner += (k ? '\\par ' : '') + await this.runs(paras[groups[k][0]]);
-          for (const q of groups[k].slice(1)) inner += '\\line ' + await this.runs(paras[q]);
+          inner += (k ? '\\par ' : '') + this.markFields(noteParas[groups[k][0]]) + await this.runs(paras[groups[k][0]]);
+          for (const q of groups[k].slice(1)) inner += '\\line ' + this.markFields(noteParas[q]) + await this.runs(paras[q]);
         }
       } finally { this.nested--; }
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
@@ -2552,6 +2609,7 @@ class RtfWriter {
 
   /** A text box as a shape with its text (RTF 1.9.1, Drawing Object Properties: \shp, \shpinst, \shptxt). */
   private async textBox(o: Extract<DocObject, { kind: 'textbox' }>, anchor: TextRun): Promise<string> {
+    if (isInkObject(o)) { this.deps.warn?.(RTF_INK_NOTE); return ''; }
     if (this.nested) { this.deps.warn?.(RTF_NESTED_NOTE); return ''; }
     this.nested++;
     let body = '';
@@ -2750,7 +2808,11 @@ class RtfWriter {
       const got = await this.hfGroups(s.hf, page, true);
       groups = got.groups;
       if (got.titlepg) out.push('\\titlepg');
-    } else if (hasTitlePg(sec.hf)) out.push('\\titlepg');
+    } else {
+      if (hasTitlePg(sec.hf)) out.push('\\titlepg');
+      // (a first page of its own, where the one it is linked to shows something else: that alone, the rest still linked)
+      if (ownFirstPage(this.secs, sec)) groups = (await this.hfGroups(sec.hf, page, true, true)).groups;
+    }
     return `${out.join('')}${groups.length ? '\n' : ' '}${groups.map((g) => `${g}\n`).join('')}`;
   }
 
@@ -2758,7 +2820,7 @@ class RtfWriter {
    * A section's header and footer groups, and whether its first page has its own (\\titlepg). A
    * later section's own (`own`) writes a blank one too: left out, it would be the section before's.
    */
-  private async hfGroups(hf: HeaderFooter, page: PageSetup, own = false): Promise<{ groups: string[]; titlepg: boolean }> {
+  private async hfGroups(hf: HeaderFooter, page: PageSetup, own = false, firstOnly = false): Promise<{ groups: string[]; titlepg: boolean }> {
     const t = this.t;
     const textW = Math.max(36, page.w - page.left - page.right);
     const newField = (): number => {
@@ -2766,14 +2828,14 @@ class RtfWriter {
       t.objects[id] = { kind: 'field', code: 'page' };
       return id;
     };
-    const bodyOf = (key: HfKey): HfBody | null => {
-      const b = hf.bodies?.[key] ?? zonesAsBody(t, hf, key, textW, newField);
+    const bodyOf = (key: HfKey, of = hf): HfBody | null => {
+      const b = of.bodies?.[key] ?? zonesAsBody(t, of, key, textW, newField);
       return bodyEmpty(b) ? null : b;
     };
     const groups: string[] = [];
     // (a first page's empty header still goes in: it is a first page without one)
     const put = async (word: string, b: HfBody | null, always = false) => { if (b || always) groups.push(`{\\${word} ${await this.hfBody(b ?? { runs: [{ text: '' }] })}}`); };
-    for (const kind of ['header', 'footer'] as const) await put(hf.oddEven ? `${kind}r` : kind, bodyOf(kind), own);
+    if (!firstOnly) for (const kind of ['header', 'footer'] as const) await put(hf.oddEven ? `${kind}r` : kind, bodyOf(kind), own);
     let titlepg = false;
     if (hf.firstPage) {
       titlepg = true;
@@ -2785,10 +2847,19 @@ class RtfWriter {
         // (a formatted one without its page number fields, as such a first page shows it here)
         const own = hf.bodies?.[kind];
         const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
-        await put(`${kind}f`, bodyEmpty(b) ? null : b, true);
+        const whole = this.t;
+        if (own) this.t = boxesWithoutPageFields(whole, own);
+        try { await put(`${kind}f`, bodyEmpty(b) ? null : b, true); } finally { this.t = whole; }
       }
     }
-    if (hf.oddEven) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), own);
+    // (a first page header and footer kept without Different First Page, as Word keeps them: a section linked to
+    // this one may show them. A later section's blank ones too, or it would have those of a section before)
+    if (!titlepg && (hasFirst(hf) || (own && this.secs.some((x) => hasTitlePg(x.hf) || hasFirst(x.hf))))) {
+      // (as those show it: without this section's page number)
+      const kept = { ...hf, onFirst: false };
+      for (const kind of ['header', 'footer'] as const) await put(`${kind}f`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter', kept), true);
+    }
+    if (hf.oddEven && !firstOnly) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), own);
     return { groups, titlepg };
   }
 
@@ -2802,11 +2873,13 @@ class RtfWriter {
       const paras = Array.from({ length: runsOf.length }, (_, i): ParaStyle => b.paras?.[i] ?? {});
       const at = this.listing(paras);
       let out = '';
+      let afterTable = false;
       for (let p = 0; p < runsOf.length; p++) {
         const rs = runsOf[p], li = at(p);
         const only = rs.filter((r) => r.text);
         const tb = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
-        if (tb?.kind === 'table') { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
+        if (tb?.kind === 'table') { out += (afterTable ? TABLE_GAP : '') + this.tableMarks(paras[p]) + await this.table(tb.table); afterTable = true; continue; }
+        afterTable = false;
         out += `${await this.paragraph(paras[p], rs, li)}\\par `;
       }
       return out;
@@ -2820,6 +2893,7 @@ class RtfWriter {
     // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
     const paras = laidParas(own);
     let out = '';
+    let afterTable = false;
     // each item's list, and its number or bullet as shown here (levels, Start At, restarts, numbering schemes)
     const at = this.listing(paras);
     const tableAt = (p: number) => {
@@ -2831,7 +2905,7 @@ class RtfWriter {
     const ownOf = (p: number) => this.tocTargets.has(p) ? tocMark(p) : undefined;
     // each later section's start: the paragraph before it ends with \\sect in place of \\par (a
     // table before it, with \\sect after it), then the section's own settings
-    const secs = sectionsOf(t);
+    const secs = this.secs;
     for (const g of lineGroups(own, (p) => !!tableAt(p))) {
       const p = g[0];
       const sec = p > 0 ? secs.find((x) => x.index > 0 && x.first === p) : undefined;
@@ -2843,7 +2917,8 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += this.tableMarks(paras[p]) + await this.table(tb.table); continue; }
+      if (tb) { out += (afterTable && !brk ? TABLE_GAP : '') + this.tableMarks(paras[p]) + await this.table(tb.table); afterTable = true; continue; }
+      afterTable = false;
       out += `${await this.lines(g, runsOf, paras, li, at, false, false, ownOf)}\\par\n`;
     }
     return out;

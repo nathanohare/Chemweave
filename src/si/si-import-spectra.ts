@@ -14,10 +14,12 @@
 //
 // What can't be matched is listed (cid "") for the user to assign in the review window.
 
-import { cdxToCdxml } from '../io/cdx';
+import { readChemdrawObject } from '../io/chemdraw-object';
 import type { MolFacts } from './chem';
 import { peaks as reportPeaks } from './nmr';
+import { plainMinus } from '../chem/nmr/peak-details';
 import { reportNucleus } from './fields';
+import { headerEnd } from './blocks';
 import { type ImportedCompound, type ImportPlan } from './si-import';
 import type { ImportedSpectrum } from './si-import-apply';
 import { drawingLabels, drawingStructures, type StructureTools } from './si-import-structures';
@@ -27,8 +29,8 @@ import { guarded, notAfter } from '../regex-behind';
 import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
-// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
-const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?\s*\})?\s*-?\s*NMR\b`;
+// (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; decoupled nuclei and dashes as si-import.ts NMR_HEAD)
+const NUCLEUS_SRC = String.raw`(?<mass>[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*(?<el>[A-Z][a-z]?)(?:\s*\{\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?(?:\s*,\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*)?[A-Z][a-z]?)*\s*\})?(?:\s*(?:[-‐‑−]\s*)?|[–—]\s?|\s[–—]\s?(?=NMR\s?[(:]))NMR\b`;
 const TWO_D_SRC = String.raw`\b(?:2D\s+NMR|COSY|HSQC|HMBC|HMQC|NOESY|ROESY|TOCSY)\b`;
 const HPLC_SRC = String.raw`\b(?:HPLC|SFC|chromatogram)\b`;
 const IR_SRC = String.raw`\bIR\s+spectrum\b|\bFT-?IR\b`;
@@ -145,7 +147,7 @@ export function emfPeaks(data: Uint8Array): number[] {
   for (const col of columns) {
     const upward = col[0][2] === 900;
     const text = [...col].sort((a, b) => (upward ? b[1] - a[1] : a[1] - b[1])).map((c) => c[3]).join('');
-    const m = /^\s*(-?\d{1,3}\.\d{1,3})/.exec(text.replace(/−/g, '-'));
+    const m = /^\s*(-?\d{1,3}\.\d{1,3})/.exec(plainMinus(text.trim()));
     if (m) out.push(Number(m[1]));
   }
   return out;
@@ -201,7 +203,7 @@ export function bestByPeaks(peaks: number[], kind: string, compounds: ImportedCo
 function axisNumbers(texts: string[]): number[] {
   const out: number[] = [];
   for (let t of texts) {
-    t = t.trim().replace(/−/g, '-');
+    t = plainMinus(t.trim());
     if (/^-?\d{1,3}(?:\.\d{1,2})?$/.test(t)) out.push(Number(t));
   }
   return out;
@@ -283,7 +285,7 @@ export async function wordSpectra(plan: ImportPlan, tools: StructureTools): Prom
     for (const d of members) {
       if (d.kind !== 'chemdraw' || !d.cdx) continue;
       let cdxml: string;
-      try { cdxml = cdxToCdxml(d.cdx); } catch { continue; }
+      try { cdxml = readChemdrawObject(d.cdx, undefined, { pictures: false }).text; } catch { continue; }
       for (const l of drawingLabels(cdxml)) if (known.has(l)) labels.add(l);
       for (const s of drawingStructures(cdxml, tools)) if (s.atoms > 1 && !s.listed) mols.push(s.molblock);
     }
@@ -380,8 +382,12 @@ function pairedHeaders(objects: DocObject[], known: Set<string>): Map<DocObject,
 
 /** "1H NMR (CDCl3, 500 MHz)" from a header's pieces of text (as drawn: their own spaces kept). */
 function titleOf(texts: string[]): string {
-  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?\s*NMR\s*\([^)]*\)/.exec(texts.join(''));
-  return m ? m[0].replace(/\s+/g, ' ').trim() : '';
+  const all = texts.join('');
+  const m = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\s*[A-Z][a-z]?(?:\{[^}]*\})?[\s\-‐‑–—−]*NMR\s*\([^)]*\)/.exec(all);
+  if (!m) return '';
+  // (to the bracket that closes the header's, after a solvent with brackets of its own: "((CD3)2SO, 500 MHz)")
+  const from = m[0].indexOf('('), header = all.slice(m.index, m.index + from + 200), close = headerEnd(header, from);
+  return (close >= 0 ? header.slice(0, close + 1) : m[0]).replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -409,7 +415,7 @@ const ID_THEN_NUCLEUS = /^\d{1,3}[A-Z]/;
 // a figure's, scheme's, table's or page's number written before the place ("Figure S1", "Fig. 2", "page S5"): not an ID
 const NUMBERED_BEFORE = /(?:^|[^\w])(?:Figures?|Figs?\.?|Schemes?|Tables?|Charts?|Pages?|pp?\.)\s*$/i;
 // a nucleus after a number ID, perhaps with a space ("1H NMR", "1 H NMR", "13 C{1H} NMR"): the number is its mass, not an ID
-const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?\s*-?\s*NMR\b/;
+const NUCLEUS_AFTER = /^\s?[A-Z][a-z]?(?:\s*\{[^}]*\})?[\s\-‐‑–—−]*NMR\b/;
 
 /**
  * Where compound ID `cid` is written in `text` on its own (found by a plain text search, not a

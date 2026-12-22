@@ -5,11 +5,11 @@
 import { flatten3D, flattenEach } from './molfile-3d';
 import { Doc } from '../model';
 import type { DocStyle } from '../style';
-import { readCdxml } from './cdxml';
+import { chemDrawNotes, readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf, snapshotOf } from './picture-embed';
-import { cdxToCdxml, cdxmlToCdx } from './cdx';
+import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
@@ -176,7 +176,7 @@ const flat = async (molblock: string, deps: BatchDeps): Promise<{ molblock: stri
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
  */
-export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts; leftOut: number; cxLeftOut?: number }> {
+export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts; leftOut: number; cxLeftOut?: number; notes?: string[] }> {
   let cxLeftOut = 0;
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
@@ -188,8 +188,12 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
   const query: QueryCounts = {};
   // (atoms with no place in the file, left out of the drawings)
   const lost = { atoms: 0 };
-  if (ext === 'cdx') items.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
-  else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
+  let notes: string[] | undefined;
+  if (ext === 'cdx' || ext === 'cdxml') {
+    const { doc, stats } = readCdxml(chemDrawText(bytes, ext));
+    items.push({ name: stem, doc });
+    notes = chemDrawNotes(stats);
+  }
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
     // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
     const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
@@ -217,7 +221,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
       if (d && cxLeftOutNote(r.smiles)) cxLeftOut++;
     }
   } else failed++;
-  return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms, cxLeftOut };
+  return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms, cxLeftOut, ...(notes?.length ? { notes } : {}) };
 }
 
 /**
@@ -235,7 +239,7 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
   // (pictures with effects still loading would go into a picture plain)
   if (format === 'svg' || format === 'png') await fxPicturesReady([...d.shapes.values()].filter((s) => s.kind === 'picture'));
   switch (format) {
-    case 'cdxml': return writeCdxml(d);
+    case 'cdxml': return writeCdxml(d, { notes });
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
     // (as Save As MOL writes it)
     case 'mol': {
@@ -295,6 +299,8 @@ export interface BatchTally {
   leftOut: number;
   /** What had to change for the format to hold a drawing, with how many structures it happened to. */
   changed: Map<string, number>;
+  /** What the files read have that can't be shown (BatchRead's notes), with how many files each is said of. */
+  unshown?: Map<string, number>;
   /** Each molfile written (format 'mol'). */
   mols: MolNoteSource[];
   query: QueryCounts;
@@ -305,7 +311,7 @@ export function batchSummary(t: BatchTally): { text: string; notes: boolean } {
   const { failed, empty, flatFailed, missedPictures, leftOut } = t;
   const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
     leftOut ? `${leftOut} atom${leftOut === 1 ? '' : 's'} with no place in the file (no coordinates) ${leftOut === 1 ? 'was' : 'were'} left out` : '',
-    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...queryNotes(t.query)].filter(Boolean).join('; ');
+    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...[...t.unshown ?? []].map(([c, n]) => c.replace(/\.$/, '') + (n > 1 ? ` (in ${n} files)` : '')), ...queryNotes(t.query)].filter(Boolean).join('; ');
   // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
   if (!t.done) return { text: `Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, notes: true };
   // (what the molfiles hold differently from the drawings: sentences after it, counted in structures as the first one is)

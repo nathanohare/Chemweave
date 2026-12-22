@@ -424,6 +424,7 @@ describe('Settings that change how labels are drawn', () => {
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
     'arrowGaps', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
     'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
@@ -434,7 +435,7 @@ describe('Settings that change how labels are drawn', () => {
     'setMotion', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
-    'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
+    'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
     'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
     'slidePanes', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
     'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'

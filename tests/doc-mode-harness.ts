@@ -31,7 +31,7 @@ export async function docMode(t: Partial<DocText>, calls: Record<string, unknown
   const { DocFile } = await import('../src/document/doc-file');
   const { newDocument } = await import('../src/document/document');
   // the app: nothing to do for the document's calls to it (but those the test gives)
-  const host = new Proxy({}, { get: (_t, k) => (typeof k === 'string' && k in calls ? calls[k] : () => false) }) as never;
+  const host = new Proxy({}, { get: (_t, k) => (typeof k === 'string' && k in calls ? calls[k] : k === 'ink' ? undefined : () => false) }) as never;
   const dm = new DocumentMode(host);
   const f = new DocFile({ ...newDocument(), ...t } as DocText);
   dm.show({ id: 1, mode: 'document', name: 'Test', document: f, sheetState: null } as never);

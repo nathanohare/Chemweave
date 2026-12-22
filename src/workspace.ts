@@ -26,10 +26,11 @@ import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/
 import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
-import { PASSWORD_NOTE, passwordKind, zipHas } from './io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
-import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
+import { askOpen, shownPath } from './ui/confirm';
+import { isXls, isOds, excelLimitNote, ODF_PASSWORD_NOTE } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
@@ -164,8 +165,8 @@ export interface WorkspaceHooks {
   drawingLent?(tab: Tab): boolean;
   /** The write that beforeWrite answered 'go' to has ended, written or not (after saved or autoSaveFailed). */
   written?(tab: Tab): void;
-  /** Save As has a file name (`name`): anything to ask about saving under it, before it is written. */
-  beforeSaveAs?(tab: Tab, name: string): Promise<void>;
+  /** Save As has a file name (`name`): anything to ask about saving under it, before it is written. Returns what that has to say, told with the save (one message takes another's place). */
+  beforeSaveAs?(tab: Tab, name: string): Promise<string[]>;
   /** A file was written (`was`: where the tab's file was before, which Save As changes). */
   saved?(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void;
   /**
@@ -981,6 +982,8 @@ export class Workspace {
       // (one with a password to open, named as something other than an Office file whose reader says so itself (.csv, .rtf, .doc, .xls,
       // .xltx ...): said so, not read as text or called damaged)
       if (!PASSWORD_SAID_BY_READER.includes(ext) && passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
+      // (an OpenDocument file with a password under any name, a presentation or a drawing too, which no reader here says itself)
+      if (zip && odfWithPassword(bytes)) throw new Error(ODF_PASSWORD_NOTE);
       if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file, at);
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
       // (by name too: a Word or PowerPoint macro file or template with a password is a compound file, not a ZIP, and a damaged one is no Word file inside)
@@ -1263,6 +1266,11 @@ export class Workspace {
     }
     if (old && this.tabs.includes(old)) {
       t.autoSave = old.autoSave;
+      // (a copy kept as CDXML doesn't say which kind of .json or molfile its file is: Save goes on writing the same kind)
+      if (['cdxml', 'cdx'].includes(extensionOf(file))) {
+        if (old.ketJson) t.ketJson = true;
+        if (old.v3000) t.v3000 = true;
+      }
       // in the split screen in the old tab's place (a canvas beside a document or sheet comes back in beside it)
       const sp = this.split;
       if (sp && (sp.left === old || sp.right === old)) {
@@ -1563,7 +1571,7 @@ export class Workspace {
   async copyOf(tab: Tab): Promise<{ name: string; data: Uint8Array }> {
     // (a workbook with macros as .xlsm, which keeps them)
     const name = withExtension(tab.name, tab.mode === 'sheet' && tab.book?.macros ? XLSM.extension : SAVE_TYPES[tab.mode][0].extension);
-    const { data } = await this.encode(tab, name);
+    const { data } = await this.encode(tab, name, false, true);
     return { name, data: typeof data === 'string' ? new TextEncoder().encode(data) : data };
   }
 
@@ -1573,7 +1581,7 @@ export class Workspace {
     if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
   }
 
-  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
+  async encode(tab: Tab, name: string, saving = false, copy = false): Promise<{ data: string | Uint8Array; type: FileType; note: string; /** The note for a picture that could not be made (left out or stood in for), told on an AutoSave, which shows no save note. */ pictureNote?: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
@@ -1613,9 +1621,10 @@ export class Workspace {
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     if (saving) this.notLent(tab);
-    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
     const told: string[] = [];
+    // (a copy kept for recovery or a restart has what only a CDX file holds too: the drawing may go back to one)
+    const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' || copy, notes: told }));
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: told.length ? ` (${told.join('; ')})` : '' };
     const data = cdxmlToCdx(text, told);
     return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
   }
@@ -1633,7 +1642,17 @@ export class Workspace {
 
   async saveAs(tab: Tab = this.active): Promise<boolean> {
     if (tab.mode === 'si') return this.hooks.si ? this.hooks.si.saveAs(tab) : false;
-    tab = this.mainOf(tab);
+    return this.saveAsTelling(this.mainOf(tab), []);
+  }
+
+  /** What was done for a Save As that then wasn't saved, still to be told. */
+  private tellUnsaved(said: string[]): false {
+    if (said.length) this.hooks.flash(said.join(' '), 9000);
+    return false;
+  }
+
+  /** Save As, with `said` to tell in its message: from a Save As before it that ended in asking for another place. */
+  private async saveAsTelling(tab: Tab, said: string[]): Promise<boolean> {
     const types = SAVE_TYPES[tab.mode];
     const ext = extensionOf(tab.name);
     // (a file of another kind, such as a template, as the usual kind: a workbook with macros as .xlsm)
@@ -1641,9 +1660,9 @@ export class Workspace {
     const workbook = !!tab.book && VALUES_FILES.has(ext) && valuesFileLeavesOut(tab.book, ext) !== '';
     const first = (workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === ext)) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(tab.name, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
-    if (!target) return false;
-    await this.hooks.beforeSaveAs?.(tab, target.name);
-    return this.writeTo(tab, target.ref, target.name);
+    if (!target) return this.tellUnsaved(said);
+    const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
+    return this.writeTo(tab, target.ref, target.name, 'saved', [...said, ...more]);
   }
 
   /** The picture note AutoSave last said for each tab (said once for each note, again when a different one comes). */
@@ -1653,7 +1672,7 @@ export class Workspace {
   private writing = new Map<Tab, Promise<unknown>>();
 
   /** Write the tab to `ref` as `name`; null for both: to the tab's own file, as it is when this save's turn comes. */
-  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved'): Promise<boolean> {
+  private async writeTo(tab: Tab, ref: FileRef | null, name: string | null, how: SaveHow = 'saved', said: string[] = []): Promise<boolean> {
     // one save of a tab at a time, in the order they were asked for: an earlier save (AutoSave)
     // finishing after a later one would put the older contents back in the file
     const before = this.writing.get(tab);
@@ -1669,14 +1688,15 @@ export class Workspace {
       if (ref === null || name === null) {
         if (how === 'autosaved' && !this.canAutoSave(tab)) got = false;
         else got = await this.writeOnce(tab, tab.ref, tab.name, how, going);
-      } else got = await this.writeOnce(tab, ref, name, how, going);
+      } else got = await this.writeOnce(tab, ref, name, how, going, said);
     } finally {
       finished();
       if (this.writing.get(tab) === mine) this.writing.delete(tab);
       if (going.on) this.hooks.written?.(tab);
     }
     // (Save As, asked once this save is over)
-    return got === 'save-as' ? this.saveAs(tab) : got;
+    if (got === 'save-as') return said.length ? this.saveAsTelling(tab, said) : this.saveAs(tab);
+    return got || this.tellUnsaved(said);
   }
 
   /** Whether the tab's drawing is in the app's document now (it shows, or is beside the tab showing). */
@@ -1693,7 +1713,7 @@ export class Workspace {
     return tab.changes;
   }
 
-  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }): Promise<boolean | 'save-as'> {
+  private async writeOnce(tab: Tab, ref: FileRef, name: string, how: SaveHow, going: { on: boolean }, said: string[] = []): Promise<boolean | 'save-as'> {
     const auto = how === 'autosaved';
     // what the tab holds now: changes made while the file is being written stay unsaved
     const edits = tab.deck?.edits ?? tab.book?.edits ?? tab.document?.edits ?? 0;
@@ -1744,7 +1764,7 @@ export class Workspace {
       await writeFile(ref, name, enc.data, enc.type);
       // (what a CSV or SD file was saved with is what it was asked about: the next save asks only about what is added)
       if (tab.book && VALUES_FILES.has(extensionOf(name))) formatsRead.set(tab.book, formatsOf(tab.book));
-      if (!auto) { enc.note = saveNoteWith(enc.note, [this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
+      if (!auto) { enc.note = saveNoteWith(enc.note, [...said, this.officeNoteFor(tab, name)]); this.autoTold.delete(tab); }
       // (AutoSave shows no save note: a picture it could not make is still said, once until a save has none to say, as Save says it)
       else if (!enc.pictureNote) this.autoTold.delete(tab);
       else if (this.autoTold.get(tab) !== enc.pictureNote) { this.autoTold.set(tab, enc.pictureNote); this.hooks.flash(`${name} was saved. ${enc.pictureNote}`, 8000); }
@@ -1884,7 +1904,8 @@ export class Workspace {
     // (opened from a link: files on another computer are asked about once, and left closed on No)
     const far = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)))] : [];
     const farSet = new Set(far);
-    const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
+    const one = far.length === 1;
+    const farOk = !far.length || await askOpen(one ? 'Open This File?' : 'Open These Files?', `${shownPath(baseName(path))} lists ${one ? 'a file' : 'files'} on another computer on the network:\n\n${far.slice(0, 5).map(shownPath).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen ${one ? 'it' : 'them'}? Only open files you trust, from computers you trust.`);
     const leftClosed: string[] = [];
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);

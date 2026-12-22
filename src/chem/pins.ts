@@ -86,7 +86,7 @@ function placed(f: Frame, pin: Pin): Vec {
 const inFrame = (f: Frame, axis: Vec): Vec => ({ x: dot(axis, f.u), y: dot(axis, f.v) });
 
 /** Symbols drawn between their two points: a lone pair's two dots, its bar, a radical ion's dot and sign. */
-const TWO_POINT = new Set(['LonePair', 'LonePairBar', 'RadicalCation', 'RadicalAnion']);
+export const TWO_POINT = new Set(['LonePair', 'LonePairBar', 'RadicalCation', 'RadicalAnion']);
 
 /**
  * Which way a shape points, as a unit vector on the page: from the first to the second point of

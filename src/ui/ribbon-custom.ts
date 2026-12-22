@@ -4,8 +4,9 @@
 // the ribbons in the page are rearranged to match when the program starts and on each change.
 
 import { cutAt } from '../feedback';
+import { RETIRED_COMMANDS } from '../retired';
 import { commandIcon } from './command-icons';
-import { topMenuEntry } from './context-menu';
+import { showContextMenu, topMenuEntry } from './context-menu';
 import { cmdSel, cssEscape } from './escape';
 
 /** What is changed in one ribbon. Groups are named "g:<name>" (the ribbon's) or "own:<id>" (yours). */
@@ -64,6 +65,9 @@ const names = (v: unknown, ok: RegExp): Record<string, string> => {
   return out;
 };
 
+/** A group's added buttons, without commands taken out of the program (retired.ts). */
+const buttons = (v: unknown, max: number): string[] => strings(Array.isArray(v) ? v.filter((x) => !(typeof x === 'string' && x.startsWith('cmd:') && RETIRED_COMMANDS.has(x.slice(4)))) : v, ITEM, max);
+
 /** Ribbon settings read from the settings file, keeping only what makes sense. */
 export function parseRibbons(raw: unknown): RibbonsPrefs {
   const out: RibbonsPrefs = {};
@@ -98,7 +102,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       for (const [id, g] of Object.entries(v.own as Record<string, unknown>)) {
         if (!/^[a-z0-9]{1,16}$/.test(id) || !g || typeof g !== 'object') continue;
         const { title, items } = g as Record<string, unknown>;
-        own[id] = { title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 40) : 'My Commands', items: strings(items, ITEM, OWN_GROUP_MAX) };
+        own[id] = { title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 40) : 'My Commands', items: buttons(items, OWN_GROUP_MAX) };
       }
       if (Object.keys(own).length) p.own = own;
     }
@@ -108,7 +112,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       const extra: Record<string, string[]> = {};
       for (const [g, list] of Object.entries(v.extra as Record<string, unknown>)) {
         if (!/^g:[\w-]{1,60}$/.test(g)) continue;
-        const items = strings(list, ITEM, 30);
+        const items = buttons(list, 30);
         if (items.length) extra[g] = items;
       }
       if (Object.keys(extra).length) p.extra = extra;
@@ -476,4 +480,26 @@ function menuTick(cmd: string): boolean | null {
   const b = document.querySelector(`.menu-wrap [data-cmd="${cssEscape(cmd)}"]`);
   const role = b?.getAttribute('role');
   return role === 'menuitemcheckbox' || role === 'menuitemradio' ? b!.getAttribute('aria-checked') === 'true' : null;
+}
+
+/**
+ * A right-click that is for the ribbon itself (its tabs, a group's name): not one on a file tab or the
+ * Quick Access Toolbar, which sit in the ribbon's row of tabs with menus of their own. (Told by where
+ * it is, not by defaultPrevented: the desktop app sets that on every right-click, leaveOutWebviewMenu.)
+ */
+export function ribbonMenuWanted(e: MouseEvent): boolean {
+  const t = e.target as Element;
+  return !!t.closest('.rb-tabs, .rb-label, .rb-fold-btn') && !t.closest('.tab-strip .tab, .quick-bar');
+}
+
+/** Right-clicking a ribbon's tabs, or a group's name, shows the menu that customizes or collapses the ribbon. */
+export function ribbonContextMenu(el: HTMLElement, h: { collapsed(): boolean; key(cmd: string): string | undefined; customize(): void; run(cmd: string): void }): void {
+  el.addEventListener('contextmenu', (e) => {
+    if (!ribbonMenuWanted(e)) return;
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, [
+      { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
+      { cmd: 'collapse-ribbon', label: h.collapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
+    ], { key: (c) => h.key(c), run: (c) => (c === 'customize-ribbon' ? h.customize() : h.run(c)) });
+  });
 }

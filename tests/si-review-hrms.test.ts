@@ -53,7 +53,8 @@ describe('unpacking within limits', () => {
     const d = readBytes(zip, 'sample.zip');
     expect(d.readable).toBe(false);
     expect(d.message).toMatch(/a zip archive of instrument raw data/);
-    expect(unzipCalls).toEqual([{ filter: true }]);
+    // (once to look for an OpenDocument file saved with a password, once for the list: each with a filter, so nothing here is unpacked)
+    expect(unzipCalls).toEqual([{ filter: true }, { filter: true }]);
   });
 
   it('stops unpacking a data array as soon as it is larger than the limit', () => {
