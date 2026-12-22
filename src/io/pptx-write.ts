@@ -1420,6 +1420,13 @@ class Writer {
     }, c.ph ? undefined : c.grp));
     jobs.sort((a, b) => a.rank - b.rank);
     const first = out.length, grpOf: (number | undefined)[] = [];
+    // (groups with something else stacked among their things, which PowerPoint can't have as one group)
+    this.splitGroups = new Set();
+    const closed = new Set<number>();
+    jobs.forEach((j, k) => {
+      if (k && jobs[k - 1].grp !== undefined && jobs[k - 1].grp !== j.grp) closed.add(jobs[k - 1].grp!);
+      if (j.grp !== undefined && closed.has(j.grp)) this.splitGroups.add(j.grp);
+    });
     // (an animation plays a line of ink here, and an ink object there as a whole)
     const moves = new Set((s.anims ?? []).flatMap((a) => [a.target, a.trigger]).flatMap((x) => (x?.kind === 'shape' ? [x.id] : [])));
     const inks = s.part ? null : keptInksInOrder(jobs.map(({ shape: p }) => (p && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null)));
@@ -2121,6 +2128,8 @@ class Writer {
       `<p:spPr>${frame}${geom}${ln}</p:spPr></p:cxnSp>`;
   }
 
+  /** The groups of the slide being written that are not one group in PowerPoint: something else is stacked among their things. */
+  private splitGroups = new Set<number>();
   /** The shapes of the slide being written that something names, or that name something (namedShapes). */
   private named = new Set<number>();
   /** The tag that says which shape this was, for one that something else on the slide names; none for the others. */
@@ -2400,7 +2409,7 @@ class Writer {
     // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }), ...this.thingTag(s), ...(s.grp !== undefined ? { [TAG.tableGroup]: JSON.stringify({ g: s.grp, ...(s.grpName ? { name: s.grpName } : {}) }) } : {}) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }), ...this.thingTag(s), ...(s.grp !== undefined ? { [TAG.tableGroup]: JSON.stringify({ g: s.grp, ...(s.grpName ? { name: s.grpName } : {}), ...(this.splitGroups.has(s.grp) ? { apart: 1 } : {}) }) } : {}) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +

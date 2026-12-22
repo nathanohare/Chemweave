@@ -16,7 +16,7 @@
 import { clockText } from '../deck/show-link';
 import { EASE_OUT, fadeContent, motionMs, moving } from './motion';
 import type { Doc } from '../model';
-import type { Deck } from '../deck/deck';
+import { firstSlideNumber, type Deck } from '../deck/deck';
 import { keptHash } from '../long-hash';
 import { paintSlide } from '../deck/slide-view';
 import { MASTER_PAGE } from '../deck/master-view';
@@ -331,7 +331,7 @@ export class SlideList {
     item.dataset.i = String(i);
     const num = document.createElement('span');
     num.className = 'sl-num';
-    num.textContent = master ? (s.layout === MASTER_PAGE ? '1' : '') : String(i + 1);
+    num.textContent = master ? (s.layout === MASTER_PAGE ? '1' : '') : String(i + firstSlideNumber(deck.settings));
     if (master) {
       const def = deck.pageLayout(i);
       item.classList.add(def ? 'sl-layout' : 'sl-master');

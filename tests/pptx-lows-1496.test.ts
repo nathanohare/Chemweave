@@ -5,12 +5,13 @@
 // markup follows ECMA-376 Part 1 (DrawingML, PresentationML).
 
 import { describe, it, expect } from 'vitest';
-import { unzipSync, strFromU8 } from 'fflate';
-import { Doc, type Shape, type Arrow } from '../src/model';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { Doc, type Shape, type Arrow, type Caption } from '../src/model';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
 import { Package, NS, REL } from '../src/io/ooxml';
 import { Deck } from '../src/deck/deck';
+import { deckData, deckFromData } from '../src/deck/show-link';
 import { drawScreen } from '../src/deck/slide-view';
 import { gluePoint } from '../src/objects';
 
@@ -88,6 +89,10 @@ describe('PowerPoint writer ▸ a text box that grows with its text', () => {
   it('is made taller for wider line spacing', async () => {
     expect(await heightAfter((d) => d.updateCaption(only(d).id, { lineSpacing: 3 }))).toBeGreaterThan(60);
   });
+  it('is fitted again after a change of columns, capitals, letter spacing or list level', async () => {
+    const changes: Partial<Caption>[] = [{ cols: 2, colGap: 100 }, { runs: [{ text: 'Text\nMore', size: 18, allCaps: true }] as Caption['runs'] }, { runs: [{ text: 'Text\nMore', size: 18, spacing: 30 }] as Caption['runs'] }];
+    for (const c of changes) expect(await heightAfter((d) => d.updateCaption(only(d).id, c)), JSON.stringify(c)).not.toBe(40);
+  });
   it('keeps the height it had while nothing about its text changed, also one kept by an earlier version', async () => {
     expect(await heightAfter(() => undefined)).toBe(40);
     // (an earlier version's frame has no print of the line spacing: the box is left as it is)
@@ -106,6 +111,18 @@ describe('PowerPoint ▸ a table in a group', () => {
     expect([...d.shapes.values()].find((s) => s.x1 > 300)!.grp).toBeUndefined();
   });
 
+  it('stays in its group with something else stacked among its things', async () => {
+    const bytes = await savedDeck([(d) => {
+      const ids = [d.addShape(square(100)).id, d.addShape(square(200)).id];
+      d.addShape(square(300));
+      ids.push(d.addShape(tableShape(400)).id);
+      for (const id of ids) d.updateShape(id, { grp: 1 });
+    }]);
+    const d = docsOf(readPptx(bytes))[0];
+    const table = [...d.shapes.values()].find((x) => x.kind === 'table')!;
+    expect(table.grp).toBeDefined();
+    expect([...d.shapes.values()].filter((x) => x.grp === table.grp).length).toBe(3);
+  });
   it('is grouped as in PowerPoint: two groups of a table and a text box, and one of two tables', () => {
     const cell = '<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>';
     const group = (id: number, inner: string) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id - 1}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${inner}</p:grpSp>`;
@@ -188,6 +205,26 @@ describe('PowerPoint ▸ a connector between pictures, a table and an equation',
     });
   }
 
+  it('lets go of an end moved away in PowerPoint, and follows a picture moved there', async () => {
+    const files = unzipSync(await savedDeck([(d) => { const a = d.addShape(picture(100)), b = d.addShape(picture(400)); join2(d, a.id, b.id); }]));
+    const name = 'ppt/slides/slide1.xml', xml = strFromU8(files[name]);
+    const reread = (from: RegExp, dy: number) => {
+      const now = xml.replace(from, (all) => all.replace(/<a:off x="(-?\d+)" y="(-?\d+)"/, (_, x: string, y: string) => `<a:off x="${x}" y="${Number(y) + dy * 12700}"`));
+      expect(now).not.toBe(xml);
+      return docsOf(readPptx(zipSync({ ...files, [name]: strToU8(now) })))[0];
+    };
+    const was = [...docsOf(readPptx(zipSync(files)))[0].arrows.values()][0];
+    // the connector dragged 200 pt down: it stays there, stuck to nothing
+    const r = [...reread(/<p:cxnSp>.*?<\/p:cxnSp>/, 200).arrows.values()][0];
+    expect([r.tail.y, r.head.y].map((y) => Math.round(y))).toEqual([was.tail.y + 200, was.head.y + 200].map((y) => Math.round(y)));
+    expect([r.from, r.to]).toEqual([undefined, undefined]);
+    // the first picture dragged 50 pt down: the end stuck to it goes with it
+    const p = [...reread(/<p:pic>.*?<\/p:pic>/, 50).arrows.values()][0];
+    expect(p.from).toBeDefined();
+    expect(p.tail.y).toBeCloseTo(was.tail.y + 50, 0);
+    expect(p.head.y).toBeCloseTo(was.head.y, 0);
+  });
+
   it('tags only the pictures something is stuck to', async () => {
     const files = unzipSync(await savedDeck([(d) => { const a = d.addShape(picture(100)), b = d.addShape(picture(400)); d.addShape(picture(600)); join2(d, a.id, b.id); }]));
     const tags = Object.entries(files).filter(([n]) => n.startsWith('ppt/tags/')).map(([, b]) => strFromU8(b)).filter((x) => x.includes('CHEMILLUSTRATOR_THING_ID'));
@@ -207,6 +244,12 @@ describe('PowerPoint ▸ Number Slides From', () => {
     const ctx = new Proxy({}, { get: (_, k) => (k === 'fillText' ? (t: string) => said.push(t) : k === 'measureText' ? () => ({ width: 10 }) : () => undefined), set: () => true }) as unknown as CanvasRenderingContext2D;
     drawScreen(ctx, { ...deck.page(0), hf: { number: true } });
     expect(said).toContain('12');
+  });
+
+  it('goes with the deck to the audience\'s window of Presenter view', () => {
+    const deck = Deck.blank(new Doc());
+    deck.settings = { firstNumber: 12 };
+    expect(deckFromData(JSON.parse(JSON.stringify(deckData(deck)))).settings.firstNumber).toBe(12);
   });
 
   it('is 1 where the file says nothing or a number PowerPoint doesn\'t take', async () => {

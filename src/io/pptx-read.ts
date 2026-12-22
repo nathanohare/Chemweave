@@ -1698,14 +1698,14 @@ class Reader {
       // (the tables first: one in a group has the group's number, given with the others')
       ['tables', 'tables', () => this.placeTables(doc)],
       ['groups', null, () => groupsNumbered(doc)],
-      ['ownGroups', null, () => ownGroupsAlone(doc, this.ownGroups)],
+      ['ownGroups', null, () => ownGroupsAlone(doc, this.ownGroups, new Set(this.tables.filter((tb) => tb.apart).map((tb) => tb.made)))],
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
       ['stack', null, () => this.stackAsPlaced(doc)],
       // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
       // picture): its steps are joined up again, and its frame finds what it surrounds
       ['steps', null, () => { if (tags[TAG.steps]) restoreSteps(doc, tags[TAG.steps]); }],
       // what things name by id across the slide's pictures, shapes and text (a caption tied to a structure, a pin, a frame's members…)
-      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.savedIds.r.values()); }],
+      ['links', null, () => { if (tags[TAG.links]) restoreLinks(doc, tags[TAG.links], this.savedIds, this.drawn); gluedEnds(doc, this.savedIds.r.values(), this.movedEnds); }],
       // (text measured as laid out: a caption is inside a frame only if all its text is; placeholder
       // text at its layout's sizes, as it was read)
       ['frames', null, () => { fillFrameMembers(doc, this.slideMeasure(doc)); figureParts(doc); }],
@@ -2330,8 +2330,8 @@ class Reader {
       if (sid !== undefined) tb.sid = sid;
       // (its group: also where what is stacked between its things kept it out of PowerPoint's group)
       try {
-        const was = JSON.parse(tags[TAG.tableGroup] ?? 'null') as { g?: unknown; name?: unknown } | null;
-        if (savedGroup(was?.g)) { tb.grp = was.g; if (typeof was.name === 'string' && was.name.trim()) tb.grpName = was.name.trim(); }
+        const was = JSON.parse(tags[TAG.tableGroup] ?? 'null') as { g?: unknown; name?: unknown; apart?: unknown } | null;
+        if (savedGroup(was?.g)) { tb.grp = was.g; if (was.apart === 1) tb.apart = true; if (typeof was.name === 'string' && was.name.trim()) tb.grpName = was.name.trim(); }
       } catch { /* in no group */ }
       return;
     }
@@ -2481,8 +2481,8 @@ class Reader {
     }
     // (a box with a fill or an outline and no words: the box, behind the equation; with words shape() has made it)
     if (!beside) this.boxBehind(s, layout, sp, t, doc);
-    // (several in one box, described together: the first of them has it)
-    const alt = kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('descr')?.trim();
+    // (several in one box, described together: the first of them has it; words beside them: it describes the whole box)
+    const alt = beside ? undefined : kid(sp, 'nvSpPr', 'cNvPr')?.getAttribute('descr')?.trim();
     made.forEach((e, i) => {
       const box = boxes[i];
       const pic = doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: shapeMathPicture(e.math, arialMeasure), px: { w: Math.round(e.nat.w), h: Math.round(e.nat.h) }, math: e.math, ...(alt && !i ? { alt } : {}), ...(tilt !== undefined ? turn({ rot: tilt }) : turn(frame)) });
@@ -3487,6 +3487,8 @@ class Reader {
   private saveId(kind: RefKind, sid: number, id: number): void {
     if (!this.savedIds[kind].has(sid)) this.savedIds[kind].set(sid, id);
   }
+  /** Which ends of the connectors saved here are not where they were saved: moved in PowerPoint. */
+  private movedEnds = new Map<number, { tail: boolean; head: boolean }>();
   /** Reading a zoom PowerPoint made: whether the show comes back from it (null: not a zoom). */
   private zoomBack: boolean | null = null;
   /** Reading a Summary Zoom PowerPoint made. */
@@ -3577,12 +3579,10 @@ class Reader {
     if (!arrow.to) delete arrow.to;
     const r = doc.addArrow(arrow);
     if (typeof (saved as { sid?: unknown }).sid === 'number') this.saveId('r', (saved as { sid: number }).sid, r.id);
+    const far = (p: Vec, q: Vec) => Math.hypot(p.x - q.x, p.y - q.y) > 1;
+    this.movedEnds.set(r.id, { tail: far(r.tail, a.tail), head: far(r.head, a.head) });
     // stuck ends sit on their shapes' connection points
-    const patch: Partial<Arrow> = {};
-    const at = (g: NonNullable<Arrow['from']>) => { const sh = doc.shapes.get(g.shape); return sh ? gluePoint(sh, g.port) : null; };
-    if (arrow.from) { const p = at(arrow.from); if (p) patch.tail = p; }
-    if (arrow.to) { const p = at(arrow.to); if (p) patch.head = p; }
-    if (patch.tail || patch.head) doc.updateArrow(r.id, patch);
+    gluedEnds(doc, [r.id], this.movedEnds);
     return true;
   }
 
@@ -5278,6 +5278,8 @@ interface QueuedTable {
   key: string | null; table: TableData; frame: Rect; color?: string; own?: string; seq?: number; name?: string; hidden?: boolean;
   /** Its group, and its id when it was saved (TAG.thing). */
   grp?: number; grpName?: string; sid?: number; made?: number;
+  /** Saved outside PowerPoint's group of its things, as something else is stacked among them: no sign that it was dragged out there. */
+  apart?: boolean;
 }
 /** A group that kept the number it was saved with, and what it holds: the ids from `from` up to `to`, and its tables. */
 interface OwnGroup { grp: number; from: number; to: number; tables: QueuedTable[] }
@@ -5363,7 +5365,7 @@ function separateOrbitals(doc: Doc, shapes: Shape[]): void {
  * more, with the tables read since then (`tables`; `others`, those read before), which are put on the slide later. Its number when
  * that is the one it was saved with (else null).
  */
-function groupNew(doc: Doc, mark: number, tables: QueuedTable[], others: QueuedTable[]): number | null {
+function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: QueuedTable[] = []): number | null {
   const fresh = <T extends { id: number }>(m: Map<number, T>) => [...m.values()].filter((x) => x.id >= mark);
   const atoms = fresh(doc.atoms), captions = fresh(doc.captions), arrows = fresh(doc.arrows), shapes = fresh(doc.shapes);
   // (a structure counts once)
@@ -5387,7 +5389,7 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[], others: QueuedT
   // (a number saved is a whole number of the size a file's tags keep: below the provisional ones)
   const own = savedGroup(was) && marked.every((x) => x.grp === was)
     && !([doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { grp?: number }>[]).some((m) => [...m.values()].some((e) => e.grp === was && !inside.has(e)))
-    && !others.some((tb) => tb.grp === was);
+    && !others.some((tb) => tb.grp === was && !tb.apart);
   let grp: number;
   if (own) grp = was!;
   else {
@@ -5416,14 +5418,14 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[], others: QueuedT
 /**
  * Groups that kept the number they were saved with (groupNew) where something read after them,
  * outside them, has that number too (one dragged out of the group in PowerPoint, its tag saying
- * the group it was in): the group takes a new number, so that thing stays out of it.
+ * the group it was in): the group takes a new number, so that thing stays out of it. Tables saved `apart` are the group's all the same.
  */
-function ownGroupsAlone(doc: Doc, groups: OwnGroup[]): void {
+function ownGroupsAlone(doc: Doc, groups: OwnGroup[], apart: ReadonlySet<number | undefined>): void {
   const maps = [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number }>[];
   for (const g of groups) {
     // (its tables came in after the rest of the slide)
     const inside = (id: number) => (id >= g.from && id < g.to) || g.tables.some((tb) => tb.made === id);
-    if (!maps.some((m) => [...m.values()].some((e) => e.grp === g.grp && !inside(e.id)))) continue;
+    if (!maps.some((m) => [...m.values()].some((e) => e.grp === g.grp && !inside(e.id) && !(m === maps[3] && apart.has(e.id))))) continue;
     const grp = newGroupNumber(doc);
     for (const a of [...doc.atoms.values()]) if (a.grp === g.grp && inside(a.id)) doc.updateAtom(a.id, { grp });
     for (const c of [...doc.captions.values()]) if (c.grp === g.grp && inside(c.id)) doc.updateCaption(c.id, { grp });
@@ -5654,18 +5656,21 @@ function restoreLinks(doc: Doc, tag: string, saved: Record<RefKind, Map<number, 
   }
 }
 
-/** The connectors read back (`arrows`), each end stuck to a thing put on that thing's connection point, where the thing now is. */
-function gluedEnds(doc: Doc, arrows: Iterable<number>): void {
+/**
+ * The connectors read back (`arrows`), each end stuck to a thing put on that thing's connection point, where the thing now
+ * is. An end `moved` in PowerPoint and now away from that point was taken off the thing there: it stays where it was put.
+ */
+function gluedEnds(doc: Doc, arrows: Iterable<number>, moved: ReadonlyMap<number, { tail: boolean; head: boolean }>): void {
   for (const id of arrows) {
     const r = doc.arrows.get(id);
     if (!r || r.pin) continue;
-    const at = (g: Arrow['from'], p: Vec) => {
+    const at = (g: Arrow['from'], p: Vec, away: boolean | undefined): Vec | 'off' | null => {
       const sh = g && doc.shapes.get(g.shape);
-      const q = sh ? gluePoint(sh, g!.port) : null;
-      return q && Math.hypot(q.x - p.x, q.y - p.y) > 0.01 ? q : null;
+      const q = sh ? gluePoint(sh, g!.port) : null, d = q ? Math.hypot(q.x - p.x, q.y - p.y) : 0;
+      return d > 1 && away ? 'off' : d > 0.01 ? q : null;
     };
-    const tail = at(r.from, r.tail), head = at(r.to, r.head);
-    if (tail || head) doc.updateArrow(id, { ...(tail ? { tail } : {}), ...(head ? { head } : {}) });
+    const tail = at(r.from, r.tail, moved.get(id)?.tail), head = at(r.to, r.head, moved.get(id)?.head);
+    if (tail || head) doc.updateArrow(id, { ...(tail === 'off' ? { from: undefined } : tail ? { tail } : {}), ...(head === 'off' ? { to: undefined } : head ? { head } : {}) });
   }
 }
 
