@@ -12,6 +12,7 @@ import { cleanPhoto, shrinkTo, viewPixels, type PictureView, type Pixels } from 
 import { findDrawings, isProse, type Box } from '../recognise/find';
 import { aiName, aiReady, type AiPrefs } from '../ai/link';
 import { fromDataUrl, imageSize } from '../render/images';
+import { pdfTask } from '../render/pdfjs';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { fxPng, hasFx, hidesPart } from '../render/picture-fx';
 import { flipsFreely, type Shape } from '../model';
@@ -310,19 +311,19 @@ export function pageRender(w: number, h: number): { scale: number; gap: number }
   return { scale, gap: Math.max(1, Math.round((612 / 120) * scale)) };
 }
 
-/** The drawings on the pages of a PDF, as pictures (pages from `first` to `last`, from 1). */
-export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Promise<[number, number] | null>, progress: (msg: string) => void): Promise<{ found: FoundPicture[]; pages: PagePreview[] } | null> {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  const task = pdfjs.getDocument({ data: bytes.slice() });
+/**
+ * The drawings on the pages of a PDF, as pictures (pages from `first` to `last`, from 1). `leftOut`:
+ * the pages with a picture that could not be decoded, so nothing on it was looked at.
+ */
+export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Promise<[number, number] | null>, progress: (msg: string) => void): Promise<{ found: FoundPicture[]; pages: PagePreview[]; leftOut: number[] } | null> {
+  const { pdfjs, task, leftOut: lacks } = await pdfTask(bytes);
   try {
     const pdf = await task.promise;
     const range = pdf.numPages > 1 ? await pick(pdf.numPages) : [1, 1] as [number, number];
     if (!range) return null;
     const found: FoundPicture[] = [];
     const pages: PagePreview[] = [];
+    const leftOut: number[] = [];
     for (let n = range[0]; n <= range[1]; n++) {
       progress(`Looking for structures on page ${n} of ${range[1]}…`);
       const page = await pdf.getPage(n);
@@ -336,6 +337,7 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvas, canvasContext: ctx, viewport: view }).promise;
+      if (await lacks(page)) leftOut.push(n);
       const text = await page.getTextContent();
       const prose: Box[] = [], labels: Box[] = [];
       for (const it of text.items) {
@@ -358,7 +360,7 @@ export async function pdfDrawings(bytes: Uint8Array, pick: (pages: number) => Pr
       if (boxes.length) pages.push({ n, url: await pagePicture(canvas), width: w, height: h });
       page.cleanup();
     }
-    return { found, pages };
+    return { found, pages, leftOut };
   } finally {
     void task.destroy();
   }

@@ -99,15 +99,29 @@ export function readMol(molblock: string): Mol | null {
 }
 
 const MAX_H = 8;
+
+/**
+ * Each atom's bonds, one for each neighbor: a damaged file can hold many copies of one bond, and every
+ * search that follows bonds would follow each combination of copies.
+ */
+function neighbors(count: number, bonds: readonly MBond[]): Nb[][] {
+  const nbrs: Nb[][] = Array.from({ length: count }, () => []);
+  const seen = new Set<number>();
+  bonds.forEach((b, i) => {
+    const key = Math.min(b.a, b.b) * count + Math.max(b.a, b.b);
+    if (seen.has(key)) return;
+    seen.add(key);
+    nbrs[b.a].push({ to: b.b, order: b.order, bond: i });
+    nbrs[b.b].push({ to: b.a, order: b.order, bond: i });
+  });
+  return nbrs;
+}
+
 /** The molecule from its atoms and bonds: aromatic rings marked, neighbors listed and hydrogens counted. */
 export function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   if (bonds.some((b) => !atoms[b.a] || !atoms[b.b])) return null;
   markAromatic(atoms, bonds);
-  const nbrs: Nb[][] = atoms.map(() => []);
-  bonds.forEach((b, i) => {
-    nbrs[b.a].push({ to: b.b, order: b.order, bond: i });
-    nbrs[b.b].push({ to: b.a, order: b.order, bond: i });
-  });
+  const nbrs = neighbors(atoms.length, bonds);
   atoms.forEach((a, i) => {
     const sum = nbrs[i].reduce((s, n) => s + (n.order === 4 ? 1.5 : n.order), 0);
     // (no atom carries more hydrogens than this: a damaged file's charge of a billion gives as many)
@@ -116,21 +130,26 @@ export function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   return { atoms, bonds, nbrs };
 }
 
+/** Bonds followed for each atom, at most, in looking for six-membered rings. */
+const MAX_STEPS = 3000;
+
 /**
  * Six-membered rings drawn with alternating bonds become aromatic (order 4), so ranking doesn't
  * depend on which Kekulé structure was drawn: each ring atom has its one double bond to another
  * ring atom (naphthalene, pyridine; not a quinone).
  */
 function markAromatic(atoms: MAtom[], bonds: MBond[]): void {
-  const nb: { to: number; bond: number }[][] = atoms.map(() => []);
-  bonds.forEach((b, i) => { nb[b.a].push({ to: b.b, bond: i }); nb[b.b].push({ to: b.a, bond: i }); });
+  const nb = neighbors(atoms.length, bonds);
   const doubles = (i: number) => nb[i].filter((n) => bonds[n.bond].order === 2);
   const inSixRing = new Set<number>();
   const rings: number[][] = [];
   // six-membered rings: paths of five bonds back to the start
+  // (no molecule has nearly as many such paths for its atoms: a damaged file that joins every atom to every other does)
+  let steps = MAX_STEPS * atoms.length;
   const walk = (path: number[], bondPath: number[]) => {
     const last = path[path.length - 1];
     for (const n of nb[last]) {
+      if (--steps < 0) return;
       if (bondPath.includes(n.bond)) continue;
       if (path.length === 6) { if (n.to === path[0]) rings.push([...bondPath, n.bond]); continue; }
       if (path.includes(n.to) || n.to < path[0]) continue;

@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc, type BondDisplay } from '../src/model';
 import { axialTags, axesInSpace, readMol } from '../src/chem/axial';
 import { withAxes } from '../src/chem/axis-3d';
+import { cleanUpOptions } from '../src/chem/cleanup';
 import { axisTurns, drawnAxes } from '../src/chem/axis-keep';
 import { flipMadeOtherMolecule } from '../src/chem/flip-mirror';
 import { toMolfile } from '../src/chem/molfile';
@@ -128,6 +129,65 @@ describe('Flip, Preserve Stereochemistry', () => {
       const p = sheetTurn(d, ids);
       d.edit('Turn', () => { p.apply(d, turnY(5), true); });
       expect(labels(d, ids), `${part[0]} ${twist} ${was}`).toBe(start);
+    }
+  });
+  it('a turn in 3-D after Clean Up keeps the axis', () => {
+    const turnY = (deg: number): M3 => { const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180); return [c, 0, s, 0, 1, 0, -s, 0, c]; };
+    const turnX = (deg: number): M3 => { const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180); return [1, 0, 0, 0, c, -s, 0, s, c]; };
+    const lost: string[] = [];
+    let tried = 0;
+    for (const twist of [30, 70, 110]) for (const [name, m] of [40, 60, 85, 120, 160].flatMap((g): [string, M3][] => [[`y ${g}`, turnY(g)], [`x ${g}`, turnX(g)]])) {
+      const { d, ids } = editing(biaryl([8, 6, 8, 6], 'group', 'wedge'));
+      const t = (twist * Math.PI) / 180;
+      d.bulk(() => ids.forEach((id, i) => {
+        const y = -d.atoms.get(id)!.y;
+        d.updateAtom(id, i < 6 || i === 12 || i === 13 ? { y: -y * Math.cos(t), depth: y * Math.sin(t) } : { depth: 0 });
+      }));
+      const first = sheetTurn(d, ids);
+      d.edit('Turn', () => { first.apply(d, m, true); });
+      const start = labels(d, ids);
+      if (!start) continue;
+      for (const o of cleanUpOptions(d, new Set(ids))) {
+        const undo = [...ids].map((id) => ({ id, ...d.atoms.get(id)! })), was = [...d.bonds.values()].map((b) => ({ id: b.id, display: b.display, a1: b.a1, a2: b.a2 }));
+        d.bulk(() => {
+          for (const [id, pt] of o.pos) d.updateAtom(id, { x: pt.x, y: pt.y, ...(o.depth?.has(id) ? { depth: o.depth.get(id) } : {}) });
+          for (const [id, display] of o.displays) d.updateBond(id, { display });
+        });
+        const p = sheetTurn(d, ids);
+        d.edit('Turn', () => { p.apply(d, turnY(5), true); });
+        tried++;
+        if (labels(d, ids) !== start) lost.push(`${twist} ${name} ${o.label}: ${start} to ${labels(d, ids)}`);
+        d.bulk(() => {
+          for (const a of undo) d.updateAtom(a.id, { x: a.x, y: a.y, depth: a.depth, xyz: a.xyz });
+          for (const b of was) d.updateBond(b.id, b);
+        });
+      }
+    }
+    expect(tried).toBeGreaterThan(50);
+    expect(lost).toEqual([]);
+  });
+  it('keeps the axis where the bond between the rings is stored as a 1½ bond', () => {
+    const [atoms, bonds] = biaryl([8, 6, 8, 6], 'edge', 'bold');
+    bonds[12][2] = 1.5;
+    const { d, ids, ed } = editing([atoms, bonds]);
+    const was = labels(d, ids);
+    expect(was).toMatch(/^[RS]a$/);
+    ed.sel.atoms = new Set([0, 1, 2, 3, 4, 5, 12, 13].map((i) => ids[i]));
+    ed.flip('v', true);
+    expect(labels(d, ids)).toBe(was);
+  });
+  it('takes a damaged file with many copies of each bond, or with every atom joined to every other', () => {
+    const copies: Shape = [hex(0), ring(0).flatMap((b): B[] => Array.from({ length: 30 }, () => [...b]))];
+    copies[0].push([8, 2, 0]);
+    copies[1].push([0, 6, 1, 'wedge']);
+    const all: Shape = [Array.from({ length: 40 }, (_, i): A => [6, 3 * Math.cos(i), 3 * Math.sin(i)]), []];
+    for (let i = 0; i < 40; i++) for (let k = 0; k < i; k++) all[1].push([i, k, 1, i === 1 ? 'wedge' : undefined]);
+    for (const shape of [copies, all]) {
+      const { d, ids } = editing(shape);
+      const t = performance.now();
+      drawnAxes(d, ids);
+      // (followed one by one, the copies alone make 30 × 30 × 30 × 30 × 30 paths from each atom)
+      expect(performance.now() - t).toBeLessThan(1500);
     }
   });
   it('takes a double bond drawn twice between the same atoms', () => {

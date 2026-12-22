@@ -5,6 +5,7 @@
 
 import type { Vec } from '../geom';
 import { ELEMENT_WITH_H, isWedge, outsideValence, type Atom, type Bond, type BondDisplay, type Doc } from '../model';
+import { aromaticAsSingle } from './aromatic';
 import { axisSenses, finish, type AxisRanks, type MAtom, type MBond } from './axial';
 import { SYMBOLS, valenceOfBonds } from './elements';
 import { atomLabelGraph, type MiniGraph } from './labels';
@@ -84,10 +85,12 @@ export function drawnAxes(doc: Doc, atoms: Iterable<number>, at?: (id: number) =
     // (y up, as in a molfile)
     return { z, x: p.x, y: -p.y, charge, iso, h: 0 };
   });
+  // (a 1½ bond that can only be single, one between two rings, is read as single, as the molfile writes it)
+  const single = aromaticAsSingle(doc, own.filter((b) => b.order === 1.5).map((b) => b.id));
   const mBonds: MBond[] = own.map((b) => {
     const s = stereoSense(b), from = stereoAnchor(doc, b);
     const [a, z] = from === b.a2 ? [b.a2, b.a1] : [b.a1, b.a2];
-    return { a: index.get(a)!, b: index.get(z)!, order: b.order === 1.5 ? 4 : b.order, stereo: s === 'up' ? 1 : s === 'down' ? 6 : 0 };
+    return { a: index.get(a)!, b: index.get(z)!, order: b.order !== 1.5 ? b.order : single.has(b.id) ? 1 : 4, stereo: s === 'up' ? 1 : s === 'down' ? 6 : 0 };
   });
   for (const { of, g } of inner) {
     const base = mAtoms.length - 1, n = (k: number) => (k ? base + k : of);
@@ -141,4 +144,12 @@ export function axisTurns(doc: Doc, atoms: Iterable<number>, was: readonly Drawn
 export function axesDiffer(was: readonly DrawnAxis[], now: readonly DrawnAxis[]): boolean {
   const turns = new Map(was.filter((x) => x.ranked).map((x) => [axisKey(x), x.turn]));
   return now.some((x) => { const t = turns.get(axisKey(x)); return t !== undefined && t !== x.turn; });
+}
+
+/** Whether each chiral axis drawn with the atoms at `pos` and the bonds looking as `display` says is the same one by the atoms' depths. */
+export function axisInDepth(doc: Doc, atoms: Iterable<number>, pos: ReadonlyMap<number, Vec>, display: ReadonlyMap<number, BondDisplay>): boolean {
+  const ids = [...atoms];
+  const at = (id: number) => { const a = doc.atoms.get(id)!, p = pos.get(id) ?? a; return { x: p.x, y: p.y, depth: a.depth }; };
+  const deep = new Map(drawnAxes(doc, ids, at, display, true).map((x) => [axisKey(x), x.turn]));
+  return drawnAxes(doc, ids, at, display).every((x) => !x.ranked || deep.get(axisKey(x)) === x.turn);
 }

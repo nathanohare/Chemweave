@@ -15,10 +15,10 @@ import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
-import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
+import { depthCentres, flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
-import { axisTurns, drawnAxes } from './axis-keep';
+import { axisInDepth, axisTurns, drawnAxes } from './axis-keep';
 import { bondLength, labelElement, lonePairBent } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
@@ -361,13 +361,16 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   for (const id of f) { const z = doc.atoms.get(id)!.depth; if (z !== undefined) depth.set(id, shaped ? undefined : z); }
   const hDot0 = new Map<number, 'dot' | 'dash'>();
   for (const id of f) { const h = doc.atoms.get(id)!.hDot; if (h) hDot0.set(id, h); }
+  // (the depths of a structure turned in 3-D go with where its atoms were: one with a chiral axis they no longer
+  // read as drawn is flat, or the next turn, which reads the axis from them, draws the other atropisomer)
+  const flat = depth.size && !shaped && drawnAxes(doc, f).some((x) => x.ranked) && !depthCentres(doc, new Set(f)).size;
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const hDot = new Map([...hDot0, ...(w.hDots ?? [])]);
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
     const displays = new Map(bonds.map((b) => [b.id, shaped && wavyFromShape(b) ? 'solid' as BondDisplay : b.display]));
     for (const [id, d] of w.displays) displays.set(id, d);
-    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}), ...(hDot.size ? { hDot } : {}) };
+    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth: flat && !axisInDepth(doc, f, pos, displays) ? new Map([...depth.keys()].map((id) => [id, undefined])) : depth } : {}), ...(hDot.size ? { hDot } : {}) };
   });
   const best = opts[0];
   for (const { deg, mirror, label } of CLEAN_UP_TURNS) opts.push(turnOption(best, deg, mirror, label));

@@ -13,7 +13,7 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, parseXml, pdfjsLib, pdfSpans, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, parseXml, pdfSpans, readingTask, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { WORD_MAX_COLS } from '../table';
@@ -292,6 +292,9 @@ function vmlWidth(shape: Element | null): number | null {
   return value / ({ pt: 72, in: 1, cm: 2.54, mm: 25.4, px: 96 } as Record<string, number>)[m[2] ?? 'pt'];
 }
 
+/** What Track Changes keeps of content deleted, or moved from here. */
+const removed = (e: Element): boolean => is(e, W, 'del') || is(e, W, 'moveFrom');
+
 class DocxReader {
   groups = 0;
   constructor(readonly z: Record<string, Uint8Array>, readonly rels: Map<string, string>) {}
@@ -300,6 +303,13 @@ class DocxReader {
   objects(p: Element): DocObject[] {
     const out: DocObject[] = [];
     for (const obj of Array.from(p.getElementsByTagNameNS(W, 'object'))) {
+      // (deleted, or moved elsewhere, with Track Changes on: not in the document any more; or the
+      // second copy, for older programs, of one in a text box)
+      let gone = false;
+      for (let a = obj.parentElement; a && a !== p && !gone; a = a.parentElement) {
+        gone = removed(a) || (is(a, MC_NS, 'Fallback') && kids(a.parentElement!).some((x) => is(x, MC_NS, 'Choice') && x.getElementsByTagNameNS(W, 'object').length > 0));
+      }
+      if (gone) continue;
       // One object can be a group of several (a spectrum with its structure…): each
       // OLEObject names its shape, which holds its picture.
       this.groups++;
@@ -330,7 +340,7 @@ class DocxReader {
     while (stack.length) {
       const child = stack.pop()!;
       {
-        if (is(child, MC_NS, 'Fallback') || is(child, W, 'object')) continue;
+        if (is(child, MC_NS, 'Fallback') || is(child, W, 'object') || removed(child)) continue;
         if (is(child, W, 'drawing')) {
           const extent = child.getElementsByTagNameNS(WP_NS, 'extent')[0];
           const cx = extent ? Number(extent.getAttribute('cx')) : NaN;
@@ -634,8 +644,7 @@ function isSpectrumPage(lines: Line[]): boolean {
 export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<ReadResult> {
   const res = newResult(name, 'pdf');
   res.data = bytes;
-  const pdfjs = await pdfjsLib();
-  const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true, password: '' });
+  const task = await readingTask(bytes);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let doc: any;
   try {
