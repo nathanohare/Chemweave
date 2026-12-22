@@ -151,6 +151,44 @@ const calleeText = (c: ts.CallExpression, sf: ts.SourceFile): string => c.expres
 
 export const RAW_FORMS: RawForm[] = [
   {
+    use: 'structureMover (src/chem/move-structure.ts; repeatBracketsOf for a mover of its own)',
+    what: 'doc.moveAtoms() on a whole structure, which leaves its repeat brackets behind',
+    scope: ['src/'],
+    isRaw: (n) => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'moveAtoms',
+    // (these move everything there is, take the brackets along themselves (arrange, editor),
+    // or place a structure just made, which has none: polymer.ts and expand.ts work on a unit or a ligand)
+    known: {
+      'src/chem/expand.ts': 1, 'src/chem/markush.ts': 1, 'src/chem/move-structure.ts': 2, 'src/chem/polymer.ts': 1, 'src/cli/figures.ts': 1,
+      'src/cli/ops.ts': 2, 'src/deck/deck.ts': 1, 'src/editor/arrange.ts': 1, 'src/editor/editor.ts': 1,
+      'src/model.ts': 1, 'src/si/scheme-draw.ts': 1,
+    },
+    why: "a repeat group is the atoms its brackets enclose: a structure moved without them is another compound (hexane drawn as CH3-[CH2]4-CH3 read as propane), and each command that moved one had to remember it (Clean Up Reaction did; Arrange Scheme, a fitted arrow, Align and a paste moved clear didn't)",
+  },
+  {
+    use: 'structureMover (src/chem/move-structure.ts), or relaidWithBrackets (src/chem/bracket-refit.ts) for a new layout',
+    what: 'doc.updateAtom(id, { x, y }) in a loop: atoms moved one by one, which leaves their repeat brackets behind',
+    scope: ['src/'],
+    // (only places written out in the call: ones worked out before, updateAtom(id, p), or spread in, ...at(a), can't be told from other changes)
+    isRaw: (n) => {
+      if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression) || n.expression.name.text !== 'updateAtom') return false;
+      const to = n.arguments[1];
+      if (!to || !ts.isObjectLiteralExpression(to) || !to.properties.some((p) => p.name?.getText() === 'x')) return false;
+      for (let p: ts.Node = n.parent; p; p = p.parent) {
+        if (ts.isIterationStatement(p, false)) return true;
+        if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression) && p.expression.name.text === 'forEach') return true;
+        if (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) return false;
+      }
+      return false;
+    },
+    // (when the check began. These take the brackets along: arrange, editor, drawing-styles. The rest move everything, a structure
+    // just made, or an atom or group within a structure; some of those may leave brackets behind)
+    known: {
+      'src/chem/chemgeom.ts': 1, 'src/chem/markush.ts': 1, 'src/chem/place3d.ts': 1, 'src/chem/push-electrons.ts': 6, 'src/chem/ring-views.ts': 1, 'src/chem/templates.ts': 1,
+      'src/design/torsion.ts': 1, 'src/drawing-styles.ts': 1, 'src/editor/arrange.ts': 1, 'src/editor/editor.ts': 1, 'src/editor/perspective.ts': 1, 'src/model.ts': 1, 'src/recognise/editable.ts': 1,
+    },
+    why: 'Clean Up Structure and the drawing style moved atoms this way and left the brackets: CH3-[CH2]4-CH3 became propane',
+  },
+  {
     use: 'drawnAtomIds (src/editor/frames.ts)',
     what: 'doc.atoms.keys(), .values(), .entries(), .forEach() or for…of doc.atoms taken as "every structure"',
     scope: ['src/main.ts'],
@@ -374,7 +412,7 @@ describe('one way in (single entry points)', () => {
   });
 
   it('counts a raw form by its call, not in comments or strings, and only in its scope', () => {
-    const form = RAW_FORMS[0];
+    const form = RAW_FORMS.find((f) => f.use.startsWith('drawnAtomIds'))!;
     const code = "const a = [...doc.atoms.keys()]; // doc.atoms.keys()\nconst s = 'doc.atoms.values()'; doc.atoms.values(); other.atoms.keys(); doc.atoms.get(1);\nthis.doc.atoms.forEach(f); for (const [id] of doc.atoms) f(id); for (const x of doc.bonds) f(x);";
     expect(rawFormCounts(form, [{ path: 'src/main.ts', code }, { path: 'src/other.ts', code }])).toEqual({ 'src/main.ts': 4 });
     const docx = RAW_FORMS.find((f) => f.use.startsWith('writeDocx'))!;
