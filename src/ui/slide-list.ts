@@ -212,12 +212,9 @@ export class SlideList {
     const add = this.el.querySelector<HTMLButtonElement>('.sl-add');
     if (add) add.textContent = deck.inMasterView ? '+ Insert Layout' : '+ New Slide';
     this.list.setAttribute('aria-label', deck.inMasterView ? 'Slide Master and layouts' : this.grid ? 'Slide Sorter' : 'Slides');
-    // Slide Master view opened or closed: the picks were places among the other pages
-    const turned = this.masterPages !== deck.inMasterView;
-    this.masterPages = deck.inMasterView;
     // the picked slides that still exist stay picked (by id: deleting one renumbers those after it), and always the one being edited
-    const ids = turned ? new Set<number>() : new Set([...this.picked].map((i) => this.pickedIds[i]));
-    const anchorId = turned ? -1 : this.pickedIds[this.anchor];
+    const ids = new Set([...this.picked].map((i) => this.pickedIds[i]));
+    const anchorId = this.pickedIds[this.anchor];
     this.pickedIds = deck.slides.map((s) => s.id);
     this.picked = new Set(this.pickedIds.flatMap((id, i) => ids.has(id) ? [i] : []));
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
@@ -277,8 +274,6 @@ export class SlideList {
 
   /** The deck last listed and each of its slides' items (by slide id), for the moves above. */
   private shownDeck: Deck | null = null;
-  /** Whether the pages last listed were Slide Master view's. */
-  private masterPages = false;
   private shownAt = new Map<string, HTMLElement>();
 
   private heading(id: number, name: string, count: number, folded: boolean, start: number): HTMLDivElement {
