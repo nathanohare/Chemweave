@@ -13,7 +13,7 @@
 
 import { parseMarkup, type Run } from './markup';
 import { newId } from './ids';
-import { eiIonization, negativeIonization } from './fields';
+import { eiIonization, negativeIonization, rotationWavelength } from './fields';
 import * as chem from './chem';
 import { parseAdduct as hrmsAdduct } from '../chem/hrms';
 import { PURIFICATION_START, purificationTextOf } from './procedures';
@@ -199,8 +199,9 @@ const notFollowing = (chars: RegExp) => (m: RegExpExecArray, t: string): boolean
 const WORD = /[\p{L}\p{N}_]/u, WORD_POINT = /[\p{L}\p{N}_.]/u;
 
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR"; the decoupled nuclei and the dash before NMR as
-// printing reads a heading, blocks.ts NMR_HEADING: "13C{1H, 19F} NMR", "13C{H} NMR", "1H–NMR")
-export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\\s*[A-Z][a-z]?(?:\\s*,\\s*[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}\\s*[A-Z][a-z]?)*\\s*\\})?[\\s\\-‐‑–−]*NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
+// printing reads a heading, blocks.ts NMR_HEADING: "13C{1H, 19F} NMR", "13C{H} NMR", "1H–NMR"; a long dash
+// between spaces only before the heading's brackets, as "compound 3B – NMR data match" names a compound)
+export const NMR_HEAD = rx('(?:(?P<mass>[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\\s*(?P<el>[A-Z][a-z]?)|(?P<el2>[A-Z][a-z]?)-(?P<mass2>\\d{1,3}))(?:\\s*\\{\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?(?:\\s*,\\s*(?:[\\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}\\s*)?[A-Z][a-z]?)*\\s*\\})?(?:\\s*(?:[-‐‑−]\\s*)?|[–—]\\s?|\\s[–—]\\s?(?=NMR\\s?[(:]))NMR\\b', '', notFollowing(/[\p{L}\p{N}_{]/u));
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
@@ -305,11 +306,11 @@ const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s
 /**
  * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
  * has one kind of sign ("[M+H]+– found" is [M+H]+; "−−" is a charge of two only when two H, or two
- * cations, are lost, or of M itself), and a dash standing apart from the bracket, with a word or a number after it (`rest`, the
- * text that follows), is the ion's sign only for an ion that is negative by what it gained or lost
- * ("[M−H] − found", not "[M+H] − found", which is read as "[M+H] found" is).
+ * cations, are lost, or of M itself), and a dash standing apart from the bracket is not the sign of
+ * an ion that is positive by what it gained ("[M+H] − found" is read as "[M+H] found" is; in
+ * "[M−H] − found" it is the charge).
  */
-export function adductIn(raw: string, rest: string): string {
+export function adductIn(raw: string): string {
   const close = Math.max(raw.lastIndexOf(']'), raw.lastIndexOf(')'));
   const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
   if (!m) return adductText(raw);
@@ -318,7 +319,7 @@ export function adductIn(raw: string, rest: string): string {
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
     if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
-    if (sign !== '⁻' && !before && !after && /\s$/.test(count) && /^\s*[A-Za-z\d]/.test(rest)) {
+    if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
       try { z = hrmsAdduct(superToPlain(body.slice(1, -1)).replace(/\s+/g, '').replace(/[−–]/g, '-')).z; } catch { /* (as written) */ }
       if (z > 0) return adductText(`${body}+`);
@@ -362,7 +363,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (inline) value.ionization = inline.group(1);
   }
   const a = search(ADDUCT, text);
-  if (a) value.adduct = adductIn(a[0], text.slice(a.end));
+  if (a) value.adduct = adductIn(a[0]);
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s*(?:m/z)?\\s*[:=]?\\s*(?P<v>\\d+\\.\\d+)', 'i'), text);
   if (found) value.found = found.group('v');
   let calcd = '', formula = '';
@@ -373,8 +374,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
     let printed = c.group('f') ?? '';
-    // (a dash apart from the formula, right before the m/z: the sentence's own when the ion read is a cation)
-    if (/\+[•·]?$/.test(value.adduct ?? '') && /^\s*\d/.test(text.slice(c.end))) printed = printed.replace(/\s+[-−]$/, '');
+    // (a dash apart from the formula is the sentence's own when the ion is written as a cation)
+    if (a && /^[[(]/.test(a[0]) && /\+[•·]?$/.test(value.adduct)) printed = printed.replace(/\s+[-−]$/, '');
     let f = printed.replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
@@ -623,21 +624,27 @@ export function parseMp(textIn: string): Values {
 
 export function parseRotation(textIn: string): Values {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
-  const text = oneSpace(textIn);
+  // ("[α]λ=546 +10" and "[α]λ 546": the λ says what the number after it is)
+  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1');
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
   const m = search(rx('\\[\\s*[αa]\\s*\\]\\s*(?P<a>[^=:\\s(]*)(?:\\s+(?P<b>[^=:\\s(+\\-−–\\d][^=:\\s(]*|\\d{1,3}(?:\\.\\d+)?(?=\\s*[=:])|\\d{1,3}(?![\\d.,])))?(?:\\s*[=:]\\s*|\\s+|(?=[+\\-−–]))(?P<v>[+\\-−–]?\\s*\\d+(?:\\.\\d+)?)'), text);
   if (!m) return {};
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-') };
-  // (a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", not the temperature; 589 is the D line,
-  // which the empty box means. One that is no wavelength, "20546" with the two run together, or two of them: kept as text)
-  const nums = [...`${m.group('a') ?? ''} ${m.group('b') ?? ''}`.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]);
-  const lines = nums.filter((t) => Number(t) >= 300);
-  if (lines.length > 1 || lines.some((t) => Number(t) > 1100)) return {};
-  if (lines.length && Number(lines[0]) !== 589) value.wavelength = lines[0];
-  const temp = nums.find((t) => Number(t) < 300);
-  if (temp) value.temperature = temp;
+  // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
+  // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
+  // text: a wavelength no rotation is measured at, "20546" with the two run together, two of a kind, "[α]293", which can
+  // be 293 K or nm, and a temperature in kelvin, "[α]^{300 K}_{D}", as the box is in °C, and "Hg", which is several lines)
+  const about = `${m.group('a') ?? ''} ${m.group('b') ?? ''}`;
+  const nums = [...about.matchAll(/\d+(?:\.\d+)?/g)].map((t) => t[0]);
+  const isD = /D/.test(about) || nums.some((t) => /^589(?:\.[0-6]\d*)?$/.test(t));
+  const others = nums.filter((t) => !/^589(?:\.[0-6]\d*)?$/.test(t));
+  const temps = others.filter((t) => Number(t) < 200), high = others.filter((t) => Number(t) >= 200);
+  if (/Hg/i.test(about) || temps.length > 1 || high.length > 1 || (isD && high.length)) return {};
+  if (high.length && (!rotationWavelength(high[0]) || (Number(high[0]) >= 273 && Number(high[0]) < 300))) return {};
+  if (high.length) value.wavelength = high[0];
+  if (temps.length) value.temperature = temps[0];
   const [inside] = paren(lstrip(text.slice(m.end), ' ,'), 0);
   if (inside) {
     const cm = search(rx('\\bc\\s*[=:]?\\s*(?P<c>\\d+(?:\\.\\d+)?)'), inside);

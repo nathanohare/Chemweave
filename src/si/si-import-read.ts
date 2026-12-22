@@ -13,7 +13,7 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, parseXml, pdfjsLib, pdfSpans, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, parseXml, pdfSpans, readingTask, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
@@ -642,8 +642,7 @@ function isSpectrumPage(lines: Line[]): boolean {
 export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<ReadResult> {
   const res = newResult(name, 'pdf');
   res.data = bytes;
-  const pdfjs = await pdfjsLib();
-  const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true, password: '' });
+  const task = await readingTask(bytes);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let doc: any;
   try {

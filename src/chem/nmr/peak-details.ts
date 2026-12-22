@@ -144,28 +144,32 @@ const DELTA_AT_END = /[δ𝛿]\s?_?\{?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}(?:[A-
 /** The unit of a number before it, "7.40 ppm" (only its last characters are looked at). */
 const NUMBER_WITH_UNIT = /\d\s{0,3}(?:ppm|[kMG]?Hz|°C)$/i;
 
+/** A negative number and the dash after it, "–62.1–", which a second dash can follow as the next number's minus. */
+const NEGATIVE_AND_DASH = /(?:^|\D)[‐-―−-]\s{0,3}[\d.]{1,12}\s{0,3}[‐-―−-]$/;
+
 /**
  * Whether what stands before a dash at `at` can't be the first number of a range, so the dash is the minus of the number
- * after it: nothing, a separator ("170.5, –5.3"), a bracket ("(400 MHz, CDCl3) –62.1", "(s, 3F) –113.4"), another dash
- * ("–62.1––62.4"), δ with its nucleus or none ("δF –62.1"), the end of a sentence, or a word or label ("δ ppm –62.1",
- * "and –63.0"). After a number, "7.40 –7.28" and "7.40 ppm –7.28 ppm", it is a range's dash; so it is in a name, "C–3".
+ * after it: nothing, a separator ("170.5, –5.3"), a bracket ("(400 MHz, CDCl3) –62.1", "(s, 3F) –113.4"), the dash
+ * after a negative number ("–62.1––62.4"; "7.40––7.28" is a dash typed twice), δ with its nucleus or none ("δF –62.1"),
+ * the end of a sentence, or a word or label ("δ ppm –62.1", "and –63.0"). After a number, "7.40 –7.28" and "7.40 ppm –7.28 ppm", it is a range's dash; so it is in a name, "C–3".
  */
 function minusAt(text: string, at: number): boolean {
   let end = at;
   while (end > 0 && /\s/.test(text[end - 1])) end--;
   if (!end) return true;
   const last = text[end - 1], spaced = end < at;
-  if (/[,;:=<>~≈|/()[\]{}‐-―−-]/.test(last)) return true;
+  if (/[,;:=<>~≈|/()[\]{}]/.test(last)) return true;
   const before = text.slice(Math.max(0, end - 24), end);
+  if (/[‐-―−-]/.test(last)) return !/\d\s{0,3}.$/.test(before) || NEGATIVE_AND_DASH.test(before);
   if (DELTA_AT_END.test(before)) return true;
   if (last === '.') return spaced || /[A-Za-z]\.$/.test(before);
   if (NUMBER_WITH_UNIT.test(before)) return false;
   // ("δ ppm–62.1")
   if (/ppm$/i.test(before)) return true;
   if (!spaced) return false;
-  // (a word, "and", "ppm", or a label, "CF3", "CDCl3"; not a number, also with something typed before it, "ca.7.40", "δH7.40")
+  // (a word, "and", "ppm", or a label, "CF3", "CDCl3"; not a number, also with something typed before it, "ca.7.40", "ca.128", "δH7.40")
   const word = before.split(/[\s,;:=()[\]]/).pop()!.replace(/^δ_?\{?(?:\d{0,3}[A-Z][a-z]?)?\}?/, '');
-  return /^[A-Za-z]/.test(word) && !/\d[.,]\d+$/.test(word);
+  return /^[A-Za-z]/.test(word) && !/[.,]\d+$/.test(word);
 }
 
 /**

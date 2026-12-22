@@ -229,7 +229,7 @@ const picturesOf = (entry: unknown): string[] => {
   return [entry.file, r.original, r.copy].filter((x): x is string => typeof x === 'string' && !!x);
 };
 /** X-ray structures under one compound in the order they print: their anchor_order, then their names. */
-const anchorOrder = (s: SiSection): number => (typeof s.data.anchor_order === 'number' ? s.data.anchor_order : 0);
+const anchorOrder = (s: SiSection): number => (Number.isSafeInteger(s.data.anchor_order) ? (s.data.anchor_order as number) : 0);
 const byAnchorOrder = (a: SiSection, b: SiSection): number => anchorOrder(a) - anchorOrder(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 export class SiProject {
@@ -238,7 +238,8 @@ export class SiProject {
   top: SiSection[] = [];
 
   /**
-   * Note which pages of a PDF could not be drawn (`failed`, numbered from 1;
+   * Note which pages of a PDF could not be drawn (`failed`, numbered from 1, minus the
+   * number for a page drawn without a picture on it that could not be read;
    * 'all' when the PDF could not be read at all) when its first `drawn` pages were drawn. A
    * `partial` drawing (the Live Preview, which draws only the first page) leaves what an earlier,
    * fuller drawing found about the pages after those; a full one says it all.
@@ -249,7 +250,7 @@ export class SiProject {
     const mine = this.undrawnPages.get(compoundId);
     const was = mine?.get(key);
     // (an empty list: the whole file can't be drawn)
-    const now = failed === 'all' ? [] : [...new Set([...failed, ...(partial && was ? was.filter((n) => n > drawn) : [])])].sort((a, b) => a - b);
+    const now = failed === 'all' ? [] : [...new Set([...failed, ...(partial && was ? was.filter((n) => Math.abs(n) > drawn) : [])])].sort((a, b) => Math.abs(a) - Math.abs(b));
     const keep = failed === 'all' || now.length > 0;
     if (keep ? was !== undefined && now.join() === was.join() : was === undefined) return;
     if (keep) {
@@ -303,7 +304,7 @@ export class SiProject {
    * attachments, HRMS reports, a picture of its structure) under its id, and the PDFs placed as
    * figures, table pictures or an Attachment section's file under the section's id (or 'general'
    * for General Information), with the field 'figure', 'table' or 'file'. Id → "field\nfile" → the
-   * page numbers (none: the file can't be read at all). Worked out again each time, never saved.
+   * page numbers (minus the number: drawn, but without a picture on it; none: the file can't be read at all). Worked out again each time, never saved.
    */
   readonly undrawnPages = new Map<string, Map<string, number[]>>();
   /** Told when undrawnPages changes, with the compound's or section's id (the SI page checks it again). */
@@ -600,7 +601,8 @@ export class SiProject {
       if (cid && compounds.has(cid)) {
         this.anchored.set(cid, [...(this.anchored.get(cid) ?? []), s]);
         found.delete(s.id);
-      } else s.data.anchored = false;
+      // (one that shows no compound now goes under the one chosen for it next, as in followCompound)
+      } else if (cid) s.data.anchored = false;
     }
     const top = this.placeTree(tree, found, 1, null);
     // folders not in the saved tree (added by a sync) go at the end
@@ -685,9 +687,13 @@ export class SiProject {
     return out;
   }
   section(id: string): SiSection {
-    const s = this.sections.find((x) => x.id === id) ?? [...this.anchored.values()].flat().find((x) => x.id === id);
+    const s = this.findSection(id);
     if (!s) throw new SiProjectError(`No section ${id}.`);
     return s;
+  }
+  /** A section by its ID, or an X-ray structure printed under its compound; undefined when it is gone. */
+  findSection(id: string): SiSection | undefined {
+    return this.sections.find((x) => x.id === id) ?? [...this.anchored.values()].flat().find((x) => x.id === id);
   }
   get dataSections(): SiSection[] { return this.sections.filter((s) => s.type === 'data'); }
   get compounds(): SiCompound[] { return this.dataSections.flatMap(compoundsOf); }
@@ -1753,7 +1759,7 @@ export class SiProject {
     const lines = text.split('\n');
     // (its placements as the text is read and printed)
     const places = lines.flatMap((l, i) => (placesObject(l, kind, id) ? [i] : []));
-    if (nth > 0 && nth >= places.length) throw new SiProjectError(`This ${kind} is no longer in that place in the text.`);
+    if (nth < 0 || (nth > 0 && nth >= places.length)) throw new SiProjectError(`This ${kind} is no longer in that place in the text.`);
     const at = places[nth] ?? -1;
     const line = at >= 0 ? lines[at] : '';
     // (a paragraph copied, so the figure or table shows in two places: only this use goes, and its
@@ -2137,6 +2143,8 @@ export class SiProject {
           const off = offPage(c);
           for (const [key, f] of Object.entries(isObj(c.data.flags) ? c.data.flags : {})) { const r = flagRecord(f); if (r && !off.has(key)) add(compoundAnchor(c.id, key), r); }
           for (const a of kept.get(`c:${c.id}`) ?? []) { const at = parseAnchor(a); if (!(at && (at.kind === 'compound' || at.kind === 'note') && off.has(at.field))) add(a, this.flagFile.notes[a] ?? null); }
+          // (the X-ray structures printed right after it)
+          walk(this.anchored.get(c.id) ?? []);
         }
         walk(s.children);
       }
@@ -2594,10 +2602,11 @@ export class SiProject {
           c.folder = was;
         } else {
           // (its folder can't come back: it is shown where its files are, in the section it was moved to, and both pages are saved so if they can be)
+          // (its box takes its copy while the page still has the compound; when that can't be written, the page is left as it was, on disk too)
+          const copied = !src.scheme || await E.compoundLeaving(this, src.scheme, c.id, false, []).then(() => true, () => false);
           place();
-          if (src.scheme) await E.compoundLeaving(this, src.scheme, c.id, false, []);
-          const both = [await saved(src), await saved(dst)].every(Boolean);
-          throw new SiProjectError(`${who} is in ${pageOf(dst)} now, but the move could not be finished (${why}) and its files could not be moved back.${both ? '' : ' Its place there is not saved yet: it is saved with the next change to that page, so make one before you close the project.'}`);
+          const both = [!copied || await saved(src), await saved(dst)].every(Boolean);
+          throw new SiProjectError(`${who} is in ${pageOf(dst)} now, but the move could not be finished (${why}) and its files could not be moved back.${copied ? '' : ` Its structure could not be copied to ${pageOf(src)}, which was left as it was: move the compound back there to show it again.`}${both ? '' : ' Its place there is not saved yet: it is saved with the next change to that page, so make one before you close the project.'}`);
         }
       }
       c.sectionId = sectionWas;

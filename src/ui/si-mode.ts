@@ -5972,7 +5972,7 @@ export class SiMode {
     if (kind === 'front') return { id: '', name: id === 'cover' ? 'Cover page' : textBlockName(this.project?.settings ?? {}), open: () => this.go({ kind: 'project' }) };
     if (kind === 'references') return { id: '', name: 'References', open: () => this.go({ kind: 'references' }) };
     if (kind === 'section') {
-      const s = p.sections.find((x) => x.id === id);
+      const s = p.findSection(id);
       if (s) return { id: '', name: s.name, open: () => this.go({ kind: 'section', id }) };
     }
     if (kind === 'scheme') {
@@ -6066,7 +6066,7 @@ export class SiMode {
     const rows = items.map((x) => {
       const [kind, id] = x.node.split(':');
       const c = kind === 'compound' ? p.compounds.find((y) => y.id === id) : undefined;
-      const sec = kind === 'section' ? p.sections.find((y) => y.id === id) : undefined;
+      const sec = kind === 'section' ? p.findSection(id) : undefined;
       const k = kind === 'scheme' ? p.schemes.find((y) => y.id === id) : undefined;
       const gone = (kind === 'compound' && !c) || (kind === 'section' && !sec) || (kind === 'scheme' && !k);
       const where = c ? `${this.idOf(c)} ${compoundName(c) || 'unnamed compound'}` : sec ? sec.name : k ? String(k.data.name || 'Scheme') : kind === 'project' ? 'Front pages' : 'A page that is gone';

@@ -324,6 +324,26 @@ describe('the text box', () => {
     expect(clip.data['text/html']).toContain('data-figure="f-1"');
   });
 
+  it('isn’t copied with the paragraph above it, whose selection ends where it starts', () => {
+    const { box } = make('A paragraph\n!figure{f-1}\nB', { 'f-1': 'here' });
+    const clip = new Clip();
+    select(lineWith(box.el, 'A paragraph').firstChild!, 0, box.el.children[1], 0);
+    fire(box.el, 'copy', clip);
+    expect(clip.data['text/html'] ?? '').not.toContain('data-figure');
+  });
+
+  it('in the middle of a line is pasted on a line of its own; a table’s tag and a figure’s card are no text', () => {
+    const { box, got } = make('One.', { 'f-1': 'other' });
+    select(lineWith(box.el, 'One.').firstChild!, 4);
+    const table = '<div class="si-object si-object-line" data-table="t-1">[Table] - Yields</div>';
+    fire(box.el, 'paste', new Clip({ 'text/html': `<div>5 ${fig('f-1').replace(/div/g, 'span')} 6</div>${table}<div class="si-card si-figure-card" data-figure="f-1">7</div>` }));
+    expect(got).toHaveLength(1);
+    const lines = got[0].text.split('\n');
+    expect(lines).toContain(`!figure{${got[0].copies[0].id}}`);
+    expect(got[0].copies).toHaveLength(1);
+    expect(got[0].text).not.toMatch(/[\uE0F1\uE0F2]|\[Table\]/);
+  });
+
   it('leaves a paste of a figure of another project as its words', () => {
     const { box, got } = make('A', {});
     document.execCommand = vi.fn(() => true);

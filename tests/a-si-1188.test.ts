@@ -306,7 +306,9 @@ describe('Moving a compound that can’t be saved', () => {
       const d = JSON.parse((await f.readText(`${k.folder}/scheme.json`))!) as { editor: { steps: { products: Json[] }[] } };
       return Promise.all(d.editor.steps.flatMap((s) => s.products).flatMap((x) => [x.structure, x.picture]).filter(Boolean).map((x) => f.exists(`${k.folder}/${String(x)}`)));
     };
-    return { f, p, a, b, k, c, message, state, named };
+    /** The box that showed the compound, on disk. */
+    const box = async (): Promise<Json> => (JSON.parse((await f.readText(`${k.folder}/scheme.json`))!) as { editor: { steps: { products: Json[] }[] } }).editor.steps[0].products[0];
+    return { f, p, a, b, k, c, message, state, named, box };
   };
 
   it('and whose scheme page can’t be saved again keeps the files that page still names', async () => {
@@ -339,6 +341,28 @@ describe('Moving a compound that can’t be saved', () => {
     expect(await r.f.exists(`${r.c.folder}/compound.json`)).toBe(true);
     expect(await r.named()).not.toContain(false);
     expect(r.state(await SiProject.open(r.f))).toEqual(r.state(r.p));
+    // (its box on the page it left is never saved empty: it has a copy, or still names the compound)
+    const box = await r.box();
+    expect(box.compound === r.c.id || /\.mol$/.test(String(box.structure ?? '')), JSON.stringify(box)).toBe(true);
+  });
+
+  it('and whose folder can’t come back leaves a copy in its box when that can be written after all', async () => {
+    const r = await failing((rel, nth) => rel.endsWith('.mol') && nth === 1, (from, at) => from.startsWith(`${at.b}/compounds/`));
+    expect(r.message).toMatch(/is in “Reagents” now/);
+    expect(r.message).not.toMatch(/could not be copied/);
+    const box = await r.box();
+    expect(box.compound).toBeUndefined();
+    expect(await r.f.readText(`${r.k.folder}/${String(box.structure)}`)).toContain('V2000');
+    expect(E.editorData(r.k).steps[0].products[0].structure).toBe(box.structure);
+  });
+
+  it.each(['as it is', 'opened again'])('and whose box can’t get a copy says so, and shows it again when it is moved back (project %s)', async (which) => {
+    const r = await failing((rel) => rel.endsWith('.mol'), (from, at) => from.startsWith(`${at.b}/compounds/`));
+    expect(r.message).toMatch(/could not be copied to the scheme page “[^”]*” of “Products”, which was left as it was/);
+    const q = which === 'as it is' ? r.p : await SiProject.open(r.f);
+    const k = q.scheme(r.k.id);
+    await q.moveCompound(r.c.id, r.a.id, 0, k.id);
+    expect(E.boxCompound(k, E.editorData(k).steps[0].products[0])?.id).toBe(r.c.id);
   });
 });
 
@@ -558,6 +582,36 @@ describe('Import SI: a picture that can’t be read, and citations', () => {
     expect(ok.notes).toEqual([]);
     expect(ok.lines).toContain('1 got only the picture of their ChemDraw drawing');
     expect(ok.lines).not.toContain('no structure yet');
+  });
+
+  it('counts in its summary only the structures and pictures it really stored', async () => {
+    /** The summary's line about structures, for one compound of the SI and what the project's compound of that ID has. */
+    const line = async (has: 'nothing' | 'structure' | 'picture' | 'no compound', gives: Partial<I.ImportedCompound>): Promise<string> => {
+      const p = await SiProject.create(new MemoryFolder('P'), 'P');
+      const s = await p.addSection('data', 'Products');
+      if (has !== 'no compound') {
+        const c = await p.addCompound(s.id, undefined, 'Benzyl alcohol');
+        await p.setIdTable(s.id, ['3a']);
+        if (has === 'structure') await p.setStructure(c, ETHANE);
+        if (has === 'picture') { await p.folder.writeBytes(`${c.folder}/structure_image.png`, pngHeader(30, 20)); valuesOf(c).structure = { image_override: 'structure_image.png' }; await p.saveCompound(c); }
+      }
+      const plan = I.analyse([]);
+      plan.compounds = [Object.assign(I.newCompound('3a', 'Benzyl alcohol'), gives)];
+      plan.own_objects = [[]];
+      const got = await applyPlan(p, plan, 'si.docx', { sectionId: s.id, pictureFor: async () => [pngHeader(30, 20), '.png', null, ''] });
+      expect(Object.keys(got.merged)).toEqual(has === 'no compound' ? [] : ['3a']);
+      return importSummary(got, plan).filter((l) => /structure|picture/.test(l) && !l.startsWith('Unchanged')).join('\n');
+    };
+    const drawing = { structure_picture: strToU8('emf') }, cut = { picture_pdf: pngHeader(30, 20), picture_ext: '.png' };
+    for (const has of ['nothing', 'no compound'] as const) {
+      expect(await line(has, drawing)).toMatch(/^1 got only the picture of their ChemDraw drawing/);
+      expect(await line(has, { structure: ETHANE })).toMatch(/^1 of 1 compound\(s\) got their structure/);
+      expect(await line(has, cut)).toMatch(/^1 got a picture of their structure cut out of the PDF/);
+      expect(await line(has, { ...drawing, use_structure: false })).toMatch(/^1 have no structure yet/);
+      expect(await line(has, {})).toMatch(/^1 have no structure yet/);
+    }
+    // (the project's own is kept: nothing came in, and nothing is missing)
+    for (const has of ['structure', 'picture'] as const) for (const gives of [drawing, cut, { structure: ETHANE }, {}]) expect(await line(has, gives)).toBe('');
   });
 
   it('numbers the references by the printed text, not by the order of a procedure’s blanks', async () => {

@@ -8,7 +8,7 @@ import { plainMarkup } from './markup';
 /** "1H", "¹H", "1H NMR", "1H-NMR", "13C{1H}", "H1" → "1H" or "13C"; '' when it isn't a nucleus Chemweave lists. */
 export function nucleusOf(v: unknown): string {
   const sup: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
-  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\{[^}]*\}/g, '').replace(/[\s\-‐‑–−]*NMR\b.*$/i, '').replace(/\s+/g, '');
+  let t = partText(v).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => sup[d]).replace(/\^\{(\d+)\}/g, '$1').replace(/\{[^}]*\}/g, '').replace(/[\s\-‐‑–—−]*NMR\b.*$/i, '').replace(/\s+/g, '');
   const flipped = /^([A-Z][a-z]?)(\d+)$/.exec(t);
   if (flipped) t = flipped[2] + flipped[1];
   return (NUCLEI as readonly string[]).find((n) => n.toLowerCase() === t.toLowerCase()) ?? '';

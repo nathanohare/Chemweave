@@ -1126,7 +1126,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
   .ask-form:has(> [data-sec='sheet-page-setup']) { grid-template-columns: minmax(0, 1fr); }
 }
 /* a question with a button for each answer (askChoice): its message kept to a readable width */
-.ask-form > .ask-message { max-width: 30em; margin: 0; }
+.ask-form > .ask-message { max-width: 30em; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Depth Shading: keep the standalone preview and its controls in a compact column. */
 dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) { width: min(92vw, 400px); }
 dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) > .ask-form { grid-template-columns: max-content minmax(0, 1fr) auto; }
@@ -5873,9 +5873,9 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-part input, .si-part select { padding: 1px 4px; font-size: var(--fs-sm); max-width: 220px; }
 .si-part input.si-num { width: 6em; }
 /* (Optical rotation: narrower boxes, so the wavelength fits on the line the field had without it) */
-.si-part[data-part="wavelength"] input.si-num { width: 4.4em; }
-.si-part[data-part="wavelength"] ~ .si-part input.si-num { width: 3.6em; }
-.si-part[data-part="wavelength"] ~ .si-part[data-part="solvent"] input { width: 8.5em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] input.si-num { width: 4.4em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part input.si-num { width: 3.6em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part[data-part="solvent"] input { width: 8.5em; }
 .si-plabel { color: var(--muted); }
 /* SI checks: warnings under their field, the Warnings page, the HRMS line */
 .si-fwarn[hidden], .si-chip[hidden], .si-part[hidden] { display: none; }

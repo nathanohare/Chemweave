@@ -173,6 +173,38 @@ describe('an X-ray structure printed under its compound', () => {
     expect(inner.pick).toEqual({ kind: 'compound', id: p.compounds[0].id });
   });
 
+  it('keeps a comment on its printed words in the lists of flags, also after the project is opened again', async () => {
+    const { p, s } = await anchoredProject();
+    const anchor = await p.addFlagNote({ section: s.id }, 'Check the space group.', true);
+    expect(p.allFlags().map((x) => x.anchor)).toContain(anchor);
+    await p.reload();
+    expect(p.allFlags().filter((x) => x.anchor === anchor).map((x) => x.flag.comment)).toEqual(['Check the space group.']);
+    expect(p.openFlagsByPlace().get(`s:${s.id}`)).toHaveLength(1);
+  });
+
+  it('is named on the Warnings page, which opens its page', async () => {
+    const { p, s } = await anchoredProject();
+    const mode = makeMode();
+    show(mode, tabOf(p));
+    await tick(80);
+    const place = (mode as unknown as { placeOf(w: Json): { name: string; open: (() => void) | null } }).placeOf({ check: 'xray', message: '', place: ['section', s.id], field: '' });
+    expect([place.name, typeof place.open]).toEqual(['Crystal', 'function']);
+  });
+
+  it('goes under a compound chosen after showing none, also when the project was opened again between', async () => {
+    const { p, s } = await anchoredProject();
+    s.data.compound = '';
+    await p.saveSection(s);
+    await p.reload();
+    const again = p.section(s.id);
+    expect(p.top).toContain(again);
+    again.data.compound = p.compounds[1].id;
+    await p.saveSection(again);
+    expect([...p.anchored]).toEqual([[p.compounds[1].id, [again]]]);
+    await p.reload();
+    expect([...p.anchored.values()].flat().map((x) => x.id)).toEqual([s.id]);
+  });
+
   it('can be dragged in the tree to a place of its own, as with Move To', async () => {
     const { p, s } = await anchoredProject();
     const mode = makeMode();

@@ -118,6 +118,38 @@ describe('a file restored from the Trash under a name that is taken', () => {
     override async writeBytes(rel: string, b: Uint8Array): Promise<void> { this.fits(rel); await super.writeBytes(rel, b); }
     override async move(from: string, to: string): Promise<void> { this.fits(to); await super.move(from, to); }
   }
+  /** A spectrum with its original beside it, both named `stem`, restored from the Trash into a folder that already has `there`: their names now, and what the spectrum's entry says. */
+  const restored = async (f: MemoryFolder, stem: string, there: readonly string[] = []): Promise<{ file: string; original: string; entry: unknown }> => {
+    const made = await openProject();
+    for (const [k, v] of made.f.files) f.files.set(k, v);
+    const p = await SiProject.open(f);
+    const at = `${p.compounds[0].folder}/spectra`;
+    for (const n of there) f.files.set(`${at}/${n}`, ONE);
+    f.files.set(`trash/20260101-120000-x/${stem}.pdf`, new Uint8Array([2]));
+    f.files.set(`trash/20260101-120000-x/${stem}.cdxml`, new Uint8Array([3]));
+    f.files.set('trash/20260101-120000-x/entry.json', strToU8(JSON.stringify({ kind: 'compound_file', name: stem, item: `${stem}.pdf`, compound_id: p.compounds[0].id, field_key: 'spectra', companions: [`${stem}.cdxml`], item_values: { original: `${stem}.cdxml` } })));
+    await restoreFromTrash(p, '20260101-120000-x');
+    const named = (byte: number): string => last([...f.files].find(([k, b]) => k.startsWith(`${at}/`) && b[0] === byte)?.[0] ?? '');
+    const items = (p.compounds[0].data.values as { spectra: { file: string; original?: string }[] }).spectra;
+    return { file: named(2), original: named(3), entry: items.find((x) => x.file === named(2))?.original };
+  };
+  it('or that no file has keeps its name, and so does the original beside it, on a disk that holds them', async () => {
+    // (a disk that counts characters, as Windows does: 100 Chinese letters are 300 bytes)
+    for (const stem of ['1H', '化'.repeat(100), 'β'.repeat(200), 'a'.repeat(249)]) {
+      expect(await restored(new MemoryFolder('Example'), stem)).toEqual({ file: `${stem}.pdf`, original: `${stem}.cdxml`, entry: `${stem}.cdxml` });
+    }
+  });
+  it('brings back the original under a shorter name only when the disk can’t hold its own', async () => {
+    // (the spectrum's name just fits, 255 bytes; its original's extension is longer)
+    const got = await restored(new DiskLike('Example'), 'a'.repeat(251));
+    expect(got.file).toBe(`${'a'.repeat(251)}.pdf`);
+    expect(got.original).toMatch(/^a{249}\.cdxml$/);
+    expect(got.entry).toBe(got.original);
+    // (one that is there already is kept, and the original restored gets a number)
+    const both = await restored(new MemoryFolder('Example'), '1H', ['1H.cdxml']);
+    expect(both).toEqual({ file: '1H.pdf', original: '1H (2).cdxml', entry: '1H (2).cdxml' });
+  });
+
   for (const [what, field, dir] of [['a spectrum', 'spectra', 'spectra'], ['an HRMS report', 'hrms_reports', 'hrms'], ['a stored file', 'private_files', 'private'], ['a manuscript file', '', 'manuscript']] as const) {
     it(`gets a name the disk can hold (${what})`, async () => {
       for (const letter of ['a', 'β', '化']) {

@@ -337,6 +337,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         skipped: bool,
         /// Written as it is kept (no "./" or "//" in its zipped name).
         plain: bool,
+        /// Whether its name in the zip starts at the top of a disk ("/x").
+        from_top: bool,
     }
     let key_of = |s: &str| if case_insensitive { s.to_lowercase() } else { s.to_string() };
     let join_key = |parent: &str, seg: &str| -> String {
@@ -401,15 +403,17 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             return Err(format!("{} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.", file.display()));
         }
         let plain = e.name().map(|n| n.replace('\\', "/") == parts.join("/")).unwrap_or(false);
-        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false, plain });
+        let from_top = e.name().map(|n| n.starts_with(['/', '\\'])).unwrap_or(false);
+        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false, plain, from_top });
     }
     // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed;
     // and of two such, the one written plainly, so "project.json" is kept and "./project.json" is
     // the one renamed)
-    // (other files keep the zip's order)
+    // (other files keep the zip's order, but one named from the top of a disk, "/sections/a/text.md", comes last,
+    // so it never takes the name of the project's own sections/a/text.md)
     planned.sort_by_key(|p| {
         let project = p.parts.last().map(|n| n.as_str()) == Some(PROJECT_FILE);
-        (!project, !(project && p.plain))
+        (!project, !(project && p.plain), p.from_top)
     });
     // (resolve folders one level at a time against mapped paths so every unmodified folder or file
     // under a mapped parent reserves its name before renamed folders at that level are allocated,
@@ -1576,11 +1580,13 @@ mod tests {
             }
             z.finish().unwrap();
         }
-        let (root, renamed) = unpack(&file, &base.join("open"), true).unwrap();
+        let (root, mut renamed) = unpack(&file, &base.join("open"), true).unwrap();
         assert_eq!(std::fs::read(root.join("sections/a.md")).unwrap(), b"sections/a.md");
         assert_eq!(std::fs::read(root.join("sections/_a.md")).unwrap(), b"/sections/a.md");
         assert_eq!(std::fs::read(root.join("sections/_plot_.cdxml")).unwrap(), b"sections/plot:.cdxml");
         assert_eq!(std::fs::read(root.join("sections/plot_.cdxml/data.txt")).unwrap(), b"sections/plot_.cdxml/data.txt");
+        // (in any order: the rooted name is unpacked last)
+        renamed.sort();
         assert_eq!(renamed, vec!["sections/a.md → sections/_a.md".to_string(), "sections/plot:.cdxml → sections/_plot_.cdxml".to_string()]);
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -1602,6 +1608,26 @@ mod tests {
             assert_eq!(std::fs::read(root.join("project.json")).unwrap(), b"project.json");
             assert_eq!(std::fs::read(root.join("_project.json")).unwrap(), b"./project.json");
             assert_eq!(renamed, vec!["project.json → _project.json".to_string()]);
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_file_named_from_the_top_of_a_disk_never_takes_the_projects_own_name() {
+        let base = tmp("plain-file");
+        let file = base.join("SI.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["project.json", "/sections/a/text.md", "sections/a/text.md"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        for (to, windows) in [("win", true), ("unix", false)] {
+            let (root, renamed) = unpack(&file, &base.join(to), windows).unwrap();
+            assert_eq!(std::fs::read(root.join("sections/a/text.md")).unwrap(), b"sections/a/text.md");
+            assert_eq!(renamed.len(), 1, "{renamed:?}");
         }
         std::fs::remove_dir_all(&base).unwrap();
     }

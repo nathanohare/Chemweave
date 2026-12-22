@@ -481,10 +481,20 @@ export class SiRichBox {
     const sel = getSelection();
     const r = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
     if (!r || !e.clipboardData || !this.el.contains(r.commonAncestorContainer)) return;
-    const lines = [...this.el.children].filter((x): x is HTMLElement => x instanceof HTMLElement && r.intersectsNode(x));
+    let lines = [...this.el.children].filter((x): x is HTMLElement => x instanceof HTMLElement && r.intersectsNode(x));
     if (!lines.some((x) => x.dataset.figure)) return;
     // (a table's or figure's tag is never cut: it is moved by dragging, as KEEP_TAGS says)
     if (e.type === 'cut' && lines.some((x) => x.classList.contains('si-object-line'))) { e.preventDefault(); this.host.refused?.(KEEP_TAGS); return; }
+    // (a line the selection only touches, as when a triple-click takes the paragraph above it and ends at its start, isn't in it)
+    const touched = (line: HTMLElement): boolean => {
+      const part = document.createRange();
+      part.selectNodeContents(line);
+      if (line.contains(r.startContainer)) part.setStart(r.startContainer, r.startOffset);
+      if (line.contains(r.endContainer)) part.setEnd(r.endContainer, r.endOffset);
+      return part.collapsed || (!part.toString() && !!line.textContent);
+    };
+    lines = lines.filter((x) => !(x.dataset.figure && touched(x)));
+    if (!lines.some((x) => x.dataset.figure)) return;
     const out = document.createElement('div');
     for (const line of lines) {
       const part = document.createRange();
@@ -514,7 +524,8 @@ export class SiRichBox {
     if (!this.multiline || !host.figureFrom || !host.pasteFigures || !html.includes('data-figure')) return false;
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const found: { id: string; where: 'here' | 'other'; caption: string; align?: string }[] = [];
-    for (const d of [...doc.body.querySelectorAll<HTMLElement>('[data-figure]')]) {
+    // (a figure's card on the page beside the text, which a selection there takes along, is no figure of a text)
+    for (const d of [...doc.body.querySelectorAll<HTMLElement>('[data-figure]:not(.si-figure-card)')]) {
       const id = d.dataset.figure!;
       const where = host.figureFrom(id);
       if (!where || d.querySelector('[data-figure]')) continue;
@@ -525,8 +536,8 @@ export class SiRichBox {
         caption = writeMarkup(read(words, false));
       }
       const p = doc.createElement('p');
-      // (a private-use character no text has: the figure's place among the lines pasted)
-      p.textContent = `\uE0F1${found.length}`;
+      // (private-use characters no text has: the figure's place among the lines pasted)
+      p.textContent = `\uE0F1${found.length}\uE0F2`;
       found.push({ id, where, caption, align: d.dataset.align });
       d.replaceWith(p);
     }
@@ -566,10 +577,14 @@ export class SiRichBox {
     // the paste's lines
     const here = new Set([...before, ...after].flatMap((p) => (p.figure ? [p.figure] : [])));
     const copies: FigureCopy[] = [];
-    const lines = cleanPastedHtml(doc.body.innerHTML, true, refKeeper(host)).split('<br>').flatMap((x): Paragraph[] => {
+    // (a table can't be copied: its tag is no text to paste)
+    for (const t of doc.body.querySelectorAll('.si-object[data-table]')) t.remove();
+    // (a figure in the middle of a line, as another program can hand it back, is a line of its own)
+    const pieces = cleanPastedHtml(doc.body.innerHTML, true, refKeeper(host)).split('<br>').flatMap((x) => (x.includes('\uE0F1') ? x.split(/(\uE0F1\d{1,6}\uE0F2)/).filter((y) => y.trim()) : [x]));
+    const lines = pieces.flatMap((x): Paragraph[] => {
       const d = document.createElement('div');
       d.innerHTML = `<div>${x}</div>`;
-      const at = /^\uE0F1(\d{1,6})$/.exec((d.textContent ?? '').trim());
+      const at = /^\uE0F1(\d{1,6})\uE0F2$/.exec((d.textContent ?? '').trim());
       const f = at ? found[Number(at[1])] : undefined;
       if (!f) return readOf([...d.childNodes]);
       const align = f.align ? { align: f.align } : {};

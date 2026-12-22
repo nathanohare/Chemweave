@@ -323,10 +323,15 @@ const RESTORE: Record<string, Restore> = {
     const stuck: string[] = [];
     for (const other of companions) {
       if (!(await p.folder.exists(join(folder, other)))) continue;
-      const beside = newFilename(newStem + extOf(other));
-      const to = await freeName(p, join(c.folder, def.subdir), beside.stem + beside.ext);
+      // (its own name first, which keeps it with the spectrum; one cut to fit only when the disk can't hold that)
+      const beside = newStem + extOf(other), cut = newFilename(beside);
+      const put = async (name: string): Promise<string> => {
+        const to = await freeName(p, join(c.folder, def.subdir!), name);
+        await p.folder.move(join(folder, other), join(c.folder, def.subdir!, to));
+        return to;
+      };
       try {
-        await p.folder.move(join(folder, other), join(c.folder, def.subdir, to));
+        const to = await put(beside).catch((e: unknown) => { if (cut.stem + cut.ext === beside) throw e; return put(cut.stem + cut.ext); });
         renamed.set(other, to);
       } catch {
         stuck.push(other);

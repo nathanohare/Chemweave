@@ -411,7 +411,7 @@ const OWN_FOLDERS = new Set([SECTIONS_DIR, TRASH_DIR, 'front', 'manuscript', 'sn
  * unless that is only one of the project's own (sections/…, whose renamed files are gone).
  */
 export async function recoveredRenamedRoot(folder: SiFolder, notes: readonly string[]): Promise<string> {
-  const now = notes.map((n) => n.slice(n.indexOf(' → ') + 3)).filter((n) => n.includes('/'));
+  const now = notes.map((n) => splitRename(n)?.[1] ?? '').filter((n) => n.includes('/'));
   const root = now[0]?.split('/')[0] ?? '';
   if (!root || !now.every((n) => n.startsWith(root + '/'))) return '';
   for (const n of now) if (await folder.exists(n).catch(() => false)) return '';

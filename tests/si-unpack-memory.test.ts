@@ -154,6 +154,14 @@ describe('opening a project file in memory (web version)', () => {
     expect(Object.values(unzipSync(packMemory(many))).map((b) => new TextDecoder().decode(b)).sort()).toEqual(['BUILD/a.txt', 'Build/a.txt', '_build/a.txt', 'project.json']);
   });
 
+  it('a file named from the top of a disk never takes the name of the project’s own', () => {
+    for (const other of ['/sections/a/text.md', '\\sections\\a\\text.md']) {
+      const folder = unpackToMemory(zipSync({ 'project.json': strToU8('{}'), [other]: strToU8('other'), 'sections/a/text.md': strToU8('own') }), 'SI.chemsi');
+      expect(new TextDecoder().decode(folder.files.get('sections/a/text.md')!), other).toBe('own');
+      expect([...folder.files.values()].map((b) => new TextDecoder().decode(b)), other).toContain('other');
+    }
+  });
+
   it('refuses to pack a folder with no project.json', () => {
     const folder = new MemoryFolder('Empty');
     folder.files.set('a.txt', strToU8('x'));

@@ -17,6 +17,7 @@
 import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
+import { pdfTask } from '../render/pdfjs';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
@@ -219,18 +220,12 @@ function lineY(lines: P.Line[], rec: Rec): number {
   return pick.length ? pick[0].bbox[3] : 0;
 }
 
-export async function pdfjsLib() {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  return pdfjs;
-}
+/** A PDF opened for reading its text, with its fonts' own names (bold compound numbers) and without PDF.js's messages. */
+export const readingTask = async (bytes: Uint8Array) => (await pdfTask(bytes, { verbosity: 0, fontExtraProperties: true, password: '' })).task;
 
 export async function readPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<Source> {
   const src = newSource(name, 'pdf');
-  const pdfjs = await pdfjsLib();
-  const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true, password: '' });
+  const task = await readingTask(bytes);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let doc: any;
   try {

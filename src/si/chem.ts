@@ -212,6 +212,8 @@ function groupedFormula(text: string): Counts {
   return out;
 }
 
+/** The messages about a formula's elements and counts, which a hint about its charge would only confuse. */
+const NOT_THE_CHARGE = / has the count 0 |^Unknown (?:element|isotope) /;
 /** One part of a grouped formula: groups in ( ) or [ ] (not an isotope label like [13C]) multiplied out. */
 function groupBody(t: string, whole: string): Counts {
   const out: Counts = new Map();
@@ -246,7 +248,7 @@ function groupBody(t: string, whole: string): Counts {
       if (!(e instanceof ChemError)) throw e;
       const part = `“${flat}”`, said = e.message;
       const message = said.startsWith(`${part} `) ? `“${whole}”${said.slice(part.length)}` : said.endsWith(` in ${part}.`) ? `${said.slice(0, -part.length - 1)}“${whole}”.` : said;
-      throw / has the count 0 |^Unknown (?:element|isotope) /.test(message) ? new GroupError(message) : new ChemError(message);
+      throw NOT_THE_CHARGE.test(message) ? new GroupError(message) : new ChemError(message);
     }
     for (const [k, n] of own) out.set(k, (out.get(k) ?? 0) + n);
   }
@@ -358,10 +360,10 @@ export const ADDUCT_ABBREVIATIONS: Record<string, string> = {
   TFA: 'C2F3O2',
 };
 
-const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\](\d*)([•·.]?)([+\-−])([•·.]?)$/;
+const ADDUCT = /^\[(\d*)M((?:[+\-−][^+\-−\]]+)*)\]([•·.]?)(\d*)([•·.]?)([+\-−])([•·.]?)$/;
 const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
-/** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+. */
+/** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+, also [M]•2+. */
 export function parseAdduct(label: string): Adduct {
   let text = subToPlain(label.trim()).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
   // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
@@ -399,14 +401,14 @@ export function parseAdduct(label: string): Adduct {
     });
     for (const [k, c] of labeledFormula(formula)) delta.set(k, (delta.get(k) ?? 0) + n * c);
   }
-  const z = (m[3] ? Number(m[3]) : 1) * (m[5] === '+' ? 1 : -1);
+  const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label, multimer, delta, charge: z, radical: !!(m[4] || m[6]) };
+  return { label, multimer, delta, charge: z, radical: !!(m[3] || m[5] || m[7]) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
 export function adductDisplay(label: string): string {
-  const m = /^(\[.*\])(\d*[•·.]?[+\-−][•·.]?)$/.exec(label.trim());
+  const m = /^(\[.*\])\s*([•·.]?\d*[•·.]?[+\-−][•·.]?)$/.exec(label.trim());
   if (!m) return label;
   const charge = m[2].replace(/−/g, '-').replace(/[.·]/g, '•');
   return m[1].replace(/-/g, '−') + charge.replace(/[0-9+-]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'['0123456789+-'.indexOf(c)]);

@@ -274,18 +274,25 @@ export const eiIonization = (ion: string): boolean => EI_WORD.test(ion) || EI_SM
 // "HREIMS-", "EI (−)"; a dash between words is no sign: "EI-70 eV", "EI - 70 eV", "EI – TOF")
 const EI_MINUS = /(?:^|[^a-z]|hr)ei(?:ms)?\s*(?:\(\s*[-−–⁻]\s*\)|[-−–](?=\s*(?:$|[),;/]))|⁻(?![a-z\d]))/i;
 /** Whether an electron ionization says its ion is negative: "EI−", "HREIMS-", "EI (−)", "negative", "NI" (for ESI: negativeEsi). */
-export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+export const negativeIonization = (ion: string): boolean => EI_MINUS.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion.replace(/\bnon[-‐‑\s]?negative\b/gi, '')) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion);
+
+/** The wavelengths a rotation is measured at, in nm. */
+export const ROTATION_NM: readonly [number, number] = [200, 1100];
+/** Whether a text is a wavelength a rotation can be measured at, typed as a plain number: "546", "589.3"; not "0", "-5", "1e3" or "5460". */
+export const rotationWavelength = (text: string): boolean => /^[1-9]\d{2,3}(?:\.\d{1,3})?$/.test(text) && Number(text) >= ROTATION_NM[0] && Number(text) <= ROTATION_NM[1];
 
 // (electrospray by its names: "ESI", "HRESIMS", "ESI-MS", "nano-ESI", "ES-", "electrospray")
-const ESI = /(?:^|[^a-z])(?:hr|nano|n|h)?-?esi?(?:-?ms)?(?![a-z])|electro-?\s?spray/i;
+// (and its two gentler forms: nanospray, "NSI", and cold spray, "CSI")
+const ESI = /(?:^|[^a-z])(?:hr|nano|n|h)?-?(?:esi?|[nc]si)(?:-?ms)?(?![a-z])|electro-?\s?spray/i;
 // (another method named: negativeEsi isn't for it)
 const OTHER_METHOD = /APCI|APPI|MALDI|DART|FAB|(?:^|[^a-z])(?:hr|p|n)?(?:LDI|DESI|CI|FD|FI|ASAP)(?:ms)?(?![a-z])/i;
 // (a minus that is the ion's: in brackets, "ESI (−)", "(-)-ESI"; "-ve"; right after ESI or its MS and ending the words,
 // "ESI−", "ESI-MS-, 3 kV", "ESI- mode"; or right before ESI and starting them, "-ESI". One between words is a dash: "ESI-TOF")
-const MINUS_IN_BRACKETS = /[([]\s?[-−–⁻]\s?(?:ion|mode)?\s?[)\]]/i;
-const MINUS_VE = /(?:^|[\s([])[-−–]\s?ve(?![a-z])/i;
-const MINUS_AFTER = /(?:^|[^a-z])(?:hr|nano|n|h)?-?(?:esi?|electro-?\s?spray)(?:[\s-]?ms)?[\s/]?(?:⁻|[-−–](?=\s?(?:$|[),;/\]]|(?:ion|mode)(?![a-z]))))/i;
-const MINUS_BEFORE = /(?:^|[([])\s?[-−–⁻]\s?(?:hr|nano|n)?-?esi?(?![a-z])/i;
+const MINUS_IN_BRACKETS = /[([]\s?[-‐‑−–⁻]\s?(?:ion|mode)?\s?[)\]]/i;
+const MINUS_VE = /(?:^|[\s([]|si|es|ms|spray)[-‐‑−–]\s?ve(?![a-z])/i;
+// (right after the name and with a space after it, "ESI- TOF", is a sign; "ESI-mode" and "ESI-ion trap" have a hyphen)
+const MINUS_AFTER = /(?:^|[^a-z])(?:hr|nano|n|h)?-?(?:esi?|[nc]si|electro-?\s?spray)(?:[\s-]?ms)?(?:[\s/]?(?:⁻|[-‐‑−–](?=\s?(?:$|[),;/\]])))|[-‐‑−–](?=\s))/i;
+const MINUS_BEFORE = /(?:^|[([])\s?[-‐‑−–⁻]\s?(?:hr|nano|n)?-?(?:esi?|[nc]si)(?![a-z])/i;
 const POSITIVE = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
 /**
  * Whether an ionization says negative-mode electrospray: "ESI−", "ESI (−)", "(−)-ESI", "ESI, negative", "HRESIMS neg.",

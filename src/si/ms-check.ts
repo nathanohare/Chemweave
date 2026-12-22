@@ -456,9 +456,12 @@ function numberOf(text: string): [string, number] | null {
 }
 
 /** The first ratio in a text: its sign and all its parts as written. (Tried only where a number begins: from inside a long one it would be read to its end again from each digit.) */
-const RATIO_PARTS = new GuardedRegExp(String.raw`([<>≥≤]?)\s*(${drPattern(String.raw`\d+(?:[.,]\d+)?`)})`, '', (m, t) => !/\d/.test(t[m.index]) || !/\d/.test(charBefore(t, m.index)), true);
+const RATIO_PARTS = new GuardedRegExp(String.raw`([<>≥≤]?)\s*(${drPattern(String.raw`\d+(?:[.,]\d+)?`, true)})`, '', (m, t) => !/\d/.test(t[m.index]) || !/\d/.test(charBefore(t, m.index)), true);
+/** A value that is one ratio and nothing else, however its colons are spaced ("90 :5:5"). */
+const ONLY_RATIO = /^\s?[<>≥≤]?\s?\d+(?:[.,]\d+)?(?:\s?:\s?\d+(?:[.,]\d+)?)+\s?$/;
 function ratioText(text: unknown): [sign: string, ...parts: string[]] | null {
-  const m = RATIO_PARTS.exec(oneSpace(P.normalize(str(text))));
+  const t = oneSpace(P.normalize(str(text)));
+  const m = RATIO_PARTS.exec(ONLY_RATIO.test(t) ? t.replace(/ /g, '') : t);
   return m ? [m[1], ...m[2].split(':').map((x) => x.trim().replace(',', '.'))] : null;
 }
 
@@ -1013,7 +1016,7 @@ async function compareOne(p: SiProject, mc: MsCompound, sc: SiEntry, gpTexts: Ma
   }
   const nmr = mc.values('yield_nmr');
   if (nmr.length && !yields.length) {
-    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${nmr[0][0]}%); it is not compared with the SI's isolated yield.`, NOTE, `${nmr[0][0]}% (NMR)`, siY ? `${siY}%` : '—', nmr[0][1]);
+    add('yield', `${label}: the manuscript gives only an NMR/GC yield (${pct(nmr[0][0])}); it is not compared with the SI's isolated yield.`, NOTE, `${pct(nmr[0][0])} (NMR)`, siY ? pct(siY) : '—', nmr[0][1]);
   }
 
   // --- ee / er

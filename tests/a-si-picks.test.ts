@@ -19,7 +19,7 @@ import { generatedParagraphs } from '../src/si/blocks';
 import { allWarnings, chargeCountHint } from '../src/si/checks';
 import type { MolFacts } from '../src/si/chem';
 import { duplicateCompound } from '../src/si/duplicate';
-import { emptyValue, fieldDef } from '../src/si/fields';
+import { emptyValue, fieldDef, negativeEsi } from '../src/si/fields';
 import { planField, planNmr, type LiveSiContext, type Planned } from '../src/si/live-si';
 import { packMemory, unpackToMemory } from '../src/si/unpack-memory';
 import { applyPlan } from '../src/si/si-import-apply';
@@ -84,6 +84,22 @@ describe('an optical rotation’s wavelength', () => {
     expect(parseRotation('[α]20546 +12.3 (c 1.0, CHCl3)')).toEqual({});
   });
 
+  it('and never taken from a temperature: what can’t be told stays text', () => {
+    // (kelvin over D, "Hg" with no line named, a number that is no wavelength, 293 with no unit)
+    for (const t of ['[α]^{300}_{D} +12.3', '[α]D300 +12.3', '[α]^{300 K}_{D} +12.3', '[α]Hg +12.3', '[α]0546 +12.3', '[α]293 +12.3', '[α]5460 +12.3']) expect(parseRotation(`${t} (c 1.0, CHCl3)`), t).toEqual({});
+    for (const [t, want] of [
+      ['[α]^{20}_{589.3} +12.3', { value: '+12.3', temperature: '20' }], ['[α]254 +12.3', { value: '+12.3', wavelength: '254' }],
+      ['[α]λ=546 +10', { value: '+10', wavelength: '546' }], ['[α]^{25}_{365} +12.3', { value: '+12.3', wavelength: '365', temperature: '25' }],
+    ] as [string, Json][]) expect(parseRotation(t), t).toEqual(want);
+  });
+  it('is one a polarimeter has: another is refused over the Live Link and warned about on the page', async () => {
+    const { p, c } = await withRotation({ value: '+12.3' });
+    for (const nm of ['0', '-5', '1e3', '5460']) expect(() => planField(ctx(p), { compound: c.id, field: 'rotation', value: { wavelength: nm } }), nm).toThrow(/wavelength/);
+    await p.setValue(c, 'rotation', { value: '+12.3', wavelength: '5460' });
+    expect(allWarnings(p, c, p.idReport(), null).filter((w) => w.check === 'rotation')).toHaveLength(1);
+    await p.setValue(c, 'rotation', { value: '+12.3', wavelength: '546' });
+    expect(allWarnings(p, c, p.idReport(), null).filter((w) => w.check === 'rotation')).toEqual([]);
+  });
   it('with one at the D line too: that one fills the box, whichever is first, and the other is kept as text', () => {
     const d = '[α]D20 +10.0 (c 1.0, CHCl3)', hg = '[α]546 +12.3 (c 1.0, CHCl3)';
     for (const text of [`${d}; ${hg}`, `${hg}; ${d}`]) {
@@ -107,6 +123,13 @@ describe('an optical rotation’s wavelength', () => {
     const cell = document.querySelector<HTMLElement>('[data-part="wavelength"]')!;
     expect(cell.querySelector('input')!.value).toBe('546');
     expect(cell.querySelector('.si-plabel')!.textContent).toMatch(/^λ/);
+  });
+});
+
+describe('negative-mode electrospray', () => {
+  it('is told by its sign, not by a hyphen between words', () => {
+    for (const t of ['ESI-ve', 'NSI-', 'CSI−', 'ESI‑', 'ESI- TOF', 'ESI-', '(−)-ESI', 'negative ESI']) expect(negativeEsi(t), t).toBe(true);
+    for (const t of ['ESI-ion trap', 'ESI-mode', 'non-negative ESI', 'ESI−MS', 'ESI-TOF', 'ESI - TOF', 'NSI', 'ESI+']) expect(negativeEsi(t), t).toBe(false);
   });
 });
 
@@ -174,6 +197,8 @@ describe('an M formula typed “Fe2+”', () => {
   const HINT = 'Read as 2 Fe with a charge of 1+. For one Fe with a charge of 2+, type “Fe 2+”.';
   it('stays a count, with how to write the charge', () => {
     expect(chargeCountHint('Fe2+', null)).toBe(HINT);
+    // (an alkali metal has no charge but 1+)
+    for (const m of ['Li2+', 'Na2+', 'K2+', 'Cs3+']) expect(chargeCountHint(m, null), m).toBe('');
     expect(chargeCountHint('C36H24FeN6', null)).toBe('');
     // (written as a charge already, or an ordinary organic ion)
     for (const f of ['Fe 2+', 'Fe+2', 'Fe+', 'C10H8N2+', 'I3-', '', 'not a formula']) expect(chargeCountHint(f, null), f).toBe('');
@@ -232,6 +257,28 @@ describe('an NMR report added over the Live Link', () => {
     expect(reports(c).map((r) => r.text)).toEqual(['', T('7.10')]);
     await p.setValue(c, 'nmr', []);
     await save(planNmr(ctx(p), { compound: c.id, text: T('7.10') }));
+    expect(reports(c)).toMatchObject([{ label: '', text: T('7.10') }]);
+  });
+  it('replaces the report that has the label, and never takes over an empty one with another label unasked', async () => {
+    const { p } = await openProject();
+    const c = one(p);
+    const E = (id: string, label: string, text = ''): Json => ({ id, nucleus: '1H', label, text });
+    const after = async (was: Json[], replace: boolean): Promise<unknown[]> => {
+      await p.setValue(c, 'nmr', was);
+      await save(planNmr(ctx(p), { compound: c.id, text: T('7.10'), label: 'major', ...(replace ? { replace } : {}) }));
+      return reports(c).map((r) => [r.label, r.text]);
+    };
+    await expect(after([E('r-1', 'minor')], false)).rejects.toThrow(/minor/);
+    expect(await after([E('r-1', 'minor'), E('r-2', 'major', T('7.26'))], true)).toEqual([['minor', ''], ['major', T('7.10')]]);
+    expect(await after([E('r-1', ''), E('r-2', 'major', T('7.26'))], true)).toEqual([['', ''], ['major', T('7.10')]]);
+    expect(await after([E('r-1', 'minor'), E('r-2', '')], false)).toEqual([['minor', ''], ['major', T('7.10')]]);
+  });
+  it('has a label of a few words on one line', async () => {
+    const { p } = await openProject();
+    const c = one(p);
+    await p.setValue(c, 'nmr', []);
+    for (const label of ['a\nb', 'x'.repeat(121), '[MISSING]']) expect(() => planNmr(ctx(p), { compound: c.id, text: T('7.10'), label })).toThrow(/label/);
+    await save(planNmr(ctx(p), { compound: c.id, text: T('7.10'), label: null }));
     expect(reports(c)).toMatchObject([{ label: '', text: T('7.10') }]);
   });
 });
