@@ -464,7 +464,7 @@ function optionLook(doc: Doc, o: CleanUpOption, cache: LookCache): { kind: strin
     // Match the atom labels drawn by the renderer, including isotopic carbons.
     const drawn = a && !a.attach && !a.multi && (!!a.label || a.z !== 6 || !!a.showCarbon || !!a.isotope);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
-      a.color ?? '', a.highlight ? [a.highlight, fullStyle(a.hl), a.s ?? 1] : null, a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.color ?? '', a.highlight ? [a.highlight, fullStyle(a.hl), a.s ?? 1] : null, a.attach ?? '', hasAttachDiamond(a) ? a.attachNum ?? '' : '',
       a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
       drawn ? [a.just, a.stacked ?? '', !!a.centred, labelBold(st, a), (a.font?.trim() || st.labelFont.trim() || 'Arial').toLowerCase(),
         a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
