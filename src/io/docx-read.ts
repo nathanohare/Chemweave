@@ -1883,7 +1883,7 @@ class DocxReader {
   private keepChunk(el: Element, path: string): void {
     let key = this.chunkKeys.get(path);
     if (key === undefined) {
-      const got = readTree(this.pkg, path);
+      const got = readTree(this.pkg, path, true);
       key = got ? hashOf(got.parts.map((p) => p.xml ?? p.data ?? '').join('\n')) : null;
       const pr = kid(el, 'altChunkPr');
       if (got && key) this.chunksKept[key] = { tree: { from: 'main', type: CHUNK_REL, path, ...got }, ...(pr?.children.length ? { pr: elementXml(pr).replaceAll(` xmlns:w="${W_NS}"`, '') } : {}) };

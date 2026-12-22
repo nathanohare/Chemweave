@@ -11,6 +11,9 @@ import { readRtf, writeRtf } from '../src/io/rtf';
 import { fieldTexts, newDocument, type DocObject, type DocText } from '../src/document/document';
 import { ommlToTex } from '../src/document/math';
 import { blankRef } from '../src/document/references';
+import { PackageReader } from '../src/io/ooxml';
+import { readTree } from '../src/io/kept-parts';
+import { fromDataUrl } from '../src/render/images';
 import * as rt from '../src/richtext';
 
 const NSS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
@@ -220,6 +223,33 @@ describe('parts of another format embedded in a Word file (w:altChunk, ECMA-376 
       expect(shown(doc)).toContain('[Embedded content not shown]');
       expect(embeddedIn(await writeDocx(doc, deps)).map((p) => strFromU8(p))).toEqual([odd]);
     }
+  });
+  it('an embedded .docx whose type says XML, as the Open XML SDK writes it, is kept byte for byte', async () => {
+    const main = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+    const types = (part: string) => `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/${part}" ContentType="${main}"/></Types>`;
+    // (more than can be shown; and one that is no Word file at all; and text in another character set, or with a byte order mark)
+    const big = wordFile(para('<w:r><w:t>x</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>y</w:t></w:r>'.repeat(110_000)));
+    for (const [name, bytes] of [['a.docx', big], ['a.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0xff, 0, 0x80, 1])], ['a.xml', new Uint8Array([0x3c, 0x61, 0x3e, 0xe9, 0, 0x3c])], ['a.xml', new Uint8Array([0xef, 0xbb, 0xbf, 0x3c, 0x61, 0x3e, 0])]] as const) {
+      let file = wordFile('<w:altChunk r:id="rIdA"/>', { [`word/${name}`]: bytes, '[Content_Types].xml': types(`word/${name}`) }, `<Relationship Id="rIdA" Type="${R}aFChunk" Target="${name}"/>`);
+      for (let i = 0; i < 2; i++) {
+        const { doc } = await readDocx(file);
+        expect(shown(doc)).toContain('[Embedded content not shown]');
+        file = new Uint8Array(await writeDocx(doc, deps));
+        const [part] = embeddedIn(file);
+        expect(part.length).toBe(bytes.length);
+        expect(part.every((x, k) => x === bytes[k])).toBe(true);
+      }
+    }
+  }, 60_000);
+  it('any other kept part that says XML and isn\'t keeps its bytes, and one that is stays text', () => {
+    const files = { '[Content_Types].xml': u8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/xml"/><Default Extension="xml" ContentType="application/xml"/></Types>'),
+      'a/zip.bin': new Uint8Array([0x50, 0x4b, 3, 4, 0xff, 0x80]), 'a/text.xml': u8('<a>é</a>'), 'a/mark.xml': u8('\ufeff<a/>') };
+    const pkg = new PackageReader(new Uint8Array(zipSync(files)));
+    const zip = readTree(pkg, 'a/zip.bin')!.parts[0];
+    expect(zip.xml).toBeUndefined();
+    expect([...fromDataUrl(zip.data!).bytes]).toEqual([...files['a/zip.bin']]);
+    expect(readTree(pkg, 'a/text.xml')!.parts[0].xml).toBe('<a>é</a>');
+    expect(readTree(pkg, 'a/mark.xml')!.parts[0].xml).toBe('<a/>');
   });
   it('a stand-in copied to another document is its words', async () => {
     const { doc } = await embed('b.txt', 'binary\u0000data');
