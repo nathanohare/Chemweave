@@ -85,7 +85,8 @@ export interface TextFrame {
    * Documents: room taken from a line by figures beside it (text wrapping round them). Asked
    * for each line with the top of its box (from the top of the first line's box) and its
    * height; gives how much to leave at the left and right, or how far down to move the line
-   * to get past them. The tops are worked out as the lines are filled, from single spacing.
+   * to get past them. The tops are worked out as the lines are filled, from the lines' own heights; a line
+   * with a picture or larger text in it is asked for again at the height it turns out to have.
    * `line` is the line's number in its paragraph (asked again for one moved down).
    */
   narrow?: (top: number, height: number, line: number) => Narrow | null;
@@ -706,12 +707,52 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     const pLines: PLine[] = [];
     const step = SINGLE * pSpacing * em;
     const lineGuess = ps.linePt && ps.linePt > 0 ? (ps.lineRule === 'exact' ? ps.linePt : Math.max(ps.linePt, step)) : step;
-    let top = 0;
+    /** How big the text from `from` to `to` is on a line of its own: its largest size, its figures' reach above and below the baseline and, in a document, the line's. */
+    const tall = (from: number, to: number) => {
+      let size = 0;
+      // (a document's line is as tall as its tallest font's single spacing: Calibri's is taller)
+      let single = 0;
+      let objUp = 0, objDown = 0;
+      // (text raised or lowered by some points reaches above or below the line's own height in a
+      // document, and the line makes room for it, as Word does; a plain subscript or superscript doesn't)
+      let liftUp = 0, liftDown = 0;
+      for (let si = segFrom(from); si < pSegs.length; si++) {
+        const s = pSegs[si], s0 = s.start - paraStart;
+        if (s0 >= to) break;
+        if (s.hide || Math.min(to, s0 + s.text.length) <= Math.max(from, s0)) continue;
+        if (s.obj !== undefined) {
+          objUp = Math.max(objUp, s.objAscent ?? 0);
+          objDown = Math.max(objDown, s.objDescent ?? 0);
+        }
+        size = Math.max(size, s.base);
+        if (f.boxes) single = Math.max(single, lineFactor(s.family) * s.base);
+        if (f.boxes && s.raised) {
+          liftUp = Math.max(liftUp, (lineFactor(s.family) - DESCENT) * s.size - s.dy);
+          liftDown = Math.max(liftDown, DESCENT * s.size + s.dy);
+        }
+      }
+      if (!size) size = em;
+      const ascent = Math.max(ASCENT * size, objUp), descent = Math.max(DESCENT * size, objDown);
+      if (!f.boxes) return { size, ascent, descent, above: ascent, below: descent };
+      if (!single) single = lineFactor(pSegs[0]?.family ?? fams[p]) * size;
+      // a document's line: the height of single spacing (times the line spacing), or of its tallest figure;
+      // the extra of spacing over single goes below the text, as Word puts it (less than single takes from above)
+      const sgl = single / size;
+      let above = Math.max((sgl * Math.min(1, pSpacing) - DESCENT) * size, objUp);
+      let below = descent + Math.max(0, sgl * (pSpacing - 1) * size);
+      if (liftUp > above) above = liftUp;
+      if (liftDown > descent) below += liftDown - descent;
+      // spacing in points: exactly (figures may then reach into the line above), or at least
+      if (ps.linePt && ps.linePt > 0) above = ps.lineRule === 'exact' ? Math.max(0, ps.linePt - below) : Math.max(above, ps.linePt - below);
+      return { size, ascent, descent, above, below };
+    };
+    // (`high`: the height of the line being filled, one line of text's until it is known to be taller)
+    let top = 0, high = lineGuess;
     const cutAt = (): Narrow => {
       if (!f.narrow) return NO_CUT;
       let down = 0;
       for (let k = 0; k < 50; k++) {
-        const c = f.narrow(top + down, lineGuess, pLines.length);
+        const c = f.narrow(top + down, high, pLines.length);
         if (!c) break;
         if (!c.down) return { left: c.left, right: c.right, down: down || undefined };
         down += c.down;
@@ -728,15 +769,36 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // the margin, as in Word, so they don't push the last word onto the next line
     const squeeze = f.boxes && (ps.align ?? f.justify) === 'justify' ? 1 - SQUEEZE : 0;
     const trailing = (w: Word) => (f.boxes ? 0 : w.spaces);
-    const emit = (hyphen?: Glyphs) => {
+    // (a line begun at word `k`, or the rest of it, `w`)
+    let begun: { k: number; w: Word } | null = null;
+    /**
+     * Ends the line. False when it is taller than was thought (a picture or larger text in it) and so meets a figure beside
+     * it that it was not made narrower for: it is then to be filled again from where it began, in the room it has at that height.
+     */
+    const emit = (hyphen?: Glyphs): boolean => {
       if (cur) {
+        if (f.narrow) {
+          const box = tall(cur.start, cur.end), h = f.boxes ? box.above + box.below : lineGuess;
+          const met = h > high + 0.01 ? f.narrow(top, h, pLines.length) : null;
+          if (met && (met.down || met.left > cut.left + 0.01 || met.right > cut.right + 0.01)) {
+            // (from where it was, had it been moved down already)
+            top -= cut.down ?? 0;
+            high = h;
+            cut = cutAt();
+            if (cut.down) top += cut.down;
+            cur = null;
+            return false;
+          }
+          top += h;
+        }
         pLines.push({ start: cur.start, end: cur.end, width: cur.width, cut, ...(hyphen ? { hyphen } : {}) });
         hyphensInRow = hyphen ? hyphensInRow + 1 : 0;
-        top += lineGuess;
+        high = lineGuess;
         cut = cutAt();
         if (cut.down) top += cut.down;
       }
       cur = null;
+      return true;
     };
     const segAt = (at: number): Seg | undefined => pSegs.find((s) => s.start - paraStart <= at && at < s.start - paraStart + s.text.length);
     /** The last soft hyphen in a word that leaves the start of it on the line; undefined when the word has none. */
@@ -796,48 +858,52 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)
     let fitted = 0;
     const tabOf = (w: Word): boolean => hasTabs && pText.slice(w.start, w.end).includes('\t');
-    for (let w of words) {
-      // (a loop: the rest of a broken word starts a line and may still be too wide for it)
-      for (;;) {
-        if (hasTabs && !lined && !cur && pLines.length && w.start !== fitted) {
-          fitted = w.start;
-          fitTabs(w.start, pLen, left + cut.left, null, room);
+    let k = 0, w = words[0];
+    const again = () => { k = begun!.k; w = begun!.w; fitted = -1; };
+    // bounded: each turn takes a word or part of one, or ends a line; a line is begun again only for a greater height of its own
+    for (;;) {
+      if (k === words.length) {
+        if (emit()) break;
+        again();
+        continue;
+      }
+      if (hasTabs && !lined && !cur && pLines.length && w.start !== fitted) {
+        fitted = w.start;
+        fitTabs(w.start, pLen, left + cut.left, null, room);
+      }
+      if (fitted && tabOf(w)) w = restOf(w, w.start);
+      const lineRoom = (pLines.length ? room : room - firstLine) - cut.left - cut.right;
+      // a word fits when it and the space after it do (ChemDraw counts that space too; Word doesn't)
+      // (the spaces between the words already on the line may be squeezed; counting the space before
+      // this word as well matched Word's line ends less well: 283 against 307 of 504 lines)
+      const give = cur ? squeeze * cur.spc : 0;
+      if (cur && cur.full + w.body + trailing(w) - give > lineRoom + 1e-6) {
+        const hb = hyphenBreak(w, lineRoom - cur.full + give, lineRoom - cur.full);
+        if (hb) {
+          // the start of the word, and a hyphen, end this line; the rest starts the next
+          cur.end = hb.at;
+          cur.width = cur.full + hb.width;
         }
-        if (fitted && tabOf(w)) w = restOf(w, w.start);
-        const lineRoom = (pLines.length ? room : room - firstLine) - cut.left - cut.right;
-        // a word fits when it and the space after it do (ChemDraw counts that space too; Word doesn't)
-        // (the spaces between the words already on the line may be squeezed; counting the space before
-        // this word as well matched Word's line ends less well: 283 against 307 of 504 lines)
-        const give = cur ? squeeze * cur.spc : 0;
-        if (cur && cur.full + w.body + trailing(w) - give > lineRoom + 1e-6) {
-          const hb = hyphenBreak(w, lineRoom - cur.full + give, lineRoom - cur.full);
-          if (hb) {
-            // the start of the word, and a hyphen, end this line; the rest starts the next
-            cur.end = hb.at;
-            cur.width = cur.full + hb.width;
-            emit(hb.hyphen);
-            w = restOf(w, hb.at);
-          } else emit();
+        if (!emit(hb?.hyphen)) again();
+        else if (hb) w = restOf(w, hb.at);
+        continue;
+      }
+      if (!cur && w.body + trailing(w) > lineRoom + 1e-6) {
+        // a word wider than the whole line (the rest of a broken word, the first word of the
+        // paragraph, or a word moved whole to a new line): broken at the last soft hyphen or
+        // hyphenation point that fits there, so it doesn't run past the edge
+        const hb = hyphenBreak(w, lineRoom);
+        if (hb) {
+          cur = { start: w.start, end: hb.at, width: hb.width, full: hb.width, spc: 0 };
+          begun = { k, w };
+          if (emit(hb.hyphen)) w = restOf(w, hb.at); else again();
           continue;
         }
-        if (!cur && w.body + trailing(w) > lineRoom + 1e-6) {
-          // a word wider than the whole line (the rest of a broken word, the first word of the
-          // paragraph, or a word moved whole to a new line): broken at the last soft hyphen or
-          // hyphenation point that fits there, so it doesn't run past the edge
-          const hb = hyphenBreak(w, lineRoom);
-          if (hb) {
-            cur = { start: w.start, end: hb.at, width: hb.width, full: hb.width, spc: 0 };
-            emit(hb.hyphen);
-            w = restOf(w, hb.at);
-            continue;
-          }
-        }
-        break;
       }
-      if (!cur) cur = { start: w.start, end: w.end, width: w.body, full: w.body + w.spaces, spc: 0 };
+      if (!cur) { cur = { start: w.start, end: w.end, width: w.body, full: w.body + w.spaces, spc: 0 }; begun = { k, w }; }
       else { cur.spc = tabOf(w) ? 0 : cur.spc + cur.full - cur.width; cur.end = w.end; cur.width = cur.full + w.body; cur.full += w.body + w.spaces; }
+      w = words[++k];
     }
-    emit();
     if (!pLines.length) pLines.push({ start: 0, end: 0, width: 0, cut });
 
     // place the pieces of each line
@@ -868,13 +934,6 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       }
       const pieces: Glyphs[] = [];
       let x = 0;
-      let size = 0;
-      // (a document's line is as tall as its tallest font's single spacing: Calibri's is taller)
-      let single = 0;
-      let objUp = 0, objDown = 0;
-      // (text raised or lowered by some points reaches above or below the line's own height in a
-      // document, and the line makes room for it, as Word does; a plain subscript or superscript doesn't)
-      let liftUp = 0, liftDown = 0;
       // (rule N0 over the whole paragraph's shown text, by offset in the paragraph, as UAX #9 pairs brackets
       // before lines are made: a pair of brackets takes one direction, also when the line breaks between
       // them, and the pieces are cut where that says, though the line is cut into pieces, and runs, before
@@ -904,12 +963,6 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
             pieces.push(g);
             x += w;
           }
-          size = Math.max(size, s.base);
-          if (f.boxes) single = Math.max(single, lineFactor(s.family) * s.base);
-          if (f.boxes && s.raised) {
-            liftUp = Math.max(liftUp, (lineFactor(s.family) - DESCENT) * s.size - s.dy);
-            liftDown = Math.max(liftDown, DESCENT * s.size + s.dy);
-          }
           continue;
         }
         const w = segWidth(s, a - s0, b - s0);
@@ -925,41 +978,24 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         if (s.obj !== undefined) {
           g.obj = s.obj;
           if (s.shown !== undefined) g.shown = s.shown;
-          objUp = Math.max(objUp, s.objAscent ?? 0);
-          objDown = Math.max(objDown, s.objDescent ?? 0);
         }
         pieces.push(g);
         x += w;
-        size = Math.max(size, s.base);
-        if (f.boxes && !s.hide) single = Math.max(single, lineFactor(s.family) * s.base);
-        if (f.boxes && s.raised) {
-          liftUp = Math.max(liftUp, (lineFactor(s.family) - DESCENT) * s.size - s.dy);
-          liftDown = Math.max(liftDown, DESCENT * s.size + s.dy);
-        }
       }
       if (pl.hyphen) pieces.push({ ...pl.hyphen, start: paraStart + pl.end, x });
-      if (!size) size = em;
-      if (f.boxes && !single) single = lineFactor(pSegs[0]?.family ?? fams[p]) * size;
+      const { size, ascent, descent, above, below } = tall(pl.start, pl.end);
       const last = li === pLines.length - 1;
       const lineLeft = (li === 0 ? left + firstLine : left) + pl.cut.left;
       const l: LaidLine = {
-        para: p, start: paraStart + pl.start, end: paraStart + pl.end, y: 0, ascent: Math.max(ASCENT * size, objUp), descent: Math.max(DESCENT * size, objDown),
+        para: p, start: paraStart + pl.start, end: paraStart + pl.end, y: 0, ascent, descent,
         size, left: lineLeft, room: (li === 0 ? room - firstLine : room) - pl.cut.left - pl.cut.right, x: lineLeft, width: pl.width, pieces, marker: li === 0 ? marker : undefined, last,
       };
       if (pl.cut.right) l.cutRight = pl.cut.right;
       if (pl.cut.left) l.cutLeft = pl.cut.left;
       if (l.marker && pl.cut.left) l.marker = { ...l.marker, x: l.marker.x + pl.cut.left };
       if (f.boxes) {
-        // a document's line: the height of single spacing (times the line spacing), or of its tallest figure;
-        // the extra of spacing over single goes below the text, as Word puts it (less than single takes from above)
-        const sgl = single / size;
-        const extra = Math.max(0, sgl * (pSpacing - 1) * size);
-        l.above = Math.max((sgl * Math.min(1, pSpacing) - DESCENT) * size, objUp);
-        l.below = l.descent + extra;
-        if (liftUp > l.above) l.above = liftUp;
-        if (liftDown > l.descent) l.below += liftDown - l.descent;
-        // spacing in points: exactly (figures may then reach into the line above), or at least
-        if (ps.linePt && ps.linePt > 0) l.above = ps.lineRule === 'exact' ? Math.max(0, ps.linePt - l.below) : Math.max(l.above, ps.linePt - l.below);
+        l.above = above;
+        l.below = below;
         // moved down past a figure
         if (pl.cut.down) l.above += pl.cut.down;
       }

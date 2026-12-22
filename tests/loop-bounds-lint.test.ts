@@ -116,7 +116,6 @@ export const KNOWN: Record<string, number> = {
   'src/text/bidi.ts': 2,
   'src/text/draw.ts': 1,
   'src/text/hyphenate.ts': 1,
-  'src/text/layout.ts': 1,
   'src/ui/ai-settings.ts': 1,
   'src/ui/caption-editor.ts': 1,
   'src/ui/doc-mode.ts': 1,
