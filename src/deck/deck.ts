@@ -517,7 +517,7 @@ export function masterGraphics(size: SlideSize, m: Master, layout: LayoutId, z: 
  * deck/slide-view.ts drawScreen draws them: its artwork from PowerPoint, the things put on the
  * master and the layout in Slide Master view, and its bands and corners. For the accessibility
  * check, which needs to know what is behind text. None on a canvas slide, where they stay on the
- * screen while the canvas moves.
+ * screen while the canvas moves (screenFills).
  */
 export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId; hideGraphics?: boolean; ownItems?: boolean; view?: Rect }): Shape[] {
   if (p.hideGraphics || p.view) return [];
@@ -535,6 +535,16 @@ export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId
   out.push(...masterGraphics(p.size, p.master, p.layout, 0).map((s) => ({ ...s, id: 0 }) as Shape));
   // (a picture's colors aren't known: its shape's own color, under it, never shows)
   return out.filter((s) => s.filled && !s.hidden && !s.picFill);
+}
+
+/** The filled shapes a canvas slide's template keeps on the screen at a keyframe, in slide points: `view` is the part of the canvas shown there, `k` canvas points to a slide point. */
+export interface ScreenFills { view: Rect; k: number; fills: Shape[] }
+
+/** What a canvas slide's template shows behind its things at one of its keyframes (its page there, Deck.page); null where nothing is. */
+export function screenFills(p: Parameters<typeof pageFills>[0]): ScreenFills | null {
+  if (!p.view) return null;
+  const fills = pageFills({ ...p, view: undefined });
+  return fills.length ? { view: p.view, k: (p.view.x2 - p.view.x1) / p.size.w, fills } : null;
 }
 
 /** ACS Document 1996 at twice the size: structures that read well on a projector. */

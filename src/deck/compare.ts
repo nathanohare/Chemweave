@@ -17,6 +17,7 @@ import { keyAsSaved } from './canvas';
 import { keptHash } from '../long-hash';
 import { SKIP_ATTRS } from '../io/native-print';
 import { parseNoDoctype } from '../io/xml';
+import { slideTableStyle, styleLineColor } from './table-styles';
 
 /**
  * Metals whose four-coordinate complexes are square planar, as d8 ions: Ni(II), Pd(II), Pt(II),
@@ -430,17 +431,34 @@ const hue = (c: string | undefined): string | undefined => { const v = c?.trim()
 /**
  * How a structure is colored and highlighted: each atom's and bond's color and highlight and the fills of its
  * rings, by what the atoms are (`told`) and not by their numbers, so the same structure drawn in another order agrees.
+ * Atoms that are alike but for their looks (a benzene ring's) are told apart by where those looks are round them, so two
+ * highlights next to each other and two across the ring are different.
  */
 function structureLook(c: Contents, atoms: Atom[], bonds: Bond[], told: Map<number, string>): string {
   const of = (x: Atom | Bond) => stable(x.highlight ? [hue(x.color), x.highlight.toLowerCase(), x.hl ?? {}] : hue(x.color) ? [hue(x.color)] : []);
   const out: string[] = [];
-  for (const a of atoms) { const l = of(a); if (l !== '[]') out.push(`${told.get(a.id)}${l}`); }
-  for (const b of bonds) { const l = of(b); if (l !== '[]') out.push(`${[told.get(b.a1), told.get(b.a2)].sort().join('-')}${l}`); }
-  for (const s of c.shapes) {
-    if (!s.ring?.length || !told.has(s.ring[0])) continue;
+  const looks = new Map(atoms.map((a) => [a.id, of(a)])), bondLooks = new Map(bonds.map((b) => [b.id, of(b)]));
+  const rings = c.shapes.filter((s) => s.ring?.length && told.has(s.ring[0]));
+  if (!rings.length && ![...looks.values(), ...bondLooks.values()].some((l) => l !== '[]')) return '';
+  const ringLook = (s: Shape): string => {
     const { color, fillColor, filled, fill, fill2, gradAngle, gradRadial, pattern, patternColor, patternSize, transparency, shadow } = s;
-    out.push(`ring ${s.ring.map((id) => told.get(id)).sort().join('-')}${rounded({ color: hue(color), fillColor: fillColor?.toLowerCase(), filled, fill, fill2, gradAngle, gradRadial, pattern, patternColor, patternSize, transparency, shadow })}`);
+    return rounded({ color: hue(color), fillColor: fillColor?.toLowerCase(), filled, fill, fill2, gradAngle, gradRadial, pattern, patternColor, patternSize, transparency, shadow });
+  };
+  const ringsAt = new Map<number, string[]>();
+  for (const s of rings) for (const id of s.ring!) ringsAt.set(id, [...(ringsAt.get(id) ?? []), ringLook(s)]);
+  const around = new Map<number, { to: number; look: string }[]>();
+  for (const b of bonds) for (const [from, to] of [[b.a1, b.a2], [b.a2, b.a1]]) around.set(from, [...(around.get(from) ?? []), { to, look: bondLooks.get(b.id)! }]);
+  let is = new Map(atoms.map((a) => [a.id, hashOf(`${told.get(a.id)}${looks.get(a.id)}${(ringsAt.get(a.id) ?? []).sort().join('')}`)]));
+  for (let kinds = 0, round = 0; round <= atoms.length; round++) {
+    const now = new Set(is.values()).size;
+    if (now === kinds) break;
+    kinds = now;
+    const was = is;
+    is = new Map(atoms.map((a) => [a.id, hashOf(`${was.get(a.id)}(${(around.get(a.id) ?? []).map((n) => `${n.look}${was.get(n.to)}`).sort().join(',')})`)]));
   }
+  for (const a of atoms) { const l = looks.get(a.id)!; if (l !== '[]') out.push(`${is.get(a.id)}${l}`); }
+  for (const b of bonds) { const l = bondLooks.get(b.id)!; if (l !== '[]') out.push(`${[is.get(b.a1), is.get(b.a2)].sort().join('-')}${l}`); }
+  for (const s of rings) out.push(`ring ${s.ring!.map((id) => is.get(id)).sort().join('-')}${ringLook(s)}`);
   return out.sort().join(',');
 }
 
@@ -499,6 +517,14 @@ function sameWay(x: { angle: number }, y: { angle: number }): boolean {
   return d <= Math.PI / 12;
 }
 
+/** A table's own line color, as compared, or undefined for the usual one: its style's lines, or black where it has no style. */
+function tableLine(s: Shape): string | undefined {
+  const own = s.color?.trim().toLowerCase();
+  if (!own || !s.table || !slideTableStyle(s.table.style)) return hue(own);
+  const line = own === '#000' ? '#000000' : own;
+  return line === styleLineColor(s.table)?.toLowerCase() ? undefined : line;
+}
+
 /** The things on a slide that are compared by what they are: pictures (by their image), charts (by their data), other shapes. */
 function shapeKey(s: Shape): string {
   if (s.chart) return `chart:${stable(s.chart.chart)}:${stable(s.chart.cells)}`;
@@ -506,7 +532,7 @@ function shapeKey(s: Shape): string {
   // (by all of its data: an edited picture can be as long as the one before and end as it did)
   if (s.kind === 'picture') return `picture:${s.src ? keptHash(s, 'src', s.src) : ''}`;
   // (with its line color: a style's lines are drawn in it)
-  if (s.kind === 'table') return `table:${stable(s.table)}${hue(s.color) ? `:${hue(s.color)}` : ''}`;
+  if (s.kind === 'table') { const line = tableLine(s); return `table:${stable(s.table)}${line ? `:${line}` : ''}`; }
   // (nor by the numbers each deck gives its own things: its group, its bracket's other half, its place in the order, what a frame is round)
   const { id: _i, x1: _a, y1: _b, x2: _c, y2: _d, z: _z, grp: _g, grpPath: _p, grpName: _n, bracketPair: _bp, piece: _pc, stack: _s, name: _m, ole: _o, ppt: _pp, ...look } = s;
   return `shape:${stable({ ...look, ...(s.frame ? { frame: { padX: s.frame.padX, padY: s.frame.padY, fit: s.frame.fit } } : {}), ...(s.newman?.link ? { newman: { ...s.newman, link: true } } : {}), ...(s.smart?.marked ? { smart: { ...s.smart, marked: undefined } } : {}), ...(s.orb ? { orb: { ...s.orb, id: undefined } } : {}) })}`;
@@ -547,20 +573,46 @@ function pairUp<T extends { key: string; x: number; y: number; w?: number; h?: n
   return out;
 }
 
-/** How many of the things with the same key in both lists look different: those alike are taken as they come, each one's look checked against another one's, once. */
-function lookChanges(a: { key: string; look: string }[], b: { key: string; look: string }[]): number {
+/**
+ * How many of the things with the same key in both lists look different: each checked against the one at its
+ * place in the other list, then those that moved against each other as they come, each once.
+ */
+function lookChanges(a: Looked[], b: Looked[]): number {
   let n = 0;
-  for (const key of new Set(a.map((x) => x.key))) {
-    const left = b.filter((y) => y.key === key).map((y) => y.look);
+  const others = new Map<string, Looked[]>(), mine = new Map<string, Looked[]>();
+  for (const [list, by] of [[a, mine], [b, others]] as const) for (const x of list) { const l = by.get(x.key); if (l) l.push(x); else by.set(x.key, [x]); }
+  for (const [key, xs] of mine) {
+    const ys = others.get(key) ?? [];
+    // (several at one place: the one that looks the same first)
+    const taken = new Set<Looked>(), moved: Looked[] = [];
+    const here = (x: Looked) => ys.filter((y) => !taken.has(y) && Math.hypot(x.x - y.x, x.y - y.y) <= 2);
+    const later: Looked[] = [];
+    // (hundreds alike: taken as they come, rather than every one measured against every other)
+    if (xs.length * ys.length > 250_000) moved.push(...xs);
+    else {
+      for (const x of xs) { const y = here(x).find((t) => t.look === x.look); if (y) taken.add(y); else later.push(x); }
+      for (const x of later) { const y = here(x)[0]; if (y) { taken.add(y); n++; } else moved.push(x); }
+    }
+    const left = ys.filter((y) => !taken.has(y)).map((y) => y.look);
     let unmatched = 0;
-    for (const x of a) {
-      if (x.key !== key) continue;
+    for (const x of moved) {
       const k = left.indexOf(x.look);
       if (k >= 0) left.splice(k, 1); else unmatched++;
     }
     n += Math.min(unmatched, left.length);
   }
   return n;
+}
+
+interface Looked { key: string; look: string; x: number; y: number }
+
+/**
+ * Where a text box is on its slide, and how wide: its box's top, where its text sits in the middle or at the
+ * bottom of the box, as its first line then moves with the number of lines.
+ */
+function textPlace(c: Caption): { x: number; y: number; w?: number } {
+  const down = c.inBox && c.boxH !== undefined ? c.inBox.dy : 0, turn = ((c.rot ?? 0) * Math.PI) / 180;
+  return { x: c.x + down * Math.sin(turn), y: c.y - down * Math.cos(turn), ...(c.wrap ? { w: c.wrap } : {}) };
 }
 
 /**
@@ -613,7 +665,7 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
   if (a.layout !== b.layout) out.push('Layout changed');
   // text (other than the title), and how it looks
   // (boxes in the order they stand, so two with the same words are paired by place, not by how they happen to be stored)
-  const texts = (c: Contents) => c.captions.filter((x) => x.ph !== 'title' && plain(x)).map((x) => ({ key: plain(x), x: x.x, y: x.y, look: textLook(x) })).sort((p, q) => p.y - q.y || p.x - q.x);
+  const texts = (c: Contents) => c.captions.filter((x) => x.ph !== 'title' && plain(x)).map((x) => ({ key: plain(x), ...textPlace(x), look: textLook(x) })).sort((p, q) => p.y - q.y || p.x - q.x);
   const ca = texts(a.contents), cb = texts(b.contents);
   const t = diffLists(ca, cb, (x) => `Text ${quote(x.key)}`, (x, y) => `Text changed: ${quote(x.key)} → ${quote(y.key)}`, (x, how) => `Text ${how}: ${quote(x.key)}`);
   out.push(...t.lines);
@@ -638,9 +690,10 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     out.push(...ar.lines);
     arrowMoved = ar.moved; arrowResized = ar.resized;
   }
-  const moved = (ha && hb && Math.hypot(ha.x - hb.x, ha.y - hb.y) > 2 ? 1 : 0) + t.moved + s.moved + sh.moved + arrowMoved;
+  const pa = ha && textPlace(ha), pb = hb && textPlace(hb);
+  const moved = (pa && pb && Math.hypot(pa.x - pb.x, pa.y - pb.y) > 2 ? 1 : 0) + t.moved + s.moved + sh.moved + arrowMoved;
   if (moved) out.push(`Moved: ${moved} object${moved > 1 ? 's' : ''}`);
-  const resized = sh.resized + arrowResized;
+  const resized = (pa && pb && Math.abs((pa.w ?? 0) - (pb.w ?? 0)) > 2 ? 1 : 0) + t.resized + sh.resized + arrowResized;
   if (resized) out.push(`Resized: ${resized} object${resized > 1 ? 's' : ''}`);
   if (a.notes.trim() !== b.notes.trim()) out.push('Speaker notes changed');
   if (a.show && b.show) {

@@ -89,6 +89,35 @@ export function outlineLooks(doc: Doc, raised = false): { title: OutlineLook[] |
   return { title: t ? charLooks(t.runs, raised) : null, body };
 }
 
+/** What a run is besides its looks: a citation of a reference, a slide's field, a link. */
+const HOLDS = ['cite', 'field', 'link'] as const;
+
+/** The runs of each line of a slide's body (as slideOutline gives the lines). */
+export function outlineRuns(doc: Doc): TextRun[][] {
+  const lines: TextRun[][] = [[]];
+  for (const r of bodyOf(doc)?.runs ?? []) r.text.split('\n').forEach((text, i) => { if (i) lines.push([]); if (text) lines[lines.length - 1].push({ ...r, text }); });
+  return lines;
+}
+
+/**
+ * Make text put in a slide's title and body from another slide's outline (inside an edit of `doc`) what it was
+ * there: a citation of its reference, a field, a link. `title` and `body`: the runs of each line, as outlineRuns gives them.
+ */
+export function holdOutline(doc: Doc, title: TextRun[], body: TextRun[][]): void {
+  const put = (c: Caption | undefined, from: TextRun[]) => {
+    if (!c || !from.some((r) => HOLDS.some((k) => r[k] !== undefined)) || plain(c) !== plainText(from)) return;
+    const was = from.flatMap((r) => Array<TextRun>(r.text.length).fill(r));
+    let at = 0;
+    const runs = c.runs.flatMap((r) => Array.from({ length: r.text.length }, (_, i): TextRun => {
+      const h = was[at++];
+      return { ...r, text: r.text[i], ...Object.fromEntries(HOLDS.flatMap((k) => (h[k] !== undefined ? [[k, h[k]]] : []))) };
+    }));
+    doc.updateCaption(c.id, { runs: normalizeRuns(runs) });
+  };
+  put(titleOf(doc), title);
+  put(bodyOf(doc), body.flatMap((l, i) => (i ? [{ text: '\n' }, ...l] : l)));
+}
+
 /** Runs with these looks on their characters (the rest of each character's look as it is). */
 function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun[] {
   const text = plainText(runs);

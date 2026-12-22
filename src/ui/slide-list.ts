@@ -198,6 +198,26 @@ export class SlideList {
     this.rebuild();
   }
 
+  /**
+   * Mark a slide's item as having speaker notes, or not. Done to the item as it is, not by making the
+   * list again: notes are kept as a click leaves them, and the item clicked has to be there still.
+   */
+  private noted(item: HTMLElement, notes: string): void {
+    const has = item.querySelector('.sl-has-notes');
+    if (!!has === !!notes.trim()) return;
+    if (has) { has.remove(); return; }
+    const n = document.createElement('span');
+    n.className = 'sl-has-notes';
+    n.title = 'This slide has speaker notes';
+    n.textContent = '✎';
+    const time = item.querySelector('.sl-time');
+    if (time) time.before(n); else item.append(n);
+  }
+
+  private noteMarks(): void {
+    this.deck?.slides.forEach((s, i) => { const item = this.items[i]; if (item) this.noted(item, s.notes); });
+  }
+
   /** The slides were added, removed, reordered or switched. */
   rebuild(): void {
     const deck = this.deck;
@@ -370,13 +390,7 @@ export class SlideList {
       item.classList.add('is-canvas');
       item.append(fold);
     }
-    if (s.notes.trim()) {
-      const n = document.createElement('span');
-      n.className = 'sl-has-notes';
-      n.title = 'This slide has speaker notes';
-      n.textContent = '✎';
-      item.append(n);
-    }
+    this.noted(item, s.notes);
     // a rehearsed time (and recorded narration), under the number, as PowerPoint's Slide Sorter shows them
     const t = s.transition?.advanceAfter;
     const narrated = deck.narrated(i);
@@ -478,6 +492,7 @@ export class SlideList {
     const deck = this.deck;
     if (!deck) return;
     if (!this.items[deck.index]) { this.rebuild(); return; }
+    this.noteMarks();
     // the slide gone to has its picture in the list: its section is as open or folded as it is
     this.openedFor = { deck, slide: deck.slides[deck.index] ?? null };
     if (!this.picked.has(deck.index)) this.picked = new Set([deck.index]);
@@ -514,6 +529,7 @@ export class SlideList {
    * edited within the wait are all redrawn when it is over, not just the last one (F839).
    */
   refresh(i = this.deck?.index ?? 0, soon = true): void {
+    this.noteMarks();
     if (!soon) { this.paint(i, true); return; }
     this.thumbPending.add(i);
     clearTimeout(this.thumbTimer);

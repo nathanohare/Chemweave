@@ -174,10 +174,18 @@ export class SlideComments {
 
   /** Show or hide the pane and the markers. */
   show(on: boolean): void {
+    // (a comment being typed is kept as the pane closes, as it is when another slide is shown)
+    if (!on) this.leaveTyping();
     this.shown = on;
     document.querySelector('[data-sl-cmt="show"]')?.setAttribute('aria-pressed', String(on));
     document.querySelector('[role="menuitemcheckbox"][data-cmd="show-comments"]')?.setAttribute('aria-checked', String(on));
     this.update();
+  }
+
+  /** Leave the box being typed in, so its comment is kept. */
+  private leaveTyping(): void {
+    const typing = document.activeElement;
+    if (typing instanceof HTMLElement && this.list.contains(typing)) typing.blur();
   }
 
   /** The slide the cards showing were made for. */
@@ -188,8 +196,7 @@ export class SlideComments {
     if (!this.made || !this.gone(this.made)) return;
     this.made = null;
     this.key = '';
-    const typing = document.activeElement;
-    if (typing instanceof HTMLElement && this.list.contains(typing)) typing.blur();
+    this.leaveTyping();
     this.draft = null;
     this.editing = null;
   }
@@ -399,8 +406,7 @@ export class SlideComments {
   /** Another slide is shown: nothing on it is looked at yet. */
   slideChanged(): void {
     // (a comment still being typed is kept, on the slide it was typed on)
-    const typing = document.activeElement;
-    if (typing instanceof HTMLElement && this.list.contains(typing)) typing.blur();
+    this.leaveTyping();
     this.draft = null;
     if (!this.comments().some((c) => c.id === this.active)) this.active = null;
     this.editing = null;

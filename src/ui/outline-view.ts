@@ -7,7 +7,7 @@
 
 import type { Deck } from '../deck/deck';
 import type { Doc } from '../model';
-import { applyOutline, outlineLooks, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
+import { applyOutline, holdOutline, outlineLooks, outlineRuns, outlineText, parseOutline, slideOutline, type OutlineLine, type OutlineLook, type TitleKept } from '../deck/outline';
 import { RichInput } from './rich-input';
 import type { RunLook, ToggleLook } from '../sheet/rich-text';
 
@@ -352,10 +352,14 @@ export class OutlineView {
       const line = v.slice(0, start).split('\n').length - 1;
       this.commit(i, title, body);
       const text = slideOutline(d.docOf(i)).body ?? [], looks = outlineLooks(d.docOf(i), true).body ?? [];
+      const runs = outlineRuns(d.docOf(i));
       const moved = { title: looks[line], body: looks.slice(line + 1) };
       body.value = outlineText(text.slice(0, line));
       this.commit(i, title, body);
-      d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, text[line]?.text ?? '', text.slice(line + 1), moved); }, 'New Slide');
+      d.insertSlide(i + 1, 'title-content', (doc) => { applyOutline(doc, text[line]?.text ?? '', text.slice(line + 1), moved); holdOutline(doc, runs[line] ?? [], runs.slice(line + 1)); }, 'New Slide');
+      // (a citation shows the number its slide's reference lines give it: the new slide shows those it cites, as this one did)
+      const from = d.slides[i], cited = d.citedOn(i + 1), refs = (from.refs ?? []).filter((id) => cited.has(id));
+      if (refs.length) d.setSlideRefs([i + 1], refs, from.refLook ?? null, undefined, 'New Slide');
       d.joinSince(was, 'New Slide');
       if (!this.current(d)) this.rebuild(true);
       this.el.querySelectorAll<HTMLElement>('.ol-title')[i + 1]?.focus();

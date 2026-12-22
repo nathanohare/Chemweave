@@ -3603,10 +3603,11 @@ export class Doc {
   captionExtent(c: Caption): Rect {
     // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
     // while it, the caption size and the text styles stay the same, so a drag doesn't lay out every one)
-    const size = this.style.captionSize, ts = this.textStyles;
+    // (a slide's title or text with no size of its own is as big as its master has it)
+    const ts = this.textStyles, base = c.ph ? ts?.[c.ph] : undefined, size = base?.size ?? this.style.captionSize;
     let memo = this.extentMemo.get(c);
     if (!memo || memo.size !== size || memo.ts !== ts) {
-      memo = { size, ts, box: layoutText(ts ? { ...c, single: PPT_SINGLE } : c, size, (t, s, _f, st) => arialWidth(t, s, st.includes('bold'))).box };
+      memo = { size, ts, box: layoutText(ts ? { ...c, runs: applyBase(c.runs, base), single: PPT_SINGLE } : c, size, (t, s, _f, st) => arialWidth(t, s, st.includes('bold'))).box };
       this.extentMemo.set(c, memo);
     }
     const b = memo.box;
