@@ -20,7 +20,8 @@ beforeAll(() => {
     constructor(private data: Record<string, Blob>) { this.types = Object.keys(data); }
     async getType(t: string) { return { text: async () => new TextDecoder().decode(await new Response(await bytes(this.data[t])).arrayBuffer()) }; }
   });
-  new Function(readFileSync('src-tauri/src/test_copy.js', 'utf8'))();
+  // (as Tauri runs it: straight after its own script, which ends in a call without a semicolon)
+  new Function(`(function () {})()${readFileSync('src-tauri/src/test_copy.js', 'utf8')}`)();
 });
 
 const bytes = (b: Blob) => new Promise<ArrayBuffer>((ok) => { const r = new FileReader(); r.onload = () => ok(r.result as ArrayBuffer); r.readAsArrayBuffer(b); });

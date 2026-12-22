@@ -1,7 +1,8 @@
 // Runs before the page in every window of a test copy (test_copy.rs), so that nothing the page or
 // a test script does reaches the person's clipboard, screen or printers. A script that is let in
 // through the debugging connection could undo it; it guards against accidents, not against that.
-(() => {
+// (Tauri puts it straight after a script of its own that ends without a semicolon, hence the first one)
+;(() => {
   if (window.__testCopy) return;
   Object.defineProperty(window, '__testCopy', { value: true });
 
