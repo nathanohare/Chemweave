@@ -124,7 +124,7 @@ export const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && 
  * CDXML element was begun, or nothing reads.
  */
 export function readableStart(text: string, reads?: (candidate: string) => boolean): string | null {
-  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)(?![\w:.-])((?:"[^"]*"|'[^']*'|[^>"'])*)>/iy;
+  const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^<>[]*(?:\[[^\]]*\][^<>[]*)*>|<(\/?)([A-Za-z_][\w:.-]*)((?:(?:"[^"]*"|'[^']*'|[^>"'\w:.-])(?:"[^"]*"|'[^']*'|[^>"'])*)?)>/iy;
   // what XML can't hold (a stretch of NULs from a bad copy), or a "<" that begins no tag
   const bad = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
   /** The innermost element open, linked to the one it is in (a list of them copied at each tag filled the memory for a file nested deep). */

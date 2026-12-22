@@ -8,7 +8,6 @@ import { CSS_COLOR_NAMES, colorChannels, isCssColor } from './css-color';
 import { cssString } from './css-string';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
-import { colorChannels } from './css-color';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 

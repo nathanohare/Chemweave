@@ -172,7 +172,7 @@ describe('Import Settings and your own abbreviations', () => {
 describe('Import Structures from PDF', () => {
   it('says how many drawings were found, one of them as one', () => {
     const src = `function say(drawings) { ${part('  flash(`Found ${drawings.length}', '\n')} }`;
-    const said = (n: number) => { let t = ''; runnable<(d: unknown[]) => void>(src, 'say', { flash: (m: string) => { t = m; } })(new Array(n).fill(0)); return t; };
+    const said = (n: number) => { let t = ''; runnable<(d: unknown[]) => void>(src, 'say', { missed: '', flash: (m: string) => { t = m; } })(new Array(n).fill(0)); return t; };
     expect(said(1)).toBe('Found 1 drawing.');
     expect(said(2)).toBe('Found 2 drawings.');
   });
