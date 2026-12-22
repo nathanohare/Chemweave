@@ -14,7 +14,7 @@ import { hLabel } from './hydrogen-count';
 import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
-import { arrowsBetween, chargeOf, drawLewis, structureCopy, type Contributor, type Flow, type Frame, type Lewis, type Resonance } from './resonance';
+import { arrowsBetween, chargeOf, drawLewis, structureCopy, type Contributor, type Flow, type Lewis, type Resonance } from './resonance';
 import { carbonCharge } from '../render/carbon-charge';
 import { prefsOf, spacing } from './scheme-layout';
 
@@ -63,11 +63,19 @@ export function contributorDrawing(r: Resonance, c: Lewis, next?: Lewis | null, 
   return d;
 }
 
+/** Square brackets round an ion's hybrid, with the charge its atoms share at the top right. */
+function ionBrackets(d: Doc, measure: MeasureOf, charge: number): void {
+  const L = d.style.bondLength, box = padRect(extent(d, measure(d)), 0.35 * L), n = Math.abs(charge), sign = charge > 0 ? '+' : '−';
+  for (const b of bracketsAround(box, 'square')) d.addShape(b);
+  const c = d.addCaption({ x: box.x2, y: box.y1, runs: [{ text: n > 1 ? `${n}${sign}` : sign }], justify: 'left' }), b = measure(d).captionBox(c);
+  d.updateCaption(c.id, { x: c.x + box.x2 + 0.15 * L - b.x1, y: c.y + box.y1 - (b.y1 + b.y2) / 2 });
+}
+
 /** How large a hybrid's δ signs are beside the drawing's text. */
 const DELTA_SIZE = 0.8;
 
 /**
- * Write δ+, δ− or δ• beside an atom: close to it, clear of its bonds, the labels and the signs already there,
+ * Write δ• beside an atom: close to it, clear of its bonds, the labels and the signs already there,
  * and plainly nearer to it than to any other atom, whose sign it could be read as.
  */
 function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
@@ -183,55 +191,12 @@ function everyTwin(r: Resonance, of: readonly Lewis[]): readonly Lewis[] {
   })).flat();
 }
 
-/** Atoms that pull electrons from the carbon by them more than they give it back through a lone pair. */
-const PULLS = new Set([7, 8, 9, 17, 35]);
-
-type Delta = { id: number; text: '+' | '−' | '•' };
-
-/**
- * The δ signs of a hybrid, from those of the formal charges its structures share out. Electronegativity counts too:
- * - an N, O or halogen that shares its lone pair with a carbon has the + in some structures but stays the negative end
- *   of the bond, so the δ+ is the carbon's (an amide's carbonyl carbon, the carbon by an enamine's N). In a cation the N or O
- *   is marked δ− as well (guanidinium, an acylium or oxocarbenium ion). In a neutral molecule where the carbon has a sign of
- *   its own (pyrrole) it stays as it was;
- * - a benzene ring's charges alternate: a ring carbon between two that are δ− is δ+ (meta to the O of phenol).
- */
-function polarSigns(f: Frame, of: readonly Lewis[], signs: readonly Delta[]): Delta[] {
-  const out = signs.map((s) => ({ ...s })), at = (id: number) => out.find((o) => o.id === id && o.text !== '•');
-  for (const s of signs) {
-    const i = f.sites.findIndex((x) => x.id === s.id), x = f.sites[i];
-    if (s.text !== '+' || !PULLS.has(x.z)) continue;
-    const to = x.nbrs.filter((n) => f.sites[n.to].z === 6 && of.some((t) => t.pi[n.b] !== of[0].pi[n.b])).map((n) => f.sites[n.to].id);
-    const own = out.find((o) => o.id === s.id && o.text === '+')!;
-    if (f.charge > 0 ? !to.length : to.length !== 1 || at(to[0])) continue;
-    if (f.charge > 0) own.text = '−'; else out.splice(out.indexOf(own), 1);
-    for (const id of to) if (!at(id)) out.push({ id, text: '+' });
-  }
-  const before = new Map(out.filter((s) => s.text !== '•').map((s) => [s.id, s.text]));
-  for (const ring of benzeneRings(f)) ring.forEach((k, i) => {
-    const id = f.sites[k].id, sides = [ring[(i + 1) % 6], ring[(i + 5) % 6]];
-    if (f.sites[k].z === 6 && !before.has(id) && !at(id) && sides.every((n) => before.get(f.sites[n].id) === '−')) out.push({ id, text: '+' });
-  });
-  return out;
-}
-
-/** The six-membered rings of a frame, as site numbers in order round each. */
-function benzeneRings(f: Frame): number[][] {
-  const rings: number[][] = [];
-  const walk = (path: number[]): void => {
-    for (const n of f.sites[path[path.length - 1]].nbrs) {
-      // (each ring once: from its lowest site, the way round that has the lower one second)
-      if (path.length === 6 && n.to === path[0] && path[1] < path[5]) rings.push([...path]);
-      if (path.length < 6 && n.to > path[0] && !path.includes(n.to)) walk([...path, n.to]);
-    }
-  };
-  f.sites.forEach((_, i) => walk([i]));
-  return rings;
-}
-
 /**
  * The resonance hybrid of some of the structures: a bond that is double in some and single in
- * others drawn with a dashed second line, and δ+ or δ− on each atom charged in some of them (but see polarSigns).
+ * others drawn with a dashed second line, and δ• on each atom with the unpaired electron in some of them. A charge that moves
+ * from atom to atom is written once for them all, at the top right of square brackets (IUPAC
+ * 2008 recommendations, GR-5.4: a delocalized charge is drawn apart from the atoms). No δ+ or δ−:
+ * formal charges alone don't tell where a partial charge is (a guanidinium's nitrogens share its +, and are δ−).
  */
 export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: MeasureOf = plainMeasure): Doc {
   const { base, frame: f } = r;
@@ -249,16 +214,15 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       if (order !== b.order || partial !== b.line2) d.updateBond(l.id, { order, dpos: 'auto', circle: undefined, plain: undefined, line2: partial, ...(b.display !== 'bold' ? { display: 'solid' } : {}) });
     });
     dashedSides(d, f.links.map((l) => l.id));
-    const shared: Delta[] = [];
+    const odds: number[] = [];
+    let spread = 0;
     f.sites.forEach((x, i) => {
       const q = of.map((s) => chargeOf(f, s, i)), odd = of.map((s) => s.nb[i] % 2);
       const a = d.atoms.get(x.id)!;
       const same = q.every((c) => c === q[0]), stays = odd.every((c) => c === odd[0]);
-      // (the better structures count for more: carbon monoxide's carbon is δ−)
-      const mean = q.reduce((t, c, k) => t + c * weight[k], 0);
-      // (a charge every structure has stays a full one)
-      if (!same) { if (mean) shared.push({ id: x.id, text: mean > 0 ? '+' : '−' }); }
-      if (!stays) shared.push({ id: x.id, text: '•' });
+      // (a charge every structure has stays on its atom)
+      if (!same) spread += q[0];
+      if (!stays) odds.push(x.id);
       const lone = of.map((s) => s.nb[i]);
       if (same && stays && a.charge === q[0] && lone.every((n) => n === lone[0])) return;
       // (the lone pairs, dots and signs of an atom that differs from one structure to the next say one of them)
@@ -268,10 +232,10 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       if (x.hydrogens !== null && now.z !== 6 && hasImplicitH(now.z) && implicitHydrogens(now.z, d.valenceSum(x.id), now.charge) !== x.hydrogens) d.updateAtom(x.id, { label: hLabel(now.z, x.hydrogens), fileLabel: false });
     });
     chargesByAtoms(d, measure(d), f.sites.filter((x) => d.atoms.get(x.id)?.charge).map((x) => x.id));
-    const signs = polarSigns(f, of, shared);
     // (an atom with bonds all round has the least choice of where: once the others have theirs)
-    signs.sort((p, q) => +(d.neighbors(p.id).length > 2) - +(d.neighbors(q.id).length > 2));
-    for (const s of signs) deltaBy(d, measure(d), s.id, s.text);
+    odds.sort((p, q) => +(d.neighbors(p).length > 2) - +(d.neighbors(q).length > 2));
+    for (const id of odds) deltaBy(d, measure(d), id, '•');
+    if (spread) ionBrackets(d, measure, spread);
   });
   return d;
 }

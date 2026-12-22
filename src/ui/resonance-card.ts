@@ -161,7 +161,7 @@ export function showResonanceCard(r: Resonance, host: CardHost, act: PreviewActi
     count.textContent = c ? `${at + 1} of ${n}` : '';
     grade.textContent = c ? GRADE_WORD[c.grade] : 'Hybrid';
     grade.className = `reso-grade ${c?.grade ?? 'hybrid'}`;
-    setInfo(why, c ? c.why : 'The real molecule: a blend of the checked structures. A dashed line is a partial double bond, and δ+ or δ− a partial charge. Better structures count for more, which the drawing doesn’t show.');
+    setInfo(why, c ? c.why : 'The real molecule: a blend of the checked structures. A dashed line is a partial double bond, δ• a share of an unpaired electron, and a charge outside brackets one the atoms share. Better structures count for more, which the drawing doesn’t show.');
     tiles.forEach((t, k) => t.classList.toggle('on', k === at));
     if (typeof tiles[at].scrollIntoView === 'function') tiles[at].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };

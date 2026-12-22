@@ -302,45 +302,17 @@ describe('drawing the set', () => {
     expect(facts(back)).toEqual(facts(doc));
   });
 
-  it('the hybrid has partial bonds and δ signs where the structures differ', () => {
-    const r = res(acetate().doc), d = hybridDrawing(r, r.list);
-    const text = [...d.shapes.values()].filter((s) => s.kind === 'symbol').length + d.captions.size;
-    expect(text).toBe(2);
-    expect([...d.atoms.values()].every((a) => !a.charge)).toBe(true);
-  });
+  /** What a hybrid says in words, and how many brackets it has. */
+  const says = (x: { doc: Doc }) => { const r = res(x.doc), d = hybridDrawing(r, r.list); return [[...d.captions.values()].map((c) => c.runs.map((t) => t.text).join('')).sort().join(' '), [...d.shapes.values()].filter((s) => s.kind === 'bracket').length, [...d.atoms.values()].filter((a) => a.charge).length]; };
 
-  // (the nitrogen of an amide and the oxygens of an ester are negative overall, their carbon positive: K. B. Wiberg and
-  // K. E. Laidig, J. Am. Chem. Soc. 1987, 109, 5935)
-  it('puts δ+ on the carbon a neutral molecule’s N or O shares its lone pair with, and δ− on an enol’s or enolate’s α carbon', () => {
-    /** Each atom with a δ sign: the nearest one to each sign, by its place in the list built. */
-    const signed = (x: { doc: Doc; ids: number[] }) => {
-      const r = res(x.doc), d = hybridDrawing(r, r.list), m = plainMeasure(d);
-      return [...d.captions.values()].map((c) => {
-        const b = m.captionBox(c), at = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
-        const near = x.ids.map((id, i) => ({ i, off: dist(d.atoms.get(id)!, at) })).sort((p, q) => p.off - q.off)[0];
-        return `${near.i}${c.runs[1].text}`;
-      }).sort();
-    };
-    // CH3–C(=O)–NH2, CH3–C(=O)–OCH3 cut to the ester's core, N–CH=CH2, HO–C(CH3)=CH2 and its enolate
-    const acyl = (z: number, charge = 0, o = 8): { doc: Doc; ids: number[] } => build([[-C30, -0.5], [0, 0], [0, 1, o], [C30, -0.5, z, { charge }]], [[0, 1], [1, 2, 2], [1, 3]]);
-    expect(signed(acyl(7))).toEqual(['1+', '2−']);
-    expect(signed(acyl(8))).toEqual(['1+', '2−']);
-    expect(signed(acyl(17))).toEqual(['1+', '2−']);
-    expect(signed(acyl(7, 0, 6))).toEqual(['1+', '2−']);
-    expect(signed(acyl(8, 0, 6))).toEqual(['1+', '2−']);
-    expect(signed(acyl(8, -1, 6))).toEqual(['2−', '3−']);
-    // a cation's N and O stay the negative end too (guanidinium's C +0.26 and each N −0.22, an oxocarbenium ion's C +0.23 and
-    // O −0.08: GFN2-xTB charges, tblite 0.4, on MMFF geometries)
-    expect(signed(build([[0, 0], [C30, 0.5, 7, { charge: 1 }], [2 * C30, 0]], [[0, 1, 2], [1, 2]]))).toEqual(['0+', '1−']);
-    expect(signed(build([[0, 0], [-C30, 0.5, 7], [C30, 0.5, 7], [0, -1, 7, { charge: 1 }]], [[0, 1], [0, 2], [0, 3, 2]]))).toEqual(['0+', '1−', '2−', '3−']);
-    expect(signed(build([[0, 0], [1, 0], [2, 0, 8, { charge: 1 }]], [[0, 1], [1, 2, 3]]))).toEqual(['1+', '2−']);
-    // a cation of carbon alone is δ+ at both ends
-    expect(signed(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { charge: 1 }]], [[0, 1, 2], [1, 2]]))).toEqual(['0+', '2+']);
-    // phenol and phenoxide: ortho and para δ−, the carbons between them δ+ (P. H. Scudder, Electron Flow in Organic Chemistry,
-    // 2nd ed., 2013: a donor puts its electrons ortho and para)
-    const ring = (charge: number) => build([[0, 1], [C30, 0.5], [C30, -0.5], [0, -1], [-C30, -0.5], [-C30, 0.5], [0, 2, 8, { charge }]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [0, 6]]);
-    expect(signed(ring(0))).toEqual(['0+', '1−', '2+', '3−', '4+', '5−']);
-    expect(signed(ring(-1))).toEqual(['0+', '1−', '2+', '3−', '4+', '5−', '6−']);
+  it('the hybrid writes a charge its atoms share once, outside brackets, and no δ+ or δ−', () => {
+    // (a delocalized charge is drawn apart from the atoms, at the top right: IUPAC, Graphical Representation Standards for
+    // Chemical Structure Diagrams, GR-5.4, Pure Appl. Chem. 2008, 80, 277)
+    expect(says(acetate())).toEqual(['−', 2, 0]);
+    expect(says(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { charge: 1 }]], [[0, 1, 2], [1, 2]]))).toEqual(['+', 2, 0]);
+    // a neutral molecule's has nothing to write; a radical's says where its electron is
+    expect(says(acetamide())).toEqual(['', 0, 0]);
+    expect(says(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { radical: 'doublet' }]], [[0, 1, 2], [1, 2]]))).toEqual(['δ• δ•', 0, 0]);
   });
 
   /** For each dashed line of a hybrid, which way it lies from its bond: the angle on the page, in whole degrees. */
