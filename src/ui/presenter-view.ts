@@ -280,7 +280,7 @@ export class PresenterView {
       if (this.audience === 'none') { this.audience = this.audienceWhere; this.update(); }
       this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
-      this.sendLook();
+      if (this.player.lookingRound) this.link?.send({ kind: 'look', view: { ...this.player.freeView! } });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {
       if (m.key === 'click') this.next();
