@@ -3709,7 +3709,7 @@ function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurv
   // (walked once along the line: every other stop is a wave's middle)
   let i = 1, gone = 0;
   const next = (want: number): { at: Vec; n: Vec } => {
-    while (i < pts.length - 1 && want > gone + dist(pts[i - 1], pts[i])) { gone += dist(pts[i - 1], pts[i]); i++; }
+    while (i < pts.length - 1 && want > gone + dist(pts[i - 1], pts[i])) { gone += dist(pts[i - 1], pts[i]); i++; } // bounded: by the points of the line
     const l = dist(pts[i - 1], pts[i]), dir = l > 1e-9 ? mul(sub(pts[i], pts[i - 1]), 1 / l) : { x: 0, y: 0 };
     return { at: add(pts[i - 1], mul(dir, Math.min(l, want - gone))), n: perp(dir) };
   };
