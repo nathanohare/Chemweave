@@ -244,6 +244,7 @@ Select a block of cells and choose **Insert** tab ▸ **Scatter**, **Line**, **C
 - A **Bar** chart lists its categories from the bottom up, as Excel does. **Reverse** under **Vertical (Category) Axis** in the panel puts the first one at the top.
 - **Titles…**, **Legend**, **Colors**, **Axes…** (limits, log scale, grid lines, number format) and **Data Labels**. Titles take subscripts and superscripts: `k_{obs}` and `s^{-1}`.
 - Data labels show each number as its cell does; **Label Number Format** in the panel gives them a format of their own. A pie's labels show the percentage, the value or both (**Label Contains**).
+- Formulas in labels, series names and the legend are drawn as their cells show them (KMnO₄), in pictures of the chart too. Excel, Word and PowerPoint show a chart's labels as plain text.
 - **Doughnut** in a pie chart's panel makes it a doughnut, with a ring for each series, and **Doughnut Hole Size** sets its hole.
 - **Error Bars**: a fixed amount, a percentage, standard deviations, or amounts from cells (a column of standard deviations from repeat runs). In the panel, **Direction** draws them both ways, or up (**Plus**) or down (**Minus**) only, as Excel's Direction does; it is saved with the chart for Excel, Word and PowerPoint.
 - **Fit Line**: straight line, polynomial (x² or x³), exponential, logarithmic or power. The equation and R² appear in an empty corner of the chart, and you can drag the label. In the panel, **Put in cells…** writes the slope, intercept, R² and standard error to the sheet as live formulas.

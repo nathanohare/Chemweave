@@ -4,6 +4,7 @@
 
 import type { Chart, ChartAxis, CategoryPick, Series, SeriesData, MarkerShape } from '../sheet/chart';
 import { niceTicks, logTicks, chartPalette, isXY, hasLevels, doughnutHole, comboAs, onSecondAxis, titleRunsOf, titleMarkup, type TitleRun } from '../sheet/chart';
+import type { Piece } from '../sheet/cell-text';
 import { histogram, boxGroups } from '../sheet/chart-stats';
 import { bandAt, drawDecomp, drawSankey, drawTreemap, type Pen } from './level-charts';
 import { fitPoints, fitAt, fitEquation, fitResults, r2Text, Fit, FitKind } from '../sheet/fit';
@@ -152,7 +153,12 @@ interface TextOpts {
   rich?: readonly TitleRun[] | null;
   /** Text as typed, with no markup (series names, categories and numbers from cells: only titles take k_{obs}). */
   plain?: boolean;
+  /** Plain text that a cell shows with something lowered or raised, as the cell shows it (labelLook). */
+  looks?: LabelLooks;
 }
+
+/** How the cells show a drawing's labels, and what labels cut short or in brackets were found to be (kept apart: `cells` is searched). */
+interface LabelLooks { cells: Map<string, Piece[]>; cut: Map<string, Piece[] | null> }
 
 /** A title typed as markup (k_{obs}) as title runs. */
 export function markupRuns(markup: string): TitleRun[] {
@@ -176,9 +182,38 @@ export function titleLines(runs: readonly TitleRun[] | null): TitleRun[][] | nul
 
 const fontOf = (size: number, bold: boolean | undefined, family: string, italic?: boolean) => `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${family}`;
 
+/**
+ * How a label is drawn, as its cell shows it (KMnO₄): the label itself, one cut short to fit (KMn…),
+ * or one in brackets after other words (a fitted line's in the legend); null for text as it is.
+ */
+function labelLook(s: string, { cells, cut }: LabelLooks): Piece[] | null {
+  const own = cells.get(s);
+  if (own || !/[…)]$/.test(s)) return own ?? null;
+  const known = cut.get(s);
+  if (known !== undefined) return known;
+  let got: Piece[] | null = null;
+  if (s.endsWith('…')) {
+    const start = s.slice(0, -1);
+    let left = start.length;
+    const whole = start ? [...cells].find(([t]) => t.startsWith(start))?.[1] : null;
+    if (whole) {
+      got = whole.flatMap((p) => { const t = p.text.slice(0, left); left -= t.length; return t ? [{ ...p, text: t }] : []; });
+      got.push({ text: '…', pos: 'base' });
+    }
+  } else {
+    const at = s.indexOf(' ('), inner = at > 0 ? cells.get(s.slice(at + 2, -1)) : null;
+    if (inner) got = [{ text: s.slice(0, at + 2), pos: 'base' }, ...inner, { text: ')', pos: 'base' }];
+  }
+  cut.set(s, got);
+  return got;
+}
+
 /** The pieces text is drawn in: its markup's, or a title's own runs with their looks. */
 function pieces(text: string, o: TextOpts): (Run & { b?: boolean; i?: boolean; u?: boolean })[] {
-  if (o.plain) return [{ t: text, pos: 'base' }];
+  if (o.plain) {
+    const look = o.looks?.cells.size ? labelLook(text, o.looks) : null;
+    return look ? look.map((p) => ({ t: p.text, pos: p.pos, ...(p.italic ? { i: true } : {}) })) : [{ t: text, pos: 'base' }];
+  }
   if (!o.rich) return textRuns(text);
   return o.rich.map((r) => (r.text === '\n' ? { t: ' ', pos: 'base' as const } : { t: r.text, pos: r.sub ? 'sub' as const : r.sup ? 'sup' as const : 'base' as const, b: r.bold, i: r.italic, u: r.underline }));
 }
@@ -498,7 +533,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const lift = (i: number, x: number, y: number) => (bases ? y + baseAt(bases[i], x) : y);
   const family = chart.font ? `${cssFamily(chart.font)}, ${CHART_FONT}` : CHART_FONT;
   const fs = chart.fontSize ?? 12;
-  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, ...more });
+  const looks: LabelLooks = { cells: new Map(data0.flatMap((d) => [...(d.looks ?? [])])), cut: new Map() };
+  const opt = (size: number, more: Partial<TextOpts> = {}): TextOpts => ({ size, family, looks, ...more });
   const kind = chart.kind;
   const fits = chartFits(chart, shares);
 

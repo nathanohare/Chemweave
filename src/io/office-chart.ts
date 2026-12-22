@@ -275,7 +275,8 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   sourceFormats(got.chart, doc);
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
-  let box = boxFromCaches(got.chart, cachesOf(doc, cut), cut);
+  // (its labels as the file has them: our own chart is shown from our copy of it, with its formulas as chemistry)
+  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut), cut), autoChem: false };
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
   // on one sheet, as they no longer name the workbook's cells: coordinators #736)

@@ -4,14 +4,14 @@ import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Workbook, type Sheet } from '../src/sheet/workbook';
 import { chartData, chartFromRange, type Chart, type ChartKind, type Series } from '../src/sheet/chart';
 import { chartXml, readChartXml } from '../src/io/xlsx-chart';
-import { drawChart, hitPart, type ChartHits } from '../src/render/chart-draw';
+import { chartSvg, drawChart, hitPart, type ChartHits } from '../src/render/chart-draw';
 import { VectorContext, type Item } from '../src/render/vector';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Package, PackageReader } from '../src/io/ooxml';
 import { addChart, readChart } from '../src/io/office-chart';
 import { soundChart } from '../src/io/clip-check';
-import { newChartBox } from '../src/sheet/chart-box';
+import { boxData, newChartBox, withoutBook } from '../src/sheet/chart-box';
 import { withKind } from '../src/ui/sheet-chart-ui';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
@@ -398,5 +398,63 @@ describe('L6-03 ▸ doughnut charts', () => {
   it('turned into another kind of chart have no hole left', () => {
     expect(withKind(ring().chart, 'column').hole).toBeUndefined();
     expect(withKind(ring().chart, 'pie').hole).toBeUndefined();
+  });
+});
+
+describe('L5-17 ▸ formulas in the labels of a chart', () => {
+  const ROWS = [['Oxidant', 'H2O2', 'NaIO4'], ['KMnO4', '70', '12'], ['MnO2', '55', '30'], ['Q1', '20', '65']];
+  /** Each lowered or raised piece drawn, with what stands before it. */
+  const lowered = (d: ReturnType<typeof drawn>) => {
+    return d.texts.flatMap((t, i) => {
+      const was = d.texts[i - 1];
+      return was && t.size < was.size * 0.8 && t.y > was.y && t.y < was.y + was.size * 0.5 ? [`${was.t}_${t.t}`] : [];
+    });
+  };
+
+  for (const kind of ['column', 'bar', 'line', 'radar', 'pie'] as const) {
+    it(`are drawn as the cells show them: ${kind}`, () => {
+      const got = lowered(drawn(charted(ROWS, kind)));
+      expect(got).toEqual(expect.arrayContaining(['KMnO_4', 'MnO_2']));
+      if (kind !== 'pie') expect(got).toEqual(expect.arrayContaining(['O_2', 'NaIO_4']));
+      // (a label the cells show as typed)
+      expect(drawn(charted(ROWS, kind)).texts.some((t) => t.t === 'Q1')).toBe(true);
+    });
+  }
+
+  it('stay as typed where the cells do: AutoFormat off, or off for the cell', () => {
+    const c = charted(ROWS, 'column');
+    c.wb.edit('x', () => c.sheet.patchStyle({ r1: 1, c1: 0, r2: 1, c2: 0 }, { chem: false }));
+    expect(lowered(drawn(c))).not.toContain('KMnO_4');
+    expect(lowered(drawn(c))).toContain('MnO_2');
+    c.wb.edit('x', () => c.wb.setAutoChem(false));
+    expect(lowered(drawn(c))).toEqual([]);
+  });
+
+  it('follow text lowered by hand in the cell', () => {
+    const c = charted([['Term', 'v'], ['kobs', '3'], ['b', '4']], 'column');
+    c.wb.edit('x', () => c.sheet.setCell(1, 0, { ...c.sheet.cell(1, 0)!, runs: [{ text: 'k', pos: 'base' }, { text: 'obs', pos: 'sub' }] as never }));
+    expect(lowered(drawn(c))).toEqual(['k_obs']);
+  });
+
+  it('are in SVG pictures, treemaps and a label cut short to fit too', () => {
+    const c = charted(ROWS, 'column');
+    expect(chartSvg(c.chart, chartData(c.wb, c.sheet, c.chart))).not.toContain('KMnO4');
+    expect(lowered(drawn(charted([['Class', 'Salt', 'g'], ['Oxidant', 'KMnO4', '8'], ['Acid', 'H2SO4', '5']], 'treemap')))).toContain('KMnO_4');
+    const long = charted([['Oxidant', 'Yield'], ['KMnO4 with a phase-transfer catalyst in refluxing benzene and water overnight', '8'], ['MnO2', '5']], 'column');
+    const all = (long.chart.series[0].x = '=Sheet1!$A$2:$A$3', drawn({ ...long, chart: { ...long.chart, kind: 'treemap' as const, w: 200, h: 140 } }));
+    expect(all.texts.some((t) => t.t.endsWith('…'))).toBe(true);
+    expect(lowered(all)).toContain('KMnO_4');
+  });
+
+  it('of a chart from someone else\'s Word or PowerPoint file stay as that file has them', async () => {
+    const box = newChartBox('column');
+    const own = { ...box, cells: [['', 'Yield'], ['KMnO4', '70'], ['MnO2', '55']], chart: { ...box.chart, series: [{ x: '=Sheet1!$A$2:$A$3', y: '=Sheet1!$B$2:$B$3' }] } };
+    const boxed = (b: typeof box) => { const ctx = new VectorContext(); drawChart(ctx, b.chart, boxData(b), 400, 300); return ctx.items.flatMap((it) => (it.kind === 'text' ? [it.text] : [])); };
+    expect(boxed(own)).not.toContain('KMnO4');
+    const pkg = new Package();
+    await addChart(pkg, 'word/document.xml', 'word', 1, own, 300, 200);
+    const read = readChart(new PackageReader(pkg.build()), 'word/charts/chart1.xml', 300, 200)!.box;
+    expect(boxed(read)).toContain('KMnO4');
+    expect(soundChart(withoutBook(read))).toBe(true);
   });
 });

@@ -16,6 +16,8 @@ import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
 import type { FitKind } from './fit';
+import { chemPieces, showsChem, type Piece } from './cell-text';
+import { runsOf } from './rich-text';
 
 export type ChartKind =
   | 'scatter' | 'line' | 'column' | 'bar' | 'area' | 'pie' | 'combo' | 'histogram' | 'box' | 'bubble' | 'radar'
@@ -449,6 +451,8 @@ export interface SeriesData {
   sizes?: number[];
   color: string;
   index: number;
+  /** How the cells show the labels they give (categories, levels and the name) with something lowered or raised: a formula's numbers, or the cell's own. */
+  looks?: Map<string, Piece[]>;
   /** The number format of the cell each label shows, for labels with none of their own (unset: the cells have none). */
   fmts?: (string | undefined)[];
 }
@@ -548,11 +552,37 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
   return out;
 }
 
+/** The most cells of a chart looked at for formulas in its labels: more labels than could be read. */
+const MAX_LOOKS = 5000;
+
+/** Puts how the cells of a reference show their text in `into`, where something in it is lowered or raised; at most `most` cells. Gives how many it looked at. */
+function labelLooks(wb: Workbook, text: string | undefined, home: Sheet, into: Map<string, Piece[]>, most: number): number {
+  let seen = 0;
+  for (const part of text ? unionParts(text) ?? [text] : []) {
+    const got = readRef(wb, part, home);
+    if (!got) continue;
+    const { sheet: s, range: r } = got;
+    const r2 = Math.min(r.r2, s.lastRow), c2 = Math.min(r.c2, s.lastCol);
+    for (let row = r.r1; row <= r2; row++) {
+      for (let col = r.c1; col <= c2; col++) {
+        if (seen++ >= most) return most;
+        const v = s.values.get(keyOf(row, col));
+        if (typeof v !== 'string' || into.has(v)) continue;
+        const runs = runsOf(s.cells.get(keyOf(row, col)));
+        const own = runs?.some((x) => x.pos && x.pos !== 'base') ? runs.map((x): Piece => ({ text: x.text, pos: x.pos ?? 'base' })) : null;
+        const look = own ?? (showsChem(s.styleAt(row, col)?.chem, v, wb.autoChem, runs) ? chemPieces(v) : null);
+        if (look?.some((p) => p.pos !== 'base' || p.italic)) into.set(v, look);
+      }
+    }
+  }
+  return seen;
+}
+
 /** The series of a chart with their numbers read from the sheets. */
 export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
   const palette = chartPalette(chart);
   // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
-  let budget = MAX_LEVEL_LABELS, chars = 0;
+  let budget = MAX_LEVEL_LABELS, chars = 0, looked = 0;
   return chart.series.map((s, i) => {
     // (the number formats of the cells the labels show, for labels linked to their source: c:numFmt's
     // sourceLinked, ECMA-376 Part 1, 21.2.2)
@@ -577,6 +607,9 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     const outer = refs?.slice(0, MAX_OUTER_LEVELS);
     if (fmts.some((f) => f && !/^general$/i.test(f))) d.fmts = fmts;
     if (outer?.length) budget -= Math.min(room, outer.length) * per;
+    const looks = new Map<string, Piece[]>();
+    for (const f of [nameIsRef(s) ? s.name : undefined, isXY(chart.kind) ? undefined : s.x, ...(outer ?? [])]) looked += labelLooks(wb, f, home, looks, MAX_LOOKS - looked);
+    if (looks.size) d.looks = looks;
     // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
     // written out in full for each when the chart is saved; a level past it kept without its labels, so the
     // chart keeps its levels and saves them, only their text left out; and counted only when kept)
