@@ -340,9 +340,10 @@ export class State {
       let all = this.#touching(g);
       const touches = new Set(all.filter(counts));
       // (all of that was taken back: what someone did in it while it waited, who did not know, still counts)
+      const had = (e: Entry, v: Ver): boolean => (e.who === v.entry!.who ? seqOf(e) > seqOf(v.entry!) : hasSeen(e, v.entry!));
       for (let n = 0; !touches.size && all.length > n;) {
         n = all.length;
-        const waited = (e: Entry): boolean => e.who !== g.entry.who && hasSeen(e, g.entry) && all.some((t) => hasSeen(e, t.entry!) && !this.versions(t.key).some((u) => u.undo === t && hasSeen(e, u.entry!)));
+        const waited = (e: Entry): boolean => e.who !== g.entry.who && hasSeen(e, g.entry) && all.some((t) => had(e, t) && !this.versions(t.key).some((u) => u.undo === t && had(e, u)));
         all = this.#touching(g, waited);
         for (const v of all) if (counts(v)) touches.add(v);
       }
@@ -492,7 +493,13 @@ export class View {
       if (everyone && g.entry.who === who && !everyone.isQuiet(g)) {
         // (what was moved into it meanwhile is where they had it, as long as it is deleted)
         if (g.of.every((d) => s.versions(d.key).some((v) => v.ord > d.ord && !v.undo && replaces(v, d) && !(v.group?.contested && v.group.kind === g.kind)))) continue;
-        for (const v of g.touches) if (v.reg.type === 'in' && !g.of.some((o) => o.key === v.key) && v.over.length) this.#out.add(v);
+        for (const v of g.touches) if (v.reg.type === 'in' && !g.of.some((o) => o.key === v.key) && v.over.length) {
+          // (also where it was in between, if they had it at all)
+          const way = new Set([v]);
+          let knew = false;
+          for (const x of way) for (const o of x.over) if (!o.entry || hasSeen(g.entry, o.entry)) knew = true; else way.add(o);
+          this.#leave(knew ? [...way] : [v]);
+        }
         continue;
       }
       this.#leave(g.of);
