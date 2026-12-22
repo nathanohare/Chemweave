@@ -6,7 +6,7 @@
 import { parseNoDoctype } from './xml';
 import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
-import { xml, xmlAttr, hex6, kid, kids, type Package, bareFormula } from './ooxml';
+import { xml, xmlAttr, hex6, kid, kids, onOff, type Package, bareFormula } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
 import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, catTexts, seenChartId, isChartEx, hasLevels, doughnutHole, holeSize, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
@@ -446,7 +446,7 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
     // (the fill's own colour, not a line's beside it)
     const col = colourIn(kid(sp, 'solidFill'));
     if (col) s.color = col;
-    if (kid(e, 'dataLabels', 'visibility')?.getAttribute('value') === '1') s.labels = true;
+    if (onOff(kid(e, 'dataLabels', 'visibility')?.getAttribute('value'))) s.labels = true;
     const lp = kid(e, 'layoutPr');
     if (kind === 'histogram') {
       const bn = kid(lp, 'binning');
@@ -616,7 +616,7 @@ function readAxis(ax: Element | null): ChartAxis {
     log: kid(sc, 'logBase') ? true : undefined,
     reverse: val(sc, 'orientation') === 'maxMin' || undefined,
     grid: !!kid(ax, 'majorGridlines'),
-    numFmt: code && code !== 'General' && fmt?.getAttribute('sourceLinked') !== '1' ? code : undefined,
+    numFmt: code && code !== 'General' && !onOff(fmt?.getAttribute('sourceLinked')) ? code : undefined,
   };
   for (const k of Object.keys(a) as (keyof ChartAxis)[]) if (a[k] === undefined) delete a[k];
   return a;
@@ -840,7 +840,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   else if (kind === 'bar') { xAx = valAxes[0] ?? null; yAx = catAxes[0] ?? null; }
   else if (kind === 'combo') {
     const rights = found.filter(isRight).map(groupAxis), lefts = found.filter((g) => !isRight(g)).map(groupAxis);
-    xAx = catAxes.find((a) => val(a, 'delete') !== '1') ?? catAxes[0] ?? null;
+    xAx = catAxes.find((a) => !onOff(val(a, 'delete'))) ?? catAxes[0] ?? null;
     yAx = lefts[0] ?? valAxes.find((a) => !rights.includes(a)) ?? null;
     y2Ax = rights[0] ?? null;
   } else { xAx = catAxes[0] ?? null; yAx = valAxes[0] ?? null; }
@@ -935,8 +935,9 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
       cellsRead += values ? values.length : Math.max(0, work.cells);
       if (!values) { if (work.over) leave(); continue; }
       // (categories whose cells hold text now: numbers can't say them, so they become a reference to labels, as Excel
-      // writes them; its labels are filled in with the others below)
-      if (tag === 'numRef' && /^(cat|xVal)$/.test(el.parentElement?.localName ?? '') && values.some((x) => x === null)) {
+      // writes them; its labels are filled in with the others below. A scatter or bubble chart's x values stay numbers,
+      // so one cell with text among them doesn't have the others drawn at 1, 2, 3…)
+      if (tag === 'numRef' && /^cat$/.test(el.parentElement?.localName ?? '') && values.some((x) => x === null)) {
         const words = valuesOf(f, true, work);
         cellsRead += words ? words.length : Math.max(0, work.cells);
         if (words?.some((x, i) => values[i] === null && typeof x === 'string' && x.trim() !== '')) { asLabels(el, cache!); changed = true; continue; }

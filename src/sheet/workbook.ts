@@ -3599,10 +3599,11 @@ export class Workbook {
   /** Delete a sheet. Formulas that used it show #REF!. The last sheet can't go. */
   removeSheet(s: Sheet): boolean {
     if (this.sheets.length < 2) return false;
+    const order = this.sheets.map((x) => x.name);
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
-    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name));
+    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order));
     // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
     const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());

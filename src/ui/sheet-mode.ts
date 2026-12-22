@@ -526,6 +526,7 @@ export class SheetMode {
     const t = this.tab;
     if (!t?.book) return;
     this.finishBoxes();
+    this.chartGallery.close();
     this.view.commitEdit();
     t.sheetState = this.view.state();
     t.book.onChange = () => {};

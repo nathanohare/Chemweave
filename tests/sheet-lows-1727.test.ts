@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+//
+// Low-severity bugs of charts, formulas over several sheets and conditional formatting (batches 1648 and 1727). No
+// chemistry values: file parts are written here as ECMA-376 Part 1 has them.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Workbook } from '../src/sheet/workbook';
+import { renameSheetInFormula } from '../src/sheet/formula';
+import { readCondFormats } from '../src/io/xlsx-format';
+import { refreshChartCaches } from '../src/io/xlsx-chart';
+import { ChartGallery } from '../src/ui/chart-gallery';
+import { SheetMode } from '../src/ui/sheet-mode';
+import { drawChart } from '../src/render/chart-draw';
+import type { Chart, SeriesData } from '../src/sheet/chart';
+
+const parse = (xml: string) => new DOMParser().parseFromString(xml, 'application/xml');
+
+describe('Excel ▸ conditional formatting written with true and false', () => {
+  // (xsd:boolean is 1, 0, true or false: ECMA-376 Part 1, 18.3.1.10 cfRule and 18.3.1.28 dataBar)
+  it('is read as it is with 1 and 0', () => {
+    const rules = (yes: string, no: string) => readCondFormats(parse(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><conditionalFormatting sqref="A1:A9">` +
+      `<cfRule type="top10" dxfId="0" priority="1" percent="${yes}" bottom="${yes}" rank="20" stopIfTrue="${yes}"/><cfRule type="aboveAverage" dxfId="0" priority="2" aboveAverage="${no}"/>` +
+      `<cfRule type="dataBar" priority="3"><dataBar showValue="${no}"><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule></conditionalFormatting></worksheet>`).documentElement, [{}], () => '#638ec6').rules.map((r) => ({ ...r, id: 0 }));
+    const words = rules('true', 'false');
+    expect(words).toEqual(rules('1', '0'));
+    expect(words[0]).toMatchObject({ rule: { percent: true, bottom: true } });
+    expect(words[1]).toMatchObject({ rule: { below: true } });
+    expect(words[2]).toMatchObject({ rule: { barOnly: true } });
+  });
+});
+
+describe('Excel ▸ a scatter chart with text among its x values', () => {
+  it('keeps the numbers beside it as numbers in the file', () => {
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    const part = (tag: string) => `<c:chartSpace xmlns:c="${C}"><c:ser><c:${tag}><c:numRef><c:f>Data!$A$1:$A$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/><c:pt idx="0"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:${tag}></c:ser></c:chartSpace>`;
+    const cells = [5, 'n/a', 20];
+    const read = (tag: string) => parse(refreshChartCaches(part(tag), (_r: string, words: boolean) => cells.map((v) => (words ? String(v) : typeof v === 'number' ? v : null))));
+    const x = read('xVal');
+    expect(x.getElementsByTagNameNS(C, 'strRef').length).toBe(0);
+    expect([...x.getElementsByTagNameNS(C, 'pt')].map((p) => [p.getAttribute('idx'), p.textContent])).toEqual([['0', '5'], ['2', '20']]);
+    // (categories still become labels)
+    expect(read('cat').getElementsByTagNameNS(C, 'strRef').length).toBe(1);
+  });
+});
+
+describe('Formulas over several sheets (Jan:Mar!B1)', () => {
+  const book = () => {
+    const wb = new Workbook(['Jan', 'Feb', 'Mar', 'Sum']);
+    wb.edit('Fill', () => ['=SUM(Jan:Mar!B1)', "=SUM('Jan:Mar'!B1)", '=SUM(Feb:Mar!B1)'].forEach((f, r) => wb.sheets[3].setInput(r, 0, f)));
+    return wb;
+  };
+  const inputs = (wb: Workbook) => [0, 1, 2].map((r) => wb.sheetNamed('Sum')!.cell(r, 0)!.input.replace(/'/g, ''));
+  it('follow a renamed first or last sheet, typed without quotes too', () => {
+    const wb = book();
+    wb.edit('Rename', () => wb.sheets[2].rename('Apr'));
+    expect(inputs(wb)).toEqual(['=SUM(Jan:Apr!B1)', '=SUM(Jan:Apr!B1)', '=SUM(Feb:Apr!B1)']);
+    // (a cell of this sheet before the colon is no sheet)
+    expect(renameSheetInFormula('=A1:B2+Mar!B1', 'Mar', 'Apr')).toBe('=A1:B2+Apr!B1');
+  });
+  it('go on from the next sheet when their first or last sheet is deleted', () => {
+    const wb = book();
+    wb.edit('Delete', () => wb.removeSheet(wb.sheetNamed('Mar')!));
+    expect(inputs(wb)).toEqual(['=SUM(Jan:Feb!B1)', '=SUM(Jan:Feb!B1)', '=SUM(Feb!B1)']);
+    wb.undo();
+    expect(inputs(wb)).toEqual(['=SUM(Jan:Mar!B1)', '=SUM(Jan:Mar!B1)', '=SUM(Feb:Mar!B1)']);
+    // (one inside the span: the span stays)
+    wb.edit('Delete', () => wb.removeSheet(wb.sheetNamed('Feb')!));
+    expect(inputs(wb)).toEqual(['=SUM(Jan:Mar!B1)', '=SUM(Jan:Mar!B1)', '=SUM(Mar!B1)']);
+  });
+  it('that read another workbook keep their sheets\' names when a sheet here has the same one', () => {
+    for (const f of ["=SUM('[1]Jan:Feb'!A1)", "=SUM('C:\\Data\\[Book.xlsx]Jan:Feb'!A1)"]) for (const n of ['Jan', 'Feb', 'C']) expect(renameSheetInFormula(f, n, 'X')).toBe(f);
+  });
+});
+
+describe('Insert ▸ All Charts', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // (a stand-in for the canvas, which jsdom has none of: everything drawn is let go, text is 6 a letter)
+    const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 6 }) : k === 'canvas' ? document.createElement('canvas') : () => ctx), set: () => true });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+  });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); document.body.replaceChildren(); });
+  /** What the pane's "i" says of the pictures, with this cell selected. */
+  const says = (cells: string[][], r: number, c: number) => {
+    const wb = new Workbook(['S']);
+    wb.edit('Fill', () => cells.forEach((row, i) => row.forEach((t, j) => { if (t) wb.sheet.setInput(i, j, t); })));
+    const g = new ChartGallery(() => ({ sheet: wb.sheet, wb, sel: { range: { r1: r, c1: c, r2: r, c2: c } } }) as never, () => undefined);
+    g.toggle();
+    vi.runAllTimers();
+    const tip = document.querySelector('.chart-gallery .fb-title')!.innerHTML + [...document.querySelectorAll('.chart-gallery .fb-head [data-info], .chart-gallery .fb-head [title], .chart-gallery .fb-head [aria-label]')].map((e) => [...e.attributes].map((a) => a.value).join(' ')).join(' ');
+    g.toggle();
+    document.body.replaceChildren();
+    return /example numbers/.test(tip) ? 'example' : /cells selected/.test(tip) ? 'cells' : tip;
+  };
+  it('shows the numbers beside an empty cell, which a click would chart, and examples for a column of text', () => {
+    expect(says([['1'], ['2']], 1, 1)).toBe('cells');
+    expect(says([['1'], ['2']], 0, 0)).toBe('cells');
+    expect(says([['a'], ['b'], ['c']], 1, 0)).toBe('example');
+  });
+  it('says on a chart whose picture could not be drawn from the cells that it is of example numbers', () => {
+    const titles = (cells: string[][]) => {
+      const wb = new Workbook(['S']);
+      wb.edit('Fill', () => cells.forEach((row, i) => row.forEach((t, j) => wb.sheet.setInput(i, j, t))));
+      const g = new ChartGallery(() => ({ sheet: wb.sheet, wb, sel: { range: { r1: 0, c1: 0, r2: 2, c2: 0 } } }) as never, () => undefined);
+      g.toggle();
+      vi.runAllTimers();
+      const out = [...document.querySelectorAll<HTMLElement>('.cg-item')].filter((b) => /example numbers/.test(b.title)).map((b) => b.textContent);
+      g.toggle();
+      document.body.replaceChildren();
+      return out;
+    };
+    // (numbers too far apart for a histogram's bins)
+    expect(titles([['-1e308'], ['1e308'], ['5']])).toContain('Histogram');
+    expect(titles([['1'], ['2'], ['5']])).toEqual([]);
+  });
+  it('closes when another tab shows', () => {
+    const close = vi.fn();
+    SheetMode.prototype.leave.call({ tab: { book: {} }, finishBoxes: () => undefined, chartGallery: { close }, view: { commitEdit: () => undefined, state: () => ({}) } } as never);
+    expect(close).toHaveBeenCalled();
+  });
+});
+
+describe('Sankey charts and decomposition trees ▸ long names and amounts', () => {
+  /** The text a chart draws, with how wide each is (6 a letter). */
+  const texts = (kind: 'sankey' | 'decomp', cats: string[][], ys: number[]) => {
+    const out: string[] = [];
+    const ctx = new Proxy({} as Record<string | symbol, unknown>, { get: (t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 6 }) : k === 'fillText' ? (s: string) => { out.push(s); } : k in t ? t[k] : () => undefined), set: (t, k, v) => { t[k] = v; return true; } });
+    const data = cats.map((c, i) => ({ name: '', cats: c, xs: c.map((_, j) => j + 1), ys: i ? [] : ys, color: '#4472c4', index: i })) as SeriesData[];
+    drawChart(ctx as unknown as CanvasRenderingContext2D, { id: 1, kind, at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 400, h: 300, x: {}, y: {}, legend: 'none', series: cats.map(() => ({ y: '' })) } as unknown as Chart, data, 400, 300);
+    return out;
+  };
+  it('are cut to the room they have', () => {
+    const long = 'A category with a very long name indeed that goes on and on across the chart';
+    const got = texts('sankey', [[long, 'B'], ['C', long]], [2, 1]);
+    const cut = got.filter((t) => t.startsWith('A category'));
+    expect(cut.length).toBe(2);
+    for (const t of cut) { expect(t.length * 6).toBeLessThanOrEqual(200); expect(t).toMatch(/…|\(/); }
+    // (short ones are whole)
+    expect(got.filter((t) => /^[BC] \(/.test(t)).length).toBe(2);
+  });
+});

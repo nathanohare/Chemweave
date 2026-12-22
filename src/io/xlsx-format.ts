@@ -325,7 +325,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           const min = limit(0), max = limit(1);
           if (min === null || max === null) break;
           rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: onOff(db14?.getAttribute('gradient'), true),
-            ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
+            ...(min && min.type !== 'auto' ? { min } : {}), ...(max && max.type !== 'auto' ? { max } : {}), ...(!onOff(db?.getAttribute('showValue'), true) ? { barOnly: true } : {}) };
           break;
         }
         case 'iconSet':
@@ -358,10 +358,10 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           break;
         }
         case 'top10':
-          rule = { kind: 'top', n: Number(c.getAttribute('rank') ?? 10), ...(c.getAttribute('percent') === '1' ? { percent: true } : {}), ...(c.getAttribute('bottom') === '1' ? { bottom: true } : {}), look };
+          rule = { kind: 'top', n: Number(c.getAttribute('rank') ?? 10), ...(onOff(c.getAttribute('percent')) ? { percent: true } : {}), ...(onOff(c.getAttribute('bottom')) ? { bottom: true } : {}), look };
           break;
         case 'aboveAverage':
-          rule = { kind: 'average', ...(c.getAttribute('aboveAverage') === '0' ? { below: true } : {}), look };
+          rule = { kind: 'average', ...(!onOff(c.getAttribute('aboveAverage'), true) ? { below: true } : {}), look };
           break;
         case 'duplicateValues': case 'uniqueValues':
           rule = { kind: 'duplicates', ...(type === 'uniqueValues' ? { unique: true } : {}), look };
@@ -374,7 +374,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           break;
       }
       if (!rule) { skipped++; continue; }
-      found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, c.getAttribute('stopIfTrue') === '1') });
+      found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, onOff(c.getAttribute('stopIfTrue'))) });
     }
   }
   for (const { rule: c, sqref } of only14) {
@@ -382,7 +382,7 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
     if (!ranges.length) continue;
     const rule = c.getAttribute('type') === 'iconSet' ? readIconSet(kid(c, 'iconSet')) : null;
     if (!rule) { skipped++; continue; }
-    found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, c.getAttribute('stopIfTrue') === '1') });
+    found.push({ priority: Number(c.getAttribute('priority') ?? 9999), cf: newCondFormat(ranges, rule, onOff(c.getAttribute('stopIfTrue'))) });
   }
   found.sort((a, b) => a.priority - b.priority);
   return { rules: found.map((f) => f.cf), skipped };
