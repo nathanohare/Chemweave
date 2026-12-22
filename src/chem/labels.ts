@@ -3062,6 +3062,16 @@ export function labelJoinAt(label: string, ext: number, at: number, takes: numbe
   return { k: labelAtomAt(label, ext, at, takes, toMetal), gives: false };
 }
 
+/**
+ * The atom a bond at character `ch` of a label meets, in the label read without the bonds at its later
+ * atoms: `ext` is its valence with them and `read` without. Read so, the label can start from its other
+ * end (Ph3PPdCl from its P, not its Cl), so the atom is the one of that reading. Null: its first atom.
+ */
+export function laterAtom(label: string, ext: number, read: number, ch: number, takes: number, toMetal: boolean): number | null {
+  const k = labelAtomAt(label, ext, ch, takes, toMetal);
+  return k && read !== ext ? labelAtomAt(label, read, ch, takes, toMetal, read) ?? k : k;
+}
+
 const groupGraphs = new Map<string, MiniGraph>();
 
 /**

@@ -103,7 +103,7 @@ export const RULES: EntryRule[] = [
     raw: 'labelAtomAt',
     scope: ['src/'],
     owners: ['src/chem/labels.ts'],
-    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/molfile.ts': 1 },
+    known: { 'src/chem/expand.ts': 1, 'src/chem/group-smiles.ts': 1 },
     why: 'which atom of a label a bond joins, and whether a line from a metal is a lone pair given to it, was read one way by the writer and another by the reader and the H count (#1133, #1168)',
   },
 ];
