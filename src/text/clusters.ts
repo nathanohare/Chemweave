@@ -25,7 +25,10 @@ function findStarts(text: string, by: Intl.Segmenter | null): number[] | null {
   const out: number[] = [];
   if (by) for (const s of by.segment(text)) out.push(s.index);
   else for (const s of text.matchAll(WHOLE)) out.push(s.index!);
-  return out.length === text.length ? null : out;
+  // (an object in the text, ￼, is a character of its own, whatever mark follows it)
+  for (let i = text.indexOf('\ufffc'); i >= 0; i = text.indexOf('\ufffc', i + 1)) out.push(i, i + 1);
+  const starts = text.includes('\ufffc') ? [...new Set(out)].filter((i) => i < text.length).sort((a, b) => a - b) : out;
+  return starts.length === text.length ? null : starts;
 }
 
 /** How many whole characters `text` has (character spacing goes after each). */
@@ -41,7 +44,7 @@ export function charsBefore(text: string, k: number): number {
 }
 
 /** The line of `text` a place is in, as [start, end]: characters never go over a line break, and a long document is not read whole for one key. */
-const lineAround = (text: string, at: number): [number, number] => {
+export const lineAround = (text: string, at: number): [number, number] => {
   const end = text.indexOf('\n', at);
   return [at > 0 ? text.lastIndexOf('\n', at - 1) + 1 : 0, end < 0 ? text.length : end];
 };

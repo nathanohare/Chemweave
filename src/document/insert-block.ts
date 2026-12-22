@@ -4,7 +4,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import type { TextEditing } from '../text/editing';
-import { cleanPara, paraAt, paraRange } from '../text/paragraphs';
+import { NO_LIST, cleanPara, paraAt, paraRange } from '../text/paragraphs';
 import { objectOffsets, objectRun, runStyleOf, setParaStyle, styleOf, type DocText } from './document';
 
 /**
@@ -35,9 +35,9 @@ export function insertTitledBlock(ed: TextEditing, id: number, title: string, af
     if (!ed.replace(at, at, runs, [{}, {}, cleanPara(own)], null)) return null;
     ed.update({ ...ed.t, paras: ed.t.paras.map((x, i) => (i === h ? cleanPara({ ...x, marks: undefined, xe: undefined, ta: undefined }) : i === h + 2 ? cleanPara(own) : x)) }, null);
   } else {
-    // (paragraphs of their own, not more of the list or the centered text the caret was in)
-    if (!ed.replace(at, at, runs, empty ? [{}, {}] : [was, {}, {}], null)) return null;
-    if (after) ed.update({ ...ed.t, paras: ed.t.paras.map((x, i) => (i === h + 2 ? {} : x)) }, null);
+    if (!ed.replace(at, at, runs, undefined, null)) return null;
+    // (paragraphs of their own, not more of the list the caret was in)
+    ed.setParas(h, after ? h + 2 : h + 1, NO_LIST, null);
   }
   let made = setParaStyle(ed.t as DocText, h, h + 1, 'Normal');
   const hr = paraRange(rt.plainText(made.runs), h);

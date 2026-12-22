@@ -10,7 +10,7 @@ import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { charAfter, charBefore } from './clusters';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { copiedParas, cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -42,7 +42,16 @@ export type Move = 'left' | 'right' | 'wordLeft' | 'wordRight' | 'up' | 'down' |
 /** What changed, for whoever is listening (the screen redraws, the bar updates). */
 export type ChangeKind = 'text' | 'selection';
 
-const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{M}\p{N}_'’]/u.test(ch);
+/** Is the unit at a place part of a word? A half of a letter beyond the basic plane (𝑥) is, and an accent when its letter is (not the mark that makes ❤ an emoji). */
+function isWordChar(text: string, i: number): boolean {
+  // (a run of marks longer than any letter has is not walked back over)
+  for (let k = 0; k < 32 && i > 0; k++) {
+    if (!(/\p{M}/u.test(text[i]) || (isLow(text[i]) && /\p{M}/u.test(text.slice(i - 1, i + 1))))) break;
+    i -= isLow(text[i]) ? 2 : 1;
+  }
+  if (i > 0 && isLow(text[i])) i--;
+  return i >= 0 && i < text.length && /^[\p{L}\p{N}_'’]/u.test(text.slice(i, i + 2));
+}
 /** How far Backspace takes the caret back: over a whole emoji, but over an accent typed after its letter alone, as in Word. */
 const backspaceTo = (text: string, at: number): number => {
   const from = charBefore(text, at);
@@ -1072,7 +1081,7 @@ export class TextEditing {
     const a = paraAt(text, this.start), b = paraAt(text, this.end);
     return {
       runs: rt.sliceRuns(this.t.runs, this.start, this.end),
-      paras: fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1),
+      paras: copiedParas(fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1), text, this.start, this.end),
     };
   }
 }
@@ -1082,9 +1091,9 @@ export class TextEditing {
 /** Start of the word before a place (Ctrl+Left, Ctrl+Backspace): back over spaces, then the word. */
 export function wordStart(text: string, at: number): number {
   let i = at;
-  while (i > 0 && !isWordChar(text[i - 1]) && text[i - 1] !== '\n') i--;
+  while (i > 0 && !isWordChar(text, i - 1) && text[i - 1] !== '\n') i--;
   if (i === at && text[i - 1] === '\n') return i - 1;
-  while (i > 0 && isWordChar(text[i - 1])) i--;
+  while (i > 0 && isWordChar(text, i - 1)) i--;
   return i;
 }
 
@@ -1092,8 +1101,8 @@ export function wordStart(text: string, at: number): number {
 export function wordEnd(text: string, at: number): number {
   let i = at;
   if (text[i] === '\n') return i + 1;
-  while (i < text.length && isWordChar(text[i])) i++;
-  if (i === at) while (i < text.length && !isWordChar(text[i]) && text[i] !== '\n' && text[i] !== ' ') i++;
+  while (i < text.length && isWordChar(text, i)) i++;
+  if (i === at) while (i < text.length && !isWordChar(text, i) && text[i] !== '\n' && text[i] !== ' ') i++;
   while (i < text.length && text[i] === ' ') i++;
   return i;
 }

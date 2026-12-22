@@ -296,6 +296,7 @@ import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
 import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
+import { parasToPaste } from './text/paragraphs';
 import { htmlToRich, leftOutNote } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
@@ -2199,7 +2200,7 @@ async function pasteText(text: string, html?: string, plain = false): Promise<vo
   // (a structure or equation in text copied from a document isn't pasted with it: said, never dropped silently)
   const left = plain ? '' : leftOutNote(html);
   if (!runs.length) { flash(left || 'There is nothing to paste.', left ? 8000 : undefined); return; }
-  const paras = rich && (rich.paras.length > 1 || rich.paras[0]?.list) ? rich.paras : undefined;
+  const paras = rich ? parasToPaste(rich.paras) : undefined;
   finishTyping();
   renderer.useStyle(doc);
   const c = pastePoint(), under = !!editor.mouseOnPage;

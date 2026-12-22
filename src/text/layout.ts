@@ -16,7 +16,7 @@ import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
 import { anyWithin } from '../sorted';
-import { charAfter, charBefore, charCount, charsBefore, charStarts } from './clusters';
+import { charCount, charsBefore, charStarts, lineAround } from './clusters';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
 
@@ -1398,14 +1398,15 @@ const insideChar = (piece: string, k: number): boolean => /[\udc00-\udfff]/.test
 /** Start and end of the word around a place (for double-click). */
 export function wordAt(text: string, offset: number): [number, number] {
   // (whole characters: 𝑥, a letter with its accents and an emoji of several parts)
-  const next = (i: number): number => charAfter(text, i), prev = (i: number): number => (i > 0 ? charBefore(text, i) : -1);
-  const isWord = (i: number) => i >= 0 && i < text.length && /^[\p{L}\p{N}_'’\-]/u.test(text.slice(i, next(i)));
-  if (offset > 0 && offset < text.length) offset = prev(next(offset));
-  let a = offset;
-  if (!isWord(offset) && isWord(prev(offset))) a = prev(offset);
-  if (!isWord(a)) return [offset, offset < text.length && text[offset] !== '\n' ? next(offset) : Math.min(text.length, offset)];
+  const [from, to] = lineAround(text, offset), line = text.slice(from, to), starts = charStarts(line);
+  const n = starts?.length ?? line.length, at = (k: number): number => (k >= n ? line.length : starts ? starts[k] : k);
+  const isWord = (k: number) => k >= 0 && k < n && /^[\p{L}\p{N}_'’\-]/u.test(line.slice(at(k), at(k + 1)));
+  const here = charsBefore(line, offset - from + 1) - 1, k = offset >= to ? n : here;
+  let a = k;
+  if (!isWord(k) && isWord(k - 1)) a = k - 1;
+  if (!isWord(a)) return [from + at(k), from + at(k + 1)];
   let b = a;
-  while (isWord(prev(a))) a = prev(a);
-  while (isWord(b)) b = next(b);
-  return [a, b];
+  while (isWord(a - 1)) a--;
+  while (isWord(b)) b++;
+  return [from + at(a), from + at(b)];
 }

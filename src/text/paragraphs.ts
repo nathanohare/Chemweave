@@ -260,10 +260,19 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
   const item = insertedParas?.[0];
   if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
-    const { list, level, bullet, scheme, numType } = item;
-    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType });
+    const { list, level, bullet, scheme, numType, startAt, restart } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, startAt, restart });
   }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
+}
+
+/** The change that makes a list item an ordinary paragraph, whatever else it has. */
+export const NO_LIST: Partial<ParaStyle> = { list: undefined, level: undefined, bullet: undefined, scheme: undefined, numType: undefined, startAt: undefined, restart: undefined, cont: undefined, soft: undefined };
+
+/** The styles that go with a copied stretch of text: words out of one list item are words, not an item (as in Word, where the item's own paragraph mark holds its bullet). */
+export function copiedParas(paras: ParaStyle[], text: string, start: number, end: number): ParaStyle[] {
+  const whole = (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
+  return paras.length === 1 && paras[0].list && !whole ? [cleanPara({ ...paras[0], ...NO_LIST })] : paras;
 }
 
 /** The paragraphs of pasted text that go with it: those of several, or of one that is a list item (one of other text takes the look of where it goes). */

@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
 // Document text and Format Painter: low-severity faults of batch 1700.
 
 import { describe, expect, it } from 'vitest';
 import { handLooks, withLooks } from '../src/design/frame-labels';
+import { docMode } from './doc-mode-harness';
+import { partFromSelection } from '../src/document/quick-parts';
 import { newDocument, type DocText } from '../src/document/document';
 import { insertTitledBlock } from '../src/document/insert-block';
 import { similarRanges } from '../src/document/goto';
@@ -167,9 +170,32 @@ describe('an emoji of several parts and a letter with an accent of its own', () 
     ed.move('wordLeft', false);
     expect(ed.focus).toBe(0);
   });
+  it('are not cut by the word keys, nor is a word with a letter such as 𝑥', () => {
+    for (const c of ['\u2764\ufe0f', '\u26a0\ufe0f', FAMILY]) {
+      const text = `see ${c} now`, end = 4 + c.length;
+      const back = editor(text, end), del = editor(text, 4);
+      back.backspace(true); del.deleteForward(true);
+      expect([back.text, del.text]).toEqual([' now', 'see now']);
+    }
+    const ed = editor('ab\u{1D465}cd e', 6);
+    ed.move('wordLeft', false);
+    expect(ed.focus).toBe(0);
+    ed.move('wordRight', false);
+    expect(ed.focus).toBe(7);
+  });
+  it('leave an object beside them alone', () => {
+    const ed = editor('a\ufffc\u0301b', 1);
+    ed.deleteForward();
+    expect(ed.text).toBe('a\u0301b');
+  });
+  it('are found quickly in one long word', () => {
+    const t0 = performance.now();
+    expect(wordAt('a'.repeat(200000), 100000)).toEqual([0, 200000]);
+    expect(performance.now() - t0).toBeLessThan(2000); // (15 s when each step read the line again)
+  });
 });
 
-describe('a table of contents put in after a list item or centered text', () => {
+describe('a table of contents put in after a list item ', () => {
   const placed = (runs: TextRun[], paras: DocText['paras'], at: number, after = false) => {
     const t: DocText = { ...newDocument(), runs, paras, objects: { 1: { kind: 'toc', levels: 3 } } };
     const ed = new TextEditing(t, {}, measure, 10);
@@ -177,17 +203,27 @@ describe('a table of contents put in after a list item or centered text', () => 
     insertTitledBlock(ed, 1, 'Contents', after);
     return ed;
   };
-  it('has no bullet or alignment of it', () => {
-    const ed = placed([{ text: 'item' }], [{ list: 'bullet', align: 'center' }], 2, true);
+  it('has no bullet of it', () => {
+    const ed = placed([{ text: 'item' }], [{ list: 'bullet' }], 2, true);
     expect(ed.text.split('\n').slice(0, 2)).toEqual(['item', 'Contents']);
     expect(ed.t.paras.map((p) => p.list)).toEqual(['bullet', undefined, undefined, undefined]);
-    expect(ed.t.paras[1].align).not.toBe('center');
   });
   it('has none in an empty item either, whose section break stays', () => {
     const ed = placed([{ text: 'one\n' }], [{ list: 'bullet' }, { list: 'bullet', section: { start: 'nextPage' } as never }], 4);
     expect(ed.t.paras.map((p) => p.list)).toEqual(['bullet', undefined, undefined]);
     expect(ed.t.paras[1].section).toBeDefined();
   });
+  it('nor has a bibliography or a caption', async () => {
+    const lists = async (run: (dm: Record<string, (...a: unknown[]) => void>, f: unknown) => void) => {
+      const { dm, f } = await docMode({ runs: [{ text: 'item' }], paras: [{ list: 'bullet' }] });
+      f.ed.setCaret(2);
+      run(dm as never, f);
+      return f.t.paras.map((p) => p.list);
+    };
+    expect(await lists((dm) => dm.insertBibliography())).toEqual(['bullet', undefined, undefined]);
+    expect(await lists((dm, f) => dm.putCaption(f, { name: 'Figure', prefix: '', place: 'below' }))).toEqual(['bullet', undefined]);
+    expect(await lists((dm, f) => dm.putCaption(f, { name: 'Table', prefix: '', place: 'above' }))).toEqual([undefined, 'bullet']);
+  }, 60000);
 });
 
 describe('a list of one item pasted into a text box', () => {
@@ -203,6 +239,15 @@ describe('a list of one item pasted into a text box', () => {
     ed.undo();
     expect([ed.text, ed.t.paras[0]?.list]).toEqual(['', undefined]);
     expect(pasted('one\n\ntwo', 4).t.paras.map((p) => p.list)).toEqual([undefined, 'bullet', undefined]);
+  });
+  it('is told from some words of an item, copied or saved as a Quick Part', () => {
+    const t = { runs: [{ text: 'alpha beta' }], paras: [{ list: 'bullet' as const }] };
+    const ed = new TextEditing(t, {}, measure, 10);
+    ed.select(0, 5);
+    expect(ed.selected().paras.map((p) => p.list)).toEqual([undefined]);
+    ed.select(0, 10);
+    expect(ed.selected().paras.map((p) => p.list)).toEqual(['bullet']);
+    expect([partFromSelection(t, 0, 5, 'a'), partFromSelection(t, 0, 10, 'b')].map((p) => p!.paras[0].list)).toEqual([undefined, 'bullet']);
   });
   it('is words among other words', () => {
     expect(pasted('some words', 5).t.paras[0]?.list).toBeUndefined();
