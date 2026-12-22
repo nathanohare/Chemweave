@@ -207,6 +207,9 @@ type Corner = { col: number; colOff: number; row: number; rowOff: number };
 
 const solid = (c: string) => `<a:solidFill><a:srgbClr val="${hex6(c)}"/></a:solidFill>`;
 
+/** An anchor's corner: its cell, and how far into it. */
+const corner = (tag: string, c: Corner) => `<xdr:${tag}><xdr:col>${c.col}</xdr:col><xdr:colOff>${Math.round(c.colOff * PX)}</xdr:colOff><xdr:row>${c.row}</xdr:row><xdr:rowOff>${Math.round(c.rowOff * PX)}</xdr:rowOff></xdr:${tag}>`;
+
 /**
  * One object as a drawing anchor. `pic` is the relationship of a picture's image; `from` and
  * `to` are its corners in cells, `x`, `y` its place on the sheet in pixels.
@@ -215,7 +218,6 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
   const look = objectLook(o);
   const placement = o.placement ?? (o.kind === 'picture' ? 'oneCell' : 'twoCell');
   const from: Corner = { col: o.at.col, colOff: o.at.dx, row: o.at.row, rowOff: o.at.dy };
-  const corner = (tag: string, c: Corner) => `<xdr:${tag}><xdr:col>${c.col}</xdr:col><xdr:colOff>${Math.round(c.colOff * PX)}</xdr:colOff><xdr:row>${c.row}</xdr:row><xdr:rowOff>${Math.round(c.rowOff * PX)}</xdr:rowOff></xdr:${tag}>`;
   const flips = `${o.flipH ? ' flipH="1"' : ''}${o.flipV ? ' flipV="1"' : ''}`;
   const xfrm = `<a:xfrm${o.rot ? ` rot="${Math.round(o.rot * 60000)}"` : ''}${flips}><a:off x="${Math.round(at.x * PX)}" y="${Math.round(at.y * PX)}"/><a:ext cx="${Math.round(o.w * PX)}" cy="${Math.round(o.h * PX)}"/></a:xfrm>`;
   const name = xmlAttr(o.name ?? defaultName(o, n));
@@ -282,7 +284,6 @@ export function cellAlong(from: { col: number; row: number }, x: number, y: numb
 /** An Excel ink object as its file had it, given its lines as anchors of their own (objectAnchorXml), which programs that don't know ink show instead (several as the group with id `group`). */
 export function inkAnchorXml(kept: KeptInk, lines: string[], from: Corner, to: Corner, n: number, group: number, rid: string, placement: SheetObject['placement']): string {
   const { box } = kept.ink;
-  const corner = (tag: string, c: Corner) => `<xdr:${tag}><xdr:col>${c.col}</xdr:col><xdr:colOff>${Math.round(c.colOff * PX)}</xdr:colOff><xdr:row>${c.row}</xdr:row><xdr:rowOff>${Math.round(c.rowOff * PX)}</xdr:rowOff></xdr:${tag}>`;
   const shapes = lines.map((l) => l.slice(l.indexOf('<xdr:sp '), l.indexOf('<xdr:clientData/>'))).join('');
   const e = (pt: number) => Math.round(pt * 12700);
   const off = (tag: string) => `<a:${tag} x="${e(kept.x)}" y="${e(kept.y)}"/>`, ext = (tag: string) => `<a:${tag} cx="${e(box.w)}" cy="${e(box.h)}"/>`;
