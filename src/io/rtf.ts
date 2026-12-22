@@ -535,7 +535,7 @@ class RtfReader {
    * as cells until it is clear what they are. A \\trowd before the cells are over makes them a row's; a \\cell and then
    * a \\row, with a row set out earlier in the file, makes them a row too; anything else makes them ordinary paragraphs.
    */
-  private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[]; tail?: ParaStyle }[]; cells: number; /** A \\sect or \\page read in these cells, and where (the cell, and the paragraphs of it ended before): put in the body only if the cells are not a row's. */ breaks?: { kind: 'sect' | 'page'; cell: number; paras: number }[] } | null = null;
+  private maybe: { raw: { runs: TextRun[]; paras: ParaStyle[]; tail?: ParaStyle }[]; cells: number; /** A \\sect or \\page read in these cells, and where (the cell, and the paragraphs of it ended before): put in the body only if the cells are not a row's. */ breaks?: { kind: 'sect' | 'page'; cell: number; paras: number; /** The section a \\sect begins: what is said about it after the break is kept here. */ sec?: SectState }[]; /** The section before the first \\sect among them, and whether it was a later one: gone back to if the cells are a row's. */ was?: { sec: SectState; later: boolean } } | null = null;
   /** Empty paragraphs that stand between a row's cells, put after the table when it ends. */
   private held: ParaStyle[] = [];
   private cell: { runs: TextRun[]; paras: ParaStyle[] } = { runs: [], paras: [] };
@@ -1278,6 +1278,8 @@ class RtfReader {
     const m = this.maybe;
     if (!m || this.note) return false;
     this.maybe = null;
+    // (the sections of these cells begin below, each where its break was: until then it is the section before them)
+    if (m.was) { this.sec = m.was.sec; this.laterSect = m.was.later; }
     if (m.cells > 0 && this.rowEver) { this.rowDefined = true; return false; }
     // (the cells' text, in the order it was read, as the paragraphs it is)
     // (a last cell with text and no \\cell ends its paragraph too where a \\row or the end of the input follows it, or it would run into the paragraph after it; where other text goes on in it, it is the same paragraph)
@@ -1291,14 +1293,16 @@ class RtfReader {
     this.clearSavedIntbl();
     const breaks = m.breaks ?? [];
     // (a section or page break read in the cells, made where it was: after the paragraph it ended)
+    // (they are in the order they were read, so each is looked at once, however many there are)
+    let next = 0;
     const breakAt = (cell: number, paras: number) => {
-      for (const b of breaks) {
-        if (b.cell !== cell || b.paras !== paras) continue;
-        if (b.kind === 'page') { this.b.pendingBreak = true; continue; }
+      for (; next < breaks.length; next++) {
+        const b = breaks[next];
+        if (b.cell > cell || (b.cell === cell && b.paras > paras)) return;
+        if (!b.sec) { this.b.pendingBreak = true; continue; }
         this.laterSect = true;
-        const was = this.sec.page;
-        this.sec = newSect(this.b.paraCount);
-        this.sec.page = { ...was };
+        this.sec = b.sec;
+        this.sec.at = this.b.paraCount;
         this.later.push(this.sec);
       }
     };
@@ -1348,7 +1352,16 @@ class RtfReader {
     const m = this.maybe;
     if (!m || this.note || !this.ps.intbl) return false;
     if (this.paraHasText()) this.par();
-    (m.breaks ??= []).push({ kind, cell: m.raw.length, paras: this.cell.paras.length });
+    let sec: SectState | undefined;
+    if (kind === 'sect') {
+      // (the section it begins, its paper and margins as the one before's: \\sectd and the words after it are about this one)
+      m.was ??= { sec: this.sec, later: this.laterSect };
+      sec = newSect(-1);
+      sec.page = { ...this.sec.page };
+      this.sec = sec;
+      this.laterSect = true;
+    }
+    (m.breaks ??= []).push({ kind, cell: m.raw.length, paras: this.cell.paras.length, ...(sec ? { sec } : {}) });
     return true;
   }
 
@@ -1708,8 +1721,15 @@ class RtfReader {
         else if (!this.note) { this.ps.intbl = true; this.maybe ??= { raw: [], cells: 0 }; }
         return;
       case 'trowd':
-        // (paragraphs read before it with no cell ended are not this row's)
-        if (this.maybe && !this.maybe.cells && !this.note && this.cell.runs.length) this.settleMaybe();
+        // (paragraphs read before it with no cell ended are not this row's, nor is a break in an empty one)
+        if (this.maybe && !this.maybe.cells && !this.note && (this.cell.runs.length || this.maybe.breaks)) {
+          // (with only breaks before it, the paragraph after them is still the row's)
+          const inRow = !this.cell.runs.length && this.ps.intbl;
+          this.settleMaybe();
+          if (inRow) this.ps.intbl = true;
+        }
+        // (cells that are this row's: a \\sect in them began no section)
+        if (this.maybe?.was) { this.sec = this.maybe.was.sec; this.laterSect = this.maybe.was.later; }
         this.maybe = null;
         this.rowDefined = true;
         if (!this.note) this.rowEver = true;
@@ -2993,9 +3013,10 @@ class RtfWriter {
       const want = ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 && ps.startAt !== 1 ? Math.round(ps.startAt) : 1;
       // (a nested item that starts the numbering again, by Restart Numbering or a Start At the item before it at its level doesn't share, as listInfo counts it:
       // it is in a list of its own, as a level has one start in the list table)
+      // (so is one after an item of another kind at its level: 1, a, bullet, a, as ListCounter counts it, where Word would go on to b)
       const at = ps.list === 'number' && ps.startAt !== undefined && ps.startAt >= 0 ? ps.startAt : undefined;
       const kind = ps.list === 'number' ? `n${ps.scheme ?? ''}${ps.numType ?? ''}` : 'b';
-      const restarts = level > 0 && ps.list === 'number' && kinds[level] === kind && (!!ps.restart || (at !== undefined && at !== ats[level]));
+      const restarts = level > 0 && ps.list === 'number' && kinds[level] !== undefined && (kinds[level] !== kind || !!ps.restart || (at !== undefined && at !== ats[level]));
       const holds = (o: ListInst) => level >= (o.splitLevel ?? 0);
       const fitsIn = (o: ListInst) => {
         const had = o.levels.get(level);

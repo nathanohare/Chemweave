@@ -133,11 +133,11 @@ describe('Excel outside ▸ putting back many equal structures', () => {
 describe('Excel outside ▸ stacked line charts can be turned on and off', () => {
   const line = (over: Partial<Chart> = {}): Chart => ({ ...newChartBox('line').chart, ...over });
 
-  it('lets a line chart be stacked, and keeps stacking when a stacked chart becomes a line', () => {
+  it('lets a line chart be stacked, and keeps stacking when its kind is chosen again', () => {
     expect(canStack('line')).toBe(true);
-    const stackedColumn = { ...newChartBox('column').chart, stacked: true } as Chart;
-    expect(withKind(stackedColumn, 'line').stacked).toBe(true);
-    expect(withKind({ ...stackedColumn, percent: true } as Chart, 'line').percent).toBe(true);
+    // (a stacked column chart made a line chart is plain lines: tests/outside-1277-1279.test.ts)
+    expect(withKind(line({ stacked: true }), 'line').stacked).toBe(true);
+    expect(withKind(line({ stacked: true, percent: true }), 'line').percent).toBe(true);
   });
 
   it('shows the Stacked boxes of a line chart, and they turn stacking back on after it was turned off', () => {
