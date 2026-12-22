@@ -9,6 +9,7 @@ import type { ReadGraph, Vocab } from './molscribe';
 import type { Pixels } from './picture';
 import { aiAsk, type AiPrefs } from '../ai/link';
 import { parseDecoded } from './native-read';
+import { jsonObjects } from './ai-json';
 
 /** The release the model pack is published as (.github/workflows/recognition-model.yml). */
 export const PACK = 'recognition-model-1';
@@ -225,39 +226,6 @@ export async function readWithAi(prefs: AiPrefs, png: string): Promise<ReadResul
 
 const count = (w: string, c: string) => w.split(c).length - 1;
 
-/** How many "{" with no "}" of their own are passed over before the search for objects ends. */
-const MAX_OPEN = 20;
-
-/** Each JSON object in `text`, from each "{" not inside an earlier one to its matching "}" (strings and
- * their escaped quotes skipped, so a brace in a note doesn't end it). */
-function objects(text: string): string[] {
-  const found: string[] = [];
-  let from = 0, open = 0;
-  for (;;) {
-    const start = text.indexOf('{', from);
-    if (start < 0) return found;
-    let depth = 0, inString = false, end = -1;
-    for (let i = start; i < text.length; i++) {
-      const c = text[i];
-      if (inString) {
-        if (c === '\\') i++;
-        else if (c === '"') inString = false;
-      } else if (c === '"') inString = true;
-      else if (c === '{') depth++;
-      else if (c === '}' && --depth === 0) { end = i; break; }
-    }
-    if (end < 0) {
-      // (a "{" never closed, in the words before the answer or a first try broken off: the next one is
-      // tried, at most MAX_OPEN times, as each looks through the rest of the text)
-      if (++open >= MAX_OPEN) return found;
-      from = start + 1;
-      continue;
-    }
-    found.push(text.slice(start, end + 1));
-    from = end + 1;
-  }
-}
-
 /** JSON's escapes read by hand (\" \\ \/ \n \t \r \b \f \uXXXX), for a string the parser refuses. */
 const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
 function unescapeJson(s: string): string {
@@ -304,7 +272,7 @@ export function parseAiAnswer(text: string): { smiles: string; note: string } {
   // each object in turn (a brace in a note doesn't end one), then everything to the last brace as
   // before; an object without a "smiles" string (a model's {"thought": …} first) is passed over
   const whole = /\{[\s\S]*\}/.exec(text)?.[0];
-  for (const json of new Set([...objects(text), whole])) {
+  for (const json of new Set([...jsonObjects(text), whole])) {
     if (!json) continue;
     try {
       const o = JSON.parse(json) as { smiles?: unknown; note?: unknown } | null;

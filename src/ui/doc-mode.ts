@@ -64,7 +64,8 @@ import { cellsText, countText, documentText, rangeText, rangesText } from '../do
 import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, keepDeleted, parseRev, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackFormattingIn, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
-import { addInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { drawThings, type InkThing } from '../ai/ink-draw';
+import { addInk, drawingForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -2971,6 +2972,26 @@ export class DocumentMode {
       preview: (p) => { v.inkPreview = p; v.redraw(); },
       zoom: (k, x, y) => { const r = v.scroller.getBoundingClientRect(); v.setZoom(v.zoom * k, { x: x - r.left, y: y - r.top }); },
     }, pens);
+  }
+
+  /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
+  convertInk(things: InkThing[], ink: number[]): boolean {
+    const f = this.file;
+    if (!f || !this.canInk()) return false;
+    const doc = new Doc();
+    doc.style = { ...f.t.drawingStyle };
+    doc.edit('Convert Ink', () => { drawThings(doc, things); });
+    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed, lay = f.layout(), was = f.t;
+    if (!box) return false;
+    // (one wider than the text is shown as wide as that: its middle stays where the ink's was)
+    const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
+    const at = { x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k };
+    const d = drawingForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, contents, at);
+    this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
+    // (a protected document turned it away, and said so)
+    if (f.t === was) return false;
+    this.pageInk?.clear();
+    return true;
   }
 
   /** The Draw tab's tool changed. */
