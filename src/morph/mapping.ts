@@ -90,7 +90,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
         iso = keep;
       }
     }
-    nmap = iso.size ? iso : matchNodes(A, B, forced);
+    nmap = iso.size ? iso : keepWhole(A, B, matchNodes(A, B, forced), forced);
   } else {
     // Four ways to pair, kept as candidates: position over the whole structure, position per
     // drawn fragment, connectivity grown along the bonds, and connectivity per fragment.

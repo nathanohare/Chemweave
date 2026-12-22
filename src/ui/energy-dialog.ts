@@ -1150,7 +1150,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         dot.style.background = p.color || '#000000';
         const txt = document.createElement('span');
         txt.className = 'energy-path-pill-text';
-        txt.textContent = p.name || (paths.length > 1 ? `Route ${j + 1}` : 'Main Route');
+        txt.textContent = p.name?.trim() || (paths.length > 1 ? `Route ${j + 1}` : 'Main Route');
         pill.append(dot, txt);
         pill.addEventListener('click', () => {
           read();

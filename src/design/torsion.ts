@@ -16,7 +16,7 @@ import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
-import { fixedText } from '../ui/minus-text';
+import { fixedText, plainFixed } from '../ui/minus-text';
 
 export type ConformerNames = 'textbook' | 'klyne' | 'none';
 
@@ -413,7 +413,7 @@ function plotCorner(doc: Doc, d: TorsionData, arrows: number[]): Vec | null {
 export function torsionCsv(d: Pick<TorsionData, 'points' | 'unit' | 'profile'>): string {
   const k = d.unit === 'kJ/mol' ? KJ : 1;
   const pts = d.points?.length ? d.points : Array.from({ length: 37 }, (_, i) => ({ phi: i * 10, energy: profileAt(d.profile, i * 10) }));
-  return [`phi (deg)\tE (${d.unit})`, ...pts.map((p) => `${p.phi}\t${(p.energy * k).toFixed(3)}`)].join('\n');
+  return [`phi (deg)\tE (${d.unit})`, ...pts.map((p) => `${p.phi}\t${plainFixed(p.energy * k, 3)}`)].join('\n');
 }
 
 /** Draw a diagram in a frame of its own, or the one in frame `id` again. Returns the frame's id. Call inside an edit. */

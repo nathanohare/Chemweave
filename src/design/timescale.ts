@@ -271,7 +271,7 @@ export function axisMarks(axis: TimeAxis, most: number): { at: number; text: str
     for (let n = Math.ceil(axis.lo); n < axis.hi && out.length <= room; n += every) out.push({ at: n, text: axis.stepWord ? `${axis.stepWord} ${n}` : String(n) });
     return out;
   }
-  // the finest of days, weeks, months, quarters and years that fits; years then thinned to round numbers
+  // the finest of days, weeks, months, quarters and years that fits; years then thinned, from the first on
   const ladder: { starts: () => number[]; text: (d: number, i: number) => string }[] = [
     { starts: () => everyDay(axis, 1), text: dayText },
     { starts: () => everyDay(axis, 7), text: dayText },

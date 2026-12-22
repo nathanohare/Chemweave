@@ -53,6 +53,8 @@ export interface Model3d {
   /** Each atom: element, charge, and its mass number when it is labeled with an isotope (¹³C, D). */
   atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
+  /** Single bonds drawn as a chiral axis (a hindered biaryl's), by their two atoms. */
+  axes?: [number, number][];
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
   method?: string;
@@ -63,6 +65,17 @@ export interface Model3d {
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
   stereo?: number[];
   diaCH2?: number[];
+}
+
+/** The single bonds a molecule holds as a chiral axis, one hand of it drawn (an ortho wedge or hash on a hindered biaryl). */
+function chiralAxes(mol: Molecule): { axes?: [number, number][] } {
+  mol.ensureHelperArrays(Molecule.cHelperParities);
+  const axes: [number, number][] = [];
+  for (let b = 0; b < mol.getBonds(); b++) {
+    const p = mol.getBondParity(b);
+    if (mol.getBondOrder(b) === 1 && (p === Molecule.cBondParityEor1 || p === Molecule.cBondParityZor2)) axes.push([mol.getBondAtom(0, b), mol.getBondAtom(1, b)]);
+  }
+  return axes.length ? { axes } : {};
 }
 
 /** Stereocentres and diastereotopic CH2 carbons of a molecule (heavy-atom indices, molfile order). */
@@ -224,7 +237,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
     if (opts.progress && (tried + 1) % 10 === 0) opts.progress(tried + 1, opts.starts);
   }
   if (!shape || !found.length) return null;
-  const model = describe(shape);
+  const model = { ...describe(shape), ...chiralAxes(mol) };
   return { ...model, conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
 }
 
@@ -363,7 +376,7 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   }
   if (!shape || !conformers.length) return null;
   // minimising often brings two starting points to the same shape: each is listed once
-  const model = describe(shape);
+  const model = { ...describe(shape), ...chiralAxes(mol) };
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
   return { ...model, ...flags, conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };

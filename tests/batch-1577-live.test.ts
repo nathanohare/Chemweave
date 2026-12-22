@@ -6,7 +6,7 @@ import { Resources } from 'openchemlib';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
 import { bondRotamers } from '../src/chem/torsion-scan';
 import { withBondRotamers } from '../src/chem/bond-rotamers';
-import { equivalentForm, fittedRmsd, mergeConformers } from '../src/chem/conformer-rank';
+import { equivalentForm, fittedRmsd, formsMoved, mergeConformers } from '../src/chem/conformer-rank';
 import { newmanConformers, torsion } from '../src/chem/newman';
 import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
 import { readFileSync } from 'node:fs';
@@ -129,6 +129,44 @@ describe('conformer shares in the Newman Projection window', () => {
     }
     expect(met).toBeGreaterThan(5);
   }, 120000);
+
+  /** The hand of atom `c` from three atoms round it (the sign of their triple product). */
+  const handOf = (x: number[], c: number, n: number[]) => {
+    const [p, q, r] = n.map((a) => [0, 1, 2].map((k) => x[3 * a + k] - x[3 * c + k]));
+    return Math.sign(p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]));
+  };
+
+  it('lists only the atropisomer drawn of a hindered biaryl, not its mirror image', () => {
+    // 2-bromo-2'-chloro-6'-fluoro-6-methylbiphenyl, the bond to the methyl drawn with a wedge at the axis atom
+    const mol = RDKit.get_mol('Cc1cccc(Br)c1-c1c(Cl)cccc1F'), lines = mol.get_molblock().split('\n');
+    mol.delete();
+    const na = parseInt(lines[3].slice(0, 3)), nb = parseInt(lines[3].slice(3, 6));
+    const at = lines.findIndex((l, i) => i >= 4 + na && i < 4 + na + nb && [l.slice(0, 3), l.slice(3, 6)].map((t) => parseInt(t)).sort((p, q) => p - q).join() === '6,8');
+    const hands = [1, 6].map((stereo) => {
+      const l = [...lines];
+      l[at] = `  8  6${l[at].slice(6, 9)}  ${stereo}`;
+      const { conformers } = searchModel(l.join('\n'), { starts: 40, window: 6, rmsd: 0.3 })!;
+      const seen = new Set(conformers.flatMap((c) => c.forms ?? [c.xyz]).map((x) => Math.sign(torsion(x, 5, 7, 8, 9))));
+      expect(seen.size).toBe(1);
+      return [...seen][0];
+    });
+    // the wedge and the hash are the two atropisomers
+    expect(hands[0]).toBe(-hands[1]);
+    // with no wedge drawn, both are listed
+    const { conformers } = searchModel(lines.join('\n'), { starts: 40, window: 6, rmsd: 0.3 })!;
+    expect(new Set(conformers.flatMap((c) => c.forms ?? [c.xyz]).map((x) => Math.sign(torsion(x, 5, 7, 8, 9)))).size).toBe(2);
+  }, 60000);
+
+  it('keeps the hand of a carbon with H and D in every form, also after the shapes are optimized again', async () => {
+    const { model } = await rows('CC[C@H]([2H])O', 1, 2);
+    const heavy = [0, 1, 2].concat(model.atoms.flatMap((a, i) => (i > 2 && a.z === 8 ? [i] : [])));
+    const O = heavy[3], D = model.atoms.findIndex((a) => a.z === 1 && a.mass === 2);
+    const all = model.conformers.flatMap((c) => c.forms ?? [c.xyz]);
+    expect(all).toHaveLength(3); // anti and the two gauche ones
+    expect(new Set(all.map((x) => handOf(x, 2, [1, O, D]))).size).toBe(1);
+    const again = model.conformers.flatMap((c) => formsMoved(model, c, c.xyz));
+    expect(new Set(again.map((x) => handOf(x, 2, [1, O, D]))).size).toBe(1);
+  }, 60000);
 
   it('keeps both gauche rows and their shares after xTB optimizes the shapes', async () => {
     const { model } = await rows('CCCC', 1, 2);
@@ -299,7 +337,7 @@ describe('pairing the atoms of a condensation', () => {
       const ids: number[] = [];
       for (let i = 0; i < na; i++) {
         const l = lines[4 + i], el = l.slice(31, 34).trim();
-        ids.push(doc.addAtom(x + parseFloat(l.slice(0, 10)) * L, -parseFloat(l.slice(10, 20)) * L, el === 'O' ? 8 : el === 'N' ? 7 : 6).id);
+        ids.push(doc.addAtom(x + parseFloat(l.slice(0, 10)) * L, -parseFloat(l.slice(10, 20)) * L, el === 'O' ? 8 : el === 'N' ? 7 : el === 'P' ? 15 : 6).id);
       }
       for (let i = 0; i < nb; i++) { const l = lines[4 + na + i]; doc.addBond(ids[parseInt(l.slice(0, 3)) - 1], ids[parseInt(l.slice(3, 6)) - 1], { order: parseInt(l.slice(6, 9)) as 1 | 2 | 3 }); }
       x += 150;
@@ -326,6 +364,14 @@ describe('pairing the atoms of a condensation', () => {
     a[1].forEach((id, i) => expect(to(id)).toBe(b[0][i]));
     // the acid's OH leaves as water
     expect([to(a[0][0]), to(a[0][2])]).toContain(b[1][0]);
+  });
+
+  it('gives the phosphine oxide the alcohol\'s oxygen in a Mitsunobu reaction', () => {
+    // The alcohol's C–O bond breaks and its oxygen leaves on phosphorus: Mitsunobu, Synthesis 1981, 1.
+    const { a, b, to } = pair(['OC(=O)c1ccccc1', 'CO', 'CP(C)C'], ['COC(=O)c1ccccc1', 'CP(C)(C)=O']);
+    const acidO = [a[0][0], a[0][2]].map(to), P = b[1][1];
+    expect(acidO.sort()).toEqual([b[0][1], b[0][3]].sort());
+    expect(to(a[2][1])).toBe(P);
   });
 
   it('leaves a pair chosen by hand as it was chosen', () => {

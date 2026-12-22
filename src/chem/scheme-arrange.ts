@@ -551,7 +551,8 @@ class Layout {
     let path = this.sh.path!;
     const N = path.length;
     // a cycle closes on itself: add the step back to the start when it isn't there yet
-    if (!this.sh.closed && N > 1) this.sh.links.push({ from: path[N - 1], to: path[0], above: [], below: [], plusses: [], inside: [] });
+    // (once, though the cycle is laid out again a little wider for as long as its names clash)
+    if (!this.sh.closed && N > 1) { this.sh.links.push({ from: path[N - 1], to: path[0], above: [], below: [], plusses: [], inside: [] }); this.sh.closed = true; }
     // round a loop, any node can come first
     const first = start === undefined ? -1 : path.findIndex((i) => nodes[i].items.some((it) => it.ref === start));
     if (first > 0) path = this.sh.path = [...path.slice(first), ...path.slice(0, first)];

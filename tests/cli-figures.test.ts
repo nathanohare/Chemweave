@@ -94,6 +94,23 @@ describe('figures made without a window', () => {
     for (const g of gauche) expect(g).toBeGreaterThan(50), expect(g).toBeLessThan(80);
   }, 60000);
 
+  it('counts the conformers of a Newman projection as the window lists them, each picture once', async () => {
+    // pentane down C2–C3: anti, then the two gauche pictures (Eliel and Wilen, Stereochemistry of Organic Compounds, section 10-1)
+    const angles: number[] = [];
+    for (const conformer of [0, 1, 2]) {
+      const doc = new Doc();
+      const { id } = await addFigure(doc, 'newman', { smiles: 'CCCCC', bond: [2, 3], conformer });
+      const d = doc.shapes.get(id)!.newman!;
+      const big = (gs: { label: string; angle: number }[]) => gs.find((g) => g.label.includes('C'))!.angle;
+      angles.push(Math.round(((big(d.back) - big(d.front) + 540) % 360) - 180));
+      expect(d.conformer).toBe(conformer);
+    }
+    expect(Math.abs(angles[0])).toBeGreaterThan(150);
+    expect(angles[1] * angles[2]).toBeLessThan(0);
+    for (const a of angles.slice(1)) expect(Math.abs(a)).toBeLessThan(90);
+    await expect(addFigure(new Doc(), 'newman', { smiles: 'CCCCC', bond: [2, 3], conformer: 3 })).rejects.toThrow(/conformer/);
+  }, 60000);
+
   it('turns a Newman projection to the dihedral asked for, linked to the structure it shows', async () => {
     const doc = new Doc();
     await addFigure(doc, 'newman', { smiles: 'CCCC', bond: [2, 3], dihedral: 60 });

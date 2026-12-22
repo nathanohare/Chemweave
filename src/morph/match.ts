@@ -281,6 +281,7 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
   let m: NodeMap = new Map(m0), n = matchBonds(A, B, m).size, tries = 0;
   const alike = (a: string, b: string) => massOf(A.nodes.get(a)!) === massOf(B.nodes.get(b)!);
   const same = (a: string, b: string) => alike(a, b) && lab(A.nodes.get(a)!) === lab(B.nodes.get(b)!);
+  const onPorS = (sc: MScene, k: string) => sc.nbr.get(k)!.some((q) => ['15', '16'].includes(massOf(sc.nodes.get(q)!).split('^')[0]));
   const members = new Map<string, string[]>();
   for (const [k, x] of A.nodes) members.set(x.frag, [...(members.get(x.frag) ?? []), k]);
   const frag = (k: string) => A.nodes.get(k)!.frag;
@@ -294,6 +295,9 @@ export function keepWhole(A: MScene, B: MScene, m0: NodeMap, forced: NodeMap = n
       if (x2 === undefined || x2 === x || !alike(x, y) || forced.has(x) || forced.has(x2) || frag(x2) === frag(x) || massOf(A.nodes.get(x)!).split('^')[0] === '6') return null;
       const y2 = m.get(x) ?? freeB.filter((b) => b !== more?.[1] && alike(x2, b)).sort((p, q) => B.nbr.get(p)!.length - B.nbr.get(q)!.length)[0];
       if (y2 === undefined || !alike(x2, y2)) return null;
+      // (an oxygen that ends up on phosphorus or sulfur is the alcohol's, its C–O bond broken, as in the Mitsunobu
+      // reaction: the acid's oxygen has no reason to go there)
+      if (onPorS(B, y2) && !onPorS(A, x2)) return null;
       const next: NodeMap = new Map(m);
       if (more) next.set(...more);
       next.set(x, y); next.set(x2, y2);
