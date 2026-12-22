@@ -105,7 +105,9 @@ export const TAG = {
   layout: 'CHEMILLUSTRATOR_LAYOUT',
   table: 'CHEMILLUSTRATOR_TABLE',
   tablePart: 'CHEMILLUSTRATOR_TABLE_PART',
-  /** The group a table is in, as a shape's tag has a shape's. */
+  /** The groups a structure's or scheme's picture's things are in on the slide (drawingGroups): its CDXML numbers its own from 1. */
+  drawingGroups: 'CHEMILLUSTRATOR_DRAWING_GROUPS',
+  /** The group a table is in (or a picture, chart or equation, where something else is stacked among its group's things), as a shape's tag has a shape's. */
   tableGroup: 'CHEMILLUSTRATOR_TABLE_GROUP',
   /** The file is a design (Design mode), not slides: it opens in Design mode again. */
   design: 'CHEMILLUSTRATOR_DESIGN',
@@ -273,6 +275,26 @@ function selGroup(doc: Doc, sel: Selection): number | undefined {
   for (const id of sel.arrows) gs.add(doc.arrows.get(id)?.grp);
   for (const id of sel.shapes) gs.add(doc.shapes.get(id)?.grp);
   return gs.size === 1 ? [...gs][0] : undefined;
+}
+
+/**
+ * The groups the things of a structure's or scheme's picture are in on the slide: for each, one of its things
+ * (`k` its kind, `id` its id here), the group's number, or the numbers of the groups round it, outermost
+ * first (`p`), its name, and whether PowerPoint has the group in more than one piece (`split`).
+ */
+function drawingGroups(doc: Doc, sel: Selection, split: ReadonlySet<number>): { k: string; id: number; p: number[]; name?: string; apart?: 1 }[] {
+  const out = new Map<string, { k: string; id: number; p: number[]; name?: string; apart?: 1 }>();
+  const lists: [string, Iterable<number>, Map<number, { grp?: number; grpPath?: number[]; grpName?: string }>][] = [['a', sel.atoms, doc.atoms], ['c', sel.captions, doc.captions], ['r', sel.arrows, doc.arrows], ['s', sel.shapes, doc.shapes]];
+  for (const [k, ids, m] of lists) {
+    for (const id of ids) {
+      const x = m.get(id);
+      if (x?.grp === undefined) continue;
+      const p = x.grpPath && x.grpPath.length > 1 && x.grpPath[0] === x.grp ? x.grpPath : [x.grp];
+      const key = p.join(' ');
+      if (!out.has(key)) out.set(key, { k, id, p, ...(x.grpName ? { name: x.grpName } : {}), ...(split.has(x.grp) ? { apart: 1 } : {}) });
+    }
+  }
+  return [...out.values()];
 }
 
 /** The group an animation's target is in, if any. */
@@ -1548,7 +1570,7 @@ class Writer {
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden));
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden, this.drawingGroupsTag(d, sel)));
         return;
       }
     }
@@ -1621,7 +1643,7 @@ class Writer {
     const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(part), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
     const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, shownCdxml, box));
     // (a picture's print, its SVG's and its PNG's: the drawing kept with it is used only while PowerPoint shows this picture)
-    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(obj ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
+    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(obj ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }), ...this.drawingGroupsTag(d, sel) });
     const png = this.addMedia(path, pic.png, 'png');
     const svg = this.addMedia(path, svgBytes, 'svg');
     const id = next();
@@ -1729,7 +1751,7 @@ class Writer {
     const click = p.link ? this.hlink(p.link) : '';
     const cNv = `<p:cNvPr id="${id}"${nameAttrs(name, p.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}`;
     const thing = this.thingTag(p);
-    const own = thing[TAG.thing] ? `<p:nvPr><p:custDataLst><p:tags r:id="${this.addTags(path, thing)}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>';
+    const own = Object.keys(thing).length ? `<p:nvPr><p:custDataLst><p:tags r:id="${this.addTags(path, thing)}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>';
     const turns = rotAttr(p.rot) + (flipsFreely(p) ? flipAttrs(p) : '');
     return `<p:graphicFrame><p:nvGraphicFramePr>${click ? `${cNv}>${click}</p:cNvPr>` : `${cNv}/>`}<p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>${own}</p:nvGraphicFramePr>` +
       `<p:xfrm${turns}><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
@@ -1742,7 +1764,7 @@ class Writer {
    * A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy), with
    * the ids its things have here (`ids`, ole-kept.ts oleIds) when no drawing of ours is kept with it.
    */
-  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string, hidden?: boolean): string {
+  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string, hidden?: boolean, groups: Record<string, string> = {}): string {
     const kept = this.olePart(k.bin, k);
     const part = kept ?? k.part!;
     if (kept) {
@@ -1754,8 +1776,8 @@ class Writer {
     const png = this.addMedia(path, k.picture, k.pictureExt);
     const svg = k.svg ? this.addMedia(path, k.svg, 'svg') : null;
     // (a drawing of ours kept with it carries its ids; else the ids are written for it)
-    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog) })
-      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog) }) : null;
+    const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin, prog), ...groups })
+      : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin, prog), ...groups }) : null;
     const descr = k.descr || alt;
     return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
@@ -2132,9 +2154,22 @@ class Writer {
   private splitGroups = new Set<number>();
   /** The shapes of the slide being written that something names, or that name something (namedShapes). */
   private named = new Set<number>();
-  /** The tag that says which shape this was, for one that something else on the slide names; none for the others. */
+  /** The tags that say which shape this was, for one that something else on the slide names, and its group, for one PowerPoint can't have in it; none for the others. */
   private thingTag(s: Shape | undefined): Record<string, string> {
-    return s && this.named.has(s.id) ? { [TAG.thing]: String(s.id) } : {};
+    if (!s) return {};
+    return {
+      ...(this.named.has(s.id) ? { [TAG.thing]: String(s.id) } : {}),
+      ...(s.kind !== 'table' && s.grp !== undefined && this.splitGroups.has(s.grp) ? { [TAG.tableGroup]: this.groupTag(s, s.grp) } : {}),
+    };
+  }
+  /** The tag's value that says which group a table or picture is in, and whether PowerPoint has that group in more than one piece. */
+  private groupTag(s: Shape, g: number): string {
+    return JSON.stringify({ g, ...(s.grpName ? { name: s.grpName } : {}), ...(this.splitGroups.has(g) ? { apart: 1 } : {}) });
+  }
+  /** The tag that says which of the slide's groups the things of a structure's or scheme's picture are in; none when they are in no group. */
+  private drawingGroupsTag(d: Doc, sel: Selection): Record<string, string> {
+    const groups = drawingGroups(d, sel, this.splitGroups);
+    return groups.length ? { [TAG.drawingGroups]: JSON.stringify(groups) } : {};
   }
 
   /** A picture from image data, cropped as given, with its Picture Format settings (`pic`) as PowerPoint's, and its alt text. */
@@ -2190,7 +2225,7 @@ class Writer {
       // a crystal structure keeps its data, so it opens in its window again
       const plate = pic?.plate ? { [TAG.plate]: JSON.stringify(pic.plate) } : {};
       const thing = this.thingTag(pic);
-      return Object.keys(t).length || pic?.plate || zoom || thing[TAG.thing] ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
+      return Object.keys(t).length || pic?.plate || zoom || Object.keys(thing).length ? this.addTags(from, { ...(Object.keys(t).length ? { [TAG.picture]: JSON.stringify({ v: 1, ...t }) } : {}), ...(orig ? { [TAG.pictureOrig]: dataUrl(orig.bytes, orig.mime) } : {}), ...plate, ...thing, ...(zoom ? { [TAG.zoom]: zoom.tag } : {}) }) : null;
     };
     if (baked) {
       // (the original kept is the file's own, an SVG as the SVG itself, not a drawing of it at one size: it comes back as
@@ -2409,7 +2444,7 @@ class Writer {
     // as saved (relink, pptx-read.ts), which keeps what PowerPoint has no place for)
     const tblEl = fragment(tbl);
     const pr = tblEl ? slideTablePrint(tblEl) : null;
-    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }), ...this.thingTag(s), ...(s.grp !== undefined ? { [TAG.tableGroup]: JSON.stringify({ g: s.grp, ...(s.grpName ? { name: s.grpName } : {}), ...(this.splitGroups.has(s.grp) ? { apart: 1 } : {}) }) } : {}) });
+    const tag = this.addTags(path, { [TAG.table]: JSON.stringify({ v: 1, key, tc: 1, table: t, ...(styled && s.color ? { lc: s.color } : {}), plain: tableText(t), rh: t.rows.map((_, r) => emu(lay.ys[r + 1] - lay.ys[r])), ...(s.name?.trim() && PPT_NAME.test(s.name.trim()) ? { nm: s.name.trim() } : {}), ...(pr ? { pt: pr.text, pf: pr.frame } : {}) }), ...this.thingTag(s), ...(s.grp !== undefined ? { [TAG.tableGroup]: this.groupTag(s, s.grp) } : {}) });
     const frame = { x1: s.x1, y1: s.y1 + lay.ys[0], x2: s.x1 + lay.width, y2: s.y1 + lay.ys[n] };
     out.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(s.name?.trim() || `Table ${id - 1}`, s.hidden)}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tag}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +

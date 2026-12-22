@@ -123,6 +123,51 @@ describe('PowerPoint ▸ a table in a group', () => {
     expect(table.grp).toBeDefined();
     expect([...d.shapes.values()].filter((x) => x.grp === table.grp).length).toBe(3);
   });
+
+  // (a structure in a slide's drawing: ethane drawn as two atoms and a bond, no value checked)
+  const structure = (d: Doc, x: number, grp: number, y = 100) => {
+    const a = d.addAtom(x, y, 6, { grp }), b = d.addAtom(x + 20, y, 6, { grp });
+    d.addBond(a.id, b.id);
+    return a.id;
+  };
+  const groupsAt = (d: Doc) => ({
+    atoms: [...d.atoms.values()].sort((p, q) => p.x - q.x).filter((_, i) => i % 2 === 0).map((a) => a.grp),
+    tables: [...d.shapes.values()].filter((s) => s.kind === 'table').sort((p, q) => p.x1 - q.x1).map((s) => s.grp),
+  });
+
+  it('two tables each grouped with a structure stay two groups, saved again too', async () => {
+    const bytes = await savedDeck([(d) => { for (const [g, x] of [[1, 100], [2, 400]]) { structure(d, x, g); d.addShape(tableShape(x + 60, { grp: g })); } }]);
+    const got = readPptx(bytes);
+    for (const deck of [got, readPptx(await resave(got))]) {
+      const { atoms, tables } = groupsAt(docsOf(deck)[0]);
+      expect(atoms).toEqual(tables);
+      expect(new Set(atoms).size).toBe(2);
+      expect(atoms).not.toContain(undefined);
+    }
+  });
+
+  it('structures in groups of their own stay in them, with something stacked among each group\'s things', async () => {
+    const bytes = await savedDeck([(d) => {
+      for (const [g, x] of [[3, 100], [7, 400]]) { d.addShape(square(x - 60, { grp: g })); d.addShape(square(x, { y1: 300, y2: 340 })); structure(d, x, g); d.addShape(tableShape(x + 60, { grp: g })); }
+    }]);
+    const { atoms, tables } = groupsAt(docsOf(readPptx(bytes))[0]);
+    expect(atoms).toEqual(tables);
+    expect(new Set(atoms).size).toBe(2);
+    expect(atoms).not.toContain(undefined);
+  });
+
+  it('a table grouped with an equation or a picture stays with it when something is stacked between them', async () => {
+    const math = { math: { tex: 'x^2', size: 18, color: '#000000', font: 'Arial' } } as Partial<Shape>;
+    for (const what of [math, {}]) {
+      const bytes = await savedDeck([(d) => { d.addShape(picture(100, { ...what, grp: 1, grpName: 'Results' })); d.addShape(square(250)); d.addShape(tableShape(400, { grp: 1, grpName: 'Results' })); }]);
+      const shapes = [...docsOf(readPptx(bytes))[0].shapes.values()];
+      const [pic, tb] = ['picture', 'table'].map((k) => shapes.find((s) => s.kind === k)!);
+      expect(tb.grp).toBeDefined();
+      expect([pic.grp, pic.grpName]).toEqual([tb.grp, 'Results']);
+      expect(shapes.find((s) => s.kind === 'geo')!.grp).toBeUndefined();
+    }
+  });
+
   it('is grouped as in PowerPoint: two groups of a table and a text box, and one of two tables', () => {
     const cell = '<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>';
     const group = (id: number, inner: string) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="Group ${id - 1}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${inner}</p:grpSp>`;
@@ -223,6 +268,21 @@ describe('PowerPoint ▸ a connector between pictures, a table and an equation',
     expect(p.from).toBeDefined();
     expect(p.tail.y).toBeCloseTo(was.tail.y + 50, 0);
     expect(p.head.y).toBeCloseTo(was.head.y, 0);
+  });
+
+  it('opens with an end whose saved side is missing or no side, stuck to nothing', async () => {
+    const files = unzipSync(await savedDeck([(d) => { const a = d.addShape(picture(100)), b = d.addShape(picture(400)); join2(d, a.id, b.id); }]));
+    // (the side is in the connector's own tag and in the slide's list of what names what)
+    const tags = Object.keys(files).filter((n) => n.startsWith('ppt/tags/') && strFromU8(files[n]).includes('&quot;port&quot;:1'));
+    expect(tags.length).toBeGreaterThan(1);
+    for (const port of ['&quot;port&quot;:0.5', '&quot;ports&quot;:1']) {
+      const bad = Object.fromEntries(tags.map((n) => [n, strToU8(strFromU8(files[n]).replaceAll('&quot;port&quot;:1', port))]));
+      const got = readPptx(zipSync({ ...files, ...bad }));
+      const r = [...docsOf(got)[0].arrows.values()][0];
+      expect([r.from, r.to?.port]).toEqual([undefined, 3]);
+      expect(Number.isFinite(r.tail.x)).toBe(true);
+      expect((await resave(got)).length).toBeGreaterThan(0);
+    }
   });
 
   it('tags only the pictures something is stuck to', async () => {

@@ -11469,7 +11469,7 @@ function printSource(tab: Tab): PrintSource | null {
           keyed.forEach(([i, k], j) => {
             pages.push({ html: o.frame ? got.svgs[j].replace(/<\/svg>$/, `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" fill="none" stroke="#000000" stroke-width="1"/></svg>`) : got.svgs[j], w: W, h: H });
             // a slide's comments after its last keyframe
-            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
+            if (withComments && k === pagesOf(i).length - 1 && commentsOf(i).length) for (const html of commentPagesSvg({ w: W, h: H }, i + firstSlideNumber(deck.settings), commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: W, h: H });
           });
           return { pages, note: missedNote(got.missed) };
         }
@@ -11477,7 +11477,7 @@ function printSource(tab: Tab): PrintSource | null {
         const paper = PAPERS[o.paper === 'setup' ? defaultPaper(navigator.language) : o.paper] ?? PAPERS.letter;
         if (o.slideLayout === 'outline') {
           const font = m.bodyFont || 'Arial';
-          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + 1, ...slideOutline(deck.docOf(i)) })), (t, k) => measureText(t, k, font), font);
+          const pages = outlinePagesSvg(paper, list.map((i) => ({ no: i + firstSlideNumber(deck.settings), ...slideOutline(deck.docOf(i)) })), (t, k) => measureText(t, k, font), font);
           return { pages: pages.map((html) => ({ html, w: paper.w, h: paper.h })) };
         }
         const got = await slides(list.map((i): [number, number] => [i, 0]));
@@ -11487,7 +11487,7 @@ function printSource(tab: Tab): PrintSource | null {
           const pages: { html: string; w: number; h: number }[] = [];
           list.forEach((i, j) => {
             pages.push({ html: notesPageSvg(m, deck.size, firsts[j], deck.slides[i].notes, i + firstSlideNumber(deck.settings), measure, placeSvg), w: size.w, h: size.h });
-            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + 1, commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
+            if (withComments && commentsOf(i).length) for (const html of commentPagesSvg(size, i + firstSlideNumber(deck.settings), commentsOf(i), measure, m.bodyFont || 'Arial')) pages.push({ html, w: size.w, h: size.h });
           });
           return { pages, note: missedNote(got.missed) };
         }
