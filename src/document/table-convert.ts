@@ -78,8 +78,11 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   for (let p = first; p <= last; p++) if (p > first && continuesLine(paras[p - 1], paras[p])) whole[whole.length - 1].push(p); else whole.push([p]);
   const line = (p: number): ParaStyle => ({ soft: true, xe: paras[p].xe, ta: paras[p].ta });
   const cut = (r: TextRun[]) => rt.normalizeRuns(r).filter((x) => x.text);
+  // (the line breaks kept in a cell keep their tracked change: rejecting one put in takes it out again)
+  const breaks: TextRun[] = [];
+  for (const r of t.runs) for (const ch of r.text) if (ch === '\n') breaks.push({ ...r, text: ch });
   if (ch === '\n') {
-    const cells = whole.map((ps): Cut => ({ runs: cut(ps.flatMap((p, i) => [...(i ? [{ text: '\n' }] : []), ...parts[p]])), ps: paras[ps[0]], more: ps.slice(1).map(line) }));
+    const cells = whole.map((ps): Cut => ({ runs: cut(ps.flatMap((p, i) => [...(i ? [breaks[p - 1]] : []), ...parts[p]])), ps: paras[ps[0]], more: ps.slice(1).map(line) }));
     const n = Math.max(1, Math.min(MAX_COLUMNS, Math.floor(opts.cols ?? 1) || 1));
     for (let i = 0; i < cells.length; i += n) rows.push(cells.slice(i, i + n));
   } else {
@@ -89,9 +92,10 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
       for (const p of ps) {
         const [head, ...rest] = cutRuns(parts[p], ch, MAX_COLUMNS - Math.max(0, cells.length - 1));
         const at = cells[cells.length - 1];
-        if (at) { at.runs = cut([...at.runs, { text: '\n' }, ...head]); at.more.push(line(p)); } else cells.push({ runs: head, ps: paras[p], more: [] });
+        if (at) { at.runs.push(breaks[p - 1]); for (const r of head) at.runs.push(r); at.more.push(line(p)); } else cells.push({ runs: head, ps: paras[p], more: [] });
         for (const runs of rest) cells.push({ runs, ps: { ...paras[ps[0]], xe: undefined, ta: undefined }, more: [] });
       }
+      for (const c of cells) if (c.more.length) c.runs = cut(c.runs);
       return cells;
     });
   }
@@ -274,7 +278,9 @@ function tableParas(t: DocText, tab: TableData, sep: Separator, N: ParaStyle): (
         // (a cell after the first goes on in the paragraph of the one before: its first paragraph's bookmarks go there)
         const [head, ...more] = p.paras;
         const last = lineParas[lineParas.length - 1];
-        if (i > 0 || !last) lineParas.push(...p.paras);
+        // (a line after a line break goes on in the row's paragraph, so it looks as that does: its list, alignment, indents)
+        if (i > 0 && last && head?.soft) lineParas.push(cleanPara({ ...last, soft: true, cont: last.list ? true : undefined, startAt: undefined, restart: undefined, marks: head.marks }), ...more);
+        else if (i > 0 || !last) lineParas.push(...p.paras);
         else {
           if (head?.marks) lineParas[lineParas.length - 1] = { ...last, marks: [...new Set([...(last.marks ?? []), ...head.marks])] };
           lineParas.push(...more);

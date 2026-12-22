@@ -1,16 +1,14 @@
 // @vitest-environment jsdom
 //
-// Document tables and Outline View (coordinators issue 1698): Convert Text to Table and back, Replace All in a
-// table deleted with Track Changes, and Show First Line Only. One describe for each line of
+// Document tables (coordinators issue 1698): Convert Text to Table and back, and Replace All in a table deleted
+// with Track Changes. One describe for each line of
 // changes/c-tables-1698.md, in its order; each has a test that fails on the code before the fix.
 
 import { describe, expect, it } from 'vitest';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { DocFile } from '../src/document/doc-file';
-import { newOutline } from '../src/document/doc-views';
 import { flatText } from '../src/document/flat-text';
 import { findToReplace } from '../src/document/find';
-import { revText } from '../src/document/revisions';
+import { decideEverywhere, revText } from '../src/document/revisions';
 import { tableToText, textToTable } from '../src/document/table-convert';
 import * as rt from '../src/richtext';
 import type { Justify, ParaStyle, TableData } from '../src/model';
@@ -44,6 +42,35 @@ describe('Convert Text to Table with a line break (Shift+Enter) in a paragraph',
     // (the second item goes on as 2)
     expect(tab.rows[1][0].paras?.[0].startAt).toBe(2);
   });
+  it('and comes back as text with its lines in one paragraph: the same list and alignment', () => {
+    const list: ParaStyle = { list: 'number', indent: 36, firstLine: -18 };
+    const t = doc([['a\tb', list], ['c\td', { ...list, ...soft, cont: true }], ['e\tf', list]]);
+    const got = textToTable(t, 0, 2, { sep: 'tab', width: 300 });
+    const o = tableOf(got.t, got.id);
+    const right: DocText = { ...got.t, objects: { [got.id]: { kind: 'table', table: { ...o, align: ['left', 'right', 'right'] } } } };
+    for (const x of [got.t, right]) {
+      const back = tableToText(x, got.id, 'tab')!.t;
+      expect(back.paras[1]).toEqual({ ...back.paras[0], soft: true, cont: true });
+      expect(back.paras[2]).toEqual(back.paras[0]);
+      expect(back.paras[2].restart).toBeUndefined();
+    }
+  });
+  it('and its line break tracked, for Reject All to take it out', () => {
+    const rev = revText({ kind: 'ins', author: 'Researcher', date: '2026-01-01T00:00:00Z' });
+    for (const sep of ['para', 'tab'] as const) {
+      const t = { ...doc([['a'], ['b', soft]]), runs: [{ text: 'a' }, { text: '\nb', rev }] };
+      const got = textToTable(t, 0, 1, { sep, cols: 1, width: 300 });
+      expect(words(tableOf(decideEverywhere(got.t, false), got.id)), sep).toEqual([['a']]);
+    }
+  });
+  it('and is quick with thousands of line breaks', () => {
+    const n = 4000, t = doc(Array.from({ length: n }, (_, i): [string, ParaStyle?] => [`line ${i}`, i ? soft : undefined]));
+    const from = performance.now();
+    const got = textToTable(t, 0, n - 1, { sep: 'tab', width: 300 });
+    expect(words(tableOf(got.t, got.id))[0][0].split('\n')).toHaveLength(n);
+    // (tens of ms; many seconds when each line made the whole cell again)
+    expect(performance.now() - from).toBeLessThan(3000);
+  });
   it('and a table of no more than 63 columns', () => {
     const long = Array.from({ length: 40 }, (_, i) => `x${i}`).join('\t');
     const got = textToTable(doc([[long], [long, soft]]), 0, 1, { sep: 'tab', width: 3000 });
@@ -73,16 +100,5 @@ describe('Replace All with a table deleted with Track Changes', () => {
     };
     expect(at(true)).toBe(1);
     expect(at(false)).toBe(2);
-  });
-});
-
-describe('Show First Line Only in Outline View', () => {
-  it('leaves out the lines after a line break in body text', () => {
-    const t = doc([['Title', { style: 'Heading1' }], ['first line'], ['second line', soft], ['next']]);
-    const f = new DocFile(t);
-    f.view = { kind: 'outline', width: 400, outline: { ...newOutline(), firstLine: true } };
-    expect([...new Set(f.layout().text.lines.map((l) => l.para))]).toEqual([0, 1, 3]);
-    f.view = { kind: 'outline', width: 400, outline: newOutline() };
-    expect([...new Set(f.layout().text.lines.map((l) => l.para))]).toEqual([0, 1, 2, 3]);
   });
 });

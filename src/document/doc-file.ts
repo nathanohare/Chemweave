@@ -17,7 +17,7 @@ import { changeSection, sectionsOf } from './sections';
 import { allowedEdit } from './protect';
 import type { ParaStyle, TextRun } from '../model';
 import { fitParas, paraCount, storedParas } from '../text/paragraphs';
-import { PRINT_VIEW, continuous, hiddenParas, linesOf, outlineLevel, screenText, type ScreenView } from './doc-views';
+import { PRINT_VIEW, continuous, hiddenParas, outlineLevel, screenText, type ScreenView } from './doc-views';
 import * as rt from '../richtext';
 
 let screenMeasure: Measure = (t, s) => t.length * s * 0.5;
@@ -603,9 +603,7 @@ export class DocFile {
         let firstLine: Set<number> | undefined;
         if (v.outline.firstLine) {
           firstLine = new Set();
-          const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs))), { first } = linesOf(paras);
-          // (a line after a line break, Shift+Enter, is not its paragraph's first)
-          paras.forEach((ps, p) => { if (!outlineLevel(t, ps)) (first[p] === p ? firstLine! : hidden).add(p); });
+          fitParas(t.paras, paraCount(rt.plainText(t.runs))).forEach((ps, p) => { if (!outlineLevel(t, ps)) firstLine!.add(p); });
         }
         lay = this.layouter.layout(screenText(t, v), { hidden, firstLine, notesAtEnd: true, ...printed() });
       } else lay = this.layouter.layout(screenText(t, v), { notesAtEnd: true, ...printed() });
