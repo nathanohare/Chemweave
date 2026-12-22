@@ -1900,6 +1900,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     /** The keyboard stays with the window, or it would go to the drawing behind it (Delete, Ctrl+Z). */
     const keepKeyboard = () => { if (!d.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }); } };
 
+    // (the level or connector pressed gets the keyboard, so the arrow keys move that one; a name being typed keeps it)
+    const takeKeyboard = (handle: string) => {
+      const at = document.activeElement;
+      if (at !== selNameField.el && at !== activePathField.el) svgOverlay.querySelector<SVGGElement>(handle)?.focus({ preventScroll: true });
+    };
+
     const handleStateClick = (hitPath: number, hitCol: number) => {
       read();
       if (spanMode) {
@@ -1964,6 +1970,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             moved: false,
             baseTfm: tfm,
           };
+          takeKeyboard(`[data-span-kind="${sk}"]`);
           try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
           renderOverlay();
           return;
@@ -1995,6 +2002,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
               moved: false,
               baseTfm: tfm,
             };
+            takeKeyboard(`[data-span-kind="${sp.kind}"]`);
             try { svgOverlay.setPointerCapture?.(e.pointerId); } catch { /* synthetic event in tests */ }
             renderOverlay();
             return;
@@ -2009,8 +2017,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const typing = document.activeElement;
       if (spanMode || hit.path !== lastJ || hit.col !== activeCol || (typing !== selNameField.el && typing !== activePathField.el)) finishTyped();
       keepKeyboard();
-      // (another level or handle had the keyboard: it goes to the level pressed, which the arrow keys then move)
-      if (svgOverlay.contains(document.activeElement)) svgOverlay.querySelector<SVGGElement>(`[data-hit-path="${hit.path}"][data-hit-col="${hit.col}"]`)?.focus({ preventScroll: true });
+      takeKeyboard(`[data-hit-path="${hit.path}"][data-hit-col="${hit.col}"]`);
       if (spanMode) {
         handleStateClick(hit.path, hit.col);
         return;
