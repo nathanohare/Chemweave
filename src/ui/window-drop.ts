@@ -164,7 +164,7 @@ export function keyNotForPage(e: Event, parts = ''): boolean {
 }
 
 /**
- * Whether a key belongs to a modal window over `part` (a menu, a pane's list, a slide show), not to
+ * Whether a key belongs to a modal window over `part` (a menu, a pane's list), not to
  * `part`: one is open that doesn't hold it, or the key was pressed in another one than holds it.
  * A menu or pane that listens on the whole page asks this first, so Esc in a window closes that
  * window and not what is under it.

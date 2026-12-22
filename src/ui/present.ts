@@ -24,10 +24,10 @@ import { followLink } from './links-ui';
 import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
 import { ask } from './ask';
+import { modalWindowOpen } from './window-drop';
 import { clockText } from '../deck/show-link';
 import { Recorder } from '../deck/narration';
 import { paintSlide } from '../deck/slide-view';
-import { keyForWindowOver } from './window-drop';
 
 const NOTES_KEY = 'chem-illustrator.rehearse-notes';
 /** How long the end of a rehearsal waits for the recordings to finish (ms). */
@@ -609,8 +609,10 @@ export class Presenter {
   }
 
   private onKey(e: KeyboardEvent): void {
-    // (a question asked over the show, a modal window, has its own keys)
-    if (!this.root || systemShortcut(e) || keyForWindowOver(e, this.root)) return;
+    if (!this.root || systemShortcut(e)) return;
+    // (but a question over the show, whether to open a link's file, has the keys until it is answered;
+    // a tool window left open behind the show has none of them)
+    if (modalWindowOpen()) return;
     // every key belongs to the show while it runs
     e.preventDefault();
     e.stopPropagation();

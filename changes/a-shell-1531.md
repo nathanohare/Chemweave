@@ -6,7 +6,7 @@ Fixed: Customize Toolboxes: the first click after typing a fly-out's name, on De
 Fixed: Customize Toolboxes: for a custom fly-out, Reset This Fly-out is now Empty This Fly-out, and says that it emptied the fly-out; the grid keeps its size.
 Fixed: Toolboxes: after a toolbox is made, shown, hidden or deleted, Lock All Toolboxes or Unlock All Toolboxes in the right-click menu goes by the toolboxes that are showing.
 Fixed: Toolboxes: a renamed toolbox's right-click menu uses its new name.
-Fixed: Dialog boxes: with a dialog box open over a slide show, a menu, a tip, a new file's template window or the energy diagram settings, Esc goes to the dialog box instead of what is under it, and so does every other key over a slide show.
+Fixed: Dialog boxes: with a dialog box open over a menu, a tip, a new file's template window or the energy diagram settings, Esc goes to the dialog box instead of what is under it.
 Fixed: Typing and Proofing: after a replacement is removed with ×, the keyboard focus goes to the next one instead of leaving the window.
 Fixed: Typing and Proofing: on a Mac, the key names say Cmd instead of Ctrl.
 Fixed: Inspect Element: the arrow keys no longer move sliders or change option buttons outside dialog boxes while inspecting.
