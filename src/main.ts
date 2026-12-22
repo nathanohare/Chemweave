@@ -148,7 +148,7 @@ import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
 import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation';
 import { solid } from './deck/background';
-import { pictureFormat } from './ui/picture-dialog';
+import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
@@ -9823,7 +9823,7 @@ function cropPicture(): void {
 
 /**
  * Picture Format…: the selected pictures' corrections, colours, see-through, Remove Background
- * and shape; the first one's crop too (cropping to proportions keeps its width).
+ * and shape; proportions chosen, and Reset Picture, go to each of them (its width kept).
  */
 async function formatPicture(): Promise<void> {
   const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture' && !!x.src && !x.chart && !x.math && !x.video);
@@ -9832,15 +9832,10 @@ async function formatPicture(): Promise<void> {
   const here = sameDrawing('The picture format', 'applied');
   const got = await pictureFormat({ src: p.src!, fx: p.fx, crop: p.crop, w: Math.abs(p.x2 - p.x1), h: Math.abs(p.y2 - p.y1), count: pics.length });
   if (!got || here.left()) return;
-  doc.edit('Picture Format', () => {
-    for (const x of pics) doc.updateShape(x.id, { fx: got.fx && structuredClone(got.fx) });
-    // (proportions chosen change its height even when the crop stays as it was)
-    if (got.crop || got.aspect) {
-      const c = got.crop;
-      const x1 = Math.min(p.x1, p.x2), y1 = Math.min(p.y1, p.y2), w = Math.abs(p.x2 - p.x1);
-      doc.updateShape(p.id, { ...(c ? { crop: c.l || c.t || c.r || c.b ? c : undefined } : {}), ...(got.aspect ? { x1, y1, x2: x1 + w, y2: y1 + w / got.aspect } : {}) });
-    }
-  });
+  // (each picture's own proportions, for the ones that go back to them or are cropped to others)
+  const own = await Promise.all(pics.map((x, i) => (i && (got.reset || got.ratio) ? loadImage(x.src!).then((m) => ({ w: m.naturalWidth, h: m.naturalHeight }), () => undefined) : undefined)));
+  if (here.left()) return;
+  applyPictureFormat(doc, pics, got, own);
   // (changed(): the file shows as having unsaved changes, and AutoSave and Close know of them)
   editor.changed();
   stylePanel.refresh();
@@ -13627,11 +13622,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
-  const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
-  if (p?.kind === 'drawing') return drawn(p.doc);
-  // (with its HTML when that is asked for, where the browser gives it: a box's copy is known by the mark in it, DocMode.isClip)
-  const withHtml = !e && text && wantHtml ? p ?? await readWebClipboard(true) : null;
-  if (text) return { text, ...(withHtml?.kind === 'text' && withHtml.html ? { html: withHtml.html } : {}) };
+  // (with its HTML when that is asked for, where the browser gives it: this window's copy is known by the mark in it, DocMode.isClip)
+  const seen: { html?: string } | undefined = !e && text && wantHtml ? {} : undefined;
+  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
+  if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
 }
@@ -13769,7 +13765,7 @@ const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-lib
 /** What makes the file showing hard to use with a screen reader or to read. */
 function accessibilityIssues(): Issue[] {
   if (sheetActive()) return ws.active.book ? checkWorkbook(ws.active.book) : [];
-  if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t, t.pageColor) : []; }
+  if (docActive()) { const f = docMode.file; return f ? checkDocument(f.t, f.t.pageColor, f.printLayout().pages) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') {
     const out: Issue[] = [];
@@ -13791,6 +13787,7 @@ function goToIssue(p: IssuePlace): void {
   if (docActive()) {
     if (p.kind === 'doc-object') docMode.goToObject(p.id);
     else if (p.kind === 'doc-para') docMode.revealPara(p.para);
+    else if (p.kind === 'doc-hf') docMode.revealHf(p.section, p.key, p.id);
     return;
   }
   if (p.kind !== 'drawing') return;
@@ -13833,7 +13830,7 @@ const accessibility = new AccessibilityPane({
   goTo: goToIssue,
   fixAlt: async (p) => {
     if (sheetActive()) return sheetMode.altText();
-    if (docActive()) return p.kind === 'doc-object' ? docMode.altText(p.id) : false;
+    if (docActive()) return (p.kind === 'doc-object' || p.kind === 'doc-hf') && p.id !== undefined ? docMode.altText(p.id) : false;
     return drawingAltText();
   },
 });

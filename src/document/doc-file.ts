@@ -3,7 +3,7 @@
 // Undo history and place.
 
 import type { Measure, TextFrame } from '../text/layout';
-import { TextEditing, type ChangeKind } from '../text/editing';
+import { TextEditing, type ChangeKind, type EditMark } from '../text/editing';
 import { documentMeasure } from '../text/font-measure';
 import { cellMargins } from './table-styles';
 import { DocLayouter, boxTextTop, movedLayout, type DocLayout } from './doc-layout';
@@ -244,6 +244,18 @@ export class DocFile {
     };
     this.box = box;
     return ed;
+  }
+
+  /** The document's text, steps of Undo and Redo and count of changes as they are now, for goBack. */
+  mark(): { ed: EditMark; edits: number } {
+    return { ed: this.ed.mark(), edits: this.edits };
+  }
+
+  /** Back to `m`, as if nothing had been done since: Redo and the unsaved mark too. */
+  goBack(m: { ed: EditMark; edits: number }): void {
+    // (going back is told as a change, which counts one)
+    this.edits = m.edits - 1;
+    this.ed.goBack(m.ed);
   }
 
   /** Make a change the protection would turn away (stopping it, once its password is given). */

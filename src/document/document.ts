@@ -721,6 +721,39 @@ export function noteStyle(t: Pick<DocText, 'styles'>): NamedStyle {
 // ---------------------------------------------------------------- defaults
 
 /** Paper sizes in points. */
+/** The least and the most width and height of a page, in points (0.1 in and 22 in, Word's own limits). */
+export const MIN_PAPER = 7.2, MAX_PAPER = 1584;
+
+/** The least width and height of the text on a page: what the layout uses when the margins leave less. */
+export const MIN_TEXT = 36;
+
+/**
+ * Whether a page's new paper, margins and columns leave room for its text (each column of it), with
+ * its header and footer on the page. One that had less before (a file made elsewhere) can still be
+ * changed, as long as it doesn't get worse.
+ */
+export function pageFits(was: PageSetup, now: PageSetup): boolean {
+  return pageRefusal(was, now) === null;
+}
+
+/** Why pageFits refuses a page, to be shown; null when it doesn't. */
+export function pageRefusal(was: PageSetup, now: PageSetup): string | null {
+  const room = (p: PageSetup): number[] => {
+    const n = Math.max(1, Math.min(4, Math.round(p.cols ?? 1)));
+    const gaps = n > 1 ? Math.max(0, p.colGap ?? COL_GAP) * (n - 1) : 0;
+    return [(p.w - p.left - p.right - gaps) / n - MIN_TEXT, p.h - p.top - p.bottom - MIN_TEXT, p.h - p.header, p.h - p.footer];
+  };
+  const a = room(was), b = room(now);
+  const bad = b.findIndex((x, i) => x < Math.min(0, a[i]) - 0.01);
+  return bad < 0 ? null : bad < 2 ? PAGE_NO_ROOM : HF_OFF_PAGE;
+}
+
+/** Said when Page Setup refuses a page its header or footer would be off. */
+export const HF_OFF_PAGE = 'These settings put the header or footer off the page: its distance from the edge can be no more than the height of the page.';
+
+/** Said when Page Setup refuses a page with no room for its text. */
+export const PAGE_NO_ROOM = 'These settings leave no room for the text: leave at least 0.5 in between the margins, and for each column.';
+
 export const LETTER = { w: 612, h: 792 };
 export const A4 = { w: 595.3, h: 841.9 };
 export const INCH = 72;
