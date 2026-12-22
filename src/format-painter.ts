@@ -21,7 +21,8 @@ import { paraAt, paraRange } from './text/paragraphs';
 // duplicate-ok: what the brush copies, not what the SI preview's Format compares, which has other keys
 export const PARA_LOOK_KEYS = ['list', 'level', 'align', 'spaceBefore', 'spaceAfter', 'indent', 'style', 'firstLine', 'line', 'keepNext', 'keepLines', 'noWidow', 'noHyphen', 'indentRight', 'linePt', 'lineRule', 'tabs', 'scheme', 'bullet', 'numType', 'border', 'shade'] as const;
 
-export type RunLook = Pick<TextRun, (typeof rt.RUN_LOOK_KEYS)[number]>;
+/** (wfx, wrx, pfx: the part of them that is look, rt.keptLook) */
+export type RunLook = Pick<TextRun, (typeof rt.RUN_LOOK_KEYS)[number] | 'wfx' | 'wrx' | 'pfx'>;
 export type ParaLook = Pick<ParaStyle, (typeof PARA_LOOK_KEYS)[number]>;
 
 /** The look of some text: its characters', and its paragraph's when that was picked too. */
@@ -55,13 +56,13 @@ function wholeLook(keys: readonly string[], look: object): Record<string, unknow
   return out;
 }
 
-export const runLook = (s: rt.RunStyle): RunLook => pick(s as TextRun, rt.RUN_LOOK_KEYS);
+export const runLook = (s: rt.RunStyle): RunLook => ({ ...pick(s as TextRun, rt.RUN_LOOK_KEYS), ...rt.keptLook(s) });
 export const paraLook = (p: ParaStyle): ParaLook => pick(p, PARA_LOOK_KEYS);
 
 /** Give a stretch of text a look: each character keeps its words, links and so on. Figures in the text are left as they are. */
 export function paintRuns(runs: TextRun[], start: number, end: number, look: RunLook): TextRun[] {
   if (end <= start) return runs;
-  const mid = rt.sliceRuns(runs, start, end).map((r) => (r.obj !== undefined ? r : relook(r, rt.RUN_LOOK_KEYS, look)));
+  const mid = rt.sliceRuns(runs, start, end).map((r) => (r.obj !== undefined ? r : relook(r, rt.CLEARED, { ...look, wfx: undefined, wrx: undefined, pfx: undefined, ...rt.relookKept(r, look) })));
   return rt.normalizeRuns(rt.replaceRange(runs, start, end, mid));
 }
 

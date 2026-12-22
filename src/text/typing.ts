@@ -56,7 +56,7 @@ function autoLink(ed: TextEditing, end: number): void {
   const link = typedLink(word);
   if (!link || linkOfChar(ed.t.runs, from) !== undefined) return;
   const to = from + typedLinkLength(word);
-  ed.linkRange(from, to, link);
+  ed.linkRange(from, to, link, true);
 }
 
 export interface TypingPrefs {

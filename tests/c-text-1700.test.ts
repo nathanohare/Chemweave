@@ -1,0 +1,111 @@
+// Document text and Format Painter: low-severity faults of batch 1700.
+
+import { describe, expect, it } from 'vitest';
+import { handLooks, withLooks } from '../src/design/frame-labels';
+import { similarRanges } from '../src/document/goto';
+import { paintRuns, runLook } from '../src/format-painter';
+import type { TextRun } from '../src/model';
+import * as rt from '../src/richtext';
+import { TextEditing } from '../src/text/editing';
+import { Speller } from '../src/text/spelling';
+import { afterTyping, DEFAULT_TYPING } from '../src/text/typing';
+
+const measure = (text: string, size: number) => text.length * size * 0.5;
+
+describe('an address made of two formulas', () => {
+  const typed = (text: string, runs: TextRun[] = [{ text: '' }]) => {
+    const ed = new TextEditing({ runs }, {}, measure, 10);
+    ed.onTyped = (t) => afterTyping(ed, t, DEFAULT_TYPING);
+    ed.setCaret(rt.plainText(runs).length);
+    for (const c of text) ed.type(c);
+    return ed;
+  };
+  it('is on the line once it is a link, in the same step of Undo', () => {
+    const ed = typed('Fe3O4@SiO2.com ');
+    const link = ed.t.runs.filter((r) => r.link);
+    expect(rt.plainText(link)).toBe('Fe3O4@SiO2.com');
+    expect(link.some((r) => r.sub || r.sup || r.formula)).toBe(false);
+    ed.undo();
+    expect(ed.t.runs.some((r) => r.link)).toBe(false);
+    expect(ed.text).toBe('Fe3O4@SiO2.com ');
+  });
+  it('keeps an address raised as a whole raised', () => {
+    const ed = typed(' ', [{ text: 'www.example.org', sup: true }]);
+    expect(ed.t.runs[0]).toMatchObject({ text: 'www.example.org', sup: true, link: expect.stringContaining('www.example.org') });
+  });
+});
+
+describe('text effects kept from Word and PowerPoint, painted', () => {
+  const GLOW = '<w14:glow w14:rad="63500"><w14:srgbClr w14:val="FF0000"/></w14:glow>';
+  const BORDER = '<w:bdr w:val="single" w:sz="4"/>', RTL = '<w:rtl/>', DOT = '<w:em w:val="dot"/>';
+  const word: TextRun = { text: 'glow', bold: true, wfx: GLOW, wrx: JSON.stringify({ c: '<w:webHidden/>', e: BORDER, g: RTL + DOT }) };
+  it('go with the look, without what is not look', () => {
+    const out = paintRuns([{ text: 'plain' }], 0, 5, runLook(word));
+    expect(out).toEqual([{ text: 'plain', bold: true, wfx: GLOW, wrx: JSON.stringify({ e: BORDER, g: DOT }) }]);
+  });
+  it('are taken off by a plain look, the direction staying', () => {
+    const [r] = paintRuns([word], 0, 4, runLook({ italic: true }));
+    expect(r).toEqual({ text: 'glow', italic: true, wrx: JSON.stringify({ c: '<w:webHidden/>', g: RTL }) });
+  });
+  it('are put in the order of the file beside what the text has', () => {
+    const own: TextRun = { text: 'x', wrx: JSON.stringify({ g: RTL }) };
+    expect(paintRuns([own], 0, 1, runLook(word))[0].wrx).toBe(JSON.stringify({ e: BORDER, g: RTL + DOT }));
+  });
+  it('do the same on slides', () => {
+    const fill = '<a:gradFill/>';
+    const from: TextRun = { text: 'a', pfx: JSON.stringify({ a: ' altLang="fr-FR"', fill, c: null }) };
+    const to: TextRun = { text: 'b', pfx: JSON.stringify({ a: ' altLang="de-DE"', fx: '<a:effectLst/>' }) };
+    const [r] = paintRuns([to], 0, 1, runLook(from));
+    expect(JSON.parse(r.pfx!)).toEqual({ a: ' altLang="de-DE"', fill, c: null });
+    expect(JSON.parse(paintRuns([to], 0, 1, runLook({}))[0].pfx!)).toEqual({ a: ' altLang="de-DE"' });
+  });
+  it('take no harm from kept text that cannot be read', () => {
+    for (const bad of ['"abc"', '[1]', '5', '{', 'null']) {
+      expect(paintRuns([{ text: 'a', wrx: bad, pfx: bad }], 0, 1, runLook({ wrx: bad, pfx: bad, bold: true }))).toEqual([{ text: 'a', bold: true }]);
+    }
+  });
+});
+
+describe('Select Text with Similar Formatting', () => {
+  const at0 = (runs: TextRun[]) => similarRanges(runs, 0, () => ({}), true);
+  it('tells kinds of underline, their colors, double strikethrough and raised text apart', () => {
+    const looks: [Partial<TextRun>, Partial<TextRun>][] = [
+      [{ underline: true, ukind: 'double' }, { underline: true }],
+      [{ underline: true, ucolor: '#ff0000' }, { underline: true }],
+      [{ strike: true, dstrike: true }, { strike: true }],
+      [{ raise: 3 }, {}],
+    ];
+    for (const [a, b] of looks) expect(at0([{ text: 'aa', ...a }, { text: 'bb', ...b }, { text: 'cc', ...a }])).toEqual([[0, 2], [4, 6]]);
+  });
+  it('takes no notice of the kind of an underline that is off, or of single by name', () => {
+    expect(at0([{ text: 'aa', ukind: 'double', ucolor: '#ff0000', dstrike: true }, { text: 'bb' }])).toEqual([[0, 4]]);
+    expect(at0([{ text: 'aa', underline: true, ukind: 'single' }, { text: 'bb', underline: true }])).toEqual([[0, 4]]);
+  });
+});
+
+describe('looks set by hand on a label of a diagram drawn again', () => {
+  it('keep the kind of underline, double strikethrough and raised position', () => {
+    const hand = { underline: true, ukind: 'double', ucolor: '#ff0000', strike: true, dstrike: true, raise: 2 };
+    expect(withLooks([{ text: 'TS1', size: 12 }], handLooks([{ text: 'TS1', size: 10, ...hand }], [{ text: 'TS1', size: 10 }]))).toEqual([{ text: 'TS1', size: 12, ...hand }]);
+  });
+});
+
+describe('a word with a superscript reference number', () => {
+  const sp = new Speller({ english: 'reaction\nthe\nbased\n', chemistry: '', lab: '' });
+  /** The words underlined in a text whose raised characters stand between ^ and ^. */
+  const wrong = (s: string) => {
+    const up: boolean[] = []; let text = '', on = false;
+    for (const c of s) { if (c === '^') on = !on; else { up.push(on); text += c; } }
+    return sp.misspelled(text, (i) => up[i]).map(([a, b]) => text.slice(a, b));
+  };
+  it('is checked without it', () => {
+    expect(wrong('the reacton^1^')).toEqual(['reacton']);
+    expect(wrong('the reacton^1,2^, the')).toEqual(['reacton']);
+    expect(wrong('the reacton.^3^ the')).toEqual(['reacton']);
+    expect(wrong('the reacton¹')).toEqual(['reacton']);
+    expect(wrong('the reaction^12^ the reaction^1^-based')).toEqual([]);
+  });
+  it('leaves units, hybridization, charges and names with figures alone', () => {
+    for (const s of ['xqz^3^', 'Csp^3^', 'qwertz^2+^', 'qwertz2', 'qwertz^2^x', 'qwertz^−1^']) expect([s, wrong(s)]).toEqual([s, []]);
+  });
+});

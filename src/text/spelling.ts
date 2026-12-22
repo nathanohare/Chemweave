@@ -125,6 +125,27 @@ function worthChecking(word: string): boolean {
   return !isAbbreviation(core); // MeCN, EtOAc
 }
 
+/** Characters a reference mark after a word is made of (text¹, text¹,², text*). */
+const MARK = /[\d,*†‡§¶⁰¹²³⁴-⁹]/;
+/** The letters a word has before its mark: a shorter one is a unit, a hybridization or a symbol with its power (cm3, Csp3). */
+const MARKED_WORD = 4;
+
+/** The text with a reference mark against the end of a word or its punctuation (superscript figures) as spaces, so the word before it is checked as if it stood alone. */
+function withoutMarks(text: string, raised?: (i: number) => boolean): string {
+  let out = '', from = 0;
+  for (const m of text.matchAll(/\p{L}+[.,;:!?)”’"]*/gu)) {
+    const at = m.index! + m[0].length;
+    if (/^\p{L}*/u.exec(m[0])![0].length < MARKED_WORD) continue;
+    let end = at;
+    while (end < text.length && MARK.test(text[end]) && (raised?.(end) || text[end] > '\u007f' && /[⁰¹²³⁴-⁹]/.test(text[end]))) end++;
+    // (a charge, a unit's power or more of a name after the figures: not a mark)
+    if (end === at || raised?.(at - 1) || (end < text.length && (raised?.(end) || /[\p{L}\p{N}⁺⁻]/u.test(text[end])))) continue;
+    out += text.slice(from, at) + ' '.repeat(end - at);
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
 /** Where the words to check are: [start, end] of each word or part of a hyphenated word. */
 export function checkSpans(text: string): [number, number][] {
   const out: [number, number][] = [];
@@ -251,6 +272,7 @@ export class Speller {
    * wrong only in the part that is.
    */
   misspelled(text: string, raised?: (i: number) => boolean): [number, number][] {
+    text = withoutMarks(text, raised);
     return checkSpans(text).filter(([s, e]) => !this.accepts(text.slice(s, e))).flatMap(([s, e]): [number, number][] => {
       const parts: [number, number][] = [];
       for (let i = s, from = s; raised && i < e; i++) {
