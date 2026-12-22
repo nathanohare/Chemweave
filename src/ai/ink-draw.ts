@@ -88,7 +88,10 @@ export function drawThings(doc: Doc, things: InkThing[]): Selection {
     return n;
   };
   let k = 1, fewest = clashes(1);
-  for (let t = 1.1; fewest && t <= 5; t += 0.1) { const n = clashes(t); if (n < fewest) { fewest = n; k = t; } }
+  for (let t = 1.1; fewest && t <= 5; t += 0.1) { // bounded: 40 sizes, from 1.1 to 5
+    const n = clashes(t);
+    if (n < fewest) { fewest = n; k = t; }
+  }
   for (const d of drawn) d.to(at(d.mid, k));
   return sel;
 }

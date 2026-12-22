@@ -5,7 +5,7 @@
 export function jsonObjects(text: string): string[] {
   const found: string[] = [];
   let from = 0;
-  for (;;) {
+  for (;;) { // bounded: each object found starts after the last one's end
     const start = text.indexOf('{', from);
     if (start < 0) return found;
     let depth = 0, inString = false, end = -1;
