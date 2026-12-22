@@ -82,6 +82,32 @@ describe('Energy Diagram: typed values stay with their own state when another is
     expect(w.d.contains(document.activeElement)).toBe(true);
   });
 
+  it('keeps the keyboard in the window when the handle with it is drawn again, and when a level is measured from', async () => {
+    const w = await open();
+    const handle = (col: number) => w.d.querySelector<SVGElement>(`[data-hit-path="0"][data-hit-col="${col}"]`)!;
+    handle(1).focus();
+    expect(document.activeElement).toBe(handle(1));
+    w.pick(1);
+    expect(document.activeElement).toBe(handle(1));
+    handle(1).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(handle(1));
+    // measuring between two levels, with the keyboard nowhere
+    [...w.d.querySelectorAll('button')].find((b) => /span/i.test(b.textContent! + b.title))!.click();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    w.pick(2);
+    expect(w.d.contains(document.activeElement)).toBe(true);
+  });
+
+  it('a click on the level whose name is being typed leaves its Undo', async () => {
+    const w = await open();
+    w.write(w.name, 'new');
+    w.pick(0);
+    expect(document.activeElement).toBe(w.name);
+    w.name.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(w.name.textContent).not.toBe('new');
+  });
+
   it('a level clicked on the plot keeps its energy and its file value', async () => {
     const w = await open();
     w.type(w.energy, '10');

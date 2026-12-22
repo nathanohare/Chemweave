@@ -7537,7 +7537,7 @@ const slideListHooks = {
     d.go(i);
   },
   remove: (ix: number[]) => (masterViewNow() ? void command('delete-layout') : removeSlides(ix)),
-  duplicate: (ix: number[]) => { const d = deckNow(); if (!d) return; finishTyping(); if (d.inMasterView) d.duplicateLayout(); else d.duplicate(ix); },
+  duplicate: (ix: number[]) => { const d = deckNow(); if (!d) return; leaveSlideBox(); finishTyping(); if (d.inMasterView) d.duplicateLayout(); else d.duplicate(ix); },
   add: () => (masterViewNow() ? void command('insert-layout') : newSlide()),
   copy: (ix: number[]) => { if (!masterViewNow()) copySlides(ix, false); },
   cut: (ix: number[]) => { if (!masterViewNow()) copySlides(ix, true); },
@@ -7859,6 +7859,7 @@ function goSlide(i: number): void {
 function newSlide(layout?: LayoutId): void {
   const d = deckNow();
   if (!d) { flash('Slides are for presentations: use File ▸ New ▸ Blank presentation, or open a PowerPoint file.'); return; }
+  leaveSlideBox();
   finishTyping();
   d.addSlide(layout);
 }
@@ -7866,6 +7867,7 @@ function newSlide(layout?: LayoutId): void {
 function removeSlides(ix: number[]): void {
   const d = deckNow();
   if (!d) return;
+  leaveSlideBox();
   finishTyping();
   if (!d.remove(ix)) flash('A presentation needs at least one slide.');
 }
@@ -7873,6 +7875,7 @@ function removeSlides(ix: number[]): void {
 function setLayout(l: LayoutId): void {
   const d = deckNow();
   if (!d) return;
+  leaveSlideBox();
   finishTyping();
   d.setLayout(l);
 }
@@ -14474,7 +14477,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'keyframe-unspot': () => keyframeCommands.unspot(),
   'keyframe-detour': () => keyframeCommands.detour(),
   'canvas-show-options': () => void keyframeCommands.showOptions(),
-  'duplicate-slide': () => { const d = deckNow(); if (d) { finishTyping(); d.duplicate(pickedSlides()); } },
+  'duplicate-slide': () => { const d = deckNow(); if (d) { leaveSlideBox(); finishTyping(); d.duplicate(pickedSlides()); } },
   'delete-slide': () => removeSlides(pickedSlides()),
   'cut-slides': () => copySlides(pickedSlides(), true),
   'copy-slides': () => copySlides(pickedSlides(), false),

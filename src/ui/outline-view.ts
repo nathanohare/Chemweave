@@ -118,6 +118,9 @@ export class OutlineView {
   /** The presentation the rows were made from: what is typed in them goes only into it, whichever tab shows by then. */
   private builtFrom: Deck | null = null;
 
+  /** Counts the times the rows were all made again. */
+  private made = 0;
+
   /** The row typed in and not yet written onto its slide (written after a moment's pause, or when it is left). */
   private pending: { slide: Deck['slides'][number]; title: OutlineBox; body: OutlineBox } | null = null;
 
@@ -143,6 +146,7 @@ export class OutlineView {
       const k = this.builtFrom?.slides.indexOf(was.slide) ?? -1;
       if (k >= 0) this.commit(k, was.title, was.body);
     }
+    this.made++;
     const scroll = this.el.scrollTop;
     this.built = d.slides.slice();
     this.builtFrom = d;
@@ -190,7 +194,15 @@ export class OutlineView {
       // (each line's tabs, for its level, have no look of their own)
       body.show(outlineText(o.body ?? []), (o.body ?? []).flatMap((l, k) => [...Array<undefined>(l.level).fill(undefined), ...(looks.body?.[k] ?? []), undefined]));
       body.spellcheck = true;
-      const commit = () => { clearTimeout(this.typing); if (this.pending?.title === title) this.pending = null; this.commit(i, title, body); };
+      const made = this.made;
+      const commit = () => {
+        // (a row taken away with the caret in it says so as it goes: its words are on their slide already, and its
+        // place in the list may be another slide's by now)
+        if (made !== this.made) return;
+        clearTimeout(this.typing);
+        if (this.pending?.title === title) this.pending = null;
+        this.commit(this.builtFrom?.slides.indexOf(s) ?? -1, title, body);
+      };
       // what is typed goes onto the slide after a moment's pause (and when the box is left)
       const soon = () => { clearTimeout(this.typing); this.pending = { slide: s, title, body }; this.typing = window.setTimeout(commit, 400); };
       for (const el of [title, body]) {

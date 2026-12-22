@@ -68,6 +68,32 @@ describe('Outline View when another presentation comes to the front', () => {
     expect(titleOf(first)).toBe('Typed in the first');
   });
 
+  it.each(['added before it', 'deleted before it'])('writes nothing into another slide when the row typed in goes as one is %s', (what) => {
+    const d = titled('One');
+    d.attach();
+    for (const t of ['Two', 'Three']) {
+      d.addSlide('title-content');
+      const doc = d.docOf(d.index), id = [...doc.captions.values()].find((c) => c.ph === 'title')!.id;
+      doc.edit('fill', () => doc.updateCaption(id, { runs: [{ text: t }] }));
+    }
+    const parent = document.createElement('div');
+    document.body.append(parent);
+    const view = new OutlineView(parent, { deck: () => d, go: () => undefined, focusSlide: () => undefined });
+    view.show(true);
+    const box = parent.querySelectorAll<HTMLElement>('.ol-title')[1];
+    box.tabIndex = 0;
+    box.focus();
+    box.textContent = 'Typed';
+    box.dispatchEvent(new Event('input'));
+    if (what.startsWith('added')) d.insertSlide(0, 'title-content', () => {}, 'New Slide');
+    else d.remove([0]);
+    // (a browser says the box lost the focus while the rows are being taken away, when the new list is known)
+    const replace = view.el.replaceChildren.bind(view.el);
+    view.el.replaceChildren = (...rows: (string | Node)[]) => { box.dispatchEvent(new Event('blur')); replace(...rows); };
+    view.rebuild();
+    expect(d.slides.map((_s, i) => titleOf(d, i))).toEqual(what.startsWith('added') ? ['', 'One', 'Typed', 'Three'] : ['Typed', 'Three']);
+  });
+
   it('keeps what was typed a moment ago when the outline is made again for the other one', () => {
     const { first, second, tabs, view } = typing();
     tabs.showing = second;
@@ -141,6 +167,17 @@ describe('A ribbon or panel box when its tab or window is left', () => {
     expect(document.activeElement).toBe(typing);
   });
 
+  it('gives what was typed to its slide when a new slide is made', () => {
+    const d = titled('First');
+    d.attach();
+    d.setTransition({ kind: 'fade', dur: 1 }, [0]);
+    const none = () => undefined;
+    const make = fromMain<(l?: string) => void>('function leaveSlideBox(', '\n  d.addSlide(layout);\n}\n', (c) => c, 'newSlide', { leaveTypedBox, deckNow: () => d, closeMasterView: none, finishTyping: none, flash: none });
+    typedBox((v) => d.setTransition({ kind: 'fade', dur: Number(v) }));
+    make('title-content');
+    expect(d.slides.map((s) => s.transition?.dur)).toEqual([44, undefined]);
+  });
+
   it('leaves the text box of an open window, a document\'s text and a button alone', () => {
     const win = document.createElement('dialog');
     win.setAttribute('open', '');
@@ -172,6 +209,10 @@ describe('Slide Master view open in two presentations', () => {
     const footer = el.querySelector<HTMLInputElement>('input[aria-label="Footer"]')!;
     footer.value = 'Group meeting';
     footer.dispatchEvent(new Event('change'));
+    // (said again as the box is left: nothing more to undo)
+    const master = decks[0].master;
+    footer.dispatchEvent(new Event('change'));
+    expect(decks[0].master).toBe(master);
     expect(decks.map((d) => d.master.footer)).toEqual(['Group meeting', '']);
   });
 });

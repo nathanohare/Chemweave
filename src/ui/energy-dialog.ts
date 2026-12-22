@@ -1850,6 +1850,20 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }
     };
 
+    // (the handles are made again each time: the one with the keyboard hands it to the one in its place, or to the
+    // window, or the next Delete would go to the drawing behind it)
+    const drawOverlay = renderOverlay;
+    renderOverlay = () => {
+      const had = svgOverlay.contains(document.activeElement) ? (document.activeElement as Element).closest('[tabindex]') : null;
+      drawOverlay();
+      if (!had) return;
+      const same = ['data-hit-path', 'data-hit-col', 'data-span-kind'].map((a) => (had.hasAttribute(a) ? `[${a}="${had.getAttribute(a)}"]` : '')).join('');
+      if (same) svgOverlay.querySelector<SVGElement>(same)?.focus({ preventScroll: true });
+      keepKeyboard();
+    };
+    /** The keyboard stays with the window, or it would go to the drawing behind it (Delete, Ctrl+Z). */
+    const keepKeyboard = () => { if (!d.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }); } };
+
     const handleStateClick = (hitPath: number, hitCol: number) => {
       read();
       if (spanMode) {
@@ -1889,6 +1903,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
 
     svgOverlay.addEventListener('pointerdown', (e) => {
+      keepKeyboard();
       const spanEl = !spanMode ? (e.target as Element | null)?.closest?.<SVGGElement>('[data-span-kind]') : null;
       const handleEl = (e.target as Element | null)?.closest?.<SVGGElement>('[data-hit-path]');
       const { w: sw, h: sh } = stageSize();
@@ -1952,14 +1967,15 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!hit) return;
 
       e.preventDefault();
+      // (a name being typed for this very level goes on: finished, its Ctrl+Z would be gone)
+      const typing = document.activeElement;
+      if (spanMode || hit.path !== lastJ || hit.col !== activeCol || (typing !== selNameField.el && typing !== activePathField.el)) finishTyped();
+      keepKeyboard();
       if (spanMode) {
         handleStateClick(hit.path, hit.col);
         return;
       }
 
-      // (the keyboard stays with the window, which would else go to the drawing behind it: Delete, or Ctrl+Z)
-      finishTyped();
-      if (!d.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }); }
       lastJ = hit.path;
       activeCol = hit.col;
       lastName = { i: hit.col, j: hit.path };
