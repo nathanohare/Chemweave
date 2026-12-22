@@ -9,6 +9,7 @@ import { nameProblem } from '../src/sheet/names';
 import { newTable } from '../src/sheet/table-styles';
 import { newPivotId, type PivotTable } from '../src/sheet/pivot';
 import { newDashboard, resolveSource, slicerMask, type KpiTile, type SlicerTile, type TableTile } from '../src/sheet/dashboard';
+import { rowsLeftOut } from '../src/sheet/chart';
 
 // Three common solvents with boiling points at 1 atm in degrees C (CRC Handbook of Chemistry and
 // Physics: acetone 56, ethanol 78, toluene 111)
@@ -55,7 +56,7 @@ describe('Dashboard tiles made from a table keep reading it when the table is re
     expect(resolveSource(wb, (tiles[1] as TableTile).source)).not.toBeNull();
     // the slicer's pick still leaves out the rows of Acetone (row 1) and Toluene (row 3)
     const mask = slicerMask(wb, wb.sheets[1].dashboard!);
-    expect([...(mask.get(wb.sheets[0]) ?? [])].sort()).toEqual([1, 3]);
+    expect([...(rowsLeftOut(mask, wb.sheets[0]) ?? [])].sort()).toEqual([1, 3]);
     wb.undo();
     expect((wb.sheets[1].dashboard!.tiles[0] as KpiTile).source?.table).toBe('SOLVENTS');
   });

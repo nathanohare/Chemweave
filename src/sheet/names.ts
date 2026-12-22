@@ -28,8 +28,8 @@ export function nameProblem(name: string): string | null {
   if (!name) return 'Enter a name.';
   if (name.length > 255) return 'A name can be at most 255 characters long.';
   if (/\s/.test(name)) return 'A name can\'t have spaces in it: use _ instead (Yield_A).';
-  if (!/^[A-Za-z_]/.test(name)) return 'A name starts with a letter or _.';
-  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return 'A name can contain only letters, digits, underscores (_), and periods (.).';
+  if (!/^[\p{L}_]/u.test(name)) return 'A name starts with a letter or _.';
+  if (!/^[\p{L}_][\p{L}\p{M}\p{Nd}_.]*$/u.test(name)) return 'A name can contain only letters, digits, underscores (_), and periods (.).';
   if (/^(R|C|RC|R\d*C\d*|R\d+|C\d+)$/i.test(name)) return `"${name}" reads as a cell (R1C1 style), so it can't be a name.`;
   if (/^(TRUE|FALSE)$/i.test(name)) return `"${name}" can't be a name.`;
   let toks;
@@ -55,7 +55,7 @@ export function resolveName(list: readonly DefinedName[], name: string, home: Sh
 /** The cells a name stands for, when it is just a block of cells (=Sheet1!$C$2:$C$40); null otherwise. */
 export function nameTarget(formula: string): { sheet: string | null; range: Range } | null {
   // the sheet and its ! are one optional unit, so AB5 is read as column AB, not as sheet A with B5
-  const m = /^=?(?:(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))!)?(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)$/.exec(formula.trim());
+  const m = /^=?(?:(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{M}\p{Nd}_.]*))!)?(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)$/u.exec(formula.trim());
   if (!m) return null;
   const range = parseRange(m[3].toUpperCase());
   const sheet = m[1] ?? m[2];
@@ -86,8 +86,8 @@ export function renameInFormula(formula: string, from: string, to: string, calls
 
 /** A label from a cell made into a name, as Create from Selection does: "Yield (%)" → Yield__. */
 export function nameFromLabel(label: string): string | null {
-  let n = label.trim().replace(/[^A-Za-z0-9_.]/g, '_');
+  let n = label.trim().replace(/[^\p{L}\p{M}\p{Nd}_.]/gu, '_');
   if (!n) return null;
-  if (!/^[A-Za-z_]/.test(n)) n = '_' + n;
+  if (!/^[\p{L}_]/u.test(n)) n = '_' + n;
   return nameProblem(n) ? (nameProblem(n + '_') ? null : n + '_') : n;
 }

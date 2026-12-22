@@ -5,7 +5,7 @@
 // PowerPoint files as their own charts, with the workbook embedded for their Edit Data.
 
 import { Workbook, type Sheet } from './workbook';
-import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
+import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels, catTexts } from './chart';
 import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { mapRefs } from './formula';
@@ -420,7 +420,9 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   // (a level with no labels the same however long: one left out past the budget is saved with none, and comes
   // back from Word or PowerPoint as a blank for each category)
   const levels = (l: string[][] | undefined) => (l ?? []).map((x) => (x.some(Boolean) ? x.join('\u0001') : '')).join('\u0002');
-  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001') && levels(s.levels) === levels(db[i].levels));
+  // (labels are saved as they are drawn, a date or 50%: read back they are that text)
+  const labels = (p: (typeof da)[number], q: (typeof da)[number]) => p.cats.join('\u0001') === q.cats.join('\u0001') || catTexts(p).join('\u0001') === catTexts(q).join('\u0001');
+  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && levels(s.levels) === levels(db[i].levels));
 }
 
 
