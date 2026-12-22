@@ -304,14 +304,19 @@ function placeInk(objects: PlacedObject[], t: DocText, lines: LaidLine[], pages:
   if (!at) return;
   objects.forEach((o, i) => {
     const d = t.objects[o.id], c = at.get(o.id);
-    if (!o.wrap || !isInk(d) || floatOf(d)?.yFrom !== 'page' || c === undefined) return;
+    const f = floatOf(d);
+    if (!o.wrap || !isInk(d) || f?.yFrom !== 'page' || c === undefined) return;
     let l = o.line;
     while (l + 1 < lines.length && lines[l].end <= c && lines[l + 1].start <= c) l++;
     let page = o.page;
     while (page + 1 < pages.length && l >= pages[page].end) page++;
+    // (over a page with no text to anchor it in, such as one a table fills: so many page heights from its anchor's)
+    let y = f.y;
+    while (y >= pages[page].h && page + 1 < pages.length) y -= pages[page++].h;
+    while (y + o.h <= 0 && page > 0) y += pages[--page].h;
     if (page === o.page) return;
     const from = pages[o.page], to = pages[page];
-    objects[i] = { ...o, page, line: l, x: o.x - from.x + to.x, y: o.y - from.top + to.top };
+    objects[i] = { ...o, page, line: l, x: o.x - from.x + to.x, y: to.top + Math.max(Math.min(0, INK_ON_PAGE - o.h), Math.min(y, to.h - Math.min(o.h, INK_ON_PAGE))) };
   });
 }
 /** How much of a line of ink is always on its page, wherever a file puts it. */

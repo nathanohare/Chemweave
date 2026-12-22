@@ -1139,6 +1139,18 @@ const pagePens: InkPens = {
   look: (pen) => editor.inkLooks[pen],
   stop: () => pickTool('select'),
   changed: () => showInk(),
+  write: async (html) => {
+    forgetCopy();
+    try {
+      if (nativeClipboard) await writeNativeFormats([['HTML Format', cfHtml(html)]]);
+      else await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }) })]);
+    } catch (e) { flash('Could not use the clipboard: ' + String(e)); throw e; }
+  },
+  read: async () => {
+    if (nativeClipboard) { const h = await nativeFirst(['HTML Format']); return h ? fromCfHtml(h[1]) : ''; }
+    const item = (await navigator.clipboard.read()).find((it) => it.types.includes('text/html'));
+    return item ? (await item.getType('text/html')).text() : '';
+  },
 };
 const inkHost: InkOptionsHost = {
   now: () => pageInkNow()?.now() ?? editor.inkNow(),
@@ -11657,6 +11669,8 @@ function finishCellStructure(keep: boolean): void {
   cellEdit = null;
   // (the Draw window's drawing counts whether or not it changed: it may have opened with the one searched for last)
   const result = keep && (doc.canUndo() || !!kbArea) ? doc.contents() : null;
+  // (a pen or the lasso used in this drawing isn't then on the page or the cells it was opened from)
+  if ((ws.active.mode === 'document' || ws.active.mode === 'sheet') && Object.hasOwn(PAGE_INK_TOOLS, editor.toolName)) editor.setTool('select');
   modeTool[ws.active.mode] = editor.toolName;
   editor.clearSelection();
   editor.setKeyHot(null);
@@ -20581,7 +20595,7 @@ function pickTool(name: string): void {
   if ((mode === 'document' || mode === 'sheet') && !b.contains('floating-drawing') && !b.contains('split-live')) {
     modeTool[mode] = name;
     editor.setTool(name);
-    if (name in PAGE_INK_TOOLS) {
+    if (Object.hasOwn(PAGE_INK_TOOLS, name)) {
       // (drawn on the pages or the cells themselves: no drawing opens)
       if (mode === 'document' && docMode?.file && !docMode.canInk()) flash('Ink is drawn in Print Layout view (View ▸ Print Layout).');
       else if (mode === 'sheet' && sheetMode && !sheetMode.canInk()) flash('Ink is drawn on a sheet, not on a dashboard.');

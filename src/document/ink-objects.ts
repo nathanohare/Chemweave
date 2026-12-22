@@ -5,11 +5,10 @@
 import type { Rect, Vec } from '../geom';
 import type { Shape } from '../model';
 import * as rt from '../richtext';
-import { inkLine, inkShape, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { inkColor, inkLine, inkShape, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { isInkId } from '../design/geo';
 import { floatOf, nextObjectId, objectOffsets, objectRun, type DocObject, type DocText, type Float } from './document';
 import type { DocLayout, PageBox } from './doc-layout';
-import { paraRange } from '../text/paragraphs';
 
 export type InkObject = Extract<DocObject, { kind: 'textbox' }> & { geo: string };
 
@@ -42,21 +41,16 @@ export function inkOnPages(t: DocText, lay: DocLayout): { id: number; pts: Vec[]
 /** How a line of ink looks, and the pen it was drawn with. */
 export function inkObjectLook(o: InkObject): { pen: InkPen; look: InkLook } {
   const transparency = o.clear ?? 0;
-  return { pen: transparency ? 'highlighter' : 'pen', look: { color: (o.fill ?? '#000000').toLowerCase(), width: inkObjectLine(o, { x: 0, y: 0, w: o.w, h: o.h ?? 0 }).width, transparency } };
+  return { pen: transparency ? 'highlighter' : 'pen', look: { color: inkColor(o.fill), width: inkObjectLine(o, { x: 0, y: 0, w: o.w, h: o.h ?? 0 }).width, transparency } };
 }
 
 /** A document with its caret, as a change to it takes it along. */
 export interface WithCaret { t: DocText; anchor: number; focus: number }
 
 const without = (d: WithCaret, ids: ReadonlySet<number>): WithCaret => {
-  let { anchor, focus } = d, runs = d.t.runs;
-  const at = objectOffsets(runs);
-  for (const o of [...ids].flatMap((id) => at.get(id) ?? []).sort((a, b) => b - a)) {
-    runs = rt.replaceRange(runs, o, o + 1, []);
-    if (anchor > o) anchor--;
-    if (focus > o) focus--;
-  }
-  return { t: { ...d.t, runs }, anchor, focus };
+  const at = objectOffsets(d.t.runs), gone = [...ids].flatMap((id) => at.get(id) ?? []);
+  const kept = (caret: number) => caret - gone.filter((o) => o < caret).length;
+  return { t: { ...d.t, runs: rt.normalizeRuns(d.t.runs.filter((r) => r.obj === undefined || !ids.has(r.obj))) }, anchor: kept(d.anchor), focus: kept(d.focus) };
 };
 
 /** Lines of ink taken off the pages. */
@@ -73,63 +67,106 @@ function pageAt(lay: DocLayout, y: number): PageBox {
   return page;
 }
 
+/** Where ink is anchored: a place in the text, and the page that place is on (-1: a new paragraph at the end). */
+interface Anchor { at: number; page: number }
+
 /**
- * Where in the text ink on `page` is anchored: the start of the last paragraph to begin on that page
- * above the ink, else of the page's first; on a page with only the middle of a paragraph, its first line.
+ * Finds where in the text ink on a page is anchored: the start of the last paragraph to begin on that
+ * page above the ink, else of the page's first; on a page with only the middle of a paragraph, its first
+ * line. A table, a table of contents or a list of references is its paragraph's only character and stays
+ * so: ink over it is anchored in the text near it, on another page when this one has none.
  */
-function anchorFor(lay: DocLayout, text: string, page: number, y: number): number {
-  let to = -1, first = -1;
-  lay.paraTops.forEach((q, i) => {
-    if (q.page !== page) return;
-    if (first < 0) first = i;
-    if (q.y <= y + 0.5 && (to < 0 || q.y >= lay.paraTops[to].y)) to = i;
-  });
-  if (first >= 0) return paraRange(text, to >= 0 ? to : first).start;
-  // (before its second word: at its very start, the anchor could end the line above, on the page before)
-  const line = lay.text.lines[lay.pages[page].first];
-  if (!line) return text.length;
-  const word = text.indexOf(' ', line.start) + 1;
-  return word > line.start && word < line.end ? word : Math.min(line.start + 1, line.end);
+function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Anchor {
+  const text = rt.plainText(t.runs), starts = [0];
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
+  const paraOf = (at: number) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= at) lo = m; else hi = m - 1; } return lo; };
+  // (a figure in the text with words beside it is part of a line, which an anchor leaves as it is)
+  const alone = new Set<number>(), words = new Set<number>();
+  let at = 0;
+  for (const r of t.runs) {
+    if (r.obj === undefined) { let p = paraOf(at); for (const part of r.text.split('\n')) { if (part) words.add(p); p++; } } else if (!floatOf(t.objects[r.obj])) alone.add(paraOf(at));
+    at += r.text.length;
+  }
+  const open = (p: number) => !alone.has(p) || words.has(p);
+  return (page, y) => {
+    let to = -1, first = -1, before = -1, after = -1;
+    lay.paraTops.forEach((q, i) => {
+      if (!open(i)) return;
+      if (q.page < page) before = i;
+      else if (q.page > page) { if (after < 0) after = i; } else {
+        if (first < 0) first = i;
+        if (q.y <= y + 0.5 && (to < 0 || q.y >= lay.paraTops[to].y)) to = i;
+      }
+    });
+    if (first >= 0) return { at: starts[to >= 0 ? to : first], page };
+    // (before its second word: at its very start, the anchor could end the line above, on the page before)
+    const lines = lay.pages[page], line = lay.text.lines[lines.first];
+    if (line && lines.first < lines.end && open(paraOf(line.start))) {
+      const word = text.indexOf(' ', line.start) + 1;
+      return { at: word > line.start && word < line.end ? word : Math.min(line.start + 1, line.end), page };
+    }
+    const near = before >= 0 ? before : after;
+    return near >= 0 ? { at: starts[near], page: lay.paraTops[near].page } : { at: text.length, page: -1 };
+  };
 }
 
 /** Puts lines of ink on the pages laid out in `lay`, those already there taken from where they were. */
 function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject; box: Rect; float: Partial<Float> }[]): WithCaret {
-  const text = rt.plainText(d.t.runs), was = objectOffsets(d.t.runs), had = items.flatMap((i) => was.get(i.id) ?? []);
-  const objects: Record<number, DocObject> = { ...d.t.objects }, placed: number[] = [];
+  const was = objectOffsets(d.t.runs), had = items.flatMap((i) => was.get(i.id) ?? []).sort((a, b) => a - b);
+  const objects: Record<number, DocObject> = { ...d.t.objects }, anchorOf = anchors(d.t, lay);
   const left = without(d, new Set(items.map((i) => i.id)));
-  let { anchor, focus } = left, runs = left.t.runs;
+  let { anchor, focus, t } = left;
+  const own = new Map([...objectOffsets(t.runs)].map(([k, v]) => [v, k]));
+  const at = new Map<number, number[]>();
+  let added = false;
   for (const { id, o, box, float } of items) {
     const w = rd(box.x2 - box.x1), h = rd(box.y2 - box.y1), page = pageAt(lay, (box.y1 + box.y2) / 2);
-    // (less the ink taken out before it, and moved on by the ink already put in)
-    const from = anchorFor(lay, text, page.index, box.y1);
-    let at = from - had.filter((p) => p < from).length + placed.filter((p) => p <= from).length;
+    let { at: place, page: on } = anchorOf(page.index, box.y1), y = box.y1 - page.top;
+    if (on < 0) {
+      // (nothing but tables: an empty paragraph after them)
+      if (!added) t = { ...t, runs: [...t.runs, { text: '\n' }], paras: [...t.paras, {}] };
+      added = true;
+      place += 1;
+      on = lay.pages.length - 1;
+    }
+    // (anchored on another page: so many page heights down or up from that one, DocLayout's placeInk)
+    if (on < page.index) { y = Math.max(0, y); for (let p = on; p < page.index; p++) y += lay.pages[p].h; }
+    else if (on > page.index) { y = Math.min(y, lay.pages[page.index].h - h); for (let p = page.index; p < on; p++) y -= lay.pages[p].h; }
+    place -= had.filter((p) => p < place).length;
     // (after the figures already there, so new ink is in front of them)
-    const own = new Map([...objectOffsets(runs)].map(([k, v]) => [v, k]));
-    while (own.has(at) && floatOf(objects[own.get(at)!])) at++;
-    placed.push(from);
-    // (in the size of the text there, so it changes no line's height, but not in its link, tracked change or hidden text)
-    const { font, size } = rt.typingStyle(runs, at, at, {});
-    runs = rt.replaceRange(runs, at, at, [objectRun(id, { font, size })]);
-    if (anchor >= at) anchor++;
-    if (focus >= at) focus++;
-    objects[id] = { ...o, w, h, float: { ...float, wrap: float.wrap ?? 'front', xFrom: 'page', yFrom: 'page', x: rd(box.x1 - page.x), y: rd(box.y1 - page.top) } };
+    while (own.has(place) && floatOf(objects[own.get(place)!])) place++;
+    at.set(place, [...(at.get(place) ?? []), id]);
+    objects[id] = { ...o, w, h, float: { ...float, wrap: float.wrap ?? 'front', xFrom: 'page', yFrom: 'page', x: rd(box.x1 - page.x), y: rd(y) } };
   }
-  return { t: { ...d.t, runs, objects } as DocText, anchor, focus };
+  let runs = t.runs;
+  for (const [place, ids] of [...at].sort((a, b) => b[0] - a[0])) {
+    // (in the size of the text there, so it changes no line's height, but not in its link, tracked change or hidden text)
+    const { font, size } = rt.typingStyle(runs, place, place, {});
+    runs = rt.replaceRange(runs, place, place, ids.map((id) => objectRun(id, { font, size })));
+    if (anchor >= place) anchor += ids.length;
+    if (focus >= place) focus += ids.length;
+  }
+  return { t: { ...t, runs, objects } as DocText, anchor, focus };
 }
 
-/** A stroke drawn on the pages kept as ink there; null for one with no points. */
-export function addInk(d: WithCaret, lay: DocLayout, s: Stroke): WithCaret | null {
-  const sh = inkShape(s);
-  if (!sh) return null;
-  const o: InkObject = { kind: 'textbox', geo: sh.geo!, runs: [], w: 0, h: 0, fill: s.color, ...(sh.transparency ? { clear: sh.transparency } : {}), float: { wrap: 'front', x: 0, y: 0 } };
-  return put(d, lay, [{ id: nextObjectId(d.t), o, box: sh, float: {} }]);
+/** Strokes on the pages kept as ink there; null when none has a point. */
+export function addInk(d: WithCaret, lay: DocLayout, ...strokes: Stroke[]): WithCaret | null {
+  let id = nextObjectId(d.t);
+  const items = strokes.flatMap((s) => {
+    const sh = inkShape(s);
+    if (!sh) return [];
+    const o: InkObject = { kind: 'textbox', geo: sh.geo!, runs: [], w: 0, h: 0, fill: s.color, ...(sh.transparency ? { clear: sh.transparency } : {}), float: { wrap: 'front', x: 0, y: 0 } };
+    return [{ id: id++, o, box: sh, float: {} }];
+  });
+  return items.length ? put(d, lay, items) : null;
 }
 
 /** Lines of ink moved over the pages, each kept on the page it is now on. */
 export function moveInk(d: WithCaret, lay: DocLayout, ids: number[], dx: number, dy: number): WithCaret {
+  const which = new Set(ids);
   const items = lay.objects.flatMap((p) => {
     const o = d.t.objects[p.id];
-    if (!ids.includes(p.id) || !isInkObject(o)) return [];
+    if (!which.has(p.id) || !isInkObject(o)) return [];
     const { align: _a, inline: _i, ...float } = o.float;
     return [{ id: p.id, o, float, box: { x1: p.x + dx, y1: p.y + dy, x2: p.x + p.w + dx, y2: p.y + p.h + dy } }];
   });

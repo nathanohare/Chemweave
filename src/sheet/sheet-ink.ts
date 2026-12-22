@@ -4,7 +4,7 @@
 import type { Vec } from '../geom';
 import type { Shape } from '../model';
 import { isInkId } from '../design/geo';
-import { inkLine, inkShape, inkSteps, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { inkColor, inkLine, inkShape, inkSteps, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { newObjectId, type SheetObject } from './sheet-objects';
 
 export type SheetInk = SheetObject & { geo: string };
@@ -42,7 +42,7 @@ export function sheetInkPath(o: SheetInk, z = 1): string {
 
 export function sheetInkLook(o: SheetInk): { pen: InkPen; look: InkLook } {
   const transparency = o.clear ?? 0;
-  return { pen: transparency ? 'highlighter' : 'pen', look: { color: (o.line ?? '#000000').toLowerCase(), width: sheetInkLine(o).width, transparency } };
+  return { pen: transparency ? 'highlighter' : 'pen', look: { color: inkColor(o.line), width: sheetInkLine(o).width, transparency } };
 }
 
 /** A stroke (points on the sheet) as an object to put on it; `anchor` gives the cell of a place in pixels at 100%. */

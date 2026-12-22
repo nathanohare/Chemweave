@@ -80,6 +80,9 @@ export function inkShape(s: Stroke): Omit<Shape, 'id'> | null {
   };
 }
 
+/** A color a file gives ink, as the pens name it (a damaged file can hold anything there: black). */
+export const inkColor = (c: unknown): string => (typeof c === 'string' && c ? c.toLowerCase() : '#000000');
+
 /** The width and points of a line of ink kept as a shape, where it lies on the page (before any turn); null for any other shape. */
 export function inkLine(s: Pick<Shape, 'kind' | 'geo' | 'x1' | 'y1' | 'x2' | 'y2' | 'flipH' | 'flipV'>): { width: number; pts: Vec[] } | null {
   if (!isInk(s)) return null;

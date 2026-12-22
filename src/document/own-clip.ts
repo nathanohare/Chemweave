@@ -28,7 +28,7 @@ export type OwnBox = 'hf' | 'note' | 'textbox';
 /** The most figures and fields, and references, a copy may bring. */
 const MAX_OBJECTS = 10_000, MAX_REFS = 10_000;
 /** The longest text setting kept, and the longest picture or embedded file (as a data URL). */
-const MAX_STR = 100_000, MAX_DATA = 50_000_000;
+const MAX_STR = 100_000, MAX_DATA = 50_000_000, MAX_INK = 2_000_000;
 /** Places and lengths, in points: far beyond any page. */
 const FAR = 1e6;
 
@@ -50,6 +50,8 @@ const int = (lo: number, hi: number): Spec => ({ int: [lo, hi] });
 const oneOf = (...of: string[]): Spec => ({ oneOf: of });
 const list = (of: Spec, max = 10_000): Spec => ({ list: of, max });
 const obj = (o: Record<string, Spec>, ...need: string[]): Spec => ({ obj: o, need });
+/** A shape's id; a long line of ink's holds all its points. */
+const geoId: Spec = { make: (v) => (typeof v === 'string' && (v.length <= MAX_STR || (v.length <= MAX_INK && /^ink:[\d.]+:[\d,]*$/.test(v))) ? v : undefined) };
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
 
 /** `v` rebuilt by `s`: undefined when it isn't of its kind. */
@@ -130,7 +132,7 @@ const drawing = obj({
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
 }, 'kind', 'contents');
 const textbox = obj({
-  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: 'str', clear: num(0, 1),
+  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: geoId, clear: num(0, 1),
   // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
   float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
 }, 'kind', 'runs', 'w', 'float');

@@ -35,21 +35,21 @@ const child = (el: Element | null | undefined, name: string): Element | null => 
 /**
  * A line of ink read back from a shape's properties, `w` × `h` points big as the file has it now, in
  * the thickness and transparency Office gives it now; null for a shape that isn't one. `color` reads
- * the color of a fill's element.
+ * the color of a fill's element; `flip`: how the shape was flipped since, which its points then are.
  */
-export function readInkXml(name: string, spPr: Element | null, w: number, h: number, color: (fill: Element) => string | null | undefined): { geo: string; look: InkLook } | null {
+export function readInkXml(name: string, spPr: Element | null, w: number, h: number, color: (fill: Element) => string | null | undefined, flip?: { flipH?: boolean; flipV?: boolean }): { geo: string; look: InkLook } | null {
   if (!NAMED.test(name) || !(w > 0) || !(h > 0)) return null;
   const list = child(child(spPr, 'custGeom'), 'pathLst'), path = child(list, 'path'), ln = child(spPr, 'ln');
   if (!path || list!.childElementCount !== 1 || !ln || path.childElementCount > MOST) return null;
   const pw = Number(path.getAttribute('w')), ph = Number(path.getAttribute('h'));
   if (!(pw > 0) || !(ph > 0)) return null;
-  const pts: Vec[] = [];
+  const pts: Vec[] = [], across = !!flip?.flipH, down = !!flip?.flipV;
   for (let s = path.firstElementChild; s; s = s.nextElementSibling) {
     // (one closed, curved or in parts was changed with Edit Points: a freeform now)
     if (s.localName !== (pts.length ? 'lnTo' : 'moveTo')) return null;
     const p = child(s, 'pt'), x = Number(p?.getAttribute('x') ?? NaN) / pw, y = Number(p?.getAttribute('y') ?? NaN) / ph;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    pts.push({ x: x * w, y: y * h });
+    pts.push({ x: (across ? 1 - x : x) * w, y: (down ? 1 - y : y) * h });
   }
   const fill = child(ln, 'solidFill'), c = fill ? color(fill) : null;
   if (!pts.length || !fill || !c || !/^#[0-9a-f]{6}$/i.test(c)) return null;

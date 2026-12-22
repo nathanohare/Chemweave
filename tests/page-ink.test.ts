@@ -8,6 +8,9 @@ import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
 import { newDocument, objectOffsets, type DocText } from '../src/document/document';
 import { DocLayouter, type DocLayout } from '../src/document/doc-layout';
 import { addInk, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type InkObject, type WithCaret } from '../src/document/ink-objects';
+import { DocFile } from '../src/document/doc-file';
+import { emptyTable } from '../src/table';
+import { inkClipHtml, inkFromClip } from '../src/design/ink-clip';
 import { ownObject } from '../src/document/own-clip';
 import { readDocx, writeDocx } from '../src/io/docx';
 import { readOdt, writeOdt } from '../src/io/odt';
@@ -91,9 +94,90 @@ describe('ink on the pages of a document', () => {
     near(inkOnPages(t, lay(t))[0].pts, LINE.pts);
   });
 
+  it('is anchored in the text beside a table, contents or references, never in their own paragraph', async () => {
+    const things: Record<string, object> = { table: { kind: 'table', table: emptyTable(3, 2, 12) }, toc: { kind: 'toc', levels: 3 }, references: { kind: 'bib' } };
+    for (const [kind, o] of Object.entries(things)) {
+      const d = doc('');
+      d.t = { ...newDocument(), runs: [{ text: 'Title\n', size: 12 }, { text: '\uFFFC', size: 12, obj: 1 }, { text: '\nAfter', size: 12 }], paras: [{}, {}, {}], objects: { 1: o } } as unknown as DocText;
+      const l = lay(d.t), at = l.objects.find((p) => p.id === 1)?.y ?? l.paraTops[1].y;
+      const s = { ...LINE, pts: LINE.pts.map((p) => ({ x: p.x, y: p.y - 170 + at + 1 })) };
+      const got = draw(d, s, l), after = lay(got.t);
+      expect(rt.plainText(got.t.runs).split('\n')[1], kind).toBe('\uFFFC');
+      near(inkOnPages(got.t, after)[0].pts, s.pts);
+      expect(after.paraTops.map((q) => q.y), kind).toEqual(l.paraTops.map((q) => q.y));
+      const back = (await readDocx(await writeDocx(got.t, { picture: async () => ({ png: new Uint8Array(), w: 1, h: 1 }) }))).doc;
+      expect(Object.values(back.objects).filter((x) => x.kind === 'table').length, kind).toBe(kind === 'table' ? 1 : 0);
+      if (kind === 'table') expect(Object.values(readOdt(await writeOdt(got.t)).doc.objects).some((x) => x.kind === 'table')).toBe(true);
+    }
+  });
+
+  it('stays on a page that a table fills, and in a document that is only a table', () => {
+    const tall = (before: string): DocText => ({ ...newDocument(), runs: [...(before ? [{ text: before, size: 12 }] : []), { text: '\uFFFC', size: 12, obj: 1 }], paras: before ? [{}, {}] : [{}], objects: { 1: { kind: 'table', table: emptyTable(130, 2, 12) } } } as unknown as DocText);
+    for (const before of ['Title\n', '']) {
+      const d = { t: tall(before), anchor: 0, focus: 0 }, l = lay(d.t);
+      expect(l.pages.length).toBeGreaterThan(2);
+      const s = { ...LINE, pts: LINE.pts.map((p) => ({ x: p.x, y: p.y + l.pages[1].top })) };
+      const got = draw(d, s, l), after = lay(got.t), i = after.objects.find((p) => p.id !== 1)!;
+      near(inkOnPages(got.t, after)[0].pts, s.pts);
+      expect(i.page).toBe(1);
+    }
+  });
+
+  it('stays when the text round it is deleted, typed over or joined, and the arrow keys pass it', () => {
+    const start = () => { const f = new DocFile(draw(doc('First\nSecond'), { ...LINE, pts: [{ x: 100, y: 95 }, { x: 140, y: 96 }] }).t); return f; };
+    const plain = (f: DocFile) => rt.plainText(f.t.runs).replace(/\uFFFC/g, '');
+    const at = (f: DocFile) => rt.plainText(f.t.runs).indexOf('\uFFFC');
+    let f = start();
+    expect(rt.plainText(f.t.runs)).toMatch(/^First\n\uFFFCSecond$/);
+    f.ed.setCaret(at(f) + 1); f.ed.backspace();
+    expect([plain(f), inks(f.t).length, at(f)]).toEqual(['FirstSecond', 1, 5]);
+    f = start(); f.ed.setCaret(5); f.ed.deleteForward(); f.ed.deleteForward();
+    expect([plain(f), at(f) >= 0]).toEqual(['Firstecond', true]);
+    f = start(); f.ed.select(at(f), rt.plainText(f.t.runs).length); f.ed.type('New');
+    expect([plain(f), at(f)]).toEqual(['First\nNew', 6]);
+    f = start(); f.ed.setCaret(at(f) + 1); f.ed.move('left', false);
+    expect(f.ed.focus).toBe(5);
+    f = start(); f.ed.setCaret(at(f)); f.ed.move('right', false);
+    expect(f.ed.focus).toBe(at(f) + 2);
+    f = start(); f.ed.update({ ...f.t, track: true } as DocText, 'track', 0, 0);
+    f.ed.select(at(f), rt.plainText(f.t.runs).length); f.ed.backspace();
+    expect(f.t.runs.find((r) => r.obj !== undefined)!.rev).toBeUndefined();
+  });
+
+  it('moves a thousand lines at once quickly', () => {
+    const d = doc('Text\n'.repeat(200)), l = lay(d.t);
+    const all = addInk(d, l, ...Array.from({ length: 1000 }, (_, i) => ({ ...LINE, pts: [{ x: 100, y: 80 + (i % 600) }, { x: 150, y: 80 + (i % 600) }] })))!;
+    const l2 = lay(all.t), ids = inkOnPages(all.t, l2).map((i) => i.id), t0 = performance.now();
+    const got = moveInk(all, l2, ids, 0, 5);
+    expect(performance.now() - t0).toBeLessThan(400);
+    expect(inkOnPages(got.t, lay(got.t)).length).toBe(1000);
+  });
+
   it('is copied and pasted whole', () => {
     const o = inks(draw(doc('Text'), { ...LINE, transparency: 0.5 }).t)[0];
     expect(ownObject(JSON.parse(JSON.stringify(o)))).toEqual(o);
+  });
+});
+
+describe('ink on the clipboard', () => {
+  it('comes back the same, and anything else in its place is refused', () => {
+    expect(inkFromClip(`<html><body>${inkClipHtml([LINE])}</body></html>`)).toEqual([{ ...LINE, transparency: 0 }]);
+    const made = (v: unknown) => `<span data-chemweave-ink="${encodeURIComponent(JSON.stringify(v))}"></span>`;
+    const good = ['pen', '#e53935', 2, 0, [1, 2, 3, 4]];
+    expect(inkFromClip(made([good]))).not.toBeNull();
+    for (const bad of [null, {}, [], [null], [['brush', ...good.slice(1)]], [['pen', 'url(x)', 2, 0, [1, 2]]], [['pen', '#e53935', -1, 0, [1, 2]]], [['pen', '#e53935', 2, 3, [1, 2]]], [['pen', '#e53935', 2, 0, [1]]], [['pen', '#e53935', 2, 0, [1, 1e9]]], [['pen', '#e53935', 2, 0, ['1', 2]]]]) expect(inkFromClip(made(bad)), JSON.stringify(bad)).toBeNull();
+    expect(inkFromClip('<span data-chemweave-ink="%zz">')).toBeNull();
+  });
+
+  it('a very long line is kept whole in a copy of the text', () => {
+    const o = inks(draw(doc('Text'), { ...LINE, pts: Array.from({ length: 14_000 }, (_, i) => ({ x: 100 + (i % 97), y: 100 + (i % 89) })) }).t)[0];
+    expect(o.geo.length).toBeGreaterThan(100_000);
+    expect(ownObject(JSON.parse(JSON.stringify(o)))).toEqual(o);
+  });
+
+  it('a color that is no text is black, not a crash', () => {
+    const o = inks(draw(doc('Text')).t)[0];
+    expect(inkObjectLook({ ...o, fill: 5 as never }).look.color).toBe('#000000');
   });
 });
 
@@ -123,6 +207,35 @@ describe('ink in document files', () => {
     const got = readOdt(bytes);
     expect(got.warnings).toEqual([]);
     same(got.doc, d.t);
+  });
+
+  it('.docx: flipped in Word, comes back flipped', async () => {
+    const d = draw(doc('Text')), files = unzipSync(await writeDocx(d.t, { picture: async () => ({ png: new Uint8Array(), w: 1, h: 1 }) }));
+    files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace(/<a:xfrm/g, '<a:xfrm flipH="1"'));
+    const t = (await readDocx(zipSync(files))).doc, got = inkOnPages(t, lay(t))[0].pts;
+    near(got, LINE.pts.map((p) => ({ x: 500 - p.x, y: p.y })), 0.1);
+  });
+
+  it.each([
+    ['a point that is no number', (x: string) => x.replace(/<a:pt x="\d+"/, '<a:pt x="far"')],
+    ['a path of no size', (x: string) => x.replace(/<a:path w="\d+"/g, '<a:path w="0"')],
+    ['no path', (x: string) => x.replace(/<a:pathLst>.*?<\/a:pathLst>/g, '<a:pathLst/>')],
+    ['a color that is none', (x: string) => x.replace(/srgbClr val="[0-9A-Fa-f]{6}"/g, 'srgbClr val="red"')],
+    ['a line of no color', (x: string) => x.replace(/<a:ln [^>]*cap="rnd">.*?<\/a:ln>/g, '<a:ln/>')],
+  ])('.docx: a damaged line of ink (%s) is no ink, and the text is kept', async (_n, spoil) => {
+    const files = unzipSync(await writeDocx(draw(doc('Text')).t, { picture: async () => ({ png: new Uint8Array(), w: 1, h: 1 }) }));
+    const was = strFromU8(files['word/document.xml']);
+    files['word/document.xml'] = strToU8(spoil(was));
+    expect(strFromU8(files['word/document.xml'])).not.toBe(was);
+    const { doc: t } = await readDocx(zipSync(files));
+    expect(inks(t).length).toBe(0);
+    expect(rt.plainText(t.runs)).toContain('Text');
+  });
+
+  it('.odt: is ink again when its name was taken', async () => {
+    const files = unzipSync(await writeOdt(marked().t));
+    files['content.xml'] = strToU8(strFromU8(files['content.xml']).replace(/draw:name="Ink (\d+)"/g, 'draw:name="Ink $1 2"'));
+    expect(inks(readOdt(zipSync(files)).doc).length).toBe(2);
   });
 
   it.each([
@@ -177,7 +290,7 @@ describe('the pen, eraser and lasso on a page', () => {
     const lines: PageLine[] = [{ id: 1, width: 2, pts: [{ x: 10, y: 10 }, { x: 60, y: 10 }] }, { id: 2, width: 2, pts: [{ x: 10, y: 200 }, { x: 60, y: 200 }] }];
     const host = {
       el, ready: () => true, begin: vi.fn(), on: () => true, toPage: (x: number, y: number) => ({ x, y }), toClient: (p: object) => p, scale: () => 1,
-      lines: () => lines, add: vi.fn(), remove: vi.fn(), move: vi.fn(), recolor: vi.fn(), lookOf: () => null, preview: vi.fn(), zoom: vi.fn(),
+      lines: () => lines, page: (): unknown => el, waiting: () => false, add: vi.fn((s: Stroke[]) => s.map((_, i) => 100 + i)), remove: vi.fn(), move: vi.fn(), recolor: vi.fn(), lookOf: (id: number) => ({ pen: 'pen' as const, look: { color: '#e53935', width: id * 2, transparency: 0 } }), preview: vi.fn(), zoom: vi.fn(),
     };
     const pens = { tool: () => tool, always: () => (always ? 'pen' : null), look: (p: 'pen' | 'highlighter') => defaultInkLooks()[p], stop: vi.fn(), changed: vi.fn() };
     const ink = new PageInk(host as unknown as PageInkHost, pens as unknown as InkPens);
@@ -194,7 +307,7 @@ describe('the pen, eraser and lasso on a page', () => {
     const { host, drag } = setup('pen');
     drag([[10, 10], [40, 30], [80, 10]]);
     expect(host.add).toHaveBeenCalledTimes(1);
-    expect(host.add.mock.calls[0][0]).toMatchObject({ tool: 'pen', pts: [{ x: 10, y: 10 }, { x: 40, y: 30 }, { x: 80, y: 10 }] });
+    expect(host.add.mock.calls[0][0]).toMatchObject([{ tool: 'pen', pts: [{ x: 10, y: 10 }, { x: 40, y: 30 }, { x: 80, y: 10 }] }]);
   });
 
   it('leaves the page alone with no pen picked, and a stylus draws with Pen Always Draws Ink', () => {
@@ -232,15 +345,86 @@ describe('the pen, eraser and lasso on a page', () => {
     send('pointermove', 210, 330, { pointerType: 'touch', pointerId: 7 });
     send('pointermove', 60, 40, { pointerType: 'pen' });
     send('pointerup', 60, 40, { pointerType: 'pen' });
-    expect(host.add.mock.calls[0][0].pts).toEqual([{ x: 10, y: 10 }, { x: 60, y: 40 }]);
+    expect(host.add.mock.calls[0][0][0].pts).toEqual([{ x: 10, y: 10 }, { x: 60, y: 40 }]);
   });
 
   it('goes to where the pen was let go, and keeps a line whose end was never told', () => {
     const { host, send } = setup('pen');
     send('pointerdown', 10, 10); send('pointermove', 40, 10); send('pointerup', 60, 30);
-    expect(host.add.mock.calls[0][0].pts).toEqual([{ x: 10, y: 10 }, { x: 40, y: 10 }, { x: 60, y: 30 }]);
+    expect(host.add.mock.calls[0][0][0].pts).toEqual([{ x: 10, y: 10 }, { x: 40, y: 10 }, { x: 60, y: 30 }]);
     send('pointerdown', 10, 90); send('pointermove', 40, 90);
     send('pointerdown', 10, 150); send('pointermove', 40, 150); send('pointerup', 40, 150);
-    expect(host.add.mock.calls.slice(1).map((c) => c[0].pts[0].y)).toEqual([90, 150]);
+    expect(host.add.mock.calls.slice(1).map((c) => c[0][0].pts[0].y)).toEqual([90, 150]);
+  });
+
+  it('drops the line a hand began just before the stylus came down', () => {
+    const { host, send, pens } = setup('pen');
+    send('pointerdown', 200, 300, { pointerType: 'touch', pointerId: 7 });
+    send('pointermove', 210, 330, { pointerType: 'touch', pointerId: 7 });
+    send('pointerdown', 10, 10, { pointerType: 'pen' });
+    send('pointermove', 60, 40, { pointerType: 'pen' });
+    send('pointerup', 60, 40, { pointerType: 'pen' });
+    expect(host.add.mock.calls.map((c) => c[0][0].pts[0])).toEqual([{ x: 10, y: 10 }]);
+    expect((pens as { penSeen?: boolean }).penSeen).toBe(true);
+  });
+
+  it('leaves a click to Format Painter while its brush is held', () => {
+    const { host, send } = setup('pen');
+    host.waiting = () => true;
+    expect(send('pointerdown', 10, 10)).toBe(false);
+    host.waiting = () => false;
+    expect(send('pointerdown', 10, 10)).toBe(true);
+  });
+
+  it('keeps nothing selected on another sheet', () => {
+    const { host, ink, drag, el } = setup('lasso');
+    drag([[0, 0], [100, 0], [100, 30], [0, 30]]);
+    host.page = () => 'another';
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+    expect(ink.set({ color: '#000000' })).toBe(false);
+    expect([host.remove.mock.calls.length, host.recolor.mock.calls.length, ink.selected.size]).toEqual([0, 0, 0]);
+  });
+
+  const clipboard = (type: string, html = '') => {
+    const held: Record<string, string> = { 'text/html': html };
+    return Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clipboardData: { setData: (t: string, v: string) => { held[t] = v; }, getData: (t: string) => held[t] ?? '' } }) as unknown as ClipboardEvent;
+  };
+
+  it('copies, cuts and pastes the ink selected with the lasso', () => {
+    const { host, ink, drag, el } = setup('lasso');
+    const none = clipboard('copy');
+    el.dispatchEvent(none);
+    expect(none.defaultPrevented).toBe(false);
+    drag([[0, 0], [100, 0], [100, 30], [0, 30]]);
+    const copy = clipboard('copy');
+    el.dispatchEvent(copy);
+    expect(copy.defaultPrevented).toBe(true);
+    expect(ink.paste(clipboard('paste', copy.clipboardData!.getData('text/html')))).toBe(true);
+    expect(host.add).toHaveBeenLastCalledWith([{ tool: 'pen', color: '#e53935', width: 2, transparency: 0, pts: [{ x: 22, y: 22 }, { x: 72, y: 22 }] }], true);
+    expect([...ink.selected]).toEqual([100]);
+    drag([[0, 190], [100, 190], [100, 230], [0, 230]]);
+    const cut = clipboard('cut');
+    el.dispatchEvent(cut);
+    expect(host.remove).toHaveBeenCalledWith([2]);
+    expect(ink.paste(cut)).toBe(true);
+    expect(host.add.mock.lastCall![0][0].pts).toEqual([{ x: 10, y: 200 }, { x: 60, y: 200 }]);
+    expect(ink.paste(clipboard('paste', '<p>text</p>'))).toBe(false);
+  });
+
+  it('copies and pastes from a menu, and cuts only what the clipboard took', async () => {
+    const { host, ink, pens, drag } = setup('lasso');
+    let held = '';
+    const p = Object.assign(pens, { write: async (h: string) => { held = h; }, read: async () => held });
+    drag([[0, 0], [100, 0], [100, 30], [0, 30]]);
+    p.write = async () => { throw new Error('refused'); };
+    expect(ink.copy(null, true)).toBe(true);
+    await Promise.resolve(); await Promise.resolve();
+    expect(host.remove).not.toHaveBeenCalled();
+    p.write = async (h: string) => { held = h; };
+    ink.copy(null, false);
+    expect(await ink.paste(null)).toBe(true);
+    expect(host.add).toHaveBeenCalledTimes(1);
+    held = '<b>copied since</b>';
+    expect(await ink.paste(null)).toBe(false);
   });
 });

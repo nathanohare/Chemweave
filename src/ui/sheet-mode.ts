@@ -362,13 +362,19 @@ export class SheetMode {
     return new PageInk({
       el: v.scroller,
       ready: () => this.canInk(),
+      page: () => v.sheet,
+      waiting: () => !!v.painter,
       begin: (x, y, tool) => { v.commitEdit(); v.pickObject(null); v.focus(); pane = tool === 'eraser' ? undefined : v.paneCell(x, y); },
       on: (x, y) => v.onCells(x, y),
       toPage: (x, y) => { const p = v.sheetPoint(x, y, pane); return { x: p.x * PT, y: p.y * PT }; },
       toClient: (p) => v.windowPoint(p.x / PT, p.y / PT),
       scale: () => v.zoom / PT,
       lines: () => (v.sheet?.objects ?? []).filter(isSheetInk).map((o) => { const p = v.placeOf(o); return { id: o.id, width: sheetInkLine(o).width, pts: turnedInk(o).map((q) => ({ x: q.x + p.x * PT, y: q.y + p.y * PT })) }; }),
-      add: (s) => { const o = sheetInkOf(s, at); if (o) v.setObjects(s.tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, o]); },
+      add: (s, pasted) => {
+        const got = s.flatMap((x) => sheetInkOf(x, at) ?? []);
+        if (got.length) v.setObjects(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, ...got]);
+        return got.map((o) => o.id);
+      },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),
       move: (ids, dx, dy) => inks(ids, 'Move', (o) => { const p = v.placeOf(o); return { ...o, at: at(p.x + dx / PT, p.y + dy / PT) }; }),
       recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch)),
@@ -920,9 +926,9 @@ export class SheetMode {
       case 'chart-copy': void this.charts.copyPicture(); break;
       case 'chart-save': void this.charts.savePicture(); break;
       case 'chart-delete': this.charts.deleteChart(); break;
-      case 'copy': if (this.charts.chart) void this.charts.copyPicture(); else if (v.selectedObject) this.host.flash('Use Duplicate on the right-click menu to copy a picture or shape.'); else void this.copy(); break;
+      case 'copy': if (this.pageInk?.copy(null, false)) break; if (this.charts.chart) void this.charts.copyPicture(); else if (v.selectedObject) this.host.flash('Use Duplicate on the right-click menu to copy a picture or shape.'); else void this.copy(); break;
       // a chart or picture isn't cut (a paste can't bring it back): cells under it aren't either
-      case 'cut': if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
+      case 'cut': if (this.pageInk?.copy(null, true)) break; if (this.charts.chart || v.selectedObject) this.host.flash('Cut works on cells. Use Copy for a picture of this, or Delete to remove it.'); else void this.copy(true); break;
       case 'paste': void this.paste(null); break;
       case 'clear-contents': v.clearSelection(); break;
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
@@ -2738,6 +2744,9 @@ export class SheetMode {
     const wb = this.book;
     if (!s || !wb) return;
     v.commitEdit();
+    const ink = what === 'all' ? this.pageInk?.paste(e) ?? false : false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn on a sheet, not on a dashboard.'); return; }
+    if (v.sheet !== s) return;
     // (the cell and range asked for: reading the clipboard can take a while, and another sheet be showing by then)
     const at = { ...v.sel.active };
     const R = { ...v.sel.range };
@@ -3069,6 +3078,7 @@ export class SheetMode {
   // ---------------------------------------------------------------- the side panel and ribbon state
 
   private selectionChanged(): void {
+    this.pageInk?.update();
     this.showActive();
     this.analysis.selectionChanged();
     this.pivots.selectionChanged();

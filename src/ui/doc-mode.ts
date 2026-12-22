@@ -2557,6 +2557,9 @@ export class DocumentMode {
     if (!f) return;
     const plain = this.plainPaste;
     this.plainPaste = false;
+    const ink = plain ? false : this.pageInk?.paste(e) ?? false;
+    if (ink === true || (ink && await ink)) { if (!this.canInk()) this.host.flash('Ink is drawn in Print Layout view (View ▸ Print Layout).'); return; }
+    if (this.file !== f) return;
     // (a figure copied or cut here that the browser would not put on the clipboard: that, from readPaste, not this document's older copy the clipboard still holds)
     const refusedCopy = !!this.host.copyRefused?.(), refused = !plain && refusedCopy;
     // our own copy (with figures and fields): in the event in a browser, else the last copy made here
@@ -2822,13 +2825,19 @@ export class DocumentMode {
     return new PageInk({
       el: v.scroller,
       ready: () => this.canInk(),
+      page: () => this.file,
+      waiting: () => !!this.painter || !!this.placeNext || !!this.tables.painting,
       begin: () => { this.closeMenu(); this.activate(v); this.stopBox(); this.focus(); },
       on: (x, y) => v.onPage(x, y),
       toPage: (x, y) => v.toDoc(x, y),
       toClient: (p) => { const at = v.toScreen(p.x, p.y), r = v.scroller.getBoundingClientRect(); return { x: at.x + r.left, y: at.y + r.top }; },
       scale: () => v.zoom,
       lines: () => (this.file ? inkOnPages(this.file.t, this.file.layout()) : []),
-      add: (s) => change(s.tool === 'highlighter' ? 'Highlighter' : 'Pen', (d, lay) => addInk(d, lay, s)),
+      add: (s, pasted) => {
+        const had = new Set(Object.keys(this.file?.t.objects ?? {}));
+        change(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (d, lay) => addInk(d, lay, ...s));
+        return Object.keys(this.file?.t.objects ?? {}).filter((id) => !had.has(id)).map(Number);
+      },
       remove: (ids) => change('Erase Ink', (d) => removeInk(d, ids)),
       move: (ids, dx, dy) => change('Move', (d, lay) => moveInk(d, lay, ids, dx, dy)),
       recolor: (ids, patch) => change(patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (d) => ({ ...d, t: recolorInk(d.t, ids, patch) })),

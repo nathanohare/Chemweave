@@ -774,6 +774,8 @@ export class Editor {
     // got to, as if let go; one that hadn't moved is forgotten
     const cancel = (e: PointerEvent) => {
       if (!this.drag) { this.relock(); return; }
+      // (another pointer's, such as a palm's beside a stylus)
+      if (this.drag.pointerId !== undefined && e.pointerId !== this.drag.pointerId) return;
       // (an eraser press has its step open already, moved or not)
       if (this.drag.moved || this.drag.mode === 'ink-erase') this.onUp(e);
       else { this.drag = null; this.relock(); }

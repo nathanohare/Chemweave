@@ -55,6 +55,8 @@ export class TextEditing {
   pending: Partial<rt.RunStyle> | null = null;
   /** Text being put together by an input method (Chinese, Japanese, accents): shown, not yet typed. */
   composing: string | null = null;
+  /** Whether a run is only the anchor of something that isn't in the text (ink on a document's pages): the caret goes past it, and Backspace, Delete and typing over part of a paragraph leave it. */
+  isAnchor: ((r: TextRun) => boolean) | null = null;
   /** Called after every change. */
   onChange: (kind: ChangeKind) => void = () => {};
   /** Called after text is typed (chemistry formatting hooks in here). */
@@ -267,17 +269,34 @@ export class TextEditing {
     if (who) {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
+      if (this.anchorsIn(start, end).length) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && this.isAnchor!(r) ? { ...r, rev: undefined } : r)) };
       this.commit(kind, got.t, got.caret);
       return;
     }
     const text = this.text;
-    const inserted = rt.plainText(runs);
+    const inserted = rt.plainText(runs), anchors = this.anchorsIn(start, end);
     const t: RichText = {
       ...this.t,
-      runs: rt.replaceRange(this.t.runs, start, end, runs),
+      runs: rt.replaceRange(this.t.runs, start, end, [...anchors, ...runs]),
       paras: editParas(this.t.paras, text, start, end, inserted, paras),
     };
-    this.commit(kind, t, start + inserted.length);
+    this.commit(kind, t, start + anchors.length + inserted.length);
+  }
+
+  /** The anchors in part of one paragraph, which stay when its text is replaced (those of whole paragraphs go with them, as in Word). */
+  private anchorsIn(start: number, end: number): TextRun[] {
+    if (!this.isAnchor || end <= start || this.text.slice(start, end).includes('\n')) return [];
+    return rt.sliceRuns(this.t.runs, start, end).filter(this.isAnchor);
+  }
+
+  /** A place past the anchors beside it, before (-1) or after (1). */
+  private pastAnchors(at: number, way: -1 | 1): number {
+    if (!this.isAnchor) return at;
+    for (const n = this.text.length; way < 0 ? at > 0 : at < n; at += way) {
+      const from = way < 0 ? at - 1 : at, r = rt.sliceRuns(this.t.runs, from, from + 1)[0];
+      if (!r || !this.isAnchor(r)) break;
+    }
+    return at;
   }
 
   /** Type text at the caret, in the typing style. */
@@ -338,7 +357,7 @@ export class TextEditing {
    */
   backspace(word = false): void {
     if (!this.collapsed) { this.replace(this.start, this.end, [], undefined, 'delete'); return; }
-    const at = this.focus;
+    const at = this.pastAnchors(this.focus, -1);
     const p0 = this.t.paras[0];
     if (at === 0 && !p0?.list && !((p0?.indent ?? 0) > 0) && !p0?.firstLine && !p0?.pageBreak && !p0?.colBreak) return;
     const text = this.text;
@@ -363,7 +382,7 @@ export class TextEditing {
   deleteForward(word = false): void {
     if (!this.collapsed) { this.replace(this.start, this.end, [], undefined, 'delete'); return; }
     const text = this.text;
-    const at = this.focus;
+    const at = this.pastAnchors(this.focus, 1);
     if (at >= text.length) return;
     const to = word ? wordEnd(text, at) : at + (isLow(text[at + 1]) ? 2 : 1);
     this.keptLast = 0;
@@ -433,8 +452,8 @@ export class TextEditing {
     let to: number | Place = at;
     let keepGoal = false;
     switch (how) {
-      case 'left': to = at - (isLow(text[at - 1]) ? 2 : 1); break;
-      case 'right': to = at + (isLow(text[at + 1]) ? 2 : 1); break;
+      case 'left': { const a = this.pastAnchors(at, -1); to = a - (isLow(text[a - 1]) ? 2 : 1); break; }
+      case 'right': { const a = this.pastAnchors(at, 1); to = a + (isLow(text[a + 1]) ? 2 : 1); break; }
       case 'wordLeft': to = wordStart(text, at); break;
       case 'wordRight': to = nextWord(text, at); break;
       case 'textStart': to = 0; break;

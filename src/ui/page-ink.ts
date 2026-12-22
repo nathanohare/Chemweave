@@ -1,10 +1,11 @@
-// The Draw tab in Document and Spreadsheet modes: the Pen, the Highlighter, the Eraser and Lasso
+// The Draw tab in Document and Spreadsheet modes: the Pen, the Highlighter, the Ink Eraser and Lasso
 // Select over a page or a sheet's cells. The drawing area has its own (editor.ts); both make the
 // same lines of ink (design/ink.ts) with the same pens. Everything here is in points.
 
 import type { Rect, Vec } from '../geom';
 import { insidePolygon } from '../chem/label-align';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { inkClipHtml, inkFromClip } from '../design/ink-clip';
 import { inkCursor } from '../editor/cursors';
 
 export type PageInkTool = InkPen | 'eraser' | 'lasso';
@@ -20,6 +21,14 @@ export interface InkPens {
   stop(): void;
   /** The ink selected, or the look of it, changed: the Draw tab shows it. */
   changed(): void;
+  /** Ink copied, for a copy with no event of its own (a menu or a button). */
+  write(html: string): Promise<void>;
+  /** The clipboard's HTML, for a paste with no event of its own. */
+  read(): Promise<string>;
+  /** The ink copied here last, and how many times it has been put down (each a little further on). */
+  clip?: { html: string; times: number };
+  /** A stylus has been used: fingers only move the page from then on, as on the drawing area. */
+  penSeen?: boolean;
 }
 
 /** A line of ink on the page. */
@@ -29,7 +38,7 @@ export interface PageLine { id: number; pts: Vec[]; width: number }
 export interface PageInkHost {
   /** The part that scrolls, which takes the presses. */
   readonly el: HTMLElement;
-  /** Whether it can be drawn on now (not a protected document, Read Mode or a dashboard). */
+  /** Whether it can be drawn on now (not in Read Mode, Web Layout, Draft or Outline, nor a dashboard). */
   ready(): boolean;
   /** Before a press at a point in the window: what was being typed is finished. */
   begin(clientX: number, clientY: number, tool: PageInkTool): void;
@@ -41,8 +50,13 @@ export interface PageInkHost {
   toClient(p: Vec): Vec;
   /** Pixels on screen to a point. */
   scale(): number;
+  /** What is drawn on now (another document or sheet is another page). */
+  page(): unknown;
+  /** Whether a click is awaited for something else (Format Painter, a figure's place), which takes it before any pen. */
+  waiting(): boolean;
   lines(): PageLine[];
-  add(s: Stroke): void;
+  /** Adds lines in one step (a stroke drawn, or a paste) and gives their ids. */
+  add(s: Stroke[], pasted?: boolean): number[];
   remove(ids: number[]): void;
   move(ids: number[], dx: number, dy: number): void;
   recolor(ids: number[], patch: Partial<InkLook>): void;
@@ -66,8 +80,9 @@ export class PageInk {
   private press: (Press & { id: number }) | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private fingers = new Map<number, Vec>();
-  /** A stylus has been used: fingers only move the page from then on, as on the drawing area. */
-  private penSeen = false;
+  /** The page the selected lines are on. */
+  private on: unknown = null;
+  private cursorSet = false;
   private asked = 0;
 
   constructor(private host: PageInkHost, private pens: InkPens) {
@@ -77,7 +92,7 @@ export class PageInk {
       root.addEventListener(type, (e) => {
         // (the page's keys come from the hidden box it is typed in)
         const t = e.target as HTMLElement;
-        if (!(el.contains(t) || (type === 'keydown' && t.matches?.('.doc-input'))) || !fn(e)) return;
+        if (!(el.contains(t) || (/^(keydown|copy|cut)$/.test(type) && t.matches?.('.doc-input'))) || !fn(e)) return;
         e.stopImmediatePropagation();
         e.preventDefault();
       }, { capture: true, passive: false });
@@ -90,14 +105,16 @@ export class PageInk {
     // (a stylus writing doesn't open the menu by being held still)
     on('contextmenu', () => this.press !== null);
     on('keydown', (e) => this.key(e));
+    on('copy', (e) => this.copy(e, false));
+    on('cut', (e) => this.copy(e, true));
     // (an Apple Pencil's stroke never scrolls the page: Safari reads touch-action too early for a pen with no hover)
     on('touchstart', (e) => this.drawsWith('pen') && [...e.changedTouches].some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus') && e.cancelable);
     el.addEventListener('scroll', () => this.paint());
   }
 
   /** The tool as things are here. */
-  private tool(): PageInkTool | null { return this.host.ready() ? this.pens.tool() : null; }
-  private drawsWith(pointer: string): boolean { return this.host.ready() && (this.pens.tool() !== null || (pointer === 'pen' && this.pens.always() !== null)); }
+  private tool(): PageInkTool | null { return this.host.ready() && !this.host.waiting() ? this.pens.tool() : null; }
+  private drawsWith(pointer: string): boolean { return this.host.ready() && !this.host.waiting() && (this.pens.tool() !== null || (pointer === 'pen' && this.pens.always() !== null)); }
 
   private touchAction(pointer: string): void {
     this.host.el.style.touchAction = this.drawsWith(pointer) ? 'none' : '';
@@ -119,6 +136,7 @@ export class PageInk {
   /** The page changed: lines gone from it are selected no longer. */
   update(): void {
     if (!this.selected.size) return;
+    if (this.on !== this.host.page()) { this.clear(); return; }
     const there = new Set(this.host.lines().map((l) => l.id));
     const gone = [...this.selected].filter((id) => !there.has(id));
     for (const id of gone) this.selected.delete(id);
@@ -127,7 +145,7 @@ export class PageInk {
   }
 
   private toolFor(e: PointerEvent): PageInkTool | null {
-    if (!this.host.ready()) return null;
+    if (!this.host.ready() || this.host.waiting()) return null;
     // (the eraser end of a stylus, whatever tool is picked)
     if (e.pointerType === 'pen' && (e.button === 5 || (e.button === 0 && (e.buttons & 32) !== 0))) return 'eraser';
     if (e.button !== 0) return null;
@@ -141,7 +159,9 @@ export class PageInk {
 
   private down(e: PointerEvent): boolean {
     // (its end was never told: it ends here, and this press is a new one)
-    if (this.press && (e.pointerId === this.press.id || e.pointerType === 'pen')) this.finish(this.press, false);
+    // (a line a hand began beside a stylus just put down is no line)
+    if (this.press && e.pointerType === 'pen' && this.fingers.has(this.press.id)) this.drop();
+    else if (this.press && (e.pointerId === this.press.id || e.pointerType === 'pen')) this.finish(this.press, false);
     // (another pointer while one draws: a palm beside a pen does nothing, and a second finger turns the first's line into a pinch)
     if (this.press) {
       if (e.pointerType !== 'touch' || this.fingers.size !== 1) return true;
@@ -152,12 +172,13 @@ export class PageInk {
     if (this.fingers.size && e.pointerType === 'touch') { this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); return true; }
     const tool = this.toolFor(e);
     if (!tool || !this.inside(e)) return false;
-    if (e.pointerType === 'pen') { this.penSeen = true; this.fingers.clear(); }
+    if (e.pointerType === 'pen') { this.pens.penSeen = true; this.fingers.clear(); }
     if (e.pointerType === 'touch') {
       this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.host.el.setPointerCapture?.(e.pointerId);
-      if (this.penSeen) return true;
+      if (this.pens.penSeen) return true;
     }
+    this.update();
     this.host.begin(e.clientX, e.clientY, tool);
     this.host.el.setPointerCapture?.(e.pointerId);
     if (tool !== 'eraser' && tool !== 'lasso' && !this.host.on(e.clientX, e.clientY)) return true;
@@ -181,7 +202,9 @@ export class PageInk {
     const d = this.press;
     if (!d) {
       const tool = this.tool();
+      if (!tool && this.cursorSet) { this.cursorSet = false; this.host.el.style.cursor = ''; }
       if (!tool || e.buttons) return false;
+      this.cursorSet = true;
       this.host.el.style.cursor = this.cursor(tool, e);
       return true;
     }
@@ -222,7 +245,7 @@ export class PageInk {
     this.host.preview(null);
     if (d.kind === 'draw') {
       const look = this.pens.look(d.pen);
-      this.host.add({ tool: d.pen, ...look, pts: thinLine(d.pts, 0.15 / this.host.scale()) });
+      this.host.add([{ tool: d.pen, ...look, pts: thinLine(d.pts, 0.15 / this.host.scale()) }]);
     } else if (d.kind === 'erase') { if (d.ids.size) this.host.remove([...d.ids]); }
     else if (d.kind === 'move') { if (!cancelled && Math.hypot(d.dx, d.dy) * this.host.scale() >= 2) this.host.move([...this.selected], d.dx, d.dy); }
     else if (!cancelled) this.choose(d.pts);
@@ -237,6 +260,7 @@ export class PageInk {
       const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => insidePolygon(p, loop)).length * 2 > l.pts.length;
       if (got) this.selected.add(l.id);
     }
+    this.on = this.host.page();
     if (this.selected.size) this.pens.changed();
   }
 
@@ -273,6 +297,7 @@ export class PageInk {
       this.pens.stop();
       return true;
     }
+    this.update();
     if (!this.selected.size || !this.host.ready()) return false;
     const ids = [...this.selected];
     if (e.key === 'Delete' || e.key === 'Backspace') { this.clear(); this.host.remove(ids); return true; }
@@ -280,6 +305,54 @@ export class PageInk {
     const by: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (!by[e.key] || e.ctrlKey || e.metaKey || e.altKey) return false;
     this.host.move(ids, ...by[e.key]);
+    this.paint();
+    return true;
+  }
+
+  /** Copy or Cut (from the keys' own event, or a menu with null): the ink selected; false when there is none, and it is the text's or the cells' copy. */
+  copy(e: ClipboardEvent | null, cut: boolean): boolean {
+    this.update();
+    if (!this.selected.size || !this.host.ready()) return false;
+    const ids = [...this.selected];
+    const strokes = this.host.lines().flatMap((l): Stroke[] => { const k = this.selected.has(l.id) ? this.host.lookOf(l.id) : null; return k ? [{ tool: k.pen, ...k.look, pts: l.pts }] : []; });
+    const html = inkClipHtml(strokes);
+    // (cut lines go back where they were; copied ones beside themselves)
+    this.pens.clip = { html, times: cut ? 0 : 1 };
+    const gone = () => { if (cut) { this.clear(); this.host.remove(ids); } };
+    if (e?.clipboardData) { e.clipboardData.setData('text/html', html); gone(); return true; }
+    const page = this.host.page();
+    // (not taken off the page unless the clipboard has them)
+    void this.pens.write(html).then(() => { if (this.host.page() === page) gone(); }, () => undefined);
+    return true;
+  }
+
+  /** Paste: the ink on the clipboard; false when it holds none, and the paste is the text's or the cells'. */
+  paste(e: ClipboardEvent | null): boolean | Promise<boolean> {
+    if (e) return this.putDown(inkFromClip(e.clipboardData?.getData('text/html')));
+    if (!this.pens.clip) return false;
+    const page = this.host.page();
+    return this.pens.read().then((html) => { const got = inkFromClip(html); return got !== null && (this.host.page() !== page || this.putDown(got)); }, () => false);
+  }
+
+  private putDown(strokes: Stroke[] | null): boolean {
+    if (!strokes) return false;
+    if (!this.host.ready()) return true;
+    const own = this.pens.clip && JSON.stringify(inkFromClip(this.pens.clip.html)) === JSON.stringify(strokes) ? this.pens.clip : null;
+    const step = 12 * (own ? own.times++ : 1);
+    const all = strokes.flatMap((s) => s.pts), r = this.host.el.getBoundingClientRect();
+    const box = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity };
+    for (const p of all) { box.x1 = Math.min(box.x1, p.x); box.y1 = Math.min(box.y1, p.y); box.x2 = Math.max(box.x2, p.x); box.y2 = Math.max(box.y2, p.y); }
+    const a = this.host.toPage(r.left, r.top), b = this.host.toPage(r.left + this.host.el.clientWidth, r.top + this.host.el.clientHeight);
+    let dx = step, dy = step;
+    // (copied from somewhere not in view: to the middle of what is)
+    if (box.x2 + dx < a.x || box.x1 + dx > b.x || box.y2 + dy < a.y || box.y1 + dy > b.y) { dx = (a.x + b.x - box.x1 - box.x2) / 2; dy = (a.y + b.y - box.y1 - box.y2) / 2; }
+    const ids = this.host.add(strokes.map((s) => ({ ...s, pts: s.pts.map((p) => ({ x: p.x + dx, y: p.y + dy })) })), true);
+    if (this.pens.tool() === 'lasso') {
+      this.selected.clear();
+      for (const id of ids) this.selected.add(id);
+      this.on = this.host.page();
+      this.pens.changed();
+    }
     this.paint();
     return true;
   }
@@ -360,12 +433,14 @@ export class PageInk {
 
   /** What the Draw tab's options are for here: the ink selected (null: the pen). */
   now(): { pen: InkPen; look: InkLook } | null {
+    this.update();
     const first = this.selected.values().next().value;
     return first === undefined ? null : this.host.lookOf(first);
   }
 
   /** The Draw tab's options changed: true when they were for the ink selected here. */
   set(patch: Partial<InkLook>): boolean {
+    this.update();
     if (!this.selected.size || !this.host.ready()) return false;
     this.host.recolor([...this.selected], patch);
     this.paint();

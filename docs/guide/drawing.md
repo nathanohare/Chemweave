@@ -14,7 +14,7 @@ Above the drawing, a compact ribbon holds the clipboard and text formatting comm
 
 - **Home**: Clipboard, Font, Paragraph, Format Favorites, Clean Up (**Smart Clean** and **Number Compounds**), then **Align**, **Rotate**, **Order** and **Focal Point**. Align holds the six Align commands (the **▸** beside Align Center and Align Middle picks Automatic, Box Centers or Focal Points), Distribute Horizontally and Vertically (the **▸** beside each picks Automatic, Equal Gaps or Equal Focal Point Spacing) and Arrange in a Row, Column or Grid; Rotate holds Rotate Right and Left 90°, Rotate… and the two flips; Order brings forward or sends back. The **Arrange** toolbox (**View ▸ Toolboxes**) has all of them as buttons, if you'd rather keep them in view.
 - **Insert**: **Structure From…** (Structure from Name or SMILES, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
-- **Draw**: Select, Lasso Select, Eraser, **Pen** and **Highlighter**, with their color, thickness and transparency, and **Pen Always Draws Ink** ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
+- **Draw**: Select, Lasso Select, Ink Eraser, **Pen** and **Highlighter**, with their color, thickness and transparency, and **Pen Always Draws Ink** ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
 - **Chemistry**: Structure, Reaction, **Predict NMR** (where NMR prediction is offered) and Look Up.
 - **View**: Zoom, Show and 3-D (the Perspective tools, 3-D Rotation… and Flatten).
 
@@ -45,7 +45,7 @@ The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger
 - **Pen** and **Highlighter** draw as you drag. Each keeps its own color, thickness and transparency, set in the **Ink** group. Esc, or the button again, puts the pen down.
 - **Ink Eraser** removes ink a stroke at a time: click it or drag over it. It leaves everything else alone. The eraser end of a stylus does the same, whatever tool is selected.
 - **Select** or **Lasso Select** picks up ink to move, resize, rotate, copy or delete it. With ink selected, the **Ink** group changes that ink instead of the pen.
-- **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, except the Eraser and Lasso Select, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
+- **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, except the erasers and Lasso Select, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
 - **Ink Toolbox** (or **View ▸ Toolboxes ▸ Toolbox: Ink**) puts these pens and options in a bar that floats over the page, the same one in every mode. Drag it by its title, or dock it at an edge. On a tablet it shows from the start.
 
 Pen ink goes in front of everything there. Highlighter ink goes in front of pictures and shapes and behind structures and text, so they stay sharp. **Format ▸ Order** changes that. In a document and a spreadsheet all ink goes in front.
