@@ -265,6 +265,7 @@ import { installRibbonFlyouts, markRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
 import { RENAMED_TOOLS, TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
+import { joinGroupOf, nameInPlaceOf } from './chem/take-place';
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
@@ -5701,11 +5702,11 @@ async function expandText(caps: Caption[], full = false): Promise<number[]> {
   if (drawn.length) {
     doc.edit('Expand Text', () => {
       for (const d of drawn) {
-        const grp = doc.captions.get(d.id)?.grp;
-        doc.removeCaption(d.id);
+        const was = doc.captions.get(d.id);
         const ids = d.lig ? placeFreeLigand(doc, d.lig, d) : addMolfile(doc, d.mb!, d.x, d.y);
-        // a salt's counterion stays in its group
-        if (grp !== undefined) for (const id of ids) doc.updateAtom(id, { grp });
+        // a salt's counterion stays in its group, and a reagent in its reaction step
+        if (was) { joinGroupOf(doc, was, ids); nameInPlaceOf(doc, 'c' + d.id, ids); }
+        doc.removeCaption(d.id);
         made.push(...ids);
       }
     });

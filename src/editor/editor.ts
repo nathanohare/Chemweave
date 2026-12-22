@@ -7916,13 +7916,15 @@ export class Editor {
   /**
    * Arrange the selected scheme (or the whole drawing) in one go: in a line, in rows, as a
    * snake, down the page, round a catalytic cycle, or as a branching tree. Selected structures
-   * that aren't in a step yet are joined on with new arrows. False when it can't be done.
+   * that aren't in a step yet are joined on with new arrows. False when it can't be done, 'locked'
+   * when that is because of a locked item, which stays with the steps that lead to it.
    */
-  arrangeScheme(opts: ArrangeOptions): boolean | 'unchanged' {
+  arrangeScheme(opts: ArrangeOptions): boolean | 'unchanged' | 'locked' {
     const m = this.fullMeasure();
     const s = this.sel;
-    const plan = planArrange(this.doc, m, { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows }, opts);
-    if (!plan) return false;
+    const scope = { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows };
+    const plan = planArrange(this.doc, m, { ...scope, unlocked: true }, opts);
+    if (!plan) return planArrange(this.doc, m, scope, opts) ? 'locked' : false;
     const top = this.doc.topStep;
     const made = applyArrange(this.doc, m, plan);
     // (laid out that way already: no undo step was made, so there is none to take back)
@@ -8143,6 +8145,10 @@ export class Editor {
         // centred under the structure and tied to it
         const c = doc.addCaption({ ...lookCaption(doc, 'label', l.item.atoms, [{ text: l.text }]), x: l.at.x, y: l.at.y });
         placeAttached(doc, c, m);
+        // (below a yield or other text already under the structure, not over it)
+        const over = l.clear === undefined ? 0 : l.clear + 0.1 * doc.style.bondLength - m.captionBox(doc.captions.get(c.id)!).y1;
+        const tie = doc.captions.get(c.id)!.attach;
+        if (over > 0 && tie) { doc.updateCaption(c.id, { attach: { ...tie, gap: tie.gap + over } }); placeAttached(doc, doc.captions.get(c.id)!, m); }
         this.sel.captions.add(c.id);
         made.push(c.id);
         // an arrow leaving from under the structure starts below the new number instead

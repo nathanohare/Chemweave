@@ -12,9 +12,9 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
-import { atomsOf, moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
-import { structureMover } from './move-structure';
+import { moveItem, structureMover } from './move-structure';
 
 export { isNumberedList };
 import { alignFor, alignOn, fittedLength, justifyFor, labelsOf, lineStart, prefsOf, schemePrefs, resultsFloor, spacing, textGapOn } from './scheme-layout';
@@ -203,6 +203,18 @@ export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
 }
 
 /**
+ * A caption's runs with their text changed to `text`, typed in a plain field: the start and end
+ * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
+ * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts.
+ */
+function retypedRuns(runs: TextRun[], text: string): TextRun[] {
+  const { start, end, tail } = rt.changedRange(plainText(runs), text);
+  const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
+  const typed = rt.sliceRuns(textRuns(text, [like]), start, text.length - tail);
+  return rt.replaceRange(runs, start, end, typed);
+}
+
+/**
  * Line the text up on both sides of an arrow as the settings say: stacked out from it, along it
  * from the lead-in (fitting) or centred on its shaft. Call inside an edit.
  */
@@ -287,13 +299,6 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
 /** The captions of a list still in the drawing, as they are now. */
 const live = (doc: Doc, cs: Caption[]): Caption[] => cs.map((c) => doc.captions.get(c.id)).filter((c): c is Caption => !!c);
 
-/** (`move`: a structure with its repeat brackets, or the product slides out of them and is another compound.) */
-function moveItem(doc: Doc, it: Item, d: Vec, together: ReadonlySet<number>, move: ReturnType<typeof structureMover>): void {
-  if (it.atoms.length) move(it.atoms, d, together);
-  else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, together);
-}
-
 /** A caption just added beside an arrow: counted as its text, then the arrow fitted and the text lined up. */
 export function adoptSideCaption(doc: Doc, m: Measure, r0: Arrow, id: number, side: ArrowSide): void {
   const r = doc.arrows.get(r0.id);
@@ -323,7 +328,7 @@ export function setSideText(doc: Doc, m: Measure, r: Arrow, side: ArrowSide, tex
   if (cur) {
     if (plainText(cur.runs) === t) return;
     if (!t.trim()) doc.removeCaption(cur.id);
-    else doc.updateCaption(cur.id, { runs: textRuns(t, cur.runs) });
+    else doc.updateCaption(cur.id, { runs: retypedRuns(cur.runs, t) });
     fitArrowToText(doc, m, r);
     return;
   }

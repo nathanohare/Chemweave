@@ -8,9 +8,11 @@ import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
+import { ROLE_LISTS } from './gone-atoms';
 import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
-import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
+import { arrowTextRefs, isLockedItem, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
+import { figureHeld } from '../editor/frames';
 import { arrowMid, sweepThrough } from '../objects';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
@@ -53,12 +55,16 @@ export interface ArrangeOptions {
   flow?: Vec;
 }
 
-/** What is selected: ids of atoms, captions, shapes and arrows (all empty: the whole drawing). */
-export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<number>; arrows: Set<number> }
+/**
+ * What is selected: ids of atoms, captions, shapes and arrows (all empty: the whole drawing).
+ * `unlocked`: locked pictures and locked figures' parts stay out of it, with the steps joined to them.
+ */
+export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<number>; arrows: Set<number>; unlocked?: boolean }
 
 /** A structure, or starting materials joined by + signs, that the scheme leads into or out of. */
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
-interface Node { items: Item[]; box: Rect; focus?: Vec }
+/** `over`, `under`: how far its structures' numbers and other labels reach above and below its box. */
+interface Node { items: Item[]; box: Rect; focus?: Vec; over?: number; under?: number }
 /** One step: an arrow (made new when there isn't one) from one node to the next, with its conditions. */
 /**
  * `reactants` and `products`: the step's own, where it has them. A node can hold more than one
@@ -110,7 +116,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const inScope = (it: Item) => all || it.atoms.some((a) => scope.atoms.has(a)) || (it.caption !== undefined && scope.captions.has(it.caption)) || (it.shape !== undefined && scope.shapes.has(it.shape));
 
   // the steps of the selected arrows
-  const steps: { arrow: Arrow; roles: StepRoles }[] = [];
+  let steps: { arrow: Arrow; roles: StepRoles }[] = [];
   // (everything a stored step names: text named by none is new; a Smart Scheme's arrows keep the
   // text it gave them, its step names and conditions placed by the scheme itself)
   const species = new Set<string>();
@@ -133,6 +139,26 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
       // (text one step took is not another's too, so it isn't moved twice)
       for (const ref of [...roles.above, ...roles.below]) species.add(ref);
     }
+  }
+
+  // (a locked picture or figure stays where it is, as Clean Up Reaction leaves it, and so do the steps that lead
+  // to it: a structure moved without it would pull their arrows off; everything those steps name is left out)
+  const held = scope.unlocked ? figureHeld(doc).locked : null;
+  const isHeld = (it: Item) => !!held && isLockedItem(doc, held, it);
+  const out = new Set(items.filter(isHeld));
+  if (held && (out.size || held.arrows.size)) {
+    const partsOf = (r: StepRoles) => uniq(ROLE_LISTS.flatMap((k) => r[k] ?? []).map(find));
+    let left = steps.map((s) => ({ s, parts: partsOf(s.roles) }));
+    // bounded: each round but the last takes at least one step out
+    for (let before = -1; before !== left.length;) {
+      before = left.length;
+      left = left.filter(({ s, parts }) => {
+        if (!held.arrows.has(s.arrow.id) && !parts.some((it) => out.has(it))) return true;
+        for (const it of parts) out.add(it);
+        return false;
+      });
+    }
+    steps = left.map(({ s }) => s);
   }
 
   // nodes: the starting materials of a step (with their + signs) are one node, its products another;
@@ -162,6 +188,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
       if (kept.length) labels.set(s, kept); else labels.delete(s);
     }
   }
+  if (out.size) for (const [s, ls] of labels) labels.set(s, ls.filter((l) => !isHeld(l)));
   const labelled = new Set([...labels.values()].flat());
 
   const nodeOf = new Map<Item, number>();
@@ -183,7 +210,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   const loose: Item[] = [];
   const extra: Item[] = [];
   for (const it of items) {
-    if (!inScope(it) || used.has(it) || labelled.has(it)) continue;
+    if (!inScope(it) || used.has(it) || labelled.has(it) || out.has(it)) continue;
     if (it.atoms.length || it.shape !== undefined) extra.push(it);
     else if (!it.plus) loose.push(it);
   }
@@ -264,6 +291,9 @@ function arrangeIn(doc: Doc, m: Measure, scope: Scope, opts: ArrangeOptions): Ar
     const its = n.items.filter((it) => it.atoms.length);
     const f = its.length === 1 ? focalPoint(doc, its[0].atoms) : null;
     if (f) n.focus = f;
+    const tags = n.items.flatMap((it) => sh.labels.get(it) ?? []);
+    n.over = Math.max(0, ...tags.map((l) => n.box.y1 - l.box.y1));
+    n.under = Math.max(0, ...tags.map((l) => l.box.y2 - n.box.y2));
   }
   const L = new Layout(sh, bond);
   if (found) L.net(found.net, found.links, !!opts.anticlockwise, !!opts.reagentArrows, opts.startAngle);
@@ -324,6 +354,8 @@ class Layout {
   private origin: Vec;
   /** Where each node's box is once placed. */
   private at = new Map<number, Rect>();
+  /** ... with the numbers over and under its structures. */
+  private whole = new Map<number, Rect>();
 
   constructor(private sh: SchemeShape, private bond: number) {
     this.g = spacing(bond).gap;
@@ -347,7 +379,9 @@ class Layout {
     const n = this.sh.nodes[i];
     const d = sub(c, onRow && n.focus ? { x: centre(n.box).x, y: n.focus.y } : centre(n.box));
     for (const it of n.items) this.shift(it, d);
-    this.at.set(i, { x1: n.box.x1 + d.x, y1: n.box.y1 + d.y, x2: n.box.x2 + d.x, y2: n.box.y2 + d.y });
+    const b = { x1: n.box.x1 + d.x, y1: n.box.y1 + d.y, x2: n.box.x2 + d.x, y2: n.box.y2 + d.y };
+    this.at.set(i, b);
+    this.whole.set(i, { ...b, y1: b.y1 - (n.over ?? 0), y2: b.y2 + (n.under ?? 0) });
   }
 
   /** How wide a link's conditions are along an arrow along `u` (the widest of them). */
@@ -423,8 +457,9 @@ class Layout {
     const path = this.sh.path!, nodes = this.sh.nodes, g = this.g, bond = this.bond;
     const right = { x: 1, y: 0 }, down = { x: 0, y: 1 };
     const link = (k: number) => this.linkBetween(path[k], path[k + 1]);
-    /** How far a node reaches above the row's line (to its focal point, or half its height). */
-    const upOf = (i: number) => (nodes[i].focus ? nodes[i].focus!.y - nodes[i].box.y1 : height(nodes[i].box) / 2);
+    /** How far a node reaches above the row's line (to its focal point, or half its height) and below it, its labels included. */
+    const upOf = (i: number) => (nodes[i].focus ? nodes[i].focus!.y - nodes[i].box.y1 : height(nodes[i].box) / 2) + (nodes[i].over ?? 0);
+    const downOf = (i: number) => height(nodes[i].box) + (nodes[i].over ?? 0) - upOf(i) + (nodes[i].under ?? 0);
     const rowsOf: number[][] = [[]];
     for (let k = 0; k < path.length - 1; k++) {
       if (rowsOf[rowsOf.length - 1].length >= per) rowsOf.push([]);
@@ -435,7 +470,7 @@ class Layout {
       let up = 0, dn = 0;
       const ns = ks.map((k) => path[k + 1]);
       if (withFirst && ks.length) ns.push(path[ks[0]]);
-      for (const i of ns) { up = Math.max(up, upOf(i)); dn = Math.max(dn, height(nodes[i].box) - upOf(i)); }
+      for (const i of ns) { up = Math.max(up, upOf(i)); dn = Math.max(dn, downOf(i)); }
       for (const k of ks) { const r = this.reach(link(k), right); up = Math.max(up, r.above); dn = Math.max(dn, r.below); }
       return { up, dn };
     };
@@ -470,12 +505,12 @@ class Layout {
       }
       // a snake: a down arrow from the end of the row above to the first node of this row, under it
       const kDown = ks[0];
-      const from = this.at.get(path[kDown])!, to = path[kDown + 1];
+      const from = this.whole.get(path[kDown])!, to = path[kDown + 1];
       // (a row of one step is only the node the down arrow leads to)
-      const e = ks.length > 1 ? extent(ks.slice(1), true) : { up: upOf(to), dn: height(nodes[to].box) - upOf(to) };
+      const e = ks.length > 1 ? extent(ks.slice(1), true) : { up: upOf(to), dn: downOf(to) };
       // (below the row above: its structures and the conditions under its arrows)
       let low = axis + dn;
-      for (const bx of this.at.values()) low = Math.max(low, bx.y2);
+      for (const bx of this.whole.values()) low = Math.max(low, bx.y2);
       const dl = link(kDown);
       const len = Math.max(this.arrowLength(dl, down) * 0.8, 2.2 * bond);
       const tail = { x: (from.x1 + from.x2) / 2, y: from.y2 + g };
@@ -504,7 +539,7 @@ class Layout {
     const l = this.linkBetween(path[path.length - 1], path[0]);
     if (!l) return;
     let all: Rect | null = null;
-    for (const r of this.at.values()) all = union(all, r);
+    for (const r of this.whole.values()) all = union(all, r);
     const off = 1.2 * this.bond;
     if (side === 'below') {
       const y = all!.y2 + off + this.reach(l, { x: 1, y: 0 }).above;
@@ -528,9 +563,11 @@ class Layout {
     const x = this.origin.x + left;
     let y = this.origin.y;
     for (let k = 0; k < path.length; k++) {
-      const h = height(nodes[path[k]].box);
+      // (the number under it too, and one over it: the arrows start and end clear of them)
+      const n = nodes[path[k]], h = height(n.box);
+      y += k ? n.over ?? 0 : 0;
       this.placeNode(path[k], { x, y: y + h / 2 });
-      y += h + g;
+      y += h + (n.under ?? 0) + g;
       if (k === path.length - 1) break;
       const l = link(k);
       const len = this.arrowLength(l, dn);
@@ -745,7 +782,7 @@ class Layout {
     const { nodes, links } = this.sh, bond = this.bond;
     const right = { x: 1, y: 0 }, dn = { x: 0, y: 1 };
     const place = layoutTree(tree, links.map((l) => ({ from: l.from, to: l.to })), {
-      w: nodes.map((n) => width(n.box)), h: nodes.map((n) => height(n.box)),
+      w: nodes.map((n) => width(n.box)), h: nodes.map((n) => height(n.box)), over: nodes.map((n) => n.over ?? 0), under: nodes.map((n) => n.under ?? 0),
       lenAcross: links.map((l) => this.arrowLength(l, right)), lenDown: links.map((l) => this.arrowLength(l, dn)),
       reachAcross: links.map((l) => { const r = this.reach(l, right); return [r.above, r.below]; }),
       reachDown: links.map((l) => { const r = this.reach(l, dn); return [r.above, r.below]; }),
@@ -817,7 +854,7 @@ class Layout {
     });
     // straight arrows from box to box; a step back to an earlier node goes round underneath
     let all: Rect | null = null;
-    for (const r of this.at.values()) all = union(all, r);
+    for (const r of this.whole.values()) all = union(all, r);
     let below = all!.y2 + 1.2 * bond;
     for (const l of links) {
       const a = this.at.get(l.from)!, b = this.at.get(l.to)!;
