@@ -16,7 +16,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, maxValence, metalFormul
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, chargedDiatomic, digitsCountAtoms, isGenericLabel, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, oxoMetalate, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -447,8 +447,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (!split) return null;
   const { body, charge: written } = split;
   if (!body || /\s/.test(body) || !/^[A-Za-z0-9()[\]·•.*'′,\-]+$/.test(body) || /^\d/.test(body.replace(/^\d,\d-|^\d-/, 'x'))) return null;
-  const entry = lookUp(body, written);
-  if (entry) return fromEntry(entry, body, written);
+  const entry = lookUp(body, written), known = entry && fromEntry(entry, body, written);
+  if (known && !known.expected) return known;
+  // (chromate, dichromate, manganate, uranyl: the metal's oxo ion with the charge written)
+  const metal = oxoMetalate(body, written);
+  if (metal !== undefined) return metal && { body, written, charge: written, graph: metal, kind: 'formula' };
+  if (known) return known;
   // Na+, Fe3+, Cl−: one element with its charge
   const z = elementNumber(body);
   if (z !== undefined && body !== 'D' && body !== 'T') {
@@ -830,13 +834,16 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
 }
 
 /**
- * A label with no bonds that is an ion of two or more charges and several atoms, SO4 with its 2− typed (SO4--) or beside
- * it (`charge`): its atoms with a charge on each of two oxygens, as the same text in a text box reads. Null for any other label.
+ * A label with no bonds that is an ion of several atoms, SO4 with its 2− typed (SO4--) or beside it (`charge`): its atoms
+ * with a charge on each of two oxygens, as the same text in a text box reads. One of a single charge only when it is a
+ * named inorganic ion (ClO4 −, NO3 −, PF6 −): the rest are read from their text. Null for any other label.
  */
 export function loneIon(label: string, charge: number): MiniGraph | null {
   const q = charge || labelCharge(label);
-  if (Math.abs(q) < 2 || Math.abs(q) > 4 || (charge && labelCharge(label))) return null;
+  if (!q || Math.abs(q) > 4 || (charge && labelCharge(label))) return null;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
+  // (a halogen's oxo ion with no name listed, ClO3 −, and a metal's too)
+  if (Math.abs(q) === 1 && (ion?.graph.atoms.some((m) => m.z === 6) || !(ion?.name || /^(?:Cl|Br|I)O[2-4]$/.test(ion?.body ?? '') || ion && oxoMetalate(ion.body, q)))) return null;
   return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
 }
 

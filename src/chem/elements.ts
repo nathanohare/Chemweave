@@ -369,14 +369,16 @@ export const AROMATIC_CHALCOGENS: ReadonlySet<number> = new Set([8, 16, 34, 52])
  * Which atom of a group takes a negative charge given to the whole group (a label's charge, kept
  * apart from its text: CO2 −, SO3 −). The head atom, unless its bonds already fill its valence:
  * then the group's first uncharged O, S or N that carries a hydrogen, which the charge replaces
- * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's). `used` is each atom's bond
+ * (CO2 − is the carboxylate's O⁻, not C⁻; SO3 − the sulfonate's), an acid's before an alcohol's or a
+ * phenol's: the CO2 of CH(OH)CO2 (acidSite; `bonds` are the group's own). `used` is each atom's bond
  * total, the head's including its bonds outside the group, without the hydrogens the label writes on it
  * (`hCount`), which count for the head: the CH2 of CH2CO2 is full. `hasH` says whether an atom carries a
  * hydrogen (by default a written or an implicit one). -1 when the atoms carry the charge already. Shared by the molfile writer and Expand Label (review
  * F398), so a label reads and expands the same way.
  */
 export function negativeChargeSite(atoms: readonly { z: number; charge?: number; hCount?: number }[], used: readonly number[], head: number, q: number,
-  hasH: (i: number) => boolean = (i) => (atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0)) > 0): number {
+  hasH: ((i: number) => boolean) | undefined, bonds: readonly GroupBond[]): number {
+  hasH ??= (i) => (atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), 0)) > 0;
   if (q >= 0 || atoms.length < 2) return head;
   // (a phosphate's two, already on its oxygens: atomLabelGraph. Not two nitro groups', whose charges cancel)
   const signed = (sign: number): number => atoms.filter((x) => Math.sign(x.charge ?? 0) === sign).length;
@@ -391,9 +393,36 @@ export function negativeChargeSite(atoms: readonly { z: number; charge?: number;
   const oxoS = (atoms[head].z === 16 || atoms[head].z === 34) && (u === 4 || (u === 2 && q === -1));
   if ((atoms[head].hCount === undefined && implicitHydrogens(atoms[head].z, u, 0) > 0) || most === undefined || (u <= most && !oxoS)) return head;
   // (an O or S before an N: the acid of CH(NH2)CO2H, not its amine)
-  const open = (z: readonly number[]) => atoms.findIndex((x, i) => i !== head && z.includes(x.z) && !x.charge && hasH(i));
+  const open = (z: readonly number[]) => acidSite(atoms, bonds, atoms.flatMap((x, i) => (i !== head && z.includes(x.z) && !x.charge && hasH(i) ? [i] : [])));
   const acid = open([8, 16, 34]), k = acid >= 0 || u === 2 ? acid : open([7]);
   return k >= 0 ? k : head;
+}
+
+/** A bond of a group's atoms, by their place in its list. */
+interface GroupBond { a: number; b: number; order: number }
+
+/**
+ * Which of these atoms of a group, each with a hydrogen, is the most acidic, the first of the most
+ * acidic kind, or -1 for none: an acid's (on a C, S, P, As, Se, N or B with a double bond to O, S or Se,
+ * or on a halogen's or metal's oxo: CO2H, SO3H, PO3H2, CS2H), then a thiol's or selenol's, a phenol's
+ * (on an sp² carbon) and an alcohol's (pKa in water about 5 or less, 10, 10 and 16).
+ */
+function acidSite(atoms: readonly { z: number; charge?: number }[], bonds: readonly GroupBond[], from: readonly number[]): number {
+  if (from.length < 2) return from[0] ?? -1;
+  const at = atoms.map((): { to: number; order: number }[] => []);
+  for (const { a, b, order } of bonds) { at[a]?.push({ to: b, order }); at[b]?.push({ to: a, order }); }
+  const chalcogen = (i: number) => [8, 16, 34].includes(atoms[i].z);
+  const rank = (i: number): number => {
+    let r = atoms[i].z === 8 ? 3 : 1;
+    for (const { to } of at[i]) {
+      // (an oxo drawn S⁺–O⁻ is one too)
+      if (at[to].some((x) => x.to !== i && chalcogen(x.to) && (x.order === 2 || (atoms[x.to].charge ?? 0) < 0 && (atoms[to].charge ?? 0) > 0))) return 0;
+      if (atoms[to].z === 6 && at[to].some((x) => x.order === 1.5 || x.order === 2)) r = Math.min(r, 2);
+    }
+    return r;
+  };
+  const ranks = from.map(rank);
+  return from[ranks.indexOf(Math.min(...ranks))];
 }
 
 /**

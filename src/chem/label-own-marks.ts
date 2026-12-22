@@ -63,10 +63,10 @@ export function labelMarksGoTo(z: number | undefined, firstZ: number | undefined
  * `used` is each atom's bond total, the first's with the label's bond to the rest. `to`: the atom, where the caller knows it.
  * Returns that atom, or -1.
  */
-export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, to?: number): number {
+export function placeLabelCharge(label: string, atoms: { z: number; charge: number; hCount?: number }[], used: readonly number[], charge: number, to: number | undefined, bonds: readonly { a: number; b: number; order: number }[]): number {
   if (!charge || labelCharge(label)) return -1;
   const hs = (i: number) => atoms[i].hCount ?? implicitHydrogens(atoms[i].z, Math.ceil(used[i] - 1e-6), atoms[i].charge);
-  const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0);
+  const at = to ?? negativeChargeSite(atoms, used, 0, charge, (i) => hs(i) > 0, bonds);
   if (at < 0) return -1;
   const m = atoms[at];
   // (a borate keeps its hydrogens, the BH3 of CH2BH3 −)
@@ -84,7 +84,7 @@ export function withLabelCharge(g: MiniGraph, label: string, charge: number, ext
   const atoms = g.atoms.map((m) => ({ ...m }));
   const used = atoms.map((_, k) => (k === 0 ? ext : 0));
   for (const b of kekulize(g)) if (b.order !== 9) { used[b.a] += b.order; used[b.b] += b.order; }
-  placeLabelCharge(label, atoms, used, charge, to);
+  placeLabelCharge(label, atoms, used, charge, to, g.bonds);
   return { ...g, atoms };
 }
 

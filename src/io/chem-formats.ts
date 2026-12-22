@@ -37,13 +37,14 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, loneIon, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, type RepeatGroup } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { parseNoDoctype } from './xml';
-import { CARBONYL_AS_DRAWN, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
+import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
@@ -926,7 +927,11 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     let ext = singleToo ? labelValence(crossing, false) : ownExt;
     let reading = singleToo ? labelAsWritten(g.label, ext, outside) : null;
     let carried = reading ? matched(reading, ext) : null;
-    if (ownExt !== ext && !carried || !singleToo) {
+    // (OPO3 with its 2−, or a lone MnO4 with a −, whose atoms are not those of the label without its charge)
+    const total = g.atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0);
+    const ion = carried ? null : ionAsWritten(g.label, total, ownExt, crossing.length > 0), asIon = ion && matched(ion, ownExt);
+    if (ion && asIon) { ext = ownExt; reading = ion; carried = asIon; }
+    else if (ownExt !== ext && !carried || !singleToo) {
       const own = labelAsWritten(g.label, ownExt, outside, true);
       const c = own ? matched(own, ownExt) : null;
       if (own && c) { ext = ownExt; reading = own; carried = c; }
@@ -935,8 +940,8 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
     if (reading && !carried) continue;
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
-    const own = reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
-    const charge = g.atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) - own;
+    const own = asIon ? 0 : reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
+    const charge = total - own;
     for (const k of g.atoms) headOf.set(k, head);
     const centres = reading?.atoms.some((a) => a.chiral) ? near.filter((b) => inG.has(b.a) && hasWedge(b)) : [];
     const inner = centres.length ? { inner: centres.every((b) => mol.atoms[b.a].enh?.type === 'abs') ? 'abs' as const : 'unmarked' as const } : {};
@@ -986,6 +991,17 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
   if (!ext && bonded) return labelGraph(label, 0);
   if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.graph; }
   return g ?? labelGraph(label, ext, outside.length) ?? (ext ? null : labelGraph(label, 1));
+}
+
+/**
+ * A label's graph with a charge of the whole group beside it, as the molfile writer writes it: a phosphate's 2−
+ * on two oxygens, a lone ion's (loneIon, chargedDiatomic). Null where its charge goes on the label's own atoms as they are.
+ */
+function ionAsWritten(label: string, charge: number, ext: number, bonded: boolean): MiniGraph | null {
+  if (!charge || Math.abs(charge) > 4) return null;
+  const g = (bonded ? null : loneIon(label, charge)) ?? chargedDiatomic(label, ext, charge) ?? atomLabelGraph({ label, charge }, ext);
+  // (a charge typed in the label is its text's, not beside it)
+  return g && !labelCharge(label) && g.atoms.reduce((t, a) => t + a.charge, 0) === charge ? g : null;
 }
 
 /**
@@ -1581,7 +1597,10 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       return same ? { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) } : null;
     };
     let carried = fits && reading ? matched(reading, ext) : null;
-    if (fits && (ownExt !== ext || !singleToo) && !carried) {
+    const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
+    const ion = fits && !carried ? ionAsWritten(placeholder.sym, net, ownExt, crossing.length > 0) : null, asIon = ion && matched(ion, ownExt);
+    if (ion && asIon) { ext = ownExt; reading = ion; carried = asIon; }
+    else if (fits && (ownExt !== ext || !singleToo) && !carried) {
       const own = labelAsWritten(placeholder.sym, ownExt, outside, true);
       const c = own ? matched(own, ownExt) : null;
       if (own && c) { ext = ownExt; reading = own; carried = c; }
@@ -1591,8 +1610,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
       if (carried.iso && !placeholder.iso) placeholder.iso = carried.iso;
       if (carried.rad && !placeholder.rad) placeholder.rad = carried.rad;
       // The label keeps the group's charge, less the charge already in its text.
-      const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
-      const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
+      const own = asIon ? 0 : reading.atoms.reduce((t, a) => t + a.charge, 0);
       if (net - own) placeholder.charge = (placeholder.charge ?? 0) + net - own;
       // (the group's head atom carries the atom map number, as writeMrv puts it: the label has it)
       // (the first atom of the group when no bond leaves it, as for a molfile's group; sameGroupAsLabel)
