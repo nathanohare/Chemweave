@@ -155,12 +155,14 @@ describe('other text under a structure', () => {
   });
 
   it('a number dragged back over the yield stays over it, and takes its place there', () => {
-    const { doc, ed, ids, number } = under({ text: '95%', y: 14, tied: true });
+    const { doc, ed, ids, box, number } = under({ text: '95%', y: 14, tied: true });
     ed.numberCompounds({ start: 1 });
     const id = number();
     expect(doc.captions.get(id)!.attach!.outer).toBe(true);
     doc.edit('drag', () => { doc.updateCaption(id, { y: doc.captions.get(ids[0])!.y - 8 }); });
     expect(doc.captions.get(id)!.attach!.outer).toBeUndefined();
+    // (and the yield makes room at once)
+    expect(box(ids[0]).y1).toBeGreaterThanOrEqual(box(id).y2 - 0.01);
   });
 
   it('a yield makes room when the row\'s other numbers bring the one above it down', () => {

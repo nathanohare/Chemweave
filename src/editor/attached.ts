@@ -790,7 +790,15 @@ export function refitAttached(doc: Doc, before: ReadonlyMap<string, Entity | nul
     const now = doc.captions.get(Number(k.slice(1)));
     if (!now || now.attach) for (const a of (was as Caption | null)?.attach?.atoms ?? []) touched.add(a);
   }
-  for (const c0 of tied) {
+  // (an ID label dragged back up over the others stands nearest the structure again: said before they are placed in
+  // their order, so they make room for it now, not at the next change)
+  for (const c of tied) {
+    const a = c.attach!, old = before.get('c' + c.id) as Caption | null | undefined;
+    if (!a.outer || !old || (old.x === c.x && old.y === c.y) || !sameAttach(old.attach, a) || a.atoms.some((id) => before.has('a' + id))) continue;
+    const atoms = attachedAtoms(doc, a);
+    if (atoms.size && !standsOuter(doc, c, a, atoms, m)) { const at = { ...a }; delete at.outer; doc.updateCaption(c.id, { attach: at }); }
+  }
+  for (const c0 of tied.map((c) => doc.captions.get(c.id)!).sort(nearer)) {
     const c = doc.captions.get(c0.id);
     const a = c?.attach;
     if (!c || !a) continue;
