@@ -1,5 +1,6 @@
 Fixed: Knowledge Base: Oxone has the formula and molar mass of the salt that is sold, 2KHSO₅·KHSO₄·K₂SO₄, 614.74, not those of KHSO₅ alone (152.17). One formula unit holds two KHSO₅.
 Fixed: Knowledge Base: lead tetraacetate, ammonium molybdate, copper carbonate hydroxide, copper chloride hydroxide and cobalt hydrocarbonyl have neutral formulas, and ammonium molybdate, copper chloride hydroxide, crocidolite and zinc peroxide the right molar masses.
-Fixed: Knowledge Base: names that cover several isomers, such as butenes, demeton, dinocap and propyne with propadiene, and alitame have the molar mass of one molecule, not of two or three added up. Mixtures of different compounds, such as pyrethrins, have none.
-Fixed: Knowledge Base: the flash points of diacetone alcohol (66 °C, not 8 °C) and vernolate (122 °C, not 0 °C) are the compound's own.
-Fixed: Knowledge Base: butyllithium, phenyllithium, diethylzinc, ferrocene and iron pentacarbonyl are stored as ions or complexes, not as radicals beside a metal atom.
+Fixed: Knowledge Base: names that cover several isomers, such as butenes, propene trimer and tetramer, demeton, dinocap and propyne with propadiene, have the molar mass of one molecule, not of two or three added up. So do alitame and abamectin (873.09). Mixtures of different compounds, such as pyrethrins, have none.
+Fixed: Knowledge Base and Analysis panel: a commercial product's flash point is no longer shown as the compound's own, so diacetone alcohol's is 66 °C, not 8 °C, and vernolate's is 122 °C, not 0 °C.
+Fixed: Knowledge Base: lead compounds have their molar mass to two decimals, so lead acetate, Pb₃(OAc)₂(OH)₄, is 807.72, not 810.
+Fixed: Knowledge Base: inserting butyllithium, phenyllithium, diethylzinc, ferrocene or iron pentacarbonyl from its record draws ions or a complex, not radicals beside a metal atom.

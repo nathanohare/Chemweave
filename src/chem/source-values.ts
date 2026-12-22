@@ -209,14 +209,19 @@ export function anotherSubstance(after: string, name = ''): boolean {
   return false;
 }
 
+/** A commercial product named as what a value is of: "COMMERCIAL GRADE IS", "Commercial product may contain", "COMMERCIAL FORMULATIONS OF". */
+const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|formulations?)\b/i;
+
 /** Whether the text before a value, or a whole text, names a solution as what it is of. */
 export const solutionNamed = (before: string): boolean => OF_SOLUTION.test(before);
 
 /**
  * A source's text without the parts, between its semicolons, that give a solution's value: "Anhydrous: 35 °C;
  * 88% solution: 42 °C" keeps the first, and "40 °C /Ammonium sulfide solution/" nothing.
+ * A commercial product named before its value goes too ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C"), and a zero
+ * written for the O of an open cup is no temperature ("252 °F 0C").
  */
-export const withoutSolutions = (text: string): string => text.split(';').filter((part) => !solutionNamed(part) && !anotherSubstance(part)).join(';');
+export const withoutSolutions = (text: string): string => text.replace(/([CF]) 0C\b/g, '$1 OC').split(';').filter((part) => !solutionNamed(part) && !COMMERCIAL.test(part.split(/\d/)[0]) && !anotherSubstance(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
 const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
