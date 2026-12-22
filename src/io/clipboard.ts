@@ -29,7 +29,8 @@ import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
 import { writeCdxml } from './cdxml-write';
-import { cdxmlToCdx, cdxToCdxml, isCdx } from './cdx';
+import { cdxmlToCdx, cdxToCdxml } from './cdx';
+import { ObjectNotes, readChemdrawObject } from './chemdraw-object';
 import { chemdrawInObject } from './ole-object';
 import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
@@ -392,13 +393,15 @@ export function cdxmlDrawing(text: string): Doc {
   const r = readCdxml(text);
   if (r.stats.elementLists) elementListsOf.set(r.doc, r.stats.elementLists);
   const notes = [
-    ...(r.stats.stereoAbbreviations ?? []).map((k) => stereoAbbreviationNote(k, 'copy')),
-    ...(r.stats.lostStereoAbbreviations ?? []).map((k) => lostStereoAbbreviationNote(k, 'copy')),
-    ...(r.stats.keptAbbreviations ?? []).map((k) => keptAbbreviationNote(k, 'copy')),
+    ...(r.stats.stereoAbbreviations ?? []).map((k) => stereoAbbreviationNote(k)),
+    ...(r.stats.lostStereoAbbreviations ?? []).map((k) => lostStereoAbbreviationNote(k)),
+    ...(r.stats.keptAbbreviations ?? []).map((k) => keptAbbreviationNote(k)),
   ];
   if (notes.length) abbreviationNotesOf.set(r.doc, notes);
   return r.doc;
 }
+/** What else reading a pasted ChemDraw object had to say (not its element lists, counted above), by the drawing. */
+const objectNotesOf = new WeakMap<Doc, string>();
 /**
  * What the ChemDraw copy a drawing was read from says of its abbreviations, as opening the file
  * does: groups with stereochemistry, kept (cdxml.ts ReadStats.stereoAbbreviations) or lost
@@ -416,12 +419,13 @@ export const pastedElementLists = (d: Doc): number => elementListsOf.get(d) ?? 0
  * What a paste says about the ChemDraw copy `d` was read from, as opening the file says it ('' none):
  * its element lists, its abbreviations with stereochemistry in their group, which only CDXML
  * keeps while they stay labels (stereoAbbreviationNote) or which an inner fragment loses, and its
- * abbreviations kept for another group than the person's own of that name.
+ * abbreviations kept for another group than the person's own of that name; and what else a ChemDraw
+ * object pasted from an Office program had that isn't kept or shown.
  */
 export function pastedElementListNote(d: Doc): string {
   const told = queryNotes({ queryElementLists: pastedElementLists(d) });
   const lists = told.length ? `${told.join('; ').replace(/^./, (c) => c.toUpperCase())}.` : '';
-  return [lists, ...(abbreviationNotesOf.get(d) ?? [])].filter(Boolean).join(' ');
+  return [lists, ...(abbreviationNotesOf.get(d) ?? []), objectNotesOf.get(d)].filter(Boolean).join(' ');
 }
 
 /**
@@ -1167,10 +1171,13 @@ export function chemdrawObjectDrawing(object: Uint8Array): Doc | null {
   const data = chemdrawInObject(object);
   if (!data) return null;
   try {
-    const text = isCdx(data) ? cdxToCdxml(data) : new TextDecoder().decode(data);
-    if (!looksLikeCdxml(text)) return null;
-    const doc = cdxmlDrawing(text);
-    return isEmpty(doc) ? null : doc;
+    const { doc, text, stats } = readChemdrawObject(data);
+    if (!looksLikeCdxml(text) || isEmpty(doc)) return null;
+    if (stats.elementLists) elementListsOf.set(doc, stats.elementLists);
+    const notes = new ObjectNotes();
+    notes.add({ ...stats, told: { ...stats.told, elementLists: 0, unlabelledLists: 0 } });
+    objectNotesOf.set(doc, notes.texts().join(' '));
+    return doc;
   } catch {
     return null;
   }
