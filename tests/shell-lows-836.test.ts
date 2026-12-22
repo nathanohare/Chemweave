@@ -518,7 +518,7 @@ describe('Send Feedback', () => {
 
 describe('Settings file ▸ an empty settings.json', () => {
   const store = (text: string | null, backup: string | null): SettingsStore => ({
-    read: async () => text, readBackup: async () => backup, writeBackup: async () => {}, setAside: async () => 'settings.damaged.json',
+    read: async () => text, readBackup: async () => backup, writeBackup: async () => {}, write: async () => {}, setAside: async () => 'settings.damaged.json',
   });
 
   it('is restored from the backup', async () => {
@@ -582,7 +582,7 @@ describe('AI key in a browser', () => {
   it('a key kept before its address was recorded is tied to the address in the settings as they load', async () => {
     sessionStorage.setItem(KEYS, JSON.stringify({ compatible: 'sk-test-legacy' }));
     const saved = settingsText({ ...parseSettings(null), ai: { provider: 'compatible', model: 'm', base: 'http://localhost:1234/v1', localOnly: false, assistant: false } });
-    const s = await loadSettings(() => {}, { read: async () => saved, readBackup: async () => null, writeBackup: async () => {}, setAside: async () => '' });
+    const s = await loadSettings(() => {}, { read: async () => saved, readBackup: async () => null, writeBackup: async () => {}, write: async () => {}, setAside: async () => '' });
     // an import (or anything else) pointing Other at another address afterwards
     const elsewhere: AiPrefs = { ...s.ai, base: 'https://models.example.org/v1' };
     expect(await hasAiKey(elsewhere)).toBe(false);
@@ -591,7 +591,7 @@ describe('AI key in a browser', () => {
 
   it('a legacy key for Other with no address known is never sent anywhere', async () => {
     sessionStorage.setItem(KEYS, JSON.stringify({ compatible: 'sk-test-legacy' }));
-    await loadSettings(() => {}, { read: async () => null, readBackup: async () => null, writeBackup: async () => {}, setAside: async () => '' });
+    await loadSettings(() => {}, { read: async () => null, readBackup: async () => null, writeBackup: async () => {}, write: async () => {}, setAside: async () => '' });
     expect(await hasAiKey({ provider: 'compatible', model: 'm', base: 'https://models.example.org/v1', localOnly: false, assistant: false })).toBe(false);
     // (kept, not lost: typing the address it was for and the key again works as before)
     expect(JSON.parse(sessionStorage.getItem(KEYS)!).compatible).toBe('sk-test-legacy');

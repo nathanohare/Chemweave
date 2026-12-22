@@ -47,7 +47,7 @@ fn selftest_report(app: tauri::AppHandle, report: String, ok: bool) {
     app.exit(if ok { 0 } else { 1 });
 }
 
-/// Read a file the user chose in an Open dialog. (The four file commands here run off the main
+/// Read a file the user chose in an Open dialog. (The file commands here run off the main
 /// thread, `async`: a big file, a slow or network disk or a sync program holding the file up
 /// would otherwise freeze the whole window until it is done.)
 #[tauri::command(async)]
@@ -66,7 +66,7 @@ fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Res
 }
 
 /// Whether a file is there already (File > Save Workspace, so it doesn't write over one).
-#[tauri::command]
+#[tauri::command(async)]
 fn path_exists(path: String) -> bool {
     // (on Windows a device's name, "aux.cdxml", is "there" in every folder: it is no file, and saving
     // under it fails, so it is not there; an SI project renamed as it was unpacked asks too)
@@ -76,7 +76,7 @@ fn path_exists(path: String) -> bool {
 /// Whether a file is there, as path_exists, but a place that can't be looked at (a network
 /// share gone, a folder it may not read) is an error, not "not there": Library Location copies
 /// a library's PDFs, and must not take one it can't reach for one that was never there.
-#[tauri::command]
+#[tauri::command(async)]
 fn path_found(path: String) -> Result<bool, String> {
     found(std::path::Path::new(&path))
 }
@@ -134,7 +134,7 @@ fn si_read_file(app: tauri::AppHandle, root: String, path: String) -> Result<tau
 /// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
 /// a page drop's files), refused as `read_user_file` would refuse it: a folder, a pipe, a device,
 /// or a file too large to read.
-#[tauri::command]
+#[tauri::command(async)]
 fn dropped_file_size(app: tauri::AppHandle, path: String) -> Result<u64, String> {
     ai::guard_key_file(&app, &path)?;
     user_file_size(std::path::Path::new(&path), MAX_READ)
@@ -306,7 +306,8 @@ fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result
     if refuse_devices && windows_device_path(path) {
         return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
     }
-    let target = PathBuf::from(path);
+    // (the file a symbolic link leads to, not the link)
+    let target = folders::save_target(std::path::Path::new(path))?;
     let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
     // (made with the target's permissions, so a private file stays private)
@@ -785,6 +786,38 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn saving_to_a_link_changes_the_file_it_leads_to() {
+        let dir = std::env::temp_dir().join(format!("ci-save-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        let (file, link) = (dir.join("real").join("a.cdxml"), dir.join("a.cdxml"));
+        std::fs::write(&file, "before").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        super::write_bytes(&link.to_string_lossy(), b"after").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_dir(dir.join("real")).unwrap().count(), 1);
+        // a link in an SI project is replaced, and what it led to is left alone
+        let project = dir.join("NaBH4 SI");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&file, project.join("scheme.cdxml")).unwrap();
+        super::write_bytes(&project.join("scheme.cdxml").to_string_lossy(), b"project").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        assert_eq!(std::fs::read_to_string(project.join("scheme.cdxml")).unwrap(), "project");
+        assert!(!std::fs::symlink_metadata(project.join("scheme.cdxml")).unwrap().file_type().is_symlink());
+        // a project file saved to a link too
+        let (packed, by_link) = (dir.join("real").join("x.chemsi"), dir.join("x.chemsi"));
+        std::fs::write(&packed, "old").unwrap();
+        std::os::unix::fs::symlink(&packed, &by_link).unwrap();
+        super::si_file::pack(&project, &by_link, &[]).unwrap();
+        assert!(std::fs::read(&packed).unwrap().starts_with(b"PK"));
+        assert!(std::fs::symlink_metadata(&by_link).unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn decodes_file_names() {
         assert_eq!(percent_decode("C%3A%5CUsers%5Cn%C3%BC%5CTalk%201.pptx").unwrap(), "C:\\Users\\nü\\Talk 1.pptx");
@@ -917,6 +950,8 @@ pub fn run() {
     // a file opened (double-clicked) while the app is running goes to this window, not a second app
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        // (started again with no file, from the Start menu say: the window still comes forward)
+        file_types::show_window(app);
         file_types::open_files(app, file_types::files_in(args, Some(std::path::Path::new(&cwd))));
     }));
     // Help > Check for Updates: fetches the newest release from GitHub, checks its signature
@@ -935,7 +970,8 @@ pub fn run() {
             mac_quit::install(app.handle());
             portable::tidy();
             // the files the app was opened with (double-clicked, or "Open with")
-            file_types::open_files(app.handle(), file_types::files_in(std::env::args(), None));
+            // (a name given relative to the folder it was started in is made whole, as for a second start)
+            file_types::open_files(app.handle(), file_types::files_in(file_types::readable_args(std::env::args_os()), std::env::current_dir().ok().as_deref()));
             file_types::refresh();
             // Word and PowerPoint reach the app here to edit drawings embedded in their documents
             ole::start(app.handle());
@@ -1035,6 +1071,7 @@ pub fn run() {
             ole::ole_close,
             ole::ole_registered,
             ole::ole_register,
+            ole::ole_refresh,
             ole::ole_object_folder,
             ole::chemdraw_prog_id,
             web::web_get,

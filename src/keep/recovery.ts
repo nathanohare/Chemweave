@@ -287,13 +287,17 @@ export class Recovery {
     return putText(this.store, this.key(MANIFEST), JSON.stringify(s));
   }
 
-  /** The app is closing normally: its copies aren't needed. */
-  end(): Promise<void> {
+  /**
+   * The app is closing normally (or recovery copies were switched off): its copies aren't needed.
+   * Lock files that are still there (`locks`) stay in its list, so a later start can take them away.
+   */
+  end(locks: string[] = []): Promise<void> {
     return this.serial(async () => {
       this.tabs.clear();
       this.tokens.clear();
-      this.locks = [];
+      this.locks = [...new Set(locks)].sort();
       await this.store.remove(`${FOLDER}/${keyPart(this.session)}`);
+      if (this.locks.length) await this.writeManifest();
     });
   }
 
@@ -343,9 +347,21 @@ export class Recovery {
     return out;
   }
 
+  /** Lock files of a stopped session that are gone now: out of its list (leftOver takes away a list with nothing left in it). */
+  locksGone(session: string, paths: string[]): Promise<void> {
+    return this.serial(async () => {
+      const folder = `${FOLDER}/${keyPart(session)}`;
+      const s = parseSession(await getText(this.store, `${folder}/${MANIFEST}`));
+      if (!s?.locks) return;
+      s.locks = s.locks.filter((l) => !paths.includes(l));
+      await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(s));
+    });
+  }
+
   /**
    * Sessions that stopped without closing and left copies, newest first. Stopped sessions with
-   * nothing left in them, and any older than `days`, are deleted on the way.
+   * nothing left in them (no copies, and no lock files still to be taken away), and any older than
+   * `days`, are deleted on the way.
    */
   async leftOver(days: number): Promise<Session[]> {
     const out: Session[] = [];
@@ -385,6 +401,7 @@ export class Recovery {
         // (anything else in the folder, with no copy to offer, waits until it is `days` old)
         continue;
       }
+      if (s && !s.tabs.length && s.locks?.length && now - last <= days * 86_400_000) continue;
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
         await this.store.remove(`${FOLDER}/${e.name}`);
         continue;
@@ -413,10 +430,20 @@ export class Recovery {
    * the same tab, which couldn't be deleted when the newer took its place and so isn't in the list
    * (leftOver), goes with it; a newer one, or one of the same time, stays to be offered.
    */
-  async forget(s: Session, files?: string[]): Promise<void> {
+  forget(s: Session, files?: string[]): Promise<void> {
+    return this.serial(() => this.forgetNow(s, files));
+  }
+
+  private async forgetNow(s: Session, files?: string[]): Promise<void> {
     const folder = `${FOLDER}/${keyPart(s.session)}`;
     const keep = files ? s.tabs.filter((t) => !files.includes(t.file)) : [];
-    if (!keep.length) { await this.store.remove(folder); return; }
+    if (!keep.length) {
+      // (its lock files still to be taken away stay in its list, as it is now)
+      const now = s.locks?.length ? parseSession(await getText(this.store, `${folder}/${MANIFEST}`)) : null;
+      await this.store.remove(folder);
+      if (now?.locks?.length) await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify({ ...now, tabs: [] }));
+      return;
+    }
     const inside = await this.store.list(folder).catch(() => []);
     for (const f of files ?? []) {
       const at = inside.find((x) => !x.folder && x.name === f)?.modified, id = COPY_FILE.exec(f)?.[1];
@@ -439,7 +466,11 @@ export class Recovery {
   }
 
   /** Don't ask about this session when the app starts again (File > Versions and Recovery > Recover Unsaved Work still has it). */
-  async markOffered(s: Session): Promise<void> {
+  markOffered(s: Session): Promise<void> {
+    return this.serial(() => this.markOfferedNow(s));
+  }
+
+  private async markOfferedNow(s: Session): Promise<void> {
     s.offered = true;
     // (a list that is there but couldn't be read is never written over: that it was offered is kept beside it)
     if (s.rebuilt === 'unreadable') { await putText(this.store, `${FOLDER}/${keyPart(s.session)}/${OFFERED}`, JSON.stringify({ offered: true })); return; }

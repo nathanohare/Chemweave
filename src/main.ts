@@ -128,7 +128,7 @@ import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui'
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
 import { mayOpenObject } from './ui/confirm';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -289,8 +289,8 @@ import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxH
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
-import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, isTypingField } from './editor/field-keys';
+import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
+import { fieldKeyHandler, fileKeyAction, isTypingField, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, ARROW_GAP_MAX } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -412,7 +412,7 @@ import { Brush, paintObjects, pickObjectLook, type ObjectLook, type TextLook } f
 import { popupMenu } from './ui/popup-menu';
 import { DEFAULT_FOCAL_PREFS, focalAtoms, focalLostText, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs, type AlignBy } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
-import { favoriteName, favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
+import { favoriteName, favoritesFull, favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
 import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
@@ -431,7 +431,7 @@ import { canReadStructures, importPictureFiles, pastedPictureToRead, importPdfDr
 import { checkRead, placeRead } from './recognise/check';
 import type { ReadGraph } from './recognise/molscribe';
 import { Diagnostics, catchErrors, errorReport, formatEntry, logOptions, stamp, type LogEntry, type UnexpectedClose } from './diagnostics';
-import { keepStore, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
+import { keepStore, keptWritten, getText, putText, type KeepStore as KeepStoreT } from './keep/store';
 import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
@@ -6092,7 +6092,8 @@ const styleCheck = new StyleCheck({
  * also reaches the app; their start keys (Ctrl+Alt+Shift+I, Ctrl+Alt+Shift+N, or as set in
  * Keyboard Shortcuts) also work while a menu, the File page or a window is open.
  */
-setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c) !== undefined); });
+watchLayout();
+setAppKeys((e) => { const c = chordOf(e); return !!c && KEY_CONTEXTS.some((x) => keymap.lookup(x.id, c, e) !== undefined); });
 function devToolKeys(e: KeyboardEvent): void {
   // a tool's start key first, so it also stops the tool from inside one of its notes
   // (not while typing in a field: AltGr is Ctrl+Alt on many keyboards, so AltGr+Shift+N types Ń;
@@ -6100,7 +6101,7 @@ function devToolKeys(e: KeyboardEvent): void {
   const typing = isTypingTarget(e.target) && !(e.target as Element).closest('.uii');
   if (e.type === 'keydown' && devTools && !e.repeat && !typing && !e.getModifierState?.('AltGraph')) {
     const chord = chordOf(e);
-    const action = devToolFor(chord ? keymap.lookup('command', chord) : null);
+    const action = devToolFor(chord ? keymap.lookup('command', chord, e) : null);
     if (action) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -7891,7 +7892,7 @@ function formatNotes(f: TextFormat): boolean {
 }
 /** Commands whose keys work while typing speaker notes. */
 // the file's own keys (Save, Open, Print…) from any text box, what is typed going in first (editor/field-keys.ts)
-window.addEventListener('keydown', fieldKeyHandler({ lookup: (ctx, c) => keymap.lookup(ctx, c), slides: () => editor.slideKeys, flush: () => flushNotes(), run: (name) => void command(name) }), true);
+window.addEventListener('keydown', fieldKeyHandler({ lookup: (ctx, c, e) => keymap.lookup(ctx, c, e), mode: fileKeyMap, flush: () => flushNotes(), run: (name) => void command(name) }), true);
 
 notesBox.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
@@ -11287,7 +11288,7 @@ function sheetKey(e: KeyboardEvent): boolean {
   // Alt+← and Alt+→ would go back and forward in a browser, leaving the page
   if (chord === 'Alt+ArrowLeft' || chord === 'Alt+ArrowRight') return true;
   for (const ctx of ['sheet', 'command'] as KeyContext[]) {
-    const action = keymap.lookup(ctx, chord);
+    const action = keymap.lookup(ctx, chord, e);
     if (!action) continue;
     // plain keys type in cells and arrows move between them, so the drawing's plain keys don't apply
     if (ctx === 'command' && !/^(Ctrl|Alt)\+|^(Shift\+)?F\d+$/.test(chord)) continue;
@@ -12876,7 +12877,7 @@ const siWebDirty = (): boolean => ws.tabs.some((t) => !!t.si && siWebStates.has(
 async function siWebTabOf(handle: FileHandle, but?: Tab): Promise<Tab | undefined> {
   for (const t of ws.tabs) {
     const had = t !== but && t.si ? siWebStates.get(t.si)?.ref : undefined;
-    if (had?.kind === 'handle' && await (had.handle as FileHandle & { isSameEntry?(o: FileHandle): Promise<boolean> }).isSameEntry?.(handle).catch(() => false)) return t;
+    if (had?.kind === 'handle' && await sameFile(had.handle, handle)) return t;
   }
   return undefined;
 }
@@ -13596,7 +13597,7 @@ function docKey(e: KeyboardEvent): boolean {
   if (chord === 'Alt+ArrowLeft' || chord === 'Alt+ArrowRight') return true;
   if (!/^(Ctrl|Alt)\+|^(Shift\+)?F\d+$/.test(chord)) return false;
   for (const ctx of ['document', 'command'] as KeyContext[]) {
-    const action = keymap.lookup(ctx, chord);
+    const action = keymap.lookup(ctx, chord, e);
     if (!action) continue;
     const { verb, arg } = parseAction(action);
     if (verb !== 'command') continue;
@@ -15292,7 +15293,8 @@ function openBackstage(target?: Menu | number, focusPage = false): void {
     bs.pane.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) {
         const chord = chordOf(e);
-        const action = chord ? keymap.lookup('command', chord) : null;
+        // (Ctrl+N is New Document beside a document, as the menu says; the file's editing keys do nothing here)
+        const action = chord ? fileKeyAction(chord, fileKeyMap(), (ctx, c) => keymap.lookup(ctx, c, e)) : null;
         const a = action ? parseAction(action) : null;
         if (a?.verb === 'command') { e.preventDefault(); e.stopPropagation(); command(a.arg); }
         return;
@@ -15447,8 +15449,8 @@ window.addEventListener('keydown', (e) => {
   altAlone = false;
   // Ctrl+F6 works from anywhere, a text box too
   const chord = chordOf(e);
-  const step = chord && !(e.target as HTMLElement | null)?.closest?.('dialog')
-    ? keymap.keysFor('command', 'command next-region').includes(chord) ? 1 : keymap.keysFor('command', 'command prev-region').includes(chord) ? -1 : 0 : 0;
+  const region = chord && !(e.target as HTMLElement | null)?.closest?.('dialog') ? keymap.lookup('command', chord, e) : null;
+  const step = region === 'command next-region' ? 1 : region === 'command prev-region' ? -1 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
   if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
@@ -15481,7 +15483,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (ws.active.mode !== 'si' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
   const chord = chordOf(e);
-  const action = chord ? keymap.lookup('command', chord) : null;
+  const action = chord ? keymap.lookup('command', chord, e) : null;
   const verb = action ? parseAction(action).arg : '';
   if (verb !== 'undo' && verb !== 'redo') return;
   e.preventDefault();
@@ -16514,7 +16516,8 @@ const updates = new UpdateUI({
       const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
       if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
       closingForUpdate = true;
-      await keeper.end(); await diagnostics.end(); await releaseSiProjects();
+      await keptWritten([() => keeper.end(), () => diagnostics.end(), () => library.flush()]);
+      await releaseSiProjects();
     } catch (err) {
       unblockUpdate?.();
       unblockUpdate = null;
@@ -16697,7 +16700,7 @@ async function openEmbedded(e: EmbeddedEdit): Promise<void> {
 /**
  * Windows: drawings in Word, PowerPoint and Excel that open here when double-clicked. The first
  * time the app starts it registers them (a portable copy leaves the computer alone); after that it
- * keeps the registration pointing at this copy of the app. Settings ▸ Apps and System turns it off.
+ * keeps the registration pointing at this copy of the app (a portable copy only one that is its own). Settings ▸ Apps and System turns it off.
  */
 async function startWordObjects(): Promise<void> {
   if (platform !== 'windows') return;
@@ -16725,7 +16728,7 @@ async function startWordObjects(): Promise<void> {
   // the name this computer's ChemDraw answers to, for the ChemDraw objects saved into Office files
   setInstalledChemdrawProg(await invoke<string | null>('chemdraw_prog_id').catch(() => null));
   let on = await invoke<boolean>('ole_registered').catch(() => false);
-  if (on) await invoke('ole_register', { on: true }).catch(() => {});
+  if (on) await invoke('ole_refresh').catch(() => {});
   else if (!wordObjectsOffered && !(await portableInfo())) {
     on = await invoke('ole_register', { on: true }).then(() => true, () => false);
   }
@@ -17608,9 +17611,14 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m); else flash(m); } : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
 
+/** The key map of the kind of file showing, which comes before the keys for anywhere (null on a canvas or an SI project). */
+function fileKeyMap(): FieldKeyMode | null {
+  return sheetActive() ? 'sheet' : docActive() ? 'document' : editor.slideKeys ? 'slides' : null;
+}
+
 /** The key for a menu command as things are now (in Slides mode PowerPoint's keys come first, in sheets Excel's). */
 function commandKey(cmd: string): string | undefined {
-  const first: KeyContext | null = sheetActive() ? 'sheet' : docActive() ? 'document' : editor.slideKeys ? 'slides' : null;
+  const first = fileKeyMap();
   const own = first ? keysOf(first, `command ${cmd}`)[0] : undefined;
   if (own) return own;
   // a key the slides or sheets use for something else does not do this command while they show
@@ -18007,8 +18015,9 @@ if (isTauri()) {
         try {
           // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
           await flushSettings().catch(() => {});
-          await keeper.end();
-          await diagnostics.end();
+          // (a version of a file saved just now, or the library, still being written is finished first; none of
+          // it waits longer than keptWritten allows, so a drive that has stopped answering can't keep the window open)
+          await keptWritten([() => keeper.end(), () => diagnostics.end(), () => library.flush()]);
           // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
           // (none of a project whose changes Don't Save threw away)
           await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
@@ -20273,6 +20282,9 @@ async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
     name = favoriteName(got?.name ?? '');
     if (!name) return;
   }
+  // (none is dropped to make room: there is no undo for favorites)
+  const full = favoritesFull(favorites, name);
+  if (full) { flash(full, 8000); return; }
   favorites = withFavorite(favorites, { name, look });
   favoritesChanged();
   flash(replacing ? `“${name}” now has the selection's formatting.` : `Saved the style as “${name}”.`, 3000);

@@ -36,7 +36,7 @@ import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
 import {
   FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
-  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
+  showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf, sameFile,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
 import { WORKSPACE, workspaceText, parseWorkspace, folderOf, joinPath, relativeTo, resolveIn, freeName, safeFileName, type WorkspaceEntry } from './io/workspace-file';
@@ -951,6 +951,7 @@ export class Workspace {
     const at = (): OpenAt => ({ behind: !!o.behind, into: o.into });
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
+    if (ref.kind === 'handle' && ext !== WORKSPACE.extension && ext !== CHEMSI.extension && ext !== 'zip') return this.openHandle(ref.handle, () => this.openBytesNow(bytes, name, ref, file, stamp, at()));
     if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp, at());
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
@@ -965,11 +966,46 @@ export class Workspace {
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
 
+  /** The browser's files being opened now (Chrome and Edge), in the order asked, each with when it is done. */
+  private openingHandles: { handle: FileHandle; done: Promise<void> }[] = [];
+
+  /** `open` a browser's file once an earlier opening of the same one is done, so it finds that one's tab. */
+  private async openHandle(handle: FileHandle, open: () => Promise<boolean>): Promise<boolean> {
+    const earlier = [...this.openingHandles];
+    let finish = () => {};
+    const me = { handle, done: new Promise<void>((r) => { finish = r; }) };
+    this.openingHandles.push(me);
+    try {
+      for (const o of earlier) {
+        if (!(await sameFile(o.handle, handle))) continue;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([o.done, new Promise<void>((r) => { timer = setTimeout(r, OPEN_WAIT_MS); })]);
+        clearTimeout(timer);
+      }
+      return await open();
+    } finally {
+      finish();
+      this.openingHandles.splice(this.openingHandles.indexOf(me), 1);
+    }
+  }
+
+  /** The tab saving to a browser's file, if any. */
+  private async tabOfHandle(handle: FileHandle): Promise<Tab | null> {
+    for (const t of [...this.tabs]) {
+      const ref = t.ref;
+      // (looked at again after the browser's answer: closed or saved somewhere else meanwhile)
+      if (ref.kind === 'handle' && await sameFile(ref.handle, handle) && t.ref === ref && this.tabs.includes(t)) return t;
+    }
+    return null;
+  }
+
   private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string, stamp?: FileStamp | null, at: OpenAt = {}): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
+    // (the browser says whether two of its handles are one file)
+    const byHandle = ref.kind === 'handle' ? await this.tabOfHandle(ref.handle) : null;
     const alreadyOpen = (): boolean => {
-      const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : null;
+      const same = ref.kind === 'path' ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, ref.path)) : byHandle;
       if (!same) return false;
       // (`at.behind`: the tab stays where it is, behind the tab showing, as a tab reopened after an
       // update does; else it comes to the front)

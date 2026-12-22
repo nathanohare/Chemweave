@@ -8395,7 +8395,7 @@ export class Editor {
     }
     const place: KeyContext = hs?.kind === 'atom' ? 'atom' : hs?.kind === 'bond' ? 'bond' : 'space';
     for (const ctx of (this.slideKeys ? [place, 'slides', 'command'] : [place, 'command']) as KeyContext[]) {
-      const action = keymap.lookup(ctx, chord);
+      const action = keymap.lookup(ctx, chord, e);
       if (action && this.runAction(action, hs)) {
         e.preventDefault();
         this.inputTs = e.timeStamp;
@@ -9046,8 +9046,9 @@ export class Editor {
       else if (e.key === 'Escape') { e.preventDefault(); finish(true); }
       else if ((e.ctrlKey || e.metaKey) && (e.code === 'Equal' || e.key === '=' || e.key === '+')) {
         // Ctrl+Shift+= raises the selected characters, Ctrl+= lowers them; again puts them back
+        // (Ctrl++ raises too, from a key that types + on its own, as in a text box)
         e.preventDefault();
-        toggle(e.shiftKey ? 'sup' : 'sub');
+        toggle(e.shiftKey || e.key === '+' ? 'sup' : 'sub');
       } else if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[biu]$/i.test(e.key)) {
         // Ctrl+B, Ctrl+I, Ctrl+U on the selected characters (or what is typed next), as in a text box
         e.preventDefault();
