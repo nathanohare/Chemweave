@@ -332,15 +332,15 @@ const TRANS_HYDRINDANE = 'C1CC[C@H]2CCC[C@@H]2C1', TRANS_HYDRINDANE_ENANT = 'C1C
 
 describe('the bicyclic decalin and hydrindane templates say cis or trans, and their chairs read so', () => {
   it('cis-decalin and cis-hydrindane are named cis and read cis from their chairs', () => {
-    expect(templateById('bicyclo440')!.name).toBe('cis-Bicyclo[4.4.0]decane (cis-decalin)');
-    expect(templateById('bicyclo430')!.name).toBe('cis-Bicyclo[4.3.0]nonane (cis-hydrindane)');
+    expect(templateById('bicyclo440')!.name).toBe('cis-Decalin (cis-bicyclo[4.4.0]decane)');
+    expect(templateById('bicyclo430')!.name).toBe('cis-Hydrindane (cis-bicyclo[4.3.0]nonane)');
     expect(smilesOf(template('bicyclo440'))).toBe(canonical(CIS_DECALIN));
     expect(smilesOf(template('bicyclo430'))).toBe(canonical(CIS_HYDRINDANE));
   });
   it('trans-decalin and trans-hydrindane are new beside them and read trans from their chairs', () => {
     const td = templateById('bicyclo440-trans')!, th = templateById('bicyclo430-trans')!;
-    expect([td.name, td.group]).toEqual(['trans-Bicyclo[4.4.0]decane (trans-decalin)', 'bicyclics']);
-    expect([th.name, th.group]).toEqual(['trans-Bicyclo[4.3.0]nonane (trans-hydrindane)', 'bicyclics']);
+    expect([td.name, td.group]).toEqual(['trans-Decalin (trans-bicyclo[4.4.0]decane)', 'fused']);
+    expect([th.name, th.group]).toEqual(['trans-Hydrindane (trans-bicyclo[4.3.0]nonane)', 'fused']);
     expect(smilesOf(template('bicyclo440-trans'))).toBe(canonical(TRANS_DECALIN));
     // (trans-hydrindane is chiral: the template draws one of the pair)
     expect([canonical(TRANS_HYDRINDANE), canonical(TRANS_HYDRINDANE_ENANT)]).toContain(smilesOf(template('bicyclo430-trans')));
@@ -435,34 +435,24 @@ describe('one rule for the typed species a whole drawing counts', () => {
     expect(texts(doc)).toEqual(['Cl']);
   });
   const netCharge = (smi: string) => { const m = RDKit.get_mol(smi); try { return (JSON.parse(m.get_json()).molecules[0].atoms as { chg?: number }[]).reduce((q, a) => q + (a.chg ?? 0), 0); } finally { m.delete(); } };
-  it('an ion typed once that stands for two or three is written that many times, so the file is neutral', async () => {
-    // Mg²⁺ drawn, one Cl⁻ typed: MgCl2 (PubChem CID 5360315)
+  it('an ion that doesn\'t balance the drawing is written once, as drawn (the maintainer, 2026-12-22)', async () => {
     const mg = drawn('[Mg+2]');
     const c = center(mg);
     cap(mg, 'Cl-', c.x + 60, c.y);
-    expect(texts(mg)).toEqual(['Cl', 'Cl']);
-    const mgSmiles = (await molSmiles(writeMolFile(mg).text))!;
-    expect(mgSmiles).toBe(canonical('[Mg+2].[Cl-].[Cl-]'));
-    expect(netCharge(mgSmiles)).toBe(0);
-    expect(await molSmiles(drawingMolfileToKeep(mg))).toBe(canonical('[Mg+2].[Cl-].[Cl-]'));
-    // Al³⁺ drawn with two Cl⁻ typed: no set of them balances it, so the nearest is written three times (AlCl3)
+    expect(texts(mg)).toEqual(['Cl']);
+    expect(await molSmiles(writeMolFile(mg).text)).toBe(canonical('[Mg+2].[Cl-]'));
+    expect(await molSmiles(drawingMolfileToKeep(mg))).toBe(canonical('[Mg+2].[Cl-]'));
+    // Al³⁺ drawn with two Cl⁻ typed: both, once each
     const al = drawn('[Al+3]');
     const a = center(al);
     cap(al, 'Cl-', a.x + 60, a.y);
     cap(al, 'Cl-', a.x - 120, a.y);
-    const alSmiles = (await molSmiles(writeMolFile(al).text))!;
-    // (aluminium chloride AlCl3, PubChem CID 24012, written as its ions)
-    expect(alSmiles).toBe(canonical('[Al+3].[Cl-].[Cl-].[Cl-]'));
-    expect(netCharge(alSmiles)).toBe(0);
-  });
-  it('an ion that would need the drawn structure twice (one pyridinium, one SO4 2−) is left out, not written unbalanced', async () => {
+    expect(await molSmiles(writeMolFile(al).text)).toBe(canonical('[Al+3].[Cl-].[Cl-]'));
+    // one pyridinium with SO4 2−: as drawn, charge −1; drawn twice, the salt is balanced
     const doc = drawn(PYRIDINIUM);
-    const c = center(doc);
-    cap(doc, 'SO4 2-', c.x + 60, c.y);
-    expect(drawingSpecies(doc)).toEqual([]);
-    // (never pyridinium with one sulfate, net charge −1)
-    expect(netCharge((await molSmiles(writeMolFile(doc).text))!)).not.toBe(-1);
-    // (drawn twice, the salt is balanced and counted)
+    const p = center(doc);
+    cap(doc, 'SO4 2-', p.x + 60, p.y);
+    expect(netCharge((await molSmiles(writeMolFile(doc).text))!)).toBe(-1);
     const two = drawn(`${PYRIDINIUM}.${PYRIDINIUM}`);
     const t = center(two);
     cap(two, 'SO4 2-', t.x + 60, t.y);

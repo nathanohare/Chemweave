@@ -466,6 +466,9 @@ export function speciesFormula(sp: Species): string {
   return groupFormula(sp.graph, 0);
 }
 
+/** A charge as a number with its sign: +1, −2. */
+export const signedCharge = (q: number): string => `${q > 0 ? '+' : '\u2212'}${Math.abs(q)}`;
+
 /** The ion's charge as it would be written after it: "−", "2−", "+". */
 export function chargeSign(q: number): string {
   return (Math.abs(q) > 1 ? String(Math.abs(q)) : '') + (q > 0 ? '+' : '−');

@@ -35,7 +35,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 export { repeatsToWrite };
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, MAX_SALT_COUNT, placeSpecies, readSpecies, type PlacedSpecies } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatGroups, REPEAT_FILE_CAP } from '../chem/polymer';
@@ -2301,7 +2301,11 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
   if (ions.length) {
     const ionMols: MolNoteSource[] = [];
     const out = molfileToKeep(md, mids, ions, owners, notes ? ionMols : undefined, reps);
-    if (notes) notes.push(...molNoteSentences(ionMols, { v3000: false }));
+    if (notes) {
+      const left = ions.some((sp) => sp.graph.atoms.some((a) => a.charge)) ? molCharge(out) : 0;
+      if (left) ionMols.push({ chargeLeft: left });
+      notes.push(...molNoteSentences(ionMols, { v3000: false }));
+    }
     return out;
   }
   if (notes) notes.push(...molNoteSentences(plainMols, { v3000: false }));
@@ -2314,9 +2318,9 @@ export function drawingMolfileToKeep(doc: Doc, notes?: string[]): string {
  * picture's alt text in PowerPoint and Word, an SI compound's structure, a spreadsheet cell's or a
  * document figure's structure and its copies; the maintainer's choice): a text box set to Chemical
  * by hand always counts; a typed ion grouped with a structure (Format ▸ Group) counts, as
- * groupedIons counts it; and the typed ions that balance the drawn charge, nearest first
- * (balancingCaptions), a typed ion standing for two or more written that many times (Mg²⁺ drawn,
- * one Cl⁻ typed: Cl⁻ twice). Any other text that reads as chemistry (a compound number "IV", the
+ * groupedIons counts it; and the typed ions that balance the drawn charge, nearest first, or, when
+ * none do, those of the opposite charge as they are drawn (countedIons; Mg²⁺ drawn, one Cl⁻ typed:
+ * Cl⁻ once). Any other text that reads as chemistry (a compound number "IV", the
  * compound's own name "EtOH", grouped with it or not, a solvent "CDCl3" or a reagent "DMAP" beside
  * it, a note "Na+" beside a neutral compound) is a note, not part of the compound, unless set to
  * Chemical. A drawing with no structure is its typed species, every one.
@@ -2341,45 +2345,32 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), plain?:
   // (the charge each reads as, Species.charge, as groupedIons counts it)
   let keptCharge = 0;
   for (const c of kept) keptCharge += captionSpecies(doc, c, m)?.charge ?? 0;
-  // (a typed ion grouped with the structure, the only charged one counted so far, is the one written
-  // over when it stands for two or more and nothing loose balances the rest: Mg²⁺ grouped with one Cl⁻)
   const keptIons = [...kept].filter((c) => captionSpecies(doc, c, m)?.charge);
-  const { ions, times } = balancingCaptions(doc, ids, rest, keptCharge, m, plain, keptIons.length === 1 ? keptIons[0] : undefined);
-  for (const c of ions) kept.add(c);
+  for (const c of countedIons(doc, ids, rest, keptCharge, m, plain, keptIons.length === 1 ? keptIons[0] : undefined)) kept.add(c);
   // (in the drawing's own order of text boxes, as every text box was taken before)
-  const out = placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
-  if (times < 2) return out;
-  // (a typed ion standing for two or more, Cl⁻ typed once beside Mg²⁺: written that many times,
-  // each copy a bond length on from the last, so the file is neutral as the salt is)
-  const at = placeSpecies(doc, [ions[0]], m)[0];
-  const k = at ? out.findIndex((sp) => sp.x === at.x && sp.y === at.y && sp.text === at.text) : -1;
-  if (k < 0) return out;
-  const L = doc.style.bondLength;
-  const copies = Array.from({ length: times - 1 }, (_, i) => ({ ...out[k], x: out[k].x + (i + 1) * L }));
-  return [...out.slice(0, k + 1), ...copies, ...out.slice(k + 1)];
+  return placeSpecies(doc, [...doc.captions.values()].filter((c) => kept.has(c)), m);
 }
 
+/** A molfile's net charge. */
+const molCharge = (mb: string): number => (readMolfile(mb, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+
 /**
- * Of these text boxes, the typed ions that balance a whole drawing's charge (its structures' as the
- * kept molfile writes it, plus `extra`, the charge of the species already counted): the set that
- * balances it exactly with its farthest ion nearest, then least in all; or, when no set does, the
- * nearest single ion that balances it written `times` over, a salt drawn with one of each ion
- * whose typed ion stands for two or more (Mg²⁺ and one Cl⁻ typed: Cl⁻ twice). When the drawn
- * structure would have to be written more than once (one pyridinium beside SO4²⁻), none: the ions
- * are left uncounted rather than written unbalanced. None for a neutral drawing. `keptIon`: the one
- * typed ion counted already (grouped with the structure, or set to Chemical), whose charge is
- * `extra`: written over before any loose one when it is what stands for two or more.
+ * Of these text boxes, the typed ions counted with a whole drawing, for its charge (its structures' as
+ * the kept molfile writes it, plus `extra`, the charge of the species already counted): the set that
+ * balances it exactly with its farthest ion nearest, then least in all; or, when no set does, every
+ * one of the opposite charge, each once, as drawn. A file never holds an ion that isn't drawn: Mg²⁺
+ * beside one typed Cl⁻ is saved so, and the charge left over is said (chargeLeftNote, unbalancedIons)
+ * and not put right (the maintainer's choice). None for a neutral drawing. `keptIon`: the one typed ion
+ * counted already (grouped with the structure, or set to Chemical), whose charge is `extra`.
  */
-function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string, keptIon?: Caption): { ions: Caption[]; times: number } {
-  const none: { ions: Caption[]; times: number } = { ions: [], times: 1 };
-  if (!caps.length && !keptIon) return none;
+function countedIons(doc: Doc, ids: readonly number[], caps: readonly Caption[], extra: number, m: Measure, plain?: string, keptIon?: Caption): Caption[] {
+  if (!caps.length) return [];
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all, each
   // numbered repeat group drawn out as every whole-drawing file writes it ([CH2–NMe2⁺]3 is +3): the
   // ions taken balance what is written, not a count of our own that could differ from it)
   const written = (of: readonly number[] = ids) => { const d = drawnOut(doc, [...of]); return molfileToKeep(d.md, d.mids, [], d.owners, undefined, d.reps); };
-  const chargeOf = (mb: string) => (readMolfile(mb, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
-  const left = chargeOf(plain ?? written()) + extra;
-  if (!left) return none;
+  const left = molCharge(plain ?? written()) + extra;
+  if (!left) return [];
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
   // large structure; any atom of a drawing whose charge is in a contracted group only)
   const own = ids.map((id) => doc.atoms.get(id)!);
@@ -2416,40 +2407,17 @@ function balancingCaptions(doc: Doc, ids: readonly number[], caps: readonly Capt
     return ions;
   };
   const exact = exactSet(left);
-  if (exact.length) return { ions: exact, times: 1 };
-  // (a salt drawn with one of each ion, the typed ion standing for two or more: the nearest whose
-  // charge goes into what is left a whole number of times, written that many times; the smallest
-  // whole numbers, the drawn structure once)
-  // (no more than a salt's formula ever has, MAX_SALT_COUNT: a charge no structure has, from a damaged
-  // file, leaves the ion uncounted rather than written hundreds of times)
-  // (`times` for the one typed ion counted already, grouped with the structure or set to Chemical
-  // (`extra` is its charge), when `drawn`, the charge it stands against, takes it a whole number of
-  // times, itself among them)
-  const keptTimes = (drawn: number): number => keptIon && extra && drawn && Math.sign(extra) === -Math.sign(drawn) && Math.abs(drawn) % Math.abs(extra) === 0
-    && Math.abs(drawn) / Math.abs(extra) <= MAX_SALT_COUNT ? Math.abs(drawn) / Math.abs(extra) : 0;
-  // (first the grouped ion when its own group is what is left unbalanced, Mg²⁺ grouped with one Cl⁻:
-  // written as many times as the group's structure's charge takes, and the loose ions balancing the
-  // rest exactly, Na⁺ and its Br⁻ beside it; a group balanced already, Na⁺ grouped with Cl⁻, is left
-  // as it is, and the loose ion beside Mg²⁺ written over instead)
+  if (exact.length) return exact;
+  // (a group unbalanced by itself, Mg²⁺ grouped with one Cl⁻, keeps its charge: the loose ions still
+  // balance the rest where they can, Na⁺ and its Br⁻ beside it)
   if (keptIon?.grp !== undefined) {
     const own = ids.filter((id) => doc.atoms.get(id)!.grp === keptIon.grp);
-    const groupCharge = own.length && own.length < ids.length
-      ? chargeOf(written(own))
-      : left - extra;
-    const t = keptTimes(groupCharge);
-    if (t > 1) {
-      const rest = left + (t - 1) * extra;
-      if (!rest) return { ions: [keptIon], times: t };
-      const more = exactSet(rest);
-      if (more.length) return { ions: [keptIon, ...more], times: t };
+    if (own.length && own.length < ids.length) {
+      const more = exactSet(left - extra - molCharge(written(own)));
+      if (more.length) return more;
     }
   }
-  const whole = opposite.find((x) => Math.abs(left) % Math.abs(x.q) === 0 && Math.abs(left) / Math.abs(x.q) <= MAX_SALT_COUNT);
-  if (whole) return { ions: [whole.c], times: Math.abs(left) / Math.abs(whole.q) };
-  // (last, no loose ion balancing it: the one typed ion counted already written as many times as the
-  // structure's own charge takes)
-  const t = keptTimes(left - extra);
-  return t ? { ions: [keptIon!], times: t } : none;
+  return opposite.map((x) => x.c);
 }
 
 /** What sceneToDoc says about the file it drew. */
@@ -3022,7 +2990,9 @@ export interface WrittenChem { text: string; unknown: string[]; notes?: string[]
  */
 export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions & { species?: MolfileOptions['species'] } = {}): MolExport {
   const species = o.species ?? (ids.length === doc.atoms.size ? drawingSpecies(doc) : []);
-  return savedMolfile(doc, ids, name, { species, maps: true, ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
+  const ex = savedMolfile(doc, ids, name, { species, maps: true, ...(o.v3000 ? { v3000: true } : {}), ...(o.keepOrder ? { keepOrder: true } : {}) });
+  const chargeLeft = ids.length && species.some((sp) => sp.graph.atoms.some((a) => a.charge)) ? molCharge(ex.molblock) : 0;
+  return chargeLeft ? { ...ex, chargeLeft } : ex;
 }
 
 /**
@@ -3030,15 +3000,18 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
  * ionic and partial bonds left out), in words: every path that gives molfile text (Save As, Copy as Molfile Text, Export
  * Molfile, Batch Convert, the command line, a sheet's SD file) says these the same way.
  */
-export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'repeatsDropped'>): string[] {
-  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex), ...droppedNote(ex.repeatsDropped ?? 0)];
+export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'repeatsDropped' | 'chargeLeft'>): string[] {
+  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex), ...droppedNote(ex.repeatsDropped ?? 0), ...chargeLeftNote(ex.chargeLeft ?? 0)];
 }
+
+/** The charge left over where a typed ion doesn't balance the structures (MolExport.chargeLeft), in words. */
+const chargeLeftNote = (q: number) => (q ? [`the charges don't balance (${signedCharge(q)} left over): the ions are written as drawn`] : []);
 
 /** A molfile's numbered repeat groups held in one drawn out, too large to draw out themselves (MolExport.repeatsDropped), in words. */
 const droppedNote = (n: number) => (n ? [`${n} numbered repeat group${n === 1 ? '' : 's'} inside a group drawn out written as one unit, without ${n === 1 ? 'its' : 'their'} brackets and number: ${n === 1 ? 'it is' : 'they are'} too large to draw out (a CDXML file keeps ${n === 1 ? 'it' : 'them'})`] : []);
 
 /** What molNoteSentences reads from each molfile written. */
-export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'repeatsDropped'> & { unknownLabels?: string[] };
+export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'repeatsDropped' | 'chargeLeft'> & { unknownLabels?: string[] };
 
 /**
  * The same as molExportNotes, with the labels kept as text, as whole sentences for the message after molfile text is
@@ -3067,6 +3040,8 @@ export function molNoteSentences(exs: readonly MolNoteSource[], opts: { v3000?: 
   }
   const dropped = exs.reduce((t, e) => t + (e.repeatsDropped ?? 0), 0);
   if (dropped) out.push(`${dropped} numbered repeat group${dropped === 1 ? '' : 's'} inside a group drawn out ${dropped === 1 ? 'was' : 'were'} written as one unit, without ${dropped === 1 ? 'its' : 'their'} brackets and number, since ${dropped === 1 ? 'it is' : 'they are'} too large to draw out.`);
+  const unbalanced = exs.filter((e) => e.chargeLeft);
+  if (unbalanced.length) out.push(`The charges don't balance${all > 1 ? of(unbalanced.length) : ` (${signedCharge(unbalanced[0].chargeLeft!)} left over)`}. The ions were written as drawn.`);
   return out;
 }
 

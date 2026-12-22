@@ -51,7 +51,10 @@ export interface Model3d {
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
   method?: string;
-  /** The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine); left out, the lowest for the electron count. */
+  /**
+   * The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine), or 3 for a
+   * structure drawn as a triplet carbene (drawnMultiplicity); left out, the lowest for the electron count.
+   */
   multiplicity?: number;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
@@ -220,7 +223,7 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
   }
   if (!shape || !found.length) return null;
   const model = describe(shape);
-  return { ...model, conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
+  return { ...model, ...drawnMultiplicity(mol), conformers: distinct(found, model, shape, opts.rmsd, opts.window), method: 'MMFF94s+', starts: tried };
 }
 
 /**
@@ -324,6 +327,17 @@ function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
 }
 
 /** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
+/**
+ * The spin multiplicity a structure is drawn with: 3 for one atom drawn as a triplet (a triplet
+ * carbene, M  RAD 3). None otherwise, and the lowest for the electron count is used: how two or more
+ * open-shell atoms couple is not in a drawing.
+ */
+function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
+  let triplets = 0;
+  for (let i = 0; i < mol.getAllAtoms(); i++) if (mol.getAtomRadical(i) === Molecule.cAtomRadicalStateT) triplets++;
+  return triplets === 1 ? { multiplicity: 3 } : {};
+}
+
 export function buildModel(molblock: string, count: number, seed: number): Model3d | null {
   const mol = Molecule.fromMolfile(absoluteMolfile(molblock));
   if (!mol.getAllAtoms()) return null;
@@ -354,5 +368,5 @@ export function buildModel(molblock: string, count: number, seed: number): Model
   const model = describe(shape);
   let flags: { stereo: number[]; diaCH2: number[] } | Record<string, never> = {};
   try { flags = ch2Flags(mol); } catch { /* the NMR CH2 split is left out */ }
-  return { ...model, ...flags, conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };
+  return { ...model, ...flags, ...drawnMultiplicity(mol), conformers: distinct(conformers, model, shape, DEFAULT_SEARCH.rmsd, Infinity), method: 'MMFF94s+' };
 }

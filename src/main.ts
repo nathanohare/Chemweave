@@ -139,7 +139,7 @@ import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, pref
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
-import { counterionPartner } from './chem/counterion';
+import { counterionPartner, unbalancedIons, unbalancedText } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import { PerDrawing, replaceTargetKey, newmanMethodOf, webSavedOverCheck, readWebStamp, newmanBasis, newmanAfterWait, continueAfter, takenBefore, analysisCurrent, analysisRunKey, oneBySalt, fileChecksUnchanged, OpenedWindows, PerBookWalk } from './ui/shell-guards';
@@ -5368,8 +5368,21 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
 function chemMark(c: Caption): 'chem' | 'warn' | null {
-  if (!captionSpecies(doc, c, editor.measure()) && !(!c.ignoreWarnings && captionChemWarning(doc, c, editor.measure()))) return null;
-  return !c.ignoreWarnings && captionChemWarning(doc, c, editor.measure()) ? 'warn' : 'chem';
+  if (!c.ignoreWarnings && captionWarning(c)) return 'warn';
+  return captionSpecies(doc, c, editor.measure()) ? 'chem' : null;
+}
+/** The salts whose typed ions leave a charge (unbalancedIons), found once for each change of the drawing. */
+let saltsLeft: { doc: Doc; version: number; found: Map<number, number> } | null = null;
+/** The chemistry warning of a text box: its own (captionChemWarning), or that it leaves its salt with a charge. */
+function captionWarning(c: Caption): string | null {
+  const m = editor.measure();
+  const own = captionChemWarning(doc, c, m);
+  if (own) return own;
+  if (saltsLeft?.doc !== doc || saltsLeft.version !== doc.version) {
+    saltsLeft = { doc, version: doc.version, found: unbalancedIons(doc, (n) => renderer.captionBox(doc.captions.get(n)!), (n) => captionSpecies(doc, doc.captions.get(n)!, m)?.charge ?? null) };
+  }
+  const q = saltsLeft.found.get(c.id);
+  return q ? unbalancedText(q) : null;
 }
 renderer.chemMarks = chemMark;
 renderer.holderHints = true;
@@ -19259,10 +19272,10 @@ let warnKey = '';
 function drawingProblems(): { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] {
   const list: { kind: 'atom' | 'bond' | 'caption'; id: number; text: string[] }[] = checks.list();
   for (const [id, text] of labelWarnings) if (doc.captions.has(id)) list.push({ kind: 'caption', id, text: [text] });
-  // text boxes read as chemistry: an ion without its charge, text set to Chemical that can't be read
+  // text boxes read as chemistry: an ion without its charge or that leaves its salt with one, text set to Chemical that can't be read
   for (const c of doc.captions.values()) {
     if (c.ignoreWarnings) continue;
-    const w = captionChemWarning(doc, c, editor.measure());
+    const w = captionWarning(c);
     if (w) list.push({ kind: 'caption', id: c.id, text: [w] });
   }
   for (const s of doc.shapes.values()) {
@@ -19292,7 +19305,7 @@ function updateWarnings(): void {
     if (a) { tip = checks.forAtom(a); at = a; }
   } else if (h?.kind === 'caption') {
     const c = doc.captions.get(h.id);
-    const w = c && !c.ignoreWarnings ? captionChemWarning(doc, c, editor.measure()) : null;
+    const w = c && !c.ignoreWarnings ? captionWarning(c) : null;
     if (c && w) { tip = [w]; const b = renderer.captionBox(c); at = { x: b.x1, y: b.y2 }; }
   } else if (h?.kind === 'bond') {
     const b = doc.bonds.get(h.id);

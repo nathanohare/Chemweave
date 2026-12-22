@@ -6,7 +6,7 @@ import type { Atom, Caption, Doc } from '../model';
 import type { Rect } from '../geom';
 import { figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
-import { ionCharge } from './species';
+import { ionCharge, signedCharge } from './species';
 
 export interface CounterionPartner { atoms: number[]; caption?: number }
 
@@ -110,3 +110,64 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
   }
   return best ? { atoms: best.atoms, ...(best.caption !== undefined ? { caption: best.caption } : {}) } : null;
 }
+
+/**
+ * The typed ions that leave a salt with a charge, each with the charge left: Mg²⁺ drawn with one Cl⁻
+ * typed beside it is +1. The Warnings panel says so and nothing is changed; a saved file holds the ions
+ * as they are drawn (countedIons in chem-formats.ts; the maintainer's choice). A salt is the structures and
+ * text boxes of one group (Format ▸ Group), or a structure with the loose ions of the opposite charge
+ * within 2.5 bond lengths whose nearest it is. One warning for each salt, on its first text box. None when
+ * the whole drawing is balanced (two pyridiniums sharing one SO₄²⁻), nor for a typed ion with no structure
+ * by it. `box` and `chargeOf` as for counterionPartner.
+ */
+export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeOf: (caption: number) => number | null): Map<number, number> {
+  const out = new Map<number, number>();
+  const ions = [...doc.captions.values()].flatMap((c) => { const q = isHidden(c) ? 0 : chargeOf(c.id) ?? 0; return q ? [{ c, q }] : []; });
+  if (!ions.length || !doc.atoms.size) return out;
+  const parts: { q: number; atoms: Atom[]; grp?: number }[] = [];
+  const seen = new Set<number>();
+  for (const a of doc.atoms.values()) {
+    if (seen.has(a.id)) continue;
+    const f = doc.fragmentOf(a.id);
+    const atoms: Atom[] = [];
+    let q = 0, hidden = false, grp: number | undefined;
+    for (const x of f) {
+      seen.add(x);
+      const at = doc.atoms.get(x)!;
+      atoms.push(at);
+      if (isHidden(at)) hidden = true;
+      q += ionCharge(at);
+      grp ??= at.grp;
+    }
+    if (q && !hidden) parts.push({ q, atoms, ...(grp !== undefined ? { grp } : {}) });
+  }
+  if (!parts.length || parts.reduce((t, p) => t + p.q, 0) + ions.reduce((t, i) => t + i.q, 0) === 0) return out;
+  // (each salt by its group, or by the structure when that is in none)
+  const salts = new Map<number | object, { q: number; first?: number }>();
+  const saltOf = (p: { grp?: number }): number | object => p.grp ?? p;
+  for (const p of parts) { const k = saltOf(p); const s = salts.get(k); if (s) s.q += p.q; else salts.set(k, { q: p.q }); }
+  const add = (k: number | object, i: { c: Caption; q: number }): void => { const s = salts.get(k)!; s.q += i.q; s.first ??= i.c.id; };
+  const loose = ions.filter((i) => {
+    if (i.c.grp === undefined || !salts.has(i.c.grp)) return true;
+    add(i.c.grp, i);
+    return false;
+  });
+  const reach = doc.style.bondLength * 2.5;
+  for (const i of loose) {
+    const b = box(i.c.id);
+    let best: { d: number; k: number | object } | null = null;
+    for (const p of parts) {
+      if (p.q * i.q >= 0) continue;
+      for (const a of p.atoms) {
+        const d = Math.hypot(Math.max(b.x1 - a.x, 0, a.x - b.x2), Math.max(b.y1 - a.y, 0, a.y - b.y2));
+        if (d <= reach && (!best || d < best.d)) best = { d, k: saltOf(p) };
+      }
+    }
+    if (best) add(best.k, i);
+  }
+  for (const s of salts.values()) if (s.q && s.first !== undefined) out.set(s.first, s.q);
+  return out;
+}
+
+/** What the Warnings panel says for a salt left with a charge (unbalancedIons). */
+export const unbalancedText = (q: number): string => `The charges don't balance: this ion and the structure beside it add up to ${signedCharge(q)}. Add the missing counterions, or check the charges.`;
