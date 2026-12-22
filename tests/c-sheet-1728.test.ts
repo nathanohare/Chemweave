@@ -166,17 +166,14 @@ describe('Cut, the note changed, then Paste into another workbook', () => {
 describe('Cut cells pasted over part of a merged cell', () => {
   it('unmerges it, so no value is hidden under it, in one step', async () => {
     const t = withClipboard();
-    t.wb.edit('type', () => { ['1', '2'].forEach((v, r) => t.s.setInput(r, 0, v)); t.s.setMerges([R(4, 2, 5, 2)]); });
+    // (C5:D5 merged: D5 is under it)
+    t.wb.edit('type', () => { ['1', '2'].forEach((v, r) => t.s.setInput(r, 0, v)); t.s.setInput(4, 2, 'x'); t.s.setMerges([R(4, 2, 4, 3)]); });
     await t.cut(R(0, 0, 1, 0));
-    await t.paste(R(3, 2));
-    // (C4 and C5: the second one under no merged cell, where C5:C6 was)
-    expect([t.s.cell(3, 2)?.input, t.s.cell(4, 2)?.input]).toEqual(['1', '2']);
-    await t.cut(R(3, 2, 4, 2));
-    t.wb.edit('merge', () => t.s.setMerges([R(6, 2, 7, 2)]));
-    await t.paste(R(6, 2, 7, 2));
-    expect([t.s.cell(6, 2)?.input, t.s.cell(7, 2)?.input, t.s.merges.length]).toEqual(['1', '2', 0]);
+    await t.paste(R(3, 3));
+    const now = () => [t.s.cell(0, 0)?.input, t.s.cell(3, 3)?.input, t.s.cell(4, 3)?.input, t.s.cell(4, 2)?.input, t.s.merges.length];
+    expect(now()).toEqual([undefined, '1', '2', 'x', 0]);
     t.wb.undo();
-    expect([t.s.cell(3, 2)?.input, t.s.cell(4, 2)?.input, t.s.merges.length]).toEqual(['1', '2', 1]);
+    expect(now()).toEqual(['1', undefined, undefined, 'x', 1]);
   });
   it('keeps a merged cell that moves with the cells', async () => {
     const t = withClipboard();
