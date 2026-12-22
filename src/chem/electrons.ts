@@ -19,11 +19,12 @@
 // Electron Count): a ligand's type, the oxidation state, the complex's charge and the count expected.
 
 import { chargeDigitAt } from './typed-charge';
-import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
+import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, type Atom, type Bond } from '../model';
 import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
+import { lineLigands, neutralHeteroring } from './hapto-kekule';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
 import { metalEnds } from './later-joins';
@@ -716,11 +717,51 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     if (g !== null) groups.set(m, g);
   }
 
+  /** A ligand bonded through the middle of these atoms to each of these metals: ηⁿ, X for an odd number of atoms, then L for each pair. */
+  const eta = (atoms: number[], to: number[]) => {
+    const n = atoms.length;
+    // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
+    const allene = hapticAllene(doc, atoms);
+    // (thiophene, furan, pyrrole: the heteroatom's lone pair makes three pairs, no X)
+    const neutral = allene || neutralHeteroring(doc, atoms);
+    const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (atoms.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? neutral ? 'heteroarene' : 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
+    for (const m of to) add(m, { name, l: allene ? 2 : neutral ? 3 : Math.floor(n / 2), x: neutral ? 0 : n % 2, z: 0, hapto: n });
+    // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
+    const charged = atoms.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
+    if (charged !== undefined && n % 2 && !neutral) credit(charged, to.length);
+    // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
+    // gives the metal nothing, as in ferrocenecarboxylate)
+    for (const r of atoms) ownCounted.add(r);
+  };
+  // (the same ligand drawn with a line from the metal to each of its atoms, Split Hapto Bond, counts the same)
+  const onLines = new Set<number>();
+  for (const l of lineLigands(doc, metals, frag)) {
+    const spokes = doc.haptoWritten(l.atoms[0])?.spokes;
+    if (![...l.lines.values()].every((b) => spokes?.has(b.id))) continue;
+    eta(l.atoms, [l.metal]);
+    for (const b of l.lines.values()) onLines.add(b.id);
+  }
+
+  // (two joined atoms on partial bonds to the metal, an agostic C–H or an η²-arene split: they give it one pair,
+  // as one bond to their middle does; not two atoms parting in a transition state, on a partial bond themselves)
+  for (const m of metals) {
+    const partial = new Map<number, number>();
+    for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; if (b.order === PARTIAL && !onLines.has(bid)) partial.set(b.a1 === m ? b.a2 : b.a1, bid); }
+    for (const id of partial.keys()) {
+      const mates = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((o) => partial.has(o));
+      if (mates.length !== 1 || mates[0] < id) continue;
+      const back = (doc.adj.get(mates[0]) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && partial.has(b.a1 === mates[0] ? b.a2 : b.a1));
+      if (back.length !== 1) continue;
+      eta([id, mates[0]], [m]);
+      onLines.add(partial.get(id)!); onLines.add(partial.get(mates[0])!);
+    }
+  }
+
   // bonds to the metals, atom by atom (in order, so a bridging ligand's X goes to the metal with fewest so far)
   const donors = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b);
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
-    const all = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
+    const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
     const toMetal = all.filter((b) => isMetalId.has(b.a1 === id ? b.a2 : b.a1));
     if (!toMetal.length) continue;
     const metalOf = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -749,19 +790,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       }
       continue;
     }
-    // a ring or π-bond bonded through its middle: ηⁿ, X for an odd number of atoms, then L for each pair
+    // a ring or π-bond bonded through its middle
     if (a.multi) {
-      const n = a.multi.length;
-      // (an allene, C=C=C, is neutral and gives the pairs of its two π-bonds: no X)
-      const allene = hapticAllene(doc, a.multi);
-      const name = `η${sup(n)}-${n === 2 ? 'alkene' : allene ? (a.multi.every((r) => doc.atoms.get(r)?.z === 6) ? 'allene' : 'heteroallene') : n === 3 ? 'allyl' : n === 5 ? 'C₅ ring' : n === 6 ? 'arene' : `C${sub(n)}`}`;
-      for (const b of toMetal) add(metalOf(b), { name, l: allene ? 2 : Math.floor(n / 2), x: allene ? 0 : n % 2, z: 0, hapto: n });
-      // (the X of a ring drawn with its charge, a C₅ ring with a C⁻, already pairs with that charge)
-      const charged = a.multi.find((r) => (doc.atoms.get(r)?.charge ?? 0) < 0);
-      if (charged !== undefined && n % 2 && !allene) credit(charged, toMetal.length);
-      // (only the ring's own atoms' charges: a carboxylate or an ammonium group on the ring takes or
-      // gives the metal nothing, as in ferrocenecarboxylate)
-      for (const r of a.multi) ownCounted.add(r);
+      eta(a.multi, toMetal.map(metalOf));
       continue;
     }
     // dative bonds: drawn from the atom giving the pair to the one taking it

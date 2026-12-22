@@ -932,8 +932,8 @@ function sliceItem(it: DiagramItem, words: string, fromEnd = false): DiagramItem
  * or by nothing, so "3:1 ratio" names no lane.
  */
 export function laneSplit(text: string): { lane: string; step: string } | null {
-  const m = /^\s*([^:\s][^:]{0,39}?)\s*:(?:\s+(.*?))?\s*$/s.exec(text);
-  return m ? { lane: m[1], step: m[2] ?? '' } : null;
+  const m = /^\s*([^:\s][^:]{0,39}?)\s*:(\s[^]*)?$/.exec(text);
+  return m ? { lane: m[1], step: (m[2] ?? '').trim() } : null;
 }
 
 /** A swimlane's lanes in the order they're first named, with the lines naming each, and its steps in the order written. */
