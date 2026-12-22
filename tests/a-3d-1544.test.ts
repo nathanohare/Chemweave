@@ -188,7 +188,7 @@ describe('1544: a coordination bond in the 3-D molfile', () => {
   });
   it('3-D Model asks for the drawn dative bonds, and the chemistry engine still gets none', () => {
     const main = readFileSync('src/main.ts', 'utf8'), at = main.indexOf('async function show3dModel()');
-    expect(main.slice(at, at + 700)).toContain("toMolfile(doc, ids, '', { coordination: true })");
+    expect(main.slice(at, at + 700)).toContain('drawnOutMolfile(doc, ids, { coordination: true })');
     const doc = ammoniaBorane();
     expect(toMolfile(doc, doc.atoms.keys(), '').molblock).not.toMatch(/^ {2}[12] {2}[12] {2}9/m);
   });
