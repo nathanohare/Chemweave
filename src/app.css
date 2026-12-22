@@ -863,6 +863,7 @@ aside {
 #side-content h3, .cr-lent h3 { font-size: var(--fs-sm); font-weight: 600; margin: 2px 0 4px; }
 .style-row { display: grid; grid-template-columns: 1fr 138px; align-items: center; gap: 8px; margin: 3px 0; }
 label.style-row.check { display: flex; gap: 6px; }
+.style-checks { display: flex; flex-wrap: wrap; column-gap: 16px; }
 .para-subhead { margin: 8px 0 3px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
 /* groups of settings in the Style panel that fold away (a highlight's fill, outline, shadow…) */
 details.style-group { margin: 4px 0; border-top: 1px solid var(--line); padding-top: 3px; }
@@ -7493,7 +7494,7 @@ input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number'
 
 /* File > Print: the choices down the left, the pages as they will print on the right */
 dialog.print-screen, dialog.print-screen.is-modal { box-sizing: border-box; inset: var(--dlg-top, 0px) var(--dlg-right, 0px) var(--dlg-bottom, 0px) var(--dlg-left, 0px); width: auto; height: auto; max-width: none !important; max-height: none !important; margin: 0; border: 0; border-radius: 0; padding: 0; background: var(--panel); color: inherit; }
-dialog.print-screen[open] { display: grid; grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); }
+dialog.print-screen[open] { display: grid; grid-template-columns: minmax(270px, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .print-screen .ps-side { overflow: auto; padding: 8px 12px 12px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
 .print-screen .ps-top { display: flex; align-items: center; gap: 6px; }
 .print-screen .ps-top h2 { margin: 0; font-size: 1.15em; }
@@ -7519,7 +7520,7 @@ dialog.print-screen[open] { display: grid; grid-template-columns: minmax(270px, 
 .print-screen .ps-bar select { padding: 1px 4px; }
 .print-screen .ps-status { margin-left: auto; color: var(--muted); }
 .print-screen .ps-icon { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; }
-.print-screen .ps-stage { overflow: auto; background: #8a8f98; display: flex; padding: 24px; }
+.print-screen .ps-stage { overflow: auto; scrollbar-gutter: stable; background: #8a8f98; display: flex; padding: 24px; }
 .print-screen .ps-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .print-screen .ps-frame { position: relative; flex: none; margin: auto; background: #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4); overflow: hidden; }
 .print-screen .ps-paper { transform-origin: 0 0; position: relative; overflow: hidden; background: #fff; color: #000; }
