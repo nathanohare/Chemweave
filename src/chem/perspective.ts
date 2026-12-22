@@ -36,7 +36,7 @@ export const apply = (R: M3, p: V3): V3 => [R[0] * p[0] + R[1] * p[1] + R[2] * p
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const len3 = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
-const det3 = (u: V3, v: V3, w: V3): number => u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+export const det3 = (u: V3, v: V3, w: V3): number => u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
 
 export const centroid = (ps: V3[]): V3 => {
   const c: V3 = [0, 0, 0];
@@ -127,7 +127,7 @@ export function sheetWidth(ps: V3[]): number {
   return w;
 }
 
-const cross3 = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+export const cross3 = (u: V3, v: V3): V3 => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
 
 /** Two points about as far apart as any of the set. */
 function ends(ps: V3[]): [number, number] {

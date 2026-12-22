@@ -4,6 +4,7 @@ Fixed: Stereocenters on both sides of a double bond, and double bonds in large r
 Fixed: A drawing turned edge-on, saved, and reopened still reads as the same stereoisomer. Turning edge-on now stops just over half a degree short, so the drawing always shows which face is toward you; one saved exactly edge-on by an older version reads as unknown stereochemistry.
 Fixed: Rotating a drawing seen edge-on in the page, flipping it with its configuration kept, or nudging one of its atoms doesn't change its R, S, E, or Z.
 Fixed: A small structure given its 3-D shape and then turned as a flat drawing keeps its R and S.
+Fixed: A sulfoxide or other stereocenter drawn as a group on a chair or boat no longer turns into its mirror image when the drawing is turned in 3-D; seen nearly from its edge, it reads as unknown.
 Fixed: Add Explicit Hydrogens keeps R and S: a hydrogen drawn between a stereocenter's two plain bonds made its wedge show the mirror image.
 Fixed: A six-membered ring with two S=O groups drawn as a boat keeps both sulfur centers when turned.
 Fixed: Drawing a ring that carries an exocyclic double bond (C=C, oxime, or imine) as a chair or boat no longer switches the double bond between E and Z.

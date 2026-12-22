@@ -3,7 +3,7 @@
 import type { Atom, Doc } from '../model';
 import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
-import type { V3 } from './perspective';
+import { det3, type V3 } from './perspective';
 import { sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
 
@@ -147,11 +147,10 @@ function keptHand(doc: Doc, id: number, at: number[], usual: number): number {
   });
   if (!lift.some((z) => z)) return usual;
   const v = at.map((t, i): V3 => [Math.cos(t), Math.sin(t), lift[i]]);
-  const det = (p: V3, q: V3, r: V3) => p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
   const from = (p: V3): V3 => [p[0] - v[0][0], p[1] - v[0][1], p[2] - v[0][2]];
-  const now = det(v[0], v[1], v[2]);
+  const now = det3(v[0], v[1], v[2]);
   // (the hydrogen not drawn is opposite the sum of the three, so the two are of opposite sign)
-  const kept = (t: number) => det(from(v[1]), from(v[2]), from([Math.cos(t), Math.sin(t), 0])) * now < -0.05;
+  const kept = (t: number) => det3(from(v[1]), from(v[2]), from([Math.cos(t), Math.sin(t), 0])) * now < -0.05;
   if (Math.abs(now) < 0.05 || kept(usual)) return usual;
   const s = [...at].sort((p, q) => p - q);
   const gaps = s.map((p, i) => { const g = (i < 2 ? s[i + 1] : s[0] + 2 * Math.PI) - p; return { g, mid: p + g / 2 }; }).sort((p, q) => q.g - p.g);

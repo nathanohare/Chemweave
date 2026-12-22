@@ -19,7 +19,7 @@ import type { Vec } from '../geom';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
 import { mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
-import { apply, centroid, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
+import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
 export type RingView = 'flat' | 'chair' | 'chair-flip' | 'boat';
 export const RING_VIEWS: RingView[] = ['flat', 'chair', 'chair-flip', 'boat'];
@@ -42,7 +42,6 @@ interface Shape {
 }
 
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const det3 = (a: V3, b: V3, c: V3): number => dot3(a, cross(b, c));
 
@@ -656,7 +655,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         const ax = to[0][0], ay = to[0][1], al = Math.hypot(ax, ay) || 1;
         const clear = (by: number) => Math.min(...put.flatMap((q) => others.map((o) => Math.hypot(q[0] + (by * ax) / al - o[0], q[1] + (by * ay) / al - o[1]))));
         let by = 0;
-        if (view !== 'flat') while (clear(by) < 0.4 * L && by < L) by += 0.1 * L;
+        if (view !== 'flat') for (let k = 1; k <= 10 && clear(by) < 0.4 * L; k++) by = 0.1 * k * L;
         x.branch.forEach((id, k) => {
           const q = put[k];
           moves.set(id, { x: q[0] + (by * ax) / al, y: q[1] + (by * ay) / al, depth: view === 'flat' && Math.abs(q[2]) < 1e-9 ? undefined : q[2] });

@@ -248,6 +248,7 @@ describe('A drawing turned edge-on never reads as its mirror image', () => {
   }, 60_000);
 
   it('when a small structure given its 3-D shape is then turned as a drawing', async () => {
+    // OpenSMILES 3.8 specifies the centre's hand.
     const host = { pose: async (...a: Parameters<typeof buildPose>) => buildPose(...a), smiles: async () => null } as PerspectiveHost;
     for (const t of [[90, 0, 0], [30, 20, 0], [300, 40, 10]] as const) {
       const doc = drawn('CC[C@H](F)O');
