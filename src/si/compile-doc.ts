@@ -54,6 +54,7 @@ import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
 import { checkedSvgText } from '../io/xml';
+import { pushAll } from '../io/min-max';
 
 /** What compiling needs from the app: drawings made from molfiles, their sizes, and the structures' facts. */
 export interface CompileHost {
@@ -899,7 +900,7 @@ class Compiler {
     const line: Run[] = [];
     names.forEach((n, i) => {
       if (i) line.push(R(i === names.length - 1 ? (names.length > 2 ? ', and ' : ' and ') : ', '));
-      line.push(...n);
+      pushAll(line, n);
     });
     if (line.length) this.para(line, { align: 'center', spaceAfter: gap.authors }, 'Cover page');
     const affs = list(s.affiliations).map(dict);
@@ -1319,8 +1320,8 @@ class Compiler {
     const out: SiCompound[] = [];
     for (const s of sections) {
       if (this.excluded.has(s.id)) continue;
-      if (s.type === 'data') out.push(...compoundsOf(s));
-      out.push(...this.includedCompounds(s.children));
+      if (s.type === 'data') pushAll(out, compoundsOf(s));
+      pushAll(out, this.includedCompounds(s.children));
     }
     return out;
   }
@@ -1455,7 +1456,7 @@ class Compiler {
       });
       if (parts) {
         const boxAt = spot === 'above' ? { x: sx + (slot.w - box.w) / 2, y: sy + headH } : spot === 'beside' ? { x: px + shown.w + PLACE_GAP, y: py } : undefined;
-        floats.push(...(await this.structureBox(parts, use, { x: px, y: py, w: shown.w, h: shown.h }, () => z++, boxAt)));
+        pushAll(floats, await this.structureBox(parts, use, { x: px, y: py, w: shown.w, h: shown.h }, () => z++, boxAt));
       }
     }
     // the anchor: an empty paragraph as tall as the page's body, so the next page starts after it

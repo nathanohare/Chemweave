@@ -14,6 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
+import { trimEndChars } from '../text/space-runs';
 import { copiedThumbs } from './picture-thumb';
 import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { remapField, remapFrames, remapKept, remapStep, type IdMaps, type RefKind } from './remap-refs';
@@ -44,7 +45,7 @@ import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canva
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
-import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
+import { drawingInPng, drawingInSvg, svgStartTag, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
@@ -511,7 +512,7 @@ export function nativeDrawing(text: string): Doc | null {
  */
 export async function nativeClipboardDrawing(more: string[] = []): Promise<Doc | null> {
   const whole = await nativeFirst([NATIVE_FORMAT]);
-  const fromWhole = whole ? nativeDrawing(new TextDecoder().decode(whole[1]).replace(/\0+$/, '')) : null;
+  const fromWhole = whole ? nativeDrawing(trimEndChars(new TextDecoder().decode(whole[1]), '\0')) : null;
   // (each in turn until one reads: our CDXML that is damaged gives way to the formats after it)
   const beside = async () => {
     for (const name of [OWN_FORMAT, ...more, CDX_FORMAT]) {
@@ -570,7 +571,7 @@ export async function pasteDrawing(doc: Doc, src: Doc, at: () => Vec, after?: (s
 
 /** The drawing in one of the DRAWING_FORMATS (as nativeFirst hands it over), or null when it can't be read. */
 export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
-  const text = name === CDX_FORMAT ? '' : new TextDecoder().decode(data).replace(/\0+$/, '');
+  const text = name === CDX_FORMAT ? '' : trimEndChars(new TextDecoder().decode(data), '\0');
   if (name === NATIVE_FORMAT) return nativeDrawing(text);
   try {
     return name === CDX_FORMAT ? cdxmlDrawing(cdxToCdxml(data)) : ownDrawing(text);
@@ -976,7 +977,10 @@ function partSvg(part: Doc, margin = 2): string | null {
       const text = withoutDrawing(new TextDecoder().decode(fromDataUrl(only.src).bytes));
       const w = Math.abs(only.x2 - only.x1), h = Math.abs(only.y2 - only.y1);
       // (sized as placed, in points)
-      return text.replace(/<svg\b([^>]*?)\swidth="[^"]*"([^>]*?)\sheight="[^"]*"/, `<svg$1 width="${+w.toFixed(2)}pt"$2 height="${+h.toFixed(2)}pt"`);
+      const root = svgStartTag(text);
+      if (!root) return text;
+      const size = (tag: string, name: 'width' | 'height', v: number) => tag.replace(name === 'width' ? /\swidth="[^"]*"/ : /\sheight="[^"]*"/, ` ${name}="${+v.toFixed(2)}pt"`);
+      return text.slice(0, root.start) + size(size(text.slice(root.start, root.end), 'width', w), 'height', h) + text.slice(root.end);
     } catch { /* drawn below instead */ }
   }
   const pic = recordPicture(part, margin);

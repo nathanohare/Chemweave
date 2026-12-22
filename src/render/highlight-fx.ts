@@ -14,6 +14,7 @@ import { insideOutline } from '../design/geo';
 import { boxOf } from '../objects';
 import { piecePoints, type Piece } from './highlight';
 import { clipHalf, dotCentres, hatchLines, mix, patternAngles } from './fills';
+import { pushAll } from '../io/min-max';
 
 /** An area as outlines: outer edges one way round and holes the other, so a nonzero fill shows it. */
 export type Region = Vec[][];
@@ -192,7 +193,7 @@ export function layerPaints(layer: FxLayer, level: (t: number, grow: number) => 
     const region = regionOf(area);
     if (!region.length) return;
     if (typeof st.colour === 'string') out.push({ region, colour: rgba(st.colour, st.alpha) });
-    else out.push(...bands(region, span, st.colour, st.alpha));
+    else pushAll(out, bands(region, span, st.colour, st.alpha));
   });
   return out;
 }

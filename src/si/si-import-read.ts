@@ -18,6 +18,7 @@ import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
 import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
+import { pushAll } from '../io/min-max';
 
 /** progress(done, total): false stops reading (the result then says it was stopped). */
 export type Progress = ((done: number, total: number) => boolean | void) | null;
@@ -321,7 +322,7 @@ class DocxReader {
         out.push(entry);
       }
     }
-    out.push(...this.pictures(p));
+    pushAll(out, this.pictures(p));
     return out;
   }
 
@@ -779,7 +780,7 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
       kept.push(L);
     }
     if (isSpectrumPage(kept, { all: lines, drawn })) { res.spectrum_pages.push(n); continue; }
-    res.paras.push(...paragraphs(kept, n, bodySize));
+    pushAll(res.paras, paragraphs(kept, n, bodySize));
   }
   res.paras = joinAcrossPages(res.paras);
   if (!res.paras.length && !res.error) res.error = `No text could be read from “${name}”. If it is a scan (pictures of pages), its text can't be imported.`;
@@ -865,7 +866,7 @@ function paragraphs(lines: Line[], page: number, bodySize: number): Para[] {
         // A line ending in a hyphen (a chemical name broken at its hyphen) is joined without a space.
         if (!(prev.endsWith('-') && prev.length > 1 && isAlnum(prev[prev.length - 2]))) runs.push(R(' '));
       }
-      runs.push(...lr);
+      pushAll(runs, lr);
     });
     out.push(newPara(mergeRuns(runs), {
       page, size: median(current.map((L) => L.size)),
