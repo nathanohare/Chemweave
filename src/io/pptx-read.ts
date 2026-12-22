@@ -2318,14 +2318,24 @@ class Reader {
    */
   /**
    * The id a picture, table, chart, equation, video or zoom had here when it was saved (TAG.thing): noted for
-   * what else on the slide names it. (A table is made once the slide is read: placeTables notes its.)
+   * what else on the slide names it. (A table is made once the slide is read: placeTables notes its, and it takes its group there.)
    */
   private thingBack(s: Part, el: Element, doc: Doc, mark: number, tables: number): void {
     const nv = kids(el).find((k) => k.localName === 'nvPicPr' || k.localName === 'nvSpPr' || k.localName === 'nvGraphicFramePr');
-    const tag = nv && this.tagsOf(s.path, kid(nv, 'nvPr'))[TAG.thing];
-    if (!tag || !/^\d{1,15}$/.test(tag)) return;
-    const sid = Number(tag);
-    if (this.tables.length > tables) { this.tables[this.tables.length - 1].sid = sid; return; }
+    if (!nv) return;
+    const tags = this.tagsOf(s.path, kid(nv, 'nvPr'));
+    const sid = /^\d{1,15}$/.test(tags[TAG.thing] ?? '') ? Number(tags[TAG.thing]) : undefined;
+    if (this.tables.length > tables) {
+      const tb = this.tables[this.tables.length - 1];
+      if (sid !== undefined) tb.sid = sid;
+      // (its group: also where what is stacked between its things kept it out of PowerPoint's group)
+      try {
+        const was = JSON.parse(tags[TAG.tableGroup] ?? 'null') as { g?: unknown; name?: unknown } | null;
+        if (savedGroup(was?.g)) { tb.grp = was.g; if (typeof was.name === 'string' && was.name.trim()) tb.grpName = was.name.trim(); }
+      } catch { /* in no group */ }
+      return;
+    }
+    if (sid === undefined) return;
     for (let id = doc.idMark - 1; id >= mark; id--) {
       if (doc.shapes.get(id)?.kind === 'picture') { this.thingIs(sid, id); return; }
     }
@@ -3857,8 +3867,7 @@ class Reader {
         const down = Number(tc.getAttribute('rowSpan') ?? 1);
         if (down > 1) cell.rowSpan = down;
         if (kids(tcPr).some((k) => FILL_KINDS.has(k.localName))) filled.add(`${rows.length},${c}`);
-        // (a see-through one as it shows over the slide's white, as the table style's fills are)
-        const fill = this.cellSolid(tcPr);
+        const fill = this.color(kid(tcPr, 'solidFill'));
         if (fill) cell.fill = fill;
         // (No Fill of its own, over the table style's: only where the style gives one, unstyle below)
         else if (kid(tcPr, 'noFill')) cell.noFill = true;
@@ -3897,7 +3906,7 @@ class Reader {
     if (size !== undefined) read.size = size;
     // (what was saved here, for a table of ours)
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
-    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; lc?: unknown; tc?: unknown; g?: unknown; gn?: unknown } | null = null;
+    let saved: { key: string; table: TableData; plain: string[][]; pt?: unknown; pf?: unknown; rh?: unknown; nm?: unknown; lc?: unknown; tc?: unknown } | null = null;
     try { saved = tags[TAG.table] ? JSON.parse(tags[TAG.table]) : null; } catch { saved = null; }
     // (JSON that isn't a table of ours is no table of ours)
     if (saved && (typeof saved !== 'object' || !saved.table || !Array.isArray(saved.table.rows) || !Array.isArray(saved.table.cols) || !saved.table.rows.every(Array.isArray))) saved = null;
@@ -3959,16 +3968,14 @@ class Reader {
     // a new style picked in PowerPoint, or a fill changed there: PowerPoint's table, with our key (title and footnotes)
     const lookNow = tableLookKey(style, ['firstRow', 'firstCol', 'lastCol', 'lastRow', 'bandRow', 'bandCol'].filter(flag), kids(tbl, 'tr').map((tr) => {
       const tcs = kids(tr, 'tc');
-      return Array.from({ length: m }, (_, c) => this.cellSolid(kid(tcs[c] ?? null, 'tcPr')) ?? undefined);
+      return Array.from({ length: m }, (_, c) => this.color(kid(kid(tcs[c] ?? null, 'tcPr'), 'solidFill')) ?? undefined);
     }));
     // its name and Show/Hide in the Selection Pane (the table is made once the slide is read, after
     // nameNew has looked for what the element made: coordinators #231)
     const cNvPr = kid(el, 'nvGraphicFramePr', 'cNvPr');
     const name = cNvPr?.getAttribute('name')?.trim() ?? '';
     // (a name like PowerPoint's own that was given here, "Table 3", is kept in the tag: PowerPoint's own are not names)
-    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}),
-      // (its group here, as a shape's or a text box's tag has it: also where what is stacked between them kept it out of PowerPoint's group)
-      ...(savedGroup(saved?.g) ? { grp: saved.g, ...(typeof saved.gn === 'string' && saved.gn.trim() ? { grpName: saved.gn.trim() } : {}) } : {}) };
+    const shown = { ...(name && (!PPT_NAME.test(name) || saved?.nm === name) ? { name } : {}), ...(['1', 'true'].includes(cNvPr?.getAttribute('hidden') ?? '') ? { hidden: true } : {}) };
     // rows made taller or shorter in PowerPoint (a:tr h, a row's least height, 21.1.3.18): that
     // height, where the row was written at another (rh: each row's height as written, in EMU)
     // (a row without a height, or one of none, is as tall as its text; a difference of up to 2 pt
@@ -4007,7 +4014,7 @@ class Reader {
       // print leaves links out, put on the cells below, unless it was saved with them, 'L', by
       // builds that read a table whose link was changed as PowerPoint's)
       const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
-        (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? linkPrint(false) : printNow.text) || (saved.pt.startsWith('L') && saved.pt === linkPrint(true))) && !this.rethemedText(tbl, saved.table);
+        (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? linkPrint(false) : printNow.text) || (saved.pt.startsWith('L') && saved.pt === linkPrint(true)));
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
       // (cells whose words and look are unchanged still take links added, changed or taken away in
@@ -4142,30 +4149,6 @@ class Reader {
     const ref = kid(side, 'lnRef');
     if (!ref || !Number(ref.getAttribute('idx') ?? 0)) return null;
     return this.color(ref);
-  }
-
-  /** Whether a table's text written in the theme's colors shows other colors now than it was saved with: the theme's were changed since. */
-  private rethemedText(tbl: Element, was: TableData): boolean {
-    // (text with no color of its own is written black, in the theme's black where that is one of its colors)
-    const had = new Set<string>(['#000000']);
-    was.rows.forEach((row, r) => row.forEach((c, k) => {
-      for (const x of Array.isArray(c?.runs) ? c.runs : []) if (typeof x?.color === 'string') had.add(x.color.toLowerCase());
-      const look = slideCellLook(was, r, k)?.color;
-      if (look) had.add(look.toLowerCase());
-    }));
-    return Array.from(tbl.getElementsByTagNameNS(NS.a, 'rPr')).some((rPr) => {
-      const fill = kid(rPr, 'solidFill');
-      // (a link's color is the theme's link color or its own: linkLook)
-      if (!kid(fill, 'schemeClr') || kid(rPr, 'hlinkClick')) return false;
-      const now = this.color(fill)?.toLowerCase();
-      return !!now && !had.has(now);
-    });
-  }
-
-  /** A table cell's own solid fill; null for none. */
-  private cellSolid(tcPr: Element | null): string | null {
-    const solid = kid(tcPr, 'solidFill');
-    return solid ? this.solidOnWhite(solid) : null;
   }
 
   /** A colour with its see-through amount (alpha) mixed with the white of the slide under it. */

@@ -5,7 +5,7 @@
 // markup follows ECMA-376 Part 1 (DrawingML, PresentationML).
 
 import { describe, it, expect } from 'vitest';
-import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { unzipSync, strFromU8 } from 'fflate';
 import { Doc, type Shape, type Arrow } from '../src/model';
 import { writePptx, type DeckData, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxRead } from '../src/io/pptx-read';
@@ -92,14 +92,6 @@ describe('PowerPoint writer ▸ a text box that grows with its text', () => {
     expect(await heightAfter(() => undefined)).toBe(40);
     // (an earlier version's frame has no print of the line spacing: the box is left as it is)
     expect(await heightAfter((d) => { const c = only(d); const { t2: _, ...k } = JSON.parse(c.pbox!) as Record<string, unknown>; d.updateCaption(c.id, { pbox: JSON.stringify(k) }); })).toBe(40);
-  });
-});
-
-describe('PowerPoint reader ▸ a see-through table cell fill', () => {
-  it('comes in as light as it shows on the slide', () => {
-    const got = readPptx(powerPointDeck(table('<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US"/><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="000000"><a:alpha val="20000"/></a:srgbClr></a:solidFill></a:tcPr></a:tc>')));
-    // (a fifth of black over white: 255 × 0.8 = 204, CC)
-    expect(got.slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!.rows[0][0].fill?.toLowerCase()).toBe('#cccccc');
   });
 });
 
@@ -224,23 +216,5 @@ describe('PowerPoint ▸ Number Slides From', () => {
       expect(strFromU8(unzipSync(await resave(got))['ppt/presentation.xml'])).not.toContain('firstSlideNum');
     }
     expect(readPptx(powerPointDeck(textBox(4, 100), { presAttrs: ' firstSlideNum="0"' })).settings?.firstNumber).toBe(0);
-  });
-});
-
-describe('PowerPoint ▸ theme colors in a slide table', () => {
-  const ACCENT = '<a:schemeClr val="accent1"/>', FILL = '<a:schemeClr val="accent2"/>';
-  const file = () => powerPointDeck(table(`<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US" sz="1800"><a:solidFill>${ACCENT}</a:solidFill></a:rPr><a:t>A</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill>${FILL}</a:solidFill></a:tcPr></a:tc>`));
-
-  it('are saved as theme colors, for the text and the fill', async () => {
-    const xml = slideXml(await resave(readPptx(file())));
-    expect(xml).toContain(`<a:solidFill>${ACCENT}</a:solidFill>`);
-    expect(xml).toContain(`<a:solidFill>${FILL}</a:solidFill>`);
-  });
-
-  it('follow a theme changed in PowerPoint when the table is opened again', async () => {
-    const files = unzipSync(await resave(readPptx(file())));
-    for (const n of Object.keys(files)) if (/ppt\/theme\/theme\d+\.xml$/.test(n)) files[n] = strToU8(strFromU8(files[n]).replace(/4472C4/gi, 'AA0000'));
-    const cell = readPptx(zipSync(files)).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!.rows[0][0];
-    expect(cell.runs[0].color?.toLowerCase()).toBe('#aa0000');
   });
 });
