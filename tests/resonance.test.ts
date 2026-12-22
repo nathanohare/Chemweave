@@ -14,6 +14,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { headBend } from '../src/objects';
 import { plainMeasure } from '../src/chem/reaction';
+import { endAt, startAt } from '../src/chem/arrow-ends';
+import { pushArrow } from '../src/chem/mechanism';
 import { arrowsBetween, chargeOf, drawLewis, resonanceOf, type NoResonance, type Resonance } from '../src/chem/resonance';
 import { checkAttempt, hintFor, matchAtoms } from '../src/chem/resonance-check';
 import { contributorDrawing, hybridDrawing } from '../src/chem/resonance-draw';
@@ -182,6 +184,29 @@ describe('which resonance structures a molecule has', () => {
     const r = res(doc);
     expect(r.list).toHaveLength(2); // (the ketone's own C⁺–O⁻ only)
     expect(r.list.every((c) => c.nb[0] === 2)).toBe(true);
+  });
+
+  it('every arrow between two of them starts and ends where the curved arrow tool would let it', () => {
+    // a lone pair, a π bond and an unpaired electron as sources; an empty orbital, an electronegative atom and a bond
+    // next to them as sinks (Grossman, section 1.1.1, on drawing one resonance structure from another)
+    const cation = build([[0, 0, 6, { charge: 1 }], [C30, 0.5], [2 * C30, 0]], [[0, 1], [1, 2, 2]]), radical = build([[0, 0, 6, { radical: 'doublet' }], [C30, 0.5], [2 * C30, 0]], [[0, 1], [1, 2, 2]]);
+    const borane = build([[0, 0], [C30, 0.5, 5], [C30, 1.5], [2 * C30, 0, 7]], [[0, 1], [1, 2], [1, 3]]), anisole = build([...hexagon(), [2 * C30, 1, 8], [3 * C30, 0.5]], [...kekule, [0, 6], [6, 7]]);
+    let checked = 0;
+    for (const x of [cation, radical, borane, anisole, acetate(), acetamide(), acrolein()]) {
+      const r = res(x.doc), m = plainMeasure(r.base);
+      for (let k = 1; k < r.list.length; k++) {
+        const from = drawLewis(r, r.list[k - 1]), flows = arrowsBetween(r.frame, r.list[k - 1], r.list[k]);
+        expect(flows).not.toBeNull();
+        for (const f of flows!) {
+          const start = startAt(from, f.from, f.k);
+          expect(start).not.toBeNull();
+          expect(endAt(from, start!, f.to)).not.toBeNull();
+          expect(pushArrow(from, m, f.from, f.to, { fishhook: f.k === 1 })).not.toBeNull();
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(12);
   });
 
   it('keeps every structure’s electrons, charge, atoms and single bonds', () => {
