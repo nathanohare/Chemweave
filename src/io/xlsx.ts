@@ -23,7 +23,7 @@ import { fromDataUrl } from '../render/images';
 import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
-import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
+import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
 import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
@@ -46,7 +46,7 @@ import type { DocStyle } from '../style';
 import { applyTint } from '../colours';
 import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
-import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
+import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, nameIsRef, MAX_LEVEL_LABELS, type Series, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
 import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
@@ -388,7 +388,7 @@ function ownNumber(rec: Record<string, number> | undefined, name: string): numbe
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
- * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' error bars
+ * its looks and its size), its axes' titles and settings (AXIS_SETTINGS), stacked and 100% stacked, and each series' name and error bars
  * (our copy can say more, so it is kept where Excel's says the same).
  */
 function withExcelEdits(was: Chart, excel: Chart): Chart {
@@ -460,8 +460,15 @@ function withExcelEdits(was: Chart, excel: Chart): Chart {
   // (error bars go to Excel only on the charts and series it draws them for, errBarsXml: the
   // others keep ours)
   const writesErrors = !isChartEx(mine.kind) && mine.kind !== 'pie' && mine.kind !== 'radar';
-  out.series = mine.series.map((sr, i) => {
-    const theirs = excel.series[i];
+  // (a series' name, a cell or typed text: as Excel's file has it, where Excel changed what it was given)
+  const nameKey = (s: Series) => (nameIsRef(s) ? `ref:${s.name!.replace(/^=/, '').replace(/['$]/g, '').toUpperCase()}` : `text:${s.name ?? ''}`);
+  out.series = mine.series.map((was, i) => {
+    const theirs = excel.series[i], gave = given?.series[i];
+    let sr = was;
+    if (theirs && gave && nameKey(gave) !== nameKey(theirs)) {
+      const { name: _n, nameText: _t, ...rest } = was;
+      sr = { ...rest, ...(theirs.name !== undefined ? { name: theirs.name } : {}), ...(theirs.nameText ? { nameText: true } : {}) };
+    }
     if (!writesErrors || sr.sticks || !theirs || errorsKey(sr.errors) === errorsKey(theirs.errors)) return sr;
     const { errors: _was, ...rest } = sr;
     return theirs.errors ? { ...rest, errors: theirs.errors } : rest;
@@ -1519,7 +1526,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       pivotCaches.push(`<pivotCache cacheId="${pivotNo}" r:id="${pkg.relate('xl/workbook.xml', PIVOT_REL.cache, `pivotCache/pivotCacheDefinition${pivotNo}.xml`)}"/>`);
     }
     const tableParts = tableIds.length ? `<tableParts count="${tableIds.length}">${tableIds.map((id) => `<tablePart r:id="${id}"/>`).join('')}</tableParts>` : '';
-    const merges = s.merges.length ? `<mergeCells count="${s.merges.length}">${s.merges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
+    // (never one that reaches into a table: Excel says such a file is damaged, and its repair takes the table out)
+    const freeMerges = mergesOffTables(s.merges, s.tables);
+    const merges = freeMerges.length ? `<mergeCells count="${freeMerges.length}">${freeMerges.map((m) => `<mergeCell ref="${cellName(m.r1, m.c1)}:${cellName(m.r2, m.c2)}"/>`).join('')}</mergeCells>` : '';
     // charts: Excel's own chart parts, anchored at their corner cell
     for (const ch of s.charts) {
       chartNo++;
@@ -2771,7 +2780,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // (Excel's, with our substructure tests on the columns Excel still has them on)
         if (pick) filters.push({ s, f: ours && tf ? tf : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
-      if (tables.length) s.setTables(tables);
+      if (tables.length) {
+        s.setTables(tables);
+        // merged cells in a table, as files saved here before could have: the table is kept, its cells unmerged
+        const free = mergesOffTables(s.merges, tables);
+        if (free.length < s.merges.length) { s.setMerges(free); notKept.add('merged cells in tables (Excel allows none there)'); }
+      }
       // data tables and PivotTables: our own copy where it says the same as Excel's
       if (dataTables.length) {
         const saved = new Map<string, DataTable>();

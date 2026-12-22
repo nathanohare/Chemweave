@@ -265,13 +265,14 @@ export function numAxis(lo: number, hi: number, a: ChartAxis, zero: 'always' | '
     max = a.max && a.max > min ? a.max : t.max > min ? t.max : min * 10;
     ticks = t.ticks.filter((v) => v >= min * (1 - 1e-9) && v <= max * (1 + 1e-9));
   } else {
-    if (a.min === undefined && a.max === undefined) {
-      if (zero === 'always' || (lo > 0 && (hi - lo) / hi > 1 / 6)) lo = Math.min(lo, 0);
-      if (zero === 'always' || (hi < 0 && (hi - lo) / -lo > 1 / 6)) hi = Math.max(hi, 0);
-    }
+    // (each end on its own: an automatic minimum still starts at zero when only the maximum is set, and the other way round)
+    const dataLo = lo, dataHi = hi;
     if (a.min !== undefined) lo = a.min;
+    else if (zero === 'always' || (dataLo > 0 && (dataHi - dataLo) / dataHi > 1 / 6)) lo = Math.min(dataLo, 0);
     if (a.max !== undefined) hi = a.max;
-    if (hi <= lo) hi = lo + (Math.abs(lo) || 1);
+    else if (zero === 'always' || (dataHi < 0 && (dataHi - dataLo) / -dataLo > 1 / 6)) hi = Math.max(dataHi, 0);
+    // (a set maximum at or below the minimum is no axis: up to the data's largest value instead, where that is above it)
+    if (hi <= lo) hi = dataHi > lo ? dataHi : lo + (Math.abs(lo) || 1);
     const t = niceTicks(lo, hi, want, a.step);
     min = a.min ?? t.min;
     // a set maximum at or below the minimum can't make an axis: the range is widened as above
@@ -538,14 +539,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   }
   const sw = 22; // legend key width
   if (chart.legend !== 'none' && legend.length) {
-    const widths = legend.map((l) => measure(ctx, l.name, opt(fs, { plain: true })) + sw + 6);
+    // (an entry takes no more than the room the legend has, its name cut short to fit: a long one ran off the chart)
+    const entryRoom = chart.legend === 'right' ? w * 0.4 : Math.max(sw + 6, right - left);
+    const names = legend.map((l) => fitText(ctx, l.name, entryRoom - sw - 6, opt(fs, { plain: true })));
+    const widths = names.map((n) => measure(ctx, n, opt(fs, { plain: true })) + sw + 6);
     const rowH = fs * 1.5;
     if (chart.legend === 'right') {
-      const lw = Math.min(most(widths), w * 0.4);
+      const lw = most(widths);
       const lh = rowH * legend.length;
       const lx = right - lw;
       let ly = Math.max(top, top + (bottom - top - lh) / 2);
-      for (const l of legend) { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, l.name, lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); ly += rowH; }
+      legend.forEach((l, i) => { legendKey(ctx, l, lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); ly += rowH; });
       right = lx - 10;
     } else {
       // rows of entries, centred
@@ -559,7 +563,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       let ly = chart.legend === 'top' ? top : bottom - lh;
       for (const r of rows) {
         let lx = (left + right) / 2 - r.w / 2;
-        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, legend[i].name, lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); lx += widths[i] + 12; }
+        for (const i of r.items) { legendKey(ctx, legend[i], lx, ly + rowH / 2, sw); text(ctx, names[i], lx + sw + 6, ly + rowH / 2 + fs * 0.35, opt(fs, { plain: true })); lx += widths[i] + 12; }
         ly += rowH;
       }
       if (chart.legend === 'top') top += lh + 4; else bottom -= lh + 4;
@@ -684,6 +688,34 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const catAxisDef = horizontal ? chart.y : chart.x;
   const barsOn = (side: boolean) => data.some((_, i) => isBar(i) && onRight(i) === side);
   const zero = kind === 'column' || kind === 'bar' || kind === 'area' || kind === 'histogram' || (combo && barsOn(false)) ? 'always' : 'auto';
+  const tickFs = fs * 0.92;
+  /** What a point's data label says. */
+  const labelText = (i: number, j: number): string => {
+    const s = chart.series[i], own = onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt;
+    if (kind === 'scatter' && s.labelX) return formatValue(data[i].xs[j], s.labelFmt ?? chart.x.numFmt).text;
+    // (100% stacked and stacked lines: the value itself, not its share or the running total it is drawn at)
+    if (pct) return formatValue(raw[i].ys[j], s.labelFmt).text;
+    return formatValue(stackedLines(chart) ? raw[i].ys[j] : data[i].ys[j], s.labelFmt ?? own).text;
+  };
+  /**
+   * Whether a column's or bar's label goes under its end (left of it, for bars) rather than over it: a negative value's
+   * does, or a positive one's on a reversed axis, so it is outside the bar and not on it.
+   */
+  const labelBack = (i: number, v: number) => isBar(i) && !stackable && (v < 0) !== !!(onRight(i) ? chart.y2 : valueAxisDef)?.reverse;
+  // (such a label is on the side of the category names: an automatic end of the axis leaves room for it between them, as
+  // Excel's automatic axes always go past the data, rather than writing one over the other)
+  data.forEach((d, i) => {
+    const side = onRight(i) ? 'r' : 'l', def = (onRight(i) ? chart.y2 : valueAxisDef) ?? {};
+    if (!chart.series[i].labels || !isBar(i) || stackable || logSide[side] || (def.reverse ? def.max : def.min) !== undefined) return;
+    const L = lim[side], span = Math.max(L[1], 0) - Math.min(L[0], 0);
+    let far = 0, wide = 0;
+    d.ys.forEach((v, j) => {
+      if (!Number.isFinite(v) || !labelBack(i, v)) return;
+      if (Math.abs(v) > Math.abs(far)) far = v;
+      if (horizontal) wide = Math.max(wide, measure(ctx, labelText(i, j), opt(tickFs, { plain: true })));
+    });
+    if (far) grow(far + Math.sign(far) * span * Math.min(0.25, horizontal ? (wide + 8) / (w * 0.5) : (tickFs + 8) / (h * 0.5)), side);
+  });
   const vAxis = numAxis(lim.l[0], lim.l[1], valueAxisDef, zero, Math.max(3, Math.round((horizontal ? w / 80 : h / 40))));
   const v2Axis = anyRight ? numAxis(lim.r[0], lim.r[1], chart.y2 ?? {}, barsOn(true) ? 'always' : 'auto', Math.max(3, Math.round(h / 40))) : null;
   const xAxis = xy ? numAxis(xlo, xhi, chart.x, 'auto', Math.max(3, Math.round(w / 80))) : null;
@@ -695,7 +727,6 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   if (xTitle) bottom -= fs * 1.5 + 2;
   if (yTitle) left += fs * 1.5 + 2;
   if (y2Title) right -= fs * 1.5 + 2;
-  const tickFs = fs * 0.92;
   // (an axis set to show one level, Chart.oneLevel: each label is its outer groups' labels and its own on one line, "2019 Jan",
   // the outermost first, each group's label over every category it covers; the outer levels draw no groups of their own)
   const cats = boxes ? boxes.cats : chart.oneLevel && !xy ? oneLineCats(data[0]?.cats ?? [], data[0]?.levels) : data[0]?.cats ?? [];
@@ -709,7 +740,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const outerW = outerSum > outerRoom ? outerWide.map((x) => (x * outerRoom) / outerSum) : outerWide;
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
   const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);
-  left += Math.min(leftW, w * 0.35) + 6;
+  const leftRoom = Math.min(leftW, w * 0.35);
+  left += leftRoom + 6;
   for (const ow of outerW) left += ow + 8;
   bottom -= tickFs * 1.4 + 2;
   if (!horizontal) bottom -= outer.length * (tickFs * 1.4 + 2);
@@ -1066,16 +1098,21 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     d.ys.forEach((v, j) => {
       if (!Number.isFinite(v)) return;
       if (showX && !Number.isFinite(d.xs[j])) return;
-      const fmt = chart.series[i].labelFmt;
-      const t = showX ? formatValue(d.xs[j], fmt ?? chart.x.numFmt).text : pct ? formatValue(raw[i].ys[j], fmt).text : stackedLines(chart) ? formatValue(raw[i].ys[j], fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text : formatValue(v, fmt ?? (onRight(i) ? chart.y2?.numFmt : valueAxisDef.numFmt)).text;
+      const t = labelText(i, j);
       const e = endOf(i, j, v);
+      const back = labelBack(i, v);
+      // (a value past the end of the axis has no label: its bar is cut at the plot's edge)
       if (horizontal) {
-        text(ctx, t, valAt(e) + 4, barMid(i, j) + tickFs * 0.35, opt(tickFs, { plain: true }));
+        const x = valAt(e), y = barMid(i, j);
+        if (!inside(x, y)) return;
+        // (no room left of the bar, with the axis ended there by hand: on the bar, not over the category names)
+        const left = back && x - 4 - measure(ctx, t, opt(tickFs, { plain: true })) >= plot.x;
+        text(ctx, t, left ? x - 4 : x + 4, y + tickFs * 0.35, opt(tickFs, { align: left ? 'right' : 'left', plain: true }));
       } else {
         const x = bars ? barMid(i, j) : ptX(d, j);
         const y = valAt(e, i);
-        // under a peak drawn downwards
-        const below = chart.series[i].sticks && v < 0;
+        // under a peak drawn downwards, and under a column that hangs down where the plot has room
+        const below = (chart.series[i].sticks && v < 0) || (back && y + tickFs + 4 <= plot.y + plot.h);
         if (inside(x, y)) text(ctx, t, x, below ? y + tickFs + 4 : y - 6, opt(tickFs, { align: 'center', plain: true }));
       }
     });
@@ -1085,8 +1122,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const tick = opt(tickFs, { plain: true });
   if (horizontal) {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), valAt(t), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
-    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, l, plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
-    let at = plot.x - 6 - Math.min(leftW, w * 0.35);
+    labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, fitText(ctx, l, leftRoom, tick), plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
+    let at = plot.x - 6 - leftRoom;
     // (each in its own column, cut short to its width: a long label would run off the chart's left edge)
     outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
   } else {
@@ -1094,8 +1131,9 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     if (v2Axis) for (const t of v2Axis.ticks) text(ctx, v2Axis.label(t), plot.x + plot.w + 6, Y(v2Axis.frac(t)) + tickFs * 0.35, tick);
     if (xAxis) for (const t of xAxis.ticks) text(ctx, xAxis.label(t), X(xAxis.frac(t)), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
     else {
+      // (a label is centered on its category and cut short where it would run off the chart's side)
       const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
-      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, l, p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
+      labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, fitText(ctx, l, Math.max(10, 2 * Math.min(p, w - p) - 4), tick), p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
       // (each cut to the chart's width and kept inside its edges: a long group label centered over a category near the
       // side ran off it; the next label is thinned from the place this one is drawn at, not the one it was centered on)
       const fits = (t: string) => fitText(ctx, t, Math.max(10, w - 2 * pad), tick);
@@ -1255,7 +1293,10 @@ function drawRadar(ctx: Ctx, chart: Chart, data: SeriesData[], area: Box, opt: (
   cats.forEach((c, j) => {
     const cos = Math.cos(ang(j)), sin = Math.sin(ang(j));
     const x = cx + cos * (R + 6), y = cy + sin * (R + 6) + tickFs * 0.35 + sin * tickFs * 0.5;
-    text(ctx, c, x, y, opt(tickFs, { plain: true, align: Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right' }));
+    // (cut short where it would run off its side of the chart)
+    const align = Math.abs(cos) < 0.2 ? 'center' : cos > 0 ? 'left' : 'right', toRight = area.x + area.w - x, toLeft = x - area.x;
+    const room = align === 'center' ? 2 * Math.min(toRight, toLeft) : align === 'left' ? toRight : toLeft;
+    text(ctx, fitText(ctx, c, room, opt(tickFs, { plain: true })), x, y, opt(tickFs, { plain: true, align }));
   });
   return { plot, fitLabels: [], fits: [] };
 }

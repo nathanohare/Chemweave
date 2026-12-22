@@ -4678,6 +4678,11 @@ export function countOn(text: string, steps: number): string {
   return text;
 }
 
+/** The merged blocks clear of every table: Excel allows no merged cells in a table, and calls a file with some damaged. */
+export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): Range[] {
+  return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
+}
+
 /** The selection grown to take in whole merged blocks it touches. */
 export function growToMerges(sheet: Sheet, r: Range): Range {
   let out = normRange(r);
