@@ -14,7 +14,7 @@ Above the drawing, a compact ribbon holds the clipboard and text formatting comm
 
 - **Home**: Clipboard, Font, Paragraph, Format Favorites, Clean Up (**Smart Clean** and **Number Compounds**), then **Align**, **Rotate**, **Order** and **Focal Point**. Align holds the six Align commands (the **▸** beside Align Center and Align Middle picks Automatic, Box Centers or Focal Points), Distribute Horizontally and Vertically (the **▸** beside each picks Automatic, Equal Gaps or Equal Focal Point Spacing) and Arrange in a Row, Column or Grid; Rotate holds Rotate Right and Left 90°, Rotate… and the two flips; Order brings forward or sends back. The **Arrange** toolbox (**View ▸ Toolboxes**) has all of them as buttons, if you'd rather keep them in view.
 - **Insert**: **Structure From…** (Structure from Name or SMILES, Structures from Picture, Structure from Sequence), Crystal Structure (CIF), Ligand Library and Compound Library; **Schemes** (Smart Scheme, Convert to Smart Scheme, Show Reaction Roles, Stoichiometry Table, Check Balance, Map Atoms); **Diagrams**; Mechanism (Animate, Check Arrows, Draw Next Intermediate, Homolysis Arrows, Transition State Brackets, Orbital, 3-D Model); and Lab (TLC Plate, Table, R-Group Table, Expand Generic Structure).
-- **Draw**: Select, Lasso Select, Eraser, **Pen** and **Highlighter**, with their color, thickness and transparency, and **Pen Always Draws Ink** ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
+- **Draw**: Select, Lasso Select, Ink Eraser, **Pen** and **Highlighter**, with their color, thickness and transparency, and **Pen Always Draws Ink** ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
 - **Chemistry**: Structure, Reaction, **Predict NMR** (where NMR prediction is offered) and Look Up.
 - **View**: Zoom, Show and 3-D (the Perspective tools, 3-D Rotation… and Flatten).
 
@@ -40,16 +40,19 @@ The drawing tools run down the left side, in groups. A button with a small arrow
 
 <!-- index: Pen, Highlighter, Ink, Handwriting, Draw tab, Stylus -->
 
-The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger (until a stylus is used: then fingers and the palm only move the page), in a canvas, a presentation and a design. What you draw is ink: it stays as you drew it, and is never read as chemistry. (To draw structures, use the drawing tools; they work with a stylus too.)
+The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger (until a stylus is used: then fingers and the palm only move the page), in a canvas, a presentation, a document, a spreadsheet and a design. What you draw is ink: it stays as you drew it, and is never read as chemistry. (To draw structures, use the drawing tools; they work with a stylus too.)
 
 - **Pen** and **Highlighter** draw as you drag. Each keeps its own color, thickness and transparency, set in the **Ink** group. Esc, or the button again, puts the pen down.
 - **Ink Eraser** removes ink a stroke at a time: click it or drag over it. It leaves everything else alone. The eraser end of a stylus does the same, whatever tool is selected.
 - **Select** or **Lasso Select** picks up ink to move, resize, rotate, copy or delete it. With ink selected, the **Ink** group changes that ink instead of the pen.
-- **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, except the Eraser and Lasso Select, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
+- **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, except the erasers and Lasso Select, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
+- **Ink Toolbox** (or **View ▸ Toolboxes ▸ Toolbox: Ink**) puts these pens and options in a bar that floats over the page, the same one in every mode. Drag it by its title, or dock it at an edge. On a tablet it shows from the start.
 
-Pen ink goes in front of everything there. Highlighter ink goes in front of pictures and shapes and behind structures and text, so they stay sharp. **Format ▸ Order** changes that.
+Pen ink goes in front of everything there. Highlighter ink goes in front of pictures and shapes and behind structures and text, so they stay sharp. **Format ▸ Order** changes that. In a document and a spreadsheet all ink goes in front.
 
-Each stroke is one step of Undo. Ink is saved with the drawing, prints, and is in every picture and PDF. The same commands are in **Insert ▸ Ink**.
+In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. It goes to another page only when the paragraph beside it does. To mark words so that the mark goes with them, use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
+
+Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
 
 ### Bonds and chains
 
@@ -919,6 +922,7 @@ Every color button opens a palette: Automatic, the standard colors, the colors a
 - **Toolbox: Colors**: pick **Color**, **Highlight** or **Fill**, then click a swatch to apply it to the selection. Your palettes are there too, and in Highlight mode your highlight styles.
 - **Toolbox: Highlight**: Highlight, Remove Highlight and **Save Style…**, then Smooth, Center, Soft, Outline, Shadow and Glow switches for the selected highlight, and every style, ready to click.
 - **Toolbox: Text Formatting**: the same bar that shows while you type, kept in a toolbox you can dock or float (while it shows, the bar above the text stays hidden, so there is only one): bold, italic, underline, sub- and superscript, **CH₃** (a formula in one click: CH2Cl2 becomes CH₂Cl₂, charges go up), **(R)** (stereodescriptors and prefixes in italics in one click: (2R,3S)-, (E)-, cis-, tert-, n-Bu; again restores them upright), font, size and color, alignment, bullets, numbering and indents, line and paragraph spacing and the box width, links, and the Greek letters and symbols (**αΩ**; Insert ▸ Symbol has every other character). It works on the text being typed, on the whole of each selected caption, and in documents (where the Home tab sets the font, size and spacing).
+- **Toolbox: Ink**: the Draw tab's pens and options ([Drawing and highlighting by hand](#drawing-and-highlighting-by-hand)).
 - **Toolbox: Guides**: your own guides and grid, with ruler ticks and snapping (see [Moving, rotating and the Format menu](#moving-rotating-and-the-format-menu)).
 - **Toolbox: Custom Toolbox**: the tools and commands you choose yourself (see below).
 

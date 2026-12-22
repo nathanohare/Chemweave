@@ -68,9 +68,14 @@ function inkBox(pts: Vec[], width: number): Rect {
   return { x1: x1 - r, y1: y1 - r, x2: x2 + r, y2: y2 + r };
 }
 
+/** The most points one line of ink is given (a file's ink is read with a few more: io/ink-xml.ts). */
+const INK_POINTS = 40_000;
+
 /** A stroke as a shape to keep on the page (null for one with no points). */
 export function inkShape(s: Stroke): Omit<Shape, 'id'> | null {
   if (!s.pts.length) return null;
+  // (a line drawn on and on keeps every second of its points, or third, so a file's ink always reads back)
+  if (s.pts.length > INK_POINTS) { const n = Math.ceil(s.pts.length / (INK_POINTS - 1)), end = s.pts.length - 1; s = { ...s, pts: s.pts.filter((_, i) => i % n === 0 || i === end) }; }
   const box = inkBox(s.pts, s.width);
   const clear = s.transparency ?? (s.tool === 'highlighter' ? HIGHLIGHT_CLEAR : 0);
   return {
@@ -79,6 +84,9 @@ export function inkShape(s: Stroke): Omit<Shape, 'id'> | null {
     stack: INK_STACK[s.tool], z: INK_STACK[s.tool],
   };
 }
+
+/** A color a file gives ink, as the pens name it (a damaged file can hold anything there: black). */
+export const inkColor = (c: unknown): string => (typeof c === 'string' && c ? c.toLowerCase() : '#000000');
 
 /** The width and points of a line of ink kept as a shape, where it lies on the page (before any turn); null for any other shape. */
 export function inkLine(s: Pick<Shape, 'kind' | 'geo' | 'x1' | 'y1' | 'x2' | 'y2' | 'flipH' | 'flipV'>): { width: number; pts: Vec[] } | null {
