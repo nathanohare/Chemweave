@@ -4293,12 +4293,12 @@ class DocxReader {
   }
 
   /**
-   * The SVG a picture with effects worked in was made from (`pictureSvg` in our part), while the bitmap of the original
+   * The SVG a picture with effects worked in was made from (`svgOriginals` in our part), while the bitmap of the original
    * (`layer`) or the picture shown is still the one written: another picture put in its place has neither. Found by the
    * picture's name, or for a copy Word named afresh, by both prints.
    */
   private svgOriginal(name: string, layer: string, shown: string | null): { bytes: Uint8Array; mime: string; url: string } | null {
-    const all = this.model?.pictureSvg;
+    const all = this.model?.svgOriginals;
     if (!all || typeof all !== 'object') return null;
     const print = (path: string | null) => { const b = path ? this.pkg.bytes(path) : null; return b ? bytesHash(b) : null; };
     const l = print(layer), s = print(shown);

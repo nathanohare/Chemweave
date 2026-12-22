@@ -155,8 +155,14 @@ describe('a picture with effects worked in whose original Word stored as HD Phot
       expect(pics[0].fx).toEqual(left);
       // (nor after it is saved and opened again)
       expect((await open(await save(t))).pics[0].fx).toEqual(left);
-      // with an original that can be shown, it is the original with all of them
+      // with an original that can be shown, it is the original with all of them; where both change the light, which
+      // one setting can't hold, it stays as Word shows it, with its own
       const whole = (await open(file)).pics[0];
+      if (left) {
+        expect(fromDataUrl(whole.src).bytes).toEqual(png(100));
+        expect(whole.fx).toEqual(left);
+        continue;
+      }
       expect(fromDataUrl(whole.src).bytes).toEqual(png(9));
       expect(whole.fx).toMatchObject({ ...fx, bright: 0.4, contrast: 0.3, ...('bg' in fx ? { bg: FX.bg } : {}) });
     }
@@ -182,9 +188,10 @@ describe('a picture with effects worked in whose original Word stored as HD Phot
     const hd = pic('hdphoto1.wdp');
     expect(fromDataUrl(hd.src!).bytes).toEqual(png(9));
     expect(hd.fx).toEqual({ contrast: 0.1 });
+    // (both change the contrast, which one setting can't hold: as PowerPoint shows it, though the original could be)
     const whole = pic('original.png');
-    expect(fromDataUrl(whole.src!).bytes).toEqual(png(5));
-    expect(whole.fx).toEqual({ sharpen: 0.5, bright: 0.4, contrast: 0.3 });
+    expect(fromDataUrl(whole.src!).bytes).toEqual(png(9));
+    expect(whole.fx).toEqual({ contrast: 0.1 });
   });
 
   it('is still the SVG it was made from', async () => {

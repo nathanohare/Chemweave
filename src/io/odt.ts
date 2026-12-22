@@ -1149,7 +1149,7 @@ class OdtReader {
       const todo = [el];
       for (let c = todo.pop(); c; c = todo.pop()) {
         if (c.namespaceURI !== NS.draw) continue;
-        if (c.localName === 'g' || c.localName === 'a') todo.push(...kids(c));
+        if (c.localName === 'g' || c.localName === 'a') pushAll(todo, kids(c));
         else if (c.localName === 'frame') this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.');
         else if (!DRAW_PARTS.has(c.localName)) this.warnings.add(ODT_SHAPES_NOTE);
       }

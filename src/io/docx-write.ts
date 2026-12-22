@@ -338,7 +338,7 @@ function drawingKey(contents: Contents, frame?: unknown): string | null {
   } catch { return null; }
 }
 
-/** The most characters of SVG originals kept in our part (pictureSvg): a part past 256 MB is not opened again (ooxml.ts, MAX_PART), and the drawings are in it too. */
+/** The most characters of SVG originals kept in our part (svgOriginals): a part past 256 MB is not opened again (ooxml.ts, MAX_PART), and the drawings are in it too. */
 const MOST_SVG_KEPT = 64 * 1024 * 1024;
 
 /** Whether a drawing holds a cropped picture. */
@@ -2253,7 +2253,7 @@ class DocxWriter {
           const src = dataUrl(bytes, 'image/svg+xml'), first = this.svgOriginals.get(src);
           const fits = first !== undefined || this.svgKept + src.length <= MOST_SVG_KEPT;
           if (first === undefined && fits) { this.svgOriginals.set(src, id); this.svgKept += src.length; }
-          if (fits) (this.model.pictureSvg ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
+          if (fits) (this.model.svgOriginals ??= {})[id] = { ...(first === undefined || first === id ? { src } : { same: first }), layer: bytesHash(png), shown: bytesHash(baked) };
         }
       } else blip = this.media(main, bytes, place.ext, place);
       if (baked) { layer = blip; blip = this.media(main, baked, 'png'); }
@@ -2283,7 +2283,7 @@ class DocxWriter {
     return `<w:r>${r}${picture}</w:r>`;
   }
 
-  /** The SVG originals in our part so far (pictureSvg), by the first picture with each: written once. */
+  /** The SVG originals in our part so far (svgOriginals), by the first picture with each: written once. */
   private svgOriginals = new Map<string, number>();
   /** How many characters they come to. */
   private svgKept = 0;
