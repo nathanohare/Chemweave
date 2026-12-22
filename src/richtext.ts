@@ -113,7 +113,37 @@ export function retextRuns(runs: TextRun[], text: string, fallback: RunStyle = {
   let q = 0;
   while (q < max - p && was[was.length - 1 - q] === text[text.length - 1 - q]) q++;
   const like = charStyle(runs, p - 1) ?? charStyle(runs, was.length - q) ?? (runs[0] ? styleOf(runs[0]) : fallback);
-  return replaceRange(runs, p, was.length - q, [{ ...like, text: text.slice(p, text.length - q) }].filter((r) => r.text));
+  // (not part of a citation before it, whose text is put back as its number, nor of a field, a
+  // tracked change or a link or comment that ends there: as typed on the slide)
+  // (read as a caret at the first changed character, whose link or comment, if any, the new text stays in)
+  const plain = typedLook(runs, p, p, like);
+  const end = was.length - q;
+  if (text.length === p + q) return replaceRange(runs, p, end, []);
+  const [from, to] = typedRange(runs, p, end);
+  // (a citation or field changed by hand is ordinary text as a whole, as it reads now)
+  const typed = p === end ? text.slice(p, text.length - q) : text.slice(from, text.length - (was.length - to));
+  return replaceRange(runs, from, to, [{ ...plain, text: typed }]);
+}
+
+/**
+ * Where text typed over start..end goes. A citation or a slide's field (a date, a slide number) is
+ * one thing, its text filled in by the program: text typed inside one goes after it, and typing over
+ * part of one replaces it all, as in Office. Otherwise it would be cut in two, each half then filled
+ * in with the whole number.
+ */
+export function typedRange(runs: TextRun[], start: number, end: number): [number, number] {
+  const length = plainText(runs).length;
+  const unit = (i: number) => {
+    const s = i >= 0 && i < length ? charStyle(runs, i) : null;
+    return s?.cite !== undefined ? `cite ${s.cite}` : s?.field !== undefined ? `field ${s.field}` : null;
+  };
+  /** Is the place before character i inside a citation or field, not at an end of one? */
+  const inside = (i: number) => { const u = unit(i); return u !== null && u === unit(i - 1); };
+  let from = start, to = end;
+  while (inside(to)) to++;
+  if (start === end) return [to, to];
+  while (inside(from)) from--;
+  return [from, to];
 }
 
 /** Style of the character at an offset, or null past the end. */
@@ -136,16 +166,22 @@ export function typingStyle(runs: TextRun[], start: number, end: number, fallbac
   if (end > start) s = charStyle(runs, start) ?? fallback;
   else if (start > 0 && text[start - 1] !== '\n') s = charStyle(runs, start - 1) ?? fallback;
   else s = charStyle(runs, start) ?? (start > 0 ? charStyle(runs, start - 1) : null) ?? fallback;
+  return typedLook(runs, start, end, s);
+}
+
+/** The style `s` of the character next to a caret (or the first one selected) as text typed there takes it: its look, not what that character is part of. */
+function typedLook(runs: TextRun[], start: number, end: number, s: RunStyle): RunStyle {
+  const length = plainText(runs).length;
   // typing next to a figure or field types text, not another of them, and typing next to a
   // tracked change isn't part of that change (tracking marks it as its own)
   // typing just after a comment's words isn't part of it (inside them it is, as in Word)
   if (s.cmt !== undefined && end === start) {
-    const after = start < text.length ? charStyle(runs, start)?.cmt : undefined;
+    const after = start < length ? charStyle(runs, start)?.cmt : undefined;
     const keep = s.cmt.split(',').filter((id) => after?.split(',').includes(id));
     s = { ...s, cmt: keep.length ? keep.join(',') : undefined };
   }
   // typing just after a link isn't part of it (inside it, it is), as in Word
-  if (s.link !== undefined && end === start && (start >= text.length || charStyle(runs, start)?.link !== s.link)) {
+  if (s.link !== undefined && end === start && (start >= length || charStyle(runs, start)?.link !== s.link)) {
     const { link: _l, ...rest } = s;
     // (in Word's link style: out of it, and its look)
     s = rest.cstyle && LINK_STYLES.has(rest.cstyle) ? { ...rest, cstyle: undefined, color: undefined, underline: undefined }
@@ -156,8 +192,8 @@ export function typingStyle(runs: TextRun[], start: number, end: number, fallbac
     const { cite: _c, sup: _s, ...rest } = s;
     s = rest;
   }
-  if (s.obj === undefined && s.rev === undefined && s.fmt === undefined) return cleanStyle(s);
-  const { obj: _, rev: _r, fmt: _f, ...rest } = s;
+  if (s.obj === undefined && s.rev === undefined && s.fmt === undefined && s.field === undefined) return cleanStyle(s);
+  const { obj: _, rev: _r, fmt: _f, field: _d, ...rest } = s;
   return cleanStyle(rest);
 }
 
@@ -243,12 +279,46 @@ export function toggleStyle(runs: TextRun[], start: number, end: number, key: To
   return applyStyle(runs, start, end, togglePatch(commonStyle(runs, start, end), key, base));
 }
 
-/** The character formatting Clear Formatting takes off (links, comments and tracked changes stay). */
-export const CLEARED: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle'];
+/**
+ * The character formatting Clear Formatting takes off (links, comments and tracked changes stay):
+ * the Font box's text effects too, and the Word and PowerPoint looks kept with the text.
+ */
+// duplicate-ok: the part of KEYS that is formatting, not what the text is
+export const CLEARED: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle',
+  'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise', 'wfx', 'wrx', 'pfx'];
 
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
 export function clearFormatting(runs: TextRun[], start: number, end: number): TextRun[] {
-  return applyStyle(runs, start, end, Object.fromEntries(CLEARED.map((k) => [k, undefined])));
+  if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  const mid = sliceRuns(runs, start, end).map((r) => ({ ...r, ...clearPatch(r) }));
+  return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, plainText(runs).length)]);
+}
+
+/** The change Clear Formatting makes to text of this style. */
+export function clearPatch(s: RunStyle): Partial<RunStyle> {
+  return { ...Object.fromEntries(CLEARED.map((k) => [k, undefined])), ...keptNotLook(s) };
+}
+
+/**
+ * What of a run's properties kept from Word (wrx, by place: io/docx-read.ts KEPT_RPR) and PowerPoint
+ * (pfx, io/pptx-keep.ts RunKept) is not its look: its other language, no proofing, its direction
+ * (right to left, complex script) and what hides it (on the web, or as a style separator). Clear Formatting keeps these.
+ */
+export function keptNotLook(s: RunStyle): Partial<RunStyle> {
+  const read = (json: string | undefined): Record<string, unknown> => {
+    if (!json) return {};
+    try { return (JSON.parse(json) ?? {}) as Record<string, unknown>; } catch { return {}; }
+  };
+  const out: Partial<RunStyle> = {};
+  const p = read(s.pfx), w = read(s.wrx);
+  const pptx = Object.fromEntries((['a', 'end'] as const).filter((k) => typeof p[k] === 'string').map((k) => [k, p[k]]));
+  if (Object.keys(pptx).length) out.pfx = JSON.stringify(pptx);
+  // (its place g also holds the emphasis mark, a look, and h two lines set in one)
+  const g = typeof w.g === 'string' ? (w.g.match(/<w:(?:rtl|cs)\b[^>]*>/g) ?? []).join('') : '';
+  const h = typeof w.h === 'string' ? (w.h.match(/<w:specVanish\b[^>]*>/g) ?? []).join('') : '';
+  const word = { ...(typeof w.c === 'string' ? { c: w.c } : {}), ...(g ? { g } : {}), ...(h ? { h } : {}) };
+  if (Object.keys(word).length) out.wrx = JSON.stringify(word);
+  return out;
 }
 
 /** A style from ChemDraw's face bits. */

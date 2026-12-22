@@ -16,6 +16,8 @@ import { scrollToItem } from './motion';
 export interface SiFigureHost extends SiPictureHost {
   /** The figure was picked, or changed: the ribbon's Figure tab shows its state. */
   chosen(f: SiFigureEditor): void;
+  /** Whether this figure is still the one the ribbon is for (another figure or a table may have been clicked since). */
+  isChosen?(f: SiFigureEditor): boolean;
   /** Take the figure out of the text (its picture stays in images/). */
   remove(f: SiFigureEditor): Promise<void>;
   /** How a mention shows, and what can be mentioned, in the Caption box. */
@@ -186,7 +188,8 @@ export class SiFigureEditor {
     }
     if (typeof caption === 'string') { this.host.captionChanged?.(this.id, caption); return true; }
     this.paint();
-    this.host.chosen(this);
+    // (the ribbon follows, unless the person has gone on to something else while it was saved)
+    if (this.host.isChosen?.(this) ?? true) this.host.chosen(this);
     return true;
   }
 
