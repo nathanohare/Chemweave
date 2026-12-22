@@ -479,7 +479,7 @@ describe('the window', () => {
     await wait(() => rows().length === 3 && !/Checking/.test(document.querySelector('.ink-review')!.textContent!));
     button(/^Replace/).click();
     // (beside how many need a closer look, which it doesn't take the place of)
-    expect([rows().length, document.querySelector('.import-status')!.textContent]).toEqual([3, expect.stringMatching(/^Nothing could be drawn here\. .* read 3 items\. 1 marked ⚠ needs a closer look\./)]);
+    expect([rows().length, document.querySelector('.import-status')!.textContent]).toEqual([3, 'Nothing could be drawn here. Claude (Anthropic), a-model read 3 items. 1 marked ⚠ needs a closer look.']);
     convert.mockReturnValue(null);
     button(/^Replace/).click();
     await done;

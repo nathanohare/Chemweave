@@ -22,8 +22,8 @@ const ANION = /^(?:[inst]-?)?(?:F|Cl|Br|I|X|H|Nu|LG|CN|NC|SCN|NCS|OCN|NCO|TFSI|N
 
 /** Words that are element symbols too: "In 2+ steps" is no indium ion. */
 const WORDS: ReadonlySet<string> = new Set(['I', 'In', 'As', 'At', 'He', 'Be', 'No', 'Am']);
-/** A charge written after a space (Hg2 2+, Fe 3+), with the end of the writing, a mark or another ion after it: "K2CO3 2+ equiv" is an amount. */
-const APART = /(^|[\s(,·/])([A-Z][A-Za-z0-9()[\]]*) (\d[+\-−])(?=$|[),;·/\n]| ?[A-Z(])/g;
+/** A charge written after a space (Hg2 2+, Fe 3+), with the end of the writing, a mark, a state or another ion after it: "K2CO3 2+ equiv" is an amount, and "K2CO3 2-MeTHF" and "Et3N 4-DMAP" are two reagents. */
+const APART = /(^|[\s(,·/])([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;·/\n]| [A-Z(]|\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))/g;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
@@ -40,10 +40,10 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
     if (f.text[0] === 'd') { how[f.start] = isotope; how.fill(count, f.start + 1, f.end); continue; }
     how.fill(formula, f.start, f.end);
     // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated or a bond of CH3-(CH2)4-CH3)
-    if (/^(?:\+(?![A-Za-z0-9])|[\-−](?:(?![A-Za-z0-9([])|(?=\((?:aq|s|l|g)\))))/.test(text.slice(f.end))) how[f.end] = sup;
+    if (/^(?:\+(?![A-Za-z0-9])|[\-−](?:(?![A-Za-z0-9([])|(?=\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))))/.test(text.slice(f.end))) how[f.end] = sup;
   }
   // (an ion of one element or a group with no count, Na+, Cl- and TfO-, and the second of Na+/K+)
-  for (const m of text.matchAll(/(^|[\s(,·/])((?:[inst]-?)?(?:[A-Z][a-z]?)+)(\+(?![A-Za-z0-9+−]|-(?![A-Za-z]))|[\-−](?:(?![A-Za-z0-9+\-−([])|(?=\((?:aq|s|l|g)\))))/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
+  for (const m of text.matchAll(/(^|[\s(,·/])((?:[inst]-?)?(?:[A-Z][a-z]?)+)(\+(?![A-Za-z0-9+−]|-(?![A-Za-z]))|[\-−](?:(?![A-Za-z0-9+\-−([])|(?=\((?:aq|s|l|g)\)(?![\-−A-Za-z0-9]))))/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
   for (const i of up) how[i] = sup;
   for (const m of text.matchAll(APART)) {
     const end = m.index! + m[0].length;
@@ -60,9 +60,9 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   return out;
 };
 
-/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit. */
+/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit or before a %. */
 function lineBreaks(text: string, most: number): number[] {
-  const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
+  const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
   for (let from = 0, k = 0; text.length - from > most;) {
     let last = -1, mark = -1;
     for (; k < spaces.length && spaces[k] - from <= most; k++) { last = spaces[k]; if (/[,;]/.test(text[last - 1] ?? '') && last - from >= most * 0.4) mark = last; }
@@ -149,7 +149,13 @@ export function drawThings(doc: Doc, things: InkThing[], within: Partial<Rect> =
         const runs = runsOf(t, look), id = caption(runs, 'center'), b = box(id), w = b.x2 - b.x1;
         // (text much longer than the arrow goes on several lines, more broad than high however long it is)
         const room = Math.max(reach, L * 10, Math.sqrt(w * look.size * 3.6));
-        if (w > room && !t.includes('\n')) doc.updateCaption(id, { runs: brokenAt(runs, new Set(lineBreaks(t, Math.floor((t.length * room) / w)))) });
+        if (w > room) {
+          // (each line it was written on by itself)
+          const lines = t.split('\n'), most = Math.floor((Math.max(...lines.map((l) => l.length)) * room) / w), places = new Set<number>();
+          let from = 0;
+          for (const l of lines) { for (const p of lineBreaks(l, most)) places.add(from + p); from += l.length + 1; }
+          doc.updateCaption(id, { runs: brokenAt(runs, places) });
+        }
         return id;
       });
       const wide = Math.max(0, ...[above, below].flatMap((id) => (id === null ? [] : [box(id).x2 - box(id).x1])));

@@ -2,6 +2,7 @@
 // glued to their units and hyphens in number ranges. Used to format chemistry as it is typed
 // and by the formatting check (blue underlines). Rewritten from SI Assistant's chemtext.py.
 
+import { pushAll } from '../io/min-max';
 import { trimEndWhere } from './space-runs';
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
@@ -168,7 +169,7 @@ export function drawnFormulas(text: string): Found[] {
     const d = /d\d+/.exec(m[0]);
     return d ? [{ start: m.index! + d.index, end: m.index! + d.index + d[0].length, text: d[0] }] : [];
   });
-  labels.push(...deuteratedBrackets(t));
+  pushAll(labels, deuteratedBrackets(t));
   const apart = (all: Found[]) => (g: Found) => !all.some((f) => f.start < g.end && g.start < f.end);
   // (the longer of two at one place: (COCl)2 rather than its COCl, (NH4)2[PtCl6] rather than its (NH4)2)
   const words = formulaMatches(t), groups = counted.filter((g) => !words.some((f) => f.start <= g.start && f.end >= g.end));
@@ -594,6 +595,8 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     const digits = new Set(formulaDigits(t));
     // an ion's charge written on the line (SO42-, Hg22+, [Fe(CN)6]4-): raised, its count alone lowered
     const said = chargeNote.text, up = new Set(chargeDigitEdits(t, () => false).map((e) => e.start));
+    // (a hyphen before a bracket is a bond, the Co2-(CO)8 of a bridged dimer, unless the bracket is a state)
+    for (const m of t.matchAll(/(\d+)-\((?!(?:aq|s|l|g)\))/g)) if (t[m.index! - 1] !== ']') for (let i = m.index!; i <= m.index! + m[1].length; i++) up.delete(i);
     chargeNote.text = said;
     // a count after a bracket is a subscript even where the rest isn't a known formula (ROB(OH)2)
     for (let i = 1; i < t.length; i++) if (/\d/.test(t[i]) && (/[)\]]/.test(t[i - 1]) || digits.has(i - 1))) digits.add(i);

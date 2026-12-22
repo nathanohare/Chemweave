@@ -19,6 +19,7 @@ import { arrowLine, inkMarks, type InkLine } from '../src/ai/ink-read';
 import { drawThings, unsureCharges, type InkThing } from '../src/ai/ink-draw';
 import { parseAnswer } from '../src/ai/assistant';
 import { chemRuns, findIssues } from '../src/text/chemtext';
+import { formatChemistry } from '../src/si/format';
 import { plainMeasure } from '../src/chem/reaction';
 import { shapeMathPicture, shapeMathSize } from '../src/deck/equation';
 import { fromDataUrl } from '../src/render/images';
@@ -136,6 +137,14 @@ describe('an arrow read from ink', () => {
     // (over the arrow still)
     expect(b.y2).toBeLessThan(Math.min(a.head.y, a.tail.y));
   });
+  it('puts each long line of text already on two on several, and leaves 5 mol % whole', () => {
+    const text = 'step one\nPd(PPh3)4 (5 mol %), K2CO3 (2.0 equiv), Pd(OAc)2 (10 mol %), 1,4-dioxane, water, 100 °C, 12 h, then aqueous HCl (5 mol %)', doc = drawn(arrow(text));
+    const shown = [...doc.captions.values()][0].runs.map((r) => r.text).join(''), [a] = doc.arrows.values();
+    expect(shown.replace(/\n/g, ' ')).toBe(text.replace('\n', ' '));
+    expect(shown.split('\n')[0]).toBe('step one');
+    expect(shown).not.toMatch(/\n%/);
+    expect(a.head.x - a.tail.x).toBeLessThan(doc.style.bondLength * 22);
+  });
   it('keeps short text on one line, and a word that can\'t be broken whole', () => {
     const at = (t: string, w?: number) => [...drawn(arrow(t, '', w)).captions.values()][0].runs.map((r) => r.text).join('');
     expect(at('K2CO3, acetone, reflux')).toBe('K2CO3, acetone, reflux');
@@ -163,6 +172,15 @@ describe('ions and deuterated solvents in converted text', () => {
   it('checks a solvent written with an en dash, too', () => {
     expect(findIssues('in EtOH–d6 at rt', () => ({ pos: 'base', italic: false })).map((i) => [i.kind, i.fixed])).toEqual([['solvent', 'EtOH–d₆']]);
   });
+  it('sets the same solvents in an SI project', () => {
+    for (const t of ['EtOH-d6', 'AcOH-d4', 'acetic acid-d4', 'DMSO–d6']) expect(formatChemistry([{ text: `in ${t}.` }]).filter((x) => x.italic || x.valign).map((x) => x.text), t).toEqual(['d', t.slice(-1)]);
+  });
+});
+
+describe('reagents written one after the other in converted text', () => {
+  const raised = (t: string) => [...drawn(words(t)).captions.values()].flatMap((c) => c.runs).filter((r) => r.sup).map((r) => r.text);
+  it.each(['K2CO3 2-MeTHF, 80 °C', 'Et3N 4-DMAP', 'Pd(PPh3)4 4-MeOC6H4B(OH)2', 'NaBH4 2-PrOH', 'H2SO4 0-RT', 'MeO-(l)-proline', 'H-(l)-Pro-OH'])('%s has no charge', (t) => { expect(raised(t)).toEqual([]); });
+  it('keeps the charges written apart', () => { expect([raised('Hg2 2+ Cl-'), raised('Fe 3+(aq)'), raised('SO4 2-')]).toEqual([['2+', '-'], ['3+'], ['2-']]); });
 });
 
 describe('ions in the labels of schemes, cycles and diagrams', () => {
@@ -170,7 +188,7 @@ describe('ions in the labels of schemes, cycles and diagrams', () => {
   it.each([
     ['SO42-', 'SO_4^2-'], ['Hg22+', 'Hg_2^2+'], ['O22-', 'O_2^2-'], ['[Fe(CN)6]4-', '[Fe(CN)_6]^4-'], ['(SO4)2-', '(SO_4)2-'], ['Fe3+', 'Fe^3+'],
     // (as before)
-    ['Fe2(SO4)3', 'Fe_2(SO_4)_3'], ['ROB(OH)2', 'ROB(OH)_2'], ['ArPd^{II}X', 'ArPd^IIX'], ['TS1-', 'TS1-'], ['INT2-3', 'INT2-3'], ['C6H12-based', 'C_6H_12-based'], ['Pd(PPh3)4', 'Pd(PPh_3)_4'],
+    ['Fe2(SO4)3', 'Fe_2(SO_4)_3'], ['ROB(OH)2', 'ROB(OH)_2'], ['ArPd^{II}X', 'ArPd^IIX'], ['TS1-', 'TS1-'], ['Co2-(CO)8', 'Co2-(CO)_8'], ['SO42-(aq)', 'SO_4^2-(aq)'], ['INT2-3', 'INT2-3'], ['C6H12-based', 'C_6H_12-based'], ['Pd(PPh3)4', 'Pd(PPh_3)_4'],
   ])('%s', (t, want) => { expect(shown(t)).toBe(want); });
 });
 
@@ -214,6 +232,13 @@ describe('a structure the assistant proposes that can\'t be used', () => {
     expect(one.prose).toMatch(/^Here it is\.\n\nA proposed structure was left out: .*\(ethanol\)\.$/);
     const two = says({ type: 'structure', smiles: 'CCO' }, { type: 'structure', smiles: '<b>CCO</b>' });
     expect([two.actions.length, two.prose.split('\n\n').length]).toEqual([1, 2]);
+  });
+  it('never takes the place of a usable proposal before it, nor an example out of the words', () => {
+    const block = (v: unknown) => '```json\n' + JSON.stringify(v) + '\n```', bad = { type: 'structure', smiles: 'CCO ethanol' };
+    const both = parseAnswer(`${block({ actions: [{ type: 'structure', smiles: 'CCO' }] })}\nor\n${block({ actions: [bad] })}`);
+    expect(both.actions.map((x) => x.type)).toEqual(['structure']);
+    expect(both.prose).toContain('CCO ethanol');
+    expect(parseAnswer(`Like this:\n${block([bad])}`)).toEqual({ prose: `Like this:\n${block([bad])}`, actions: [] });
   });
   it('is not said of one that can', () => { expect(says({ type: 'structure', smiles: 'CCO' }).prose).toBe('Here it is.'); });
 });

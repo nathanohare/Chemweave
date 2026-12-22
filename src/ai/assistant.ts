@@ -116,16 +116,20 @@ function proposalIn(v: unknown): { actions: AssistantAction[]; left: string[] } 
   if (!list.length) return bare ? null : { actions: [], left: [] };
   if (bare && !list.every((x) => x && typeof x === 'object' && typeof (x as { type?: unknown }).type === 'string')) return null;
   const left: string[] = [], actions = actionsIn(list, left);
-  return actions.length || left.length ? { actions, left } : null;
+  // (with nothing usable it is a proposal still when a structure's SMILES only has other text after it; anything
+  // else, and any bare list, may be an example the answer shows: it stays in the words)
+  const meant = !bare && list.some((x) => x?.type === 'structure' && typeof x.smiles === 'string' && !!afterSmiles(x.smiles));
+  return actions.length || (left.length && meant) ? { actions, left } : null;
 }
 
-/** The last fenced block that holds a proposal, where it is in the text, and its actions. */
+/** The last fenced block that holds a proposal (one with a usable action, if any has), where it is in the text, and its actions. */
 function findProposal(text: string): { start: number; end: number; actions: AssistantAction[]; left: string[] } | null {
   // Every ``` in the answer (the last 80). A block opens with ``` and a tag (none, json, json5 or
   // jsonc, any case) up to a line end; it closes at the nearest later ``` after which what it holds
   // reads as a proposal. A ``` inside a JSON string (a code block in a text action) is therefore
   // stepped over rather than taken for the end.
   const marks = [...text.matchAll(/```/g)].map((m) => m.index!).slice(-80);
+  let unusable: ReturnType<typeof findProposal> = null;
   for (let i = marks.length - 1; i >= 0; i--) {
     const open = /^([^\n`]*)\r?\n/.exec(text.slice(marks[i] + 3, marks[i] + 3 + 40));
     if (!open) continue;
@@ -137,10 +141,14 @@ function findProposal(text: string): { start: number; end: number; actions: Assi
       let v: unknown;
       try { v = JSON.parse(text.slice(from, marks[j])); } catch { continue; }
       const got = proposalIn(v);
-      if (got) return { start: marks[i], end: marks[j] + 3, ...got };
+      if (!got) continue;
+      const block = { start: marks[i], end: marks[j] + 3, ...got };
+      if (got.actions.length || !got.left.length) return block;
+      unusable ??= block;
+      break;
     }
   }
-  return null;
+  return unusable;
 }
 
 /** The answer's words, and the actions it proposes (anything that isn't a well-formed action is left out; for a structure, the words say so). */
