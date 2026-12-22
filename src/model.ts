@@ -274,8 +274,8 @@ export interface Atom {
    * in place of the automatic one (chem/electrons.ts). Not set: everything automatic.
    */
   ecount?: ElectronCountSettings;
-  /** In a drawn resonance hybrid: what this atom is in the best resonance structure (chem/hybrid.ts). Goes when the atom's element, label, charge or radical is changed. */
-  hybridOf?: HybridAtom;
+  /** In a drawn resonance hybrid: this atom's charge and unpaired electron are shown for the whole ion, not on the atom (chem/hybrid.ts). Goes when either is changed. */
+  hybrid?: true;
   /**
    * The pairing chosen by hand for a step across an equivalency sign into this structure (Animate
    * Reaction, a '(turn)' step): the sign is only lines, so it is kept on one atom of the structure
@@ -283,11 +283,6 @@ export interface Atom {
    */
   turnMorph?: MorphStep;
 }
-
-/** An atom of a drawn hybrid as the best resonance structure has it; `bare`: its label was written for the hybrid. `parts`: how many atoms and bonds of its structure have a note. */
-export interface HybridAtom { charge: number; radical?: Atom['radical']; bare?: true; parts: number }
-/** The same for a bond. */
-export interface HybridBond { order: number; parts: number }
 
 /** A metal's electron count as set by hand (Atom.ecount); each value left out is automatic. */
 export interface ElectronCountSettings {
@@ -629,8 +624,11 @@ export interface Bond {
   endAttach?: number;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
-  /** In a drawn resonance hybrid: this bond's order in the best resonance structure (chem/hybrid.ts). Goes when the bond is given another order. */
-  hybridOf?: HybridBond;
+  /**
+   * In a drawn resonance hybrid: the order its lines are drawn with (1.5 with a dashed second line, 2, or 3 with a
+   * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
+   */
+  hybrid?: 1.5 | 2 | 3;
   /**
    * A hapto bond (to a multicentre point) drawn as a line from the metal to each of the point's
    * atoms, rather than one line to their middle.
@@ -2972,7 +2970,7 @@ export class Doc {
     this.touch('a', id);
     const n = { ...a, ...patch, id };
     if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
-    if (n.hybridOf && !('hybridOf' in patch) && (n.z !== a.z || (n.label ?? null) !== (a.label ?? null) || n.charge !== a.charge || n.radical !== a.radical)) delete n.hybridOf;
+    if (n.hybrid && !('hybrid' in patch) && (n.charge !== a.charge || n.radical !== a.radical)) { delete n.hybrid; if (!('hideCharge' in patch)) delete n.hideCharge; }
     // a contracted label's group belongs to the label it was made with: new label text (typed,
     // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
     // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)
@@ -3129,7 +3127,7 @@ export class Doc {
     const next: Bond = { ...b, ...patch, id };
     // (a ChemDraw order kept from the file goes once the bond is given another order)
     if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
-    if (next.order !== b.order && !('hybridOf' in patch)) delete next.hybridOf;
+    if (next.hybrid && 'order' in patch && !('hybrid' in patch)) { delete next.hybrid; if (!('dpos' in patch)) next.dpos = 'auto'; }
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;

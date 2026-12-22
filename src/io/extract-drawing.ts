@@ -7,8 +7,16 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
+import { showLostCharges } from '../chem/hybrid';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { repeatBracketsOf } from '../chem/move-structure';
+
+/** The same for a copy to be put somewhere else: a resonance hybrid's charge is on its atoms where its brackets, beside which it is written, aren't copied too. */
+export function copiedDrawing(doc: Doc, sel: Selection | null): Doc {
+  const out = extractDrawing(doc, sel);
+  if (sel) out.bulk(() => showLostCharges(out, [...out.atoms.keys()]));
+  return out;
+}
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {

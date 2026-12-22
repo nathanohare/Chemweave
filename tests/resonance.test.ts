@@ -305,7 +305,7 @@ describe('drawing the set', () => {
   });
 
   /** What a hybrid says in words, and how many brackets it has. */
-  const says = (x: { doc: Doc }) => { const r = res(x.doc), d = hybridDrawing(r, r.list); return [[...d.captions.values()].map((c) => c.runs.map((t) => t.text).join('')).sort().join(' '), [...d.shapes.values()].filter((s) => s.kind === 'bracket').length, [...d.atoms.values()].filter((a) => a.charge).length]; };
+  const says = (x: { doc: Doc }) => { const r = res(x.doc), d = hybridDrawing(r, r.list); return [[...d.captions.values()].map((c) => c.runs.map((t) => t.text).join('')).sort().join(' '), [...d.shapes.values()].filter((s) => s.kind === 'bracket').length, [...d.atoms.values()].filter((a) => a.charge && !a.hideCharge).length]; };
 
   it('the hybrid writes a charge its atoms share once, outside brackets, and no δ+ or δ−', () => {
     // (a delocalized charge is drawn apart from the atoms, at the top right: IUPAC, Graphical Representation Standards for
@@ -318,7 +318,7 @@ describe('drawing the set', () => {
   });
 
   /** For each dashed line of a hybrid, which way it lies from its bond: the angle on the page, in whole degrees. */
-  const dashes = (d: Doc) => [...d.bonds.values()].filter((b) => b.order === 1.5 || b.line2).map((b) => {
+  const dashes = (d: Doc) => [...d.bonds.values()].filter((b) => b.hybrid === 1.5 || b.hybrid === 3).map((b) => {
     const p = d.atoms.get(b.a1)!, q = d.atoms.get(b.a2)!, sd = b.dpos === 'right' ? 1 : -1;
     expect(['left', 'right']).toContain(b.dpos);
     return { b, n: { x: -(q.y - p.y) * sd, y: (q.x - p.x) * sd }, mid: { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 } };
@@ -347,7 +347,7 @@ describe('drawing the set', () => {
     // methyl azide's hybrid: N–N between single and double, N–N(end) between double and triple
     const az = build([[0, 0], [C30, 0.5, 7], [C30 + 1, 0.5, 7, { charge: 1 }], [C30 + 2, 0.5, 7, { charge: -1 }]], [[0, 1], [1, 2, 2], [2, 3, 2]]);
     const r = res(az.doc), d = hybridDrawing(r, r.list), b = (i: number, j: number) => d.bondBetween(az.ids[i], az.ids[j])!;
-    expect([b(1, 2).order, b(2, 3).order, b(2, 3).line2]).toEqual([1.5, 3, 'dash']);
+    expect([b(1, 2).hybrid, b(2, 3).hybrid]).toEqual([1.5, 3]);
     const co2 = build([[-1, 0, 8], [0, 0], [1, 0, 8]], [[0, 1, 2], [1, 2, 2]]), s = res(co2.doc), h = hybridDrawing(s, s.list);
     expect([...h.bonds.values()].map((x) => [x.order, x.line2])).toEqual([[2, undefined], [2, undefined]]);
     expect(h.captions.size).toBe(0);
@@ -407,7 +407,7 @@ describe('what the reviews found', () => {
   // no source needed: a neutral molecule has no charge to write, and a hybrid has the formula of its structures
   it('a hybrid of a neutral molecule has no brackets and no charge', () => {
     const d = hybrid(nitromethane());
-    expect([brackets(d), text(d), [...d.atoms.values()].filter((a) => a.charge).length]).toEqual([0, [], 0]);
+    expect([brackets(d), text(d), [...d.atoms.values()].filter((a) => a.charge && !a.hideCharge).length]).toEqual([0, [], 0]);
   });
 
   it('a charge that stays keeps its atom, and the one that moves is written by its own part', () => {
@@ -420,7 +420,8 @@ describe('what the reviews found', () => {
   it('a hybrid gives no atom a hydrogen: methyl isocyanide', () => {
     const doc = build([[0, 0], [1, 0, 7, { charge: 1 }], [2, 0, 6, { charge: -1 }]], [[0, 1], [1, 2, 3]]).doc, d = hybrid(doc);
     const c = [...d.atoms.values()].find((a) => d.neighbors(a.id).some((x) => x.z === 7) && a.x > 200 + L)!;
-    expect(c.label ?? implicitHydrogens(6, d.valenceSum(c.id), c.charge)).toBe('C');
+    // (written C, or the end of the line would read as CH)
+    expect([c.showCarbon, implicitHydrogens(6, d.valenceSum(c.id), c.charge)]).toEqual([true, 0]);
   });
 
   /** An amide and a methyl ketone's enolate, drawn as its carbanion, in one chain. */

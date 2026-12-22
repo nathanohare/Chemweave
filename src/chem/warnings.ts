@@ -20,7 +20,6 @@ import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
 import { givenPairs } from './given-pairs';
 import { metalEnds } from './later-joins';
-import { hybridAt } from './hybrid';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -174,8 +173,6 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
 export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are drawn on it. */ pairs = 0): string[] {
   const out: string[] = [];
-  // (a resonance hybrid's dashed bonds and shared charge are no mistake)
-  if (a.hybridOf && hybridAt(doc, a.id)) return out;
   // (only where its electrons can be told: not a metal's or a group's)
   const room = pairs > 0 && electronsOf(doc, a.id) ? pairCount(doc, a.id) : pairs;
   if (pairs > room) out.push(`${SYMBOLS[a.z]} has ${pairs} lone pair${pairs > 1 ? 's' : ''} drawn (room for ${room || 'none'}).`);
@@ -348,7 +345,7 @@ const looksPlain = (b: Bond) => !!b.plain && !b.circle;
  * Kekulé structure (a Cp ring with no charge or metal yet) has one warning, on its first bond. Gives each bond's warning.
  */
 function partAromatic(doc: Doc, bonds: Iterable<Bond>): Map<number, string> {
-  const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b) && !(b.hybridOf && hybridAt(doc, b.a1)));
+  const drawn = [...bonds].filter((b) => b.order === 1.5 && !looksPlain(b));
   const out = new Map<number, string>();
   if (!drawn.length) return out;
   // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the

@@ -1,98 +1,62 @@
-// A drawn resonance hybrid, read as the compound it is. Its dashed bonds and the charge outside its
-// brackets say nothing a formula, a mass or a SMILES can be worked out from: phenoxide's would read as
-// phenol. So each atom and bond that a hybrid draws in its own way also keeps what it is in the best
-// resonance structure (Atom.hybridOf, Bond.hybridOf), and whatever reads the chemistry reads that.
+// A drawn resonance hybrid. Its atoms and bonds are those of the best resonance structure, orders, charges
+// and unpaired electrons, so everything that reads the chemistry (formula, SMILES, files, commands) reads the
+// compound it is of. Only how it is drawn differs: Bond.hybrid says which lines a bond is drawn with, and
+// Atom.hybrid that the atom's charge and unpaired electron are shown for the whole ion, not on the atom.
+// What draws bonds goes through `asDrawn`; nothing else needs to know.
 
-import type { Atom, Contents, Doc, HybridAtom, HybridBond } from '../model';
-import { Doc as Drawing } from '../model';
+import type { Atom, Bond, Doc } from '../model';
 
-/** Note on a new hybrid's atoms and bonds what each is in one structure (`real`, with the same ids), where they differ. */
-export function noteHybrid(d: Doc, real: Doc): void {
-  const bonds = new Map<number, Omit<HybridBond, 'parts'>>(), atoms = new Map<number, Omit<HybridAtom, 'parts'>>();
-  const note = (id: number) => { const a = d.atoms.get(id)!, r = real.atoms.get(id)!; atoms.set(id, { charge: r.charge, ...(r.radical ? { radical: r.radical } : {}), ...(a.label && !r.label ? { bare: true } : {}) }); };
-  for (const b of d.bonds.values()) {
-    const r = real.bonds.get(b.id)!;
-    if (b.order === r.order) continue;
-    bonds.set(b.id, { order: r.order });
-    // (its ends too, so that a hybrid can be told by its atoms alone)
-    note(b.a1); note(b.a2);
-  }
-  for (const a of d.atoms.values()) { const r = real.atoms.get(a.id)!; if (a.charge !== r.charge || a.radical !== r.radical || (a.label ?? null) !== (r.label ?? null)) note(a.id); }
-  const seen = new Set<number>();
-  for (const id of atoms.keys()) {
-    if (seen.has(id)) continue;
-    const frag = d.fragmentOf(id), on = [...frag].filter((x) => atoms.has(x)), lines = [...bonds.keys()].filter((b) => frag.has(d.bonds.get(b)!.a1));
-    for (const x of frag) seen.add(x);
-    const parts = on.length + lines.length;
-    for (const x of on) d.updateAtom(x, { hybridOf: { ...atoms.get(x)!, parts } });
-    for (const b of lines) d.updateBond(b, { hybridOf: { ...bonds.get(b)!, parts } });
-  }
+/** A bond as its lines are drawn: a hybrid's with the order it is drawn with (1.5 a dashed second line, 3 a dashed third line), any other as it is. */
+export function asDrawn(b: Bond): Bond {
+  return b.hybrid ? { ...b, order: b.hybrid, hybrid: undefined, circle: undefined, plain: undefined, line2: b.hybrid === 3 ? 'dash' : undefined } : b;
 }
+
+/** Take a hybrid's look off a drawing's atoms and bonds: the resonance structure it keeps, with its charges shown. */
+export function hybridsPlain(d: Doc): void {
+  for (const b of [...d.bonds.values()]) if (b.hybrid) d.updateBond(b.id, { hybrid: undefined, dpos: 'auto' });
+  for (const a of [...d.atoms.values()]) if (a.hybrid) d.updateAtom(a.id, { hybrid: undefined, hideCharge: undefined });
+}
+
+/** A text that is only a charge: +, −, 2−. */
+const CHARGE = /^\s*\d?\s*[+\-\u2212]\s*$/;
 
 /**
- * The atoms of the hybrid this atom is in, or null where it is in none. One edited since (an atom or bond of its
- * conjugated part changed or deleted) has fewer notes than it was given, and is read as it is drawn.
+ * Show on their atoms the charges of hybrids among these atoms that have lost the text their charge was
+ * written in, as when only the atoms and bonds of one were copied.
  */
-export function hybridAt(doc: Doc, id: number): Set<number> | null {
-  const parts = doc.atoms.get(id)?.hybridOf?.parts;
-  if (!parts) return null;
-  const frag = doc.fragmentOf(id), bonds = new Set<number>();
-  let n = 0;
-  for (const x of frag) {
-    const h = doc.atoms.get(x)!.hybridOf;
-    if (h) { if (h.parts !== parts) return null; n++; }
-    for (const b of doc.adj.get(x) ?? []) if (doc.bonds.get(b)!.hybridOf) bonds.add(b);
-  }
-  if ([...bonds].some((b) => doc.bonds.get(b)!.hybridOf!.parts !== parts)) return null;
-  return n + bonds.size === parts ? new Set(frag) : null;
-}
-
-/** The drawing with the hybrids these atoms are in written as their best resonance structure, ids kept; null when there are none. */
-export function hybridsWritten(doc: Doc, ids: Iterable<number>): Doc | null {
-  const real = new Set<number>(), looked = new Set<number>();
+export function showLostCharges(d: Doc, ids: Iterable<number>): void {
+  const seen = new Set<number>(), L = d.style.bondLength;
+  const texts = [...d.captions.values()].filter((c) => CHARGE.test(c.runs.map((r) => r.text).join('')));
   for (const id of ids) {
-    if (!doc.atoms.get(id)?.hybridOf || looked.has(id)) continue;
-    for (const x of doc.fragmentOf(id)) looked.add(x);
-    for (const x of hybridAt(doc, id) ?? []) real.add(x);
+    if (seen.has(id) || !d.atoms.get(id)?.hybrid) continue;
+    const all = [...d.fragmentOf(id)].map((x) => d.atoms.get(x)!), own = all.filter((a) => a.hybrid && a.charge);
+    for (const a of all) seen.add(a.id);
+    // (a part that is neutral as a whole, a nitro group's, has no charge written)
+    if (!own.reduce((t, a) => t + a.charge, 0)) continue;
+    const x1 = Math.min(...all.map((a) => a.x)) - 3 * L, x2 = Math.max(...all.map((a) => a.x)) + 3 * L, y1 = Math.min(...all.map((a) => a.y)) - 3 * L, y2 = Math.max(...all.map((a) => a.y)) + 3 * L;
+    if (texts.some((c) => c.x > x1 && c.x < x2 && c.y > y1 && c.y < y2)) continue;
+    for (const a of own) d.updateAtom(a.id, { hybrid: undefined, hideCharge: undefined });
   }
-  if (!real.size) return null;
-  const out = new Drawing();
-  out.style = structuredClone(doc.style);
-  out.restoreContents(doc.contents());
-  out.bulk(() => {
-    for (const b of doc.bonds.values()) if (b.hybridOf && real.has(b.a1)) out.updateBond(b.id, { order: b.hybridOf.order, dpos: 'auto', circle: undefined, plain: undefined, line2: undefined, hybridOf: undefined });
-    for (const id of real) {
-      const h = doc.atoms.get(id)!.hybridOf;
-      if (h) out.updateAtom(id, { charge: h.charge, radical: h.radical, hideCharge: undefined, hybridOf: undefined, ...(h.bare ? { label: null } : {}) } satisfies Partial<Atom>);
-    }
-  });
-  return out;
 }
 
-/** The same for a drawing's plain contents. */
-export function contentsWritten(c: Contents): Contents {
-  if (!c.atoms.some((a) => a.hybridOf)) return c;
-  const d = new Drawing();
-  d.restoreContents(structuredClone(c));
-  return hybridsWritten(d, d.atoms.keys())?.contents() ?? c;
+/** The kept structure of a hybrid's bond as the text of a file's tag, with the order it is drawn with: one changed in another program is read as it is then. */
+export const hybridBondTag = (b: Bond): string => JSON.stringify({ order: b.order, drawn: b.hybrid });
+export function readHybridBond(text: string | null | undefined, drawn: number): Pick<Bond, 'order' | 'hybrid'> | null {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as { order?: unknown; drawn?: unknown } | null;
+    return v && v.drawn === drawn && (drawn === 1.5 || drawn === 2 || drawn === 3) && (v.order === 1 || v.order === 2 || v.order === 3) ? { order: v.order, hybrid: drawn } : null;
+  } catch { return null; }
 }
-
-const ORDERS = new Set([1, 2, 3]);
-const whole = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
-/** A note read from a file or the clipboard, or undefined when it isn't sound. */
-export function soundHybridAtom(v: unknown): HybridAtom | undefined {
-  const h = v as Partial<HybridAtom> | null;
-  if (!h || typeof h !== 'object' || !whole(h.charge, -9, 9) || !whole(h.parts, 1, 1e6)) return undefined;
-  return { charge: h.charge, parts: h.parts, ...(h.radical === 'doublet' ? { radical: 'doublet' } : {}), ...(h.bare === true ? { bare: true } : {}) };
+/** The charge a hybrid's atom has in the file itself: none on a bare carbon, which ChemDraw would draw it beside. */
+export const hybridFileCharge = (a: Atom): number => (a.z === 6 && a.label === null ? 0 : a.charge);
+/** The same for an atom: its charge and unpaired electron, and the charge and element beside the tag (a label's element isn't always read back as it was). */
+export const hybridAtomTag = (a: Atom): string => JSON.stringify({ charge: a.charge, ...(a.radical === 'doublet' ? { radical: a.radical } : {}), file: hybridFileCharge(a), ...(a.label === null ? { z: a.z } : {}) });
+export function readHybridAtom(text: string | null | undefined, z: number, fileCharge: number): Pick<Atom, 'charge' | 'radical' | 'hybrid' | 'hideCharge'> | null {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as { charge?: unknown; radical?: unknown; file?: unknown; z?: unknown } | null, q = v?.charge;
+    if (typeof q !== 'number' || !Number.isInteger(q) || Math.abs(q) > 9 || v!.file !== fileCharge || (v!.z !== undefined && v!.z !== z)) return null;
+    return { charge: q, hybrid: true, ...(q ? { hideCharge: true } : {}), ...(v!.radical === 'doublet' ? { radical: 'doublet' } : {}) };
+  } catch { return null; }
 }
-export function soundHybridBond(v: unknown): HybridBond | undefined {
-  const h = v as Partial<HybridBond> | null;
-  return h && typeof h === 'object' && ORDERS.has(h.order as number) && whole(h.parts, 1, 1e6) ? { order: h.order!, parts: h.parts } : undefined;
-}
-/** The same as the text of a file's tag, with how the atom or bond was drawn: one changed in another program is read as it is then. */
-export const hybridTag = (h: HybridAtom | HybridBond, seen: string): string => JSON.stringify({ ...h, seen });
-export function readHybridTag<T>(text: string | null | undefined, seen: string, sound: (v: unknown) => T | undefined): T | undefined {
-  if (!text) return undefined;
-  try { const v = JSON.parse(text) as { seen?: unknown } | null; return v && v.seen === seen ? sound(v) : undefined; } catch { return undefined; }
-}
-export const atomSeen = (a: Pick<Atom, 'z' | 'charge' | 'radical'>): string => `${a.z} ${a.charge ?? 0} ${a.radical ?? ''}`;

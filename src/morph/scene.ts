@@ -15,6 +15,7 @@ import { kindIn } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
+import { asDrawn } from '../chem/hybrid';
 import type { Rect, Vec } from '../geom';
 import { carbonCharge } from '../render/carbon-charge';
 import { piLooksOf, type PiLook } from '../chem/hapto';
@@ -471,6 +472,7 @@ export function marksAlong(main: MainLook, L: number, k: BondLook, bare: readonl
 }
 
 function bondOf(doc: Doc, b: Bond, r: Renderer): MBond {
+  b = asDrawn(b);
   const st = doc.style, w = bondWidths(st, b);
   const own = { ...st, boldWidth: w.boldWidth, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
   const look: BondLook = { line: w.lineWidth, bold: w.boldWidth, hash: w.hashSpacing, gap: doubleBondGap(own), wedge: wedgeWidth(own), len: w.bondLength };

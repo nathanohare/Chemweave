@@ -15,6 +15,7 @@ import { Doc as Drawing, isMetalAtom, outsideValence } from '../model';
 import { kekuleDoubles } from './aromatic';
 import { electronsOf, valenceElectrons } from './atom-electrons';
 import { hasImplicitH, implicitHydrogens, isMetal, SYMBOLS } from './elements';
+import { hybridsPlain } from './hybrid';
 import { atomLabelGraph } from './labels';
 import { isAtomSymbol, symbolAtom, type PushEnd } from './mechanism';
 import { productDrawing, type PushReading } from './push-electrons';
@@ -597,6 +598,7 @@ export function resonanceFrame(doc: Doc, atoms: Iterable<number>): { base: Doc; 
   for (const id of atoms) if (doc.atoms.has(id) && !all.has(id)) for (const x of doc.fragmentOf(id)) all.add(x);
   if (!all.size) return 'none';
   const base = structureCopy(doc, all);
+  base.bulk(() => hybridsPlain(base));
   const half = new Set([...base.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
   if (half.size) {
     const doubles = kekuleDoubles(base, half, true);
@@ -864,6 +866,7 @@ export function readLewis(r: Pick<Resonance, 'base' | 'frame'>, attempt: Doc, ma
 } | null {
   const f = r.frame;
   const part = structureCopy(attempt, new Set(map.values()));
+  part.bulk(() => hybridsPlain(part));
   if ([...part.bonds.values()].some((b) => b.order === 1.5)) {
     const half = new Set([...part.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
     const doubles = kekuleDoubles(part, half, true);

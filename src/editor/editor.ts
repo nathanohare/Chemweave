@@ -57,7 +57,7 @@ import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { NO_TEXT_IN_DRAWING, copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -3074,6 +3074,8 @@ export class Editor {
     const doc = this.doc;
     const b = doc.bonds.get(id)!;
     this.lastEdited = b.a1;
+    // (a resonance hybrid's partial bond becomes a bond of the tool's own kind)
+    if (b.hybrid) { doc.updateBond(id, { order: t.order, display: t.display, line2: t.line2 }); return; }
     if (t.display === 'solid' && t.order === 1) {
       // single → double → triple → single
       if (b.display !== 'solid') doc.updateBond(id, { display: 'solid', order: 1 });
@@ -9257,7 +9259,7 @@ export class Editor {
     const head = add(tail, mul(v, LENGTH));
     const shift = sub(add(head, mul(v, GAP + reach)), c);
     // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
-    const part = extractDrawing(this.doc, this.copySelection());
+    const part = copiedDrawing(this.doc, this.copySelection());
     const pb = part.bounds();
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
@@ -9898,7 +9900,9 @@ export class Editor {
     // with them, #253): the label typed now says what the atom is, without it (a radical
     // cation's or anion's •+ or •− shows the charge too)
     const was = doc.atoms.get(id);
-    if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
+    // (a hybrid's is beside its brackets, and stays)
+    if (was?.hybrid) { /* its charge is still shown */ }
+    else if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
     // (signs left that show only part of the charge, one ⊖ for a −2: the label shows the charge; #797 review)
     else if (was?.hideCharge && was.charge && signsShown(doc, was) !== was.charge) {
       doc.updateAtom(id, { hideCharge: undefined });

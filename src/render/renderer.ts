@@ -17,6 +17,7 @@ import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBo
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
 import { chainSide } from '../chem/double-bond-side';
+import { asDrawn } from '../chem/hybrid';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
@@ -381,7 +382,7 @@ export class Renderer {
         for (const bid of doc.adj.get(id) ?? []) {
           const b = doc.bonds.get(bid)!;
           this.bondCache.delete(bid);
-          if (b.order === 1.5) seen.add(b.a1 === id ? b.a2 : b.a1);
+          if (b.order === 1.5 || b.hybrid) seen.add(b.a1 === id ? b.a2 : b.a1);
         }
         this.atomCache.delete(id);
         const a = doc.atoms.get(id);
@@ -560,6 +561,7 @@ export class Renderer {
 
   /** The lines a bond draws, for the gap it leaves in a bond behind it. */
   private frontLines(doc: Doc, o: Bond): FrontLine[] {
+    o = asDrawn(o);
     const ds = doc.style, w = bondWidths(ds, o);
     const p = doc.atoms.get(o.a1)!, q = doc.atoms.get(o.a2)!;
     const extra = o.display === 'bold' || o.display === 'hash' ? (w.boldWidth - w.lineWidth) / 2 : 0;
@@ -583,7 +585,7 @@ export class Renderer {
         const a = doc.atoms.get(id)!, next = ring[(i + 1) % ring.length];
         cx += a.x;
         cy += a.y;
-        const edge = (doc.adj.get(id) ?? []).map((e) => doc.bonds.get(e)!).find((e) => e.a1 === next || e.a2 === next);
+        const edge = (doc.adj.get(id) ?? []).map((e) => asDrawn(doc.bonds.get(e)!)).find((e) => e.a1 === next || e.a2 === next);
         if (edge && (edge.order === 2 || edge.order === 1.5)) doubles++;
       });
       const it = { size: ring.length, doubles };
@@ -597,6 +599,7 @@ export class Renderer {
     let c = this.bondCache.get(b.id);
     if (c) return c;
     c = { side: 0, trim1: 0, trim2: 0 };
+    b = asDrawn(b);
     // a ring or allyl bonded to a metal as one, drawn delocalized (the bonds stay as they are)
     if ((b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid') {
       const looks = piLooksOf(doc, b);
@@ -657,7 +660,7 @@ export class Renderer {
     const way = angleOf(sub(other, at));
     let next: Bond | null = null, turn = Infinity;
     for (const id of doc.adj.get(at.id) ?? []) {
-      const o = doc.bonds.get(id)!;
+      const o = asDrawn(doc.bonds.get(id)!);
       if (o.id === b.id) continue;
       const t = normAngle(side * (angleOf(sub(doc.atoms.get(o.a1 === at.id ? o.a2 : o.a1)!, at)) - way));
       if (t < turn) { turn = t; next = o; }
@@ -711,7 +714,7 @@ export class Renderer {
     const out: LineEnd[] = [];
     if (this.atomInfo(doc, a).boxes.length) return out;
     for (const bid of doc.adj.get(a.id) ?? []) {
-      const b = doc.bonds.get(bid);
+      const raw = doc.bonds.get(bid), b = raw && asDrawn(raw);
       if (!b || b.spokes || b.order === 4) continue;
       const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
       if (!o) continue;
@@ -999,7 +1002,7 @@ export class Renderer {
     }
     for (const b of bonds) {
       // double bonds (E/Z), and single bonds that are a chiral axis (Ra/Sa)
-      if (b.order !== 2 && !b.stereoLabel && !info?.bond(b.id)) continue;
+      if (b.hybrid || (b.order !== 2 && !b.stereoLabel && !info?.bond(b.id))) continue;
       const text = bondStereoText(b, info);
       if (text) draw(text, place.bond(b, text), '#000');
       else if (this.previewStereo && !b.showStereo && !b.stereoLabel) {
@@ -1282,7 +1285,7 @@ export class Renderer {
       // (nor its H dot, radical dots, atom number or attachment mark, which sit beside the label and so under or by the box)
       const typing = a.id === this.hiddenLabel;
       if (a.hDot && !info.layout && !typing) this.drawHDot(ctx, doc, a);
-      if (a.radical && !typing) this.drawRadicalDots(ctx, doc, a, info);
+      if (a.radical && !a.hybrid && !typing) this.drawRadicalDots(ctx, doc, a, info);
       if (a.showNumber && a.atomNumber && !typing) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
       if (hasAttachDiamond(a) && !typing) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
       if (a.attach === 'Star' && !typing) this.drawAttachStar(ctx, doc, a);
@@ -1493,6 +1496,7 @@ export class Renderer {
    */
   private band(doc: Doc, b: Bond, p: Atom, q: Atom): { s: Vec; e: Vec; hs: number; he: number } | null {
     if (b.spokes || b.display === 'dative') return null;
+    b = asDrawn(b);
     const single = b.order === 1 || b.order === PARTIAL;
     const ds = doc.style, w = bondWidths(ds, b);
     let hs: number, he: number;
@@ -1595,6 +1599,7 @@ export class Renderer {
 
   /** `pi`: the extra lines of a double or triple bond (its π bonds) go to a batch of their own (see piColors). */
   private bondPaths(doc: Doc, b: Bond, p: Atom, q: Atom, bb: BondBatch, piLines?: PiLines): void {
+    b = asDrawn(b);
     const { thin, bold, dashed, fills, tips } = bb;
     const k = b.s ?? 1;
     const ds = doc.style;

@@ -2,10 +2,10 @@
 //
 // What the outside reviews of Resonance Structures found: a drawn hybrid read as another compound, the
 // azide ion, two different ends taken as alike, a sulfonium ylide, and two wrong answers of practice mode.
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Atom } from '../src/model';
-import { hybridAt } from '../src/chem/hybrid';
 import { pairBox, symbolPin } from '../src/chem/mechanism';
 import { toMolfile } from '../src/chem/molfile';
 import { plainMeasure, schemeItems } from '../src/chem/reaction';
@@ -14,7 +14,10 @@ import { checkAttempt, checkRedrawn } from '../src/chem/resonance-check';
 import { hybridDrawing } from '../src/chem/resonance-draw';
 import { compoundLabels } from '../src/chem/scheme-layout';
 import { StructureChecks } from '../src/chem/warnings';
-import { drawResonance } from '../src/editor/resonance-place';
+import { selectedGroup } from '../src/chem/group-smiles';
+import { toggleExplicitHydrogens } from '../src/chem/hydrogens';
+import { drawResonance, placePracticeCopy } from '../src/editor/resonance-place';
+import { copiedDrawing, extractDrawing } from '../src/io/extract-drawing';
 import { readCml, writeCml } from '../src/io/cml';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -73,15 +76,98 @@ describe('a drawn hybrid counts as the compound it is of', () => {
     expect(compoundLabels(schemeItems(doc, plainMeasure(doc)), doc, L).size).toBe(0);
   });
 
-  // no source needed: a hybrid changed by hand is an ordinary drawing again
-  it('is read as drawn once its bonds or atoms are changed, and undo brings it back', () => {
-    const r = res(acetate().doc), d = hybridDrawing(r, r.list), id = [...d.atoms.values()].find((a) => a.hybridOf)!.id;
-    expect(hybridAt(d, id)?.size).toBe(4);
-    const b = [...d.bonds.values()].find((x) => x.hybridOf)!;
-    d.edit('order', () => d.updateBond(b.id, { order: 2 }));
-    expect(hybridAt(d, id)).toBeNull();
+  // no source needed: a changed bond is that bond, and the rest of the ion stays
+  it('one bond changed by hand is that bond, the rest as it was, and undo brings it back', () => {
+    const r = res(acetate().doc), d = hybridDrawing(r, r.list), was = smiles(d);
+    const b = [...d.bonds.values()].find((x) => x.hybrid && x.order === 1)!;
+    d.edit('order', () => d.updateBond(b.id, { order: 1 }));
+    expect(d.bonds.get(b.id)!.hybrid).toBeUndefined();
+    expect(smiles(d)).toBe(was);
     d.undo();
-    expect(hybridAt(d, id)?.size).toBe(4);
+    expect(d.bonds.get(b.id)!.hybrid).toBe(1.5);
+  });
+});
+
+/** A hybrid drawn alone, and the id of each atom it was built from. */
+const hybridOf = (x: { doc: Doc; ids: number[] }) => { const r = res(x.doc); return { d: hybridDrawing(r, r.list), ids: x.ids }; };
+const shownCharge = (d: Doc) => [...d.atoms.values()].reduce((t, a) => t + (a.hideCharge ? 0 : a.charge), 0);
+const propionate = () => build([[-C30, 0.5], [0, 0], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0, 8, minus]], [[0, 1], [1, 2], [2, 3, 2], [2, 4]]);
+
+// (no source needed: each compares a hybrid with the compound it was drawn from)
+describe('commands on a drawn hybrid', () => {
+  it.each(COMPOUNDS)('%s: Resonance Structures and Practice read the compound, not its dashed lines', (_name, make) => {
+    const r = res(make().doc), d = hybridDrawing(r, r.list), again = res(d);
+    const set = (x: Resonance) => x.list.map((c) => `${c.grade} ${smiles(drawLewis(x, c))}`).sort();
+    expect(set(again)).toEqual(set(r));
+    const { map } = placePracticeCopy(d, again, plainMeasure);
+    const copy = extractDrawing(d, { atoms: new Set(map.values()), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+    expect(smiles(copy)).toBe(smiles(d).split('.')[0]);
+    expect([...copy.bonds.values()].some((b) => b.hybrid)).toBe(false);
+  });
+
+  it.each([['NMe2', 7, 'NMe2'], ['OMe', 8, 'OMe'], ['NH2', 7, 'NH2']])('a hybrid with a %s label is the same compound after its file is reopened', (_n, z, label) => {
+    const { d } = hybridOf(build([[0, 0, 7], [C30, 0.5], [C30, 1.5, 8], [2 * C30, 0, z, { label }]], [[0, 1], [1, 2, 2], [1, 3]]));
+    const back = readCdxml(writeCdxml(d, { name: 'x' })).doc;
+    expect(smiles(back)).toBe(smiles(d));
+    expect([...back.bonds.values()].map((b) => b.hybrid ?? 0).sort()).toEqual([...d.bonds.values()].map((b) => b.hybrid ?? 0).sort());
+  });
+
+  it('Contract Label on a carboxylate keeps the carboxylate', () => {
+    const plain = propionate(), { d, ids } = hybridOf(propionate()), pick = (doc: Doc, all: number[]) => selectedGroup(doc, all.slice(2));
+    expect(pick(d, ids)).toMatchObject({ smiles: (pick(plain.doc, plain.ids) as { smiles: string }).smiles });
+  });
+
+  it('a bond too many on a hybrid’s atom has a warning', () => {
+    const { d, ids } = hybridOf(propionate());
+    d.edit('bond', () => { const a = d.atoms.get(ids[2])!, c = d.addAtom(a.x + 5, a.y + 14); d.addBond(ids[2], c.id); });
+    const c = new StructureChecks(d); c.update();
+    expect(c.atoms.size).toBeGreaterThan(0);
+  });
+
+  it('only the atoms of an ion’s hybrid copied: the charge is shown on its atom, and with its brackets it is not', () => {
+    const { d } = hybridOf(propionate()), none = { arrows: new Set<number>() };
+    const atoms = copiedDrawing(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(), shapes: new Set(), ...none });
+    const whole = copiedDrawing(d, { atoms: new Set(d.atoms.keys()), bonds: new Set(d.bonds.keys()), captions: new Set(d.captions.keys()), shapes: new Set(d.shapes.keys()), ...none });
+    expect([shownCharge(atoms), shownCharge(whole), shownCharge(d)]).toEqual([-1, 0, 0]);
+    expect(smiles(atoms)).toBe(smiles(d));
+  });
+
+  it('Show Explicit Hydrogens on a sulfinate’s hybrid adds the methyl’s three and no more', () => {
+    const { d } = hybridOf(build([[0, 0], [C30, 0.5, 16], [C30, 1.5, 8], [2 * C30, 0, 8, minus]], [[0, 1], [1, 2, 2], [1, 3]])), was = smiles(d);
+    expect(d.edit('H', () => toggleExplicitHydrogens(d, [...d.atoms.keys()])).added).toBe(3);
+    const m = RDKit.get_mol(toMolfile(d, d.atoms.keys()).molblock); try { expect(RDKit.get_mol(m.remove_hs()).get_smiles()).toBe(was); } finally { m.delete(); }
+  });
+
+  it('phenoxide’s hybrid with one bond, or its oxygen’s element, changed is still the anion its brackets say', () => {
+    const phenoxide = () => hybridOf(build([...ring, [0, 2, 8, minus]], [...kekule, [1, 6]])), net = (d: Doc) => [...d.atoms.values()].reduce((t, a) => t + a.charge, 0);
+    const one = phenoxide(), b = one.d.bondBetween(one.ids[1], one.ids[6])!;
+    one.d.edit('single', () => one.d.updateBond(b.id, { order: 1 }));
+    expect(net(one.d)).toBe(-1);
+    const other = phenoxide(), o = [...other.d.atoms.values()].find((a) => a.charge)!;
+    other.d.edit('S', () => other.d.updateAtom(o.id, { z: 16 }));
+    expect(net(other.d)).toBe(-1);
+  });
+
+  // The chemistry of a hybrid is its atoms' and bonds' own (chem/hybrid.ts), so a command can't misread it. Only what
+  // draws or stores the dashed lines may look at them: a new reader is added here once it is one of those.
+  it('only drawing and file code looks at a hybrid’s dashed lines', () => {
+    const files = readdirSync('src', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => f.replace(/\\/g, '/'));
+    const readers = files.filter((f) => /\basDrawn\(|\.hybrid\b/.test(readFileSync(`src/${f}`, 'utf8'))).sort();
+    expect(readers).toEqual([
+      'chem/cleanup.ts', // tells two looks apart
+      'chem/double-bond-side.ts', // where the lines run
+      'chem/hybrid.ts',
+      'chem/push-electrons.ts', // takes the look off a product
+      'chem/resonance-draw.ts', // draws one
+      'deck/deck.ts', // tells two looks apart
+      'editor/editor.ts', // a click with a bond tool, a label typed on a charged atom
+      'io/cdxml-write.ts',
+      'io/cdxml.ts',
+      'io/pdf-attached.ts', // (a hybrid PDF, no structure)
+      'model.ts', // the look goes when the order is set
+      'morph/scene.ts',
+      'render/renderer.ts',
+    ]);
   });
 });
 

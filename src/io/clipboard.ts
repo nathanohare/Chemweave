@@ -48,8 +48,8 @@ import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
-import { extractDrawing } from './extract-drawing';
-export { extractDrawing };
+import { copiedDrawing, extractDrawing } from './extract-drawing';
+export { copiedDrawing, extractDrawing };
 import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
@@ -771,7 +771,7 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  * right after the user does something.
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
-  const part = extractDrawing(doc, sel), turn = ++copyTurn;
+  const part = copiedDrawing(doc, sel), turn = ++copyTurn;
   // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
   let labels = part.stereo?.settled !== false;
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
@@ -961,7 +961,7 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
  * (not one with a border, rounded corners or a shadow, which its own file doesn't have).
  */
 export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string | null {
-  return partSvg(extractDrawing(doc, sel), margin);
+  return partSvg(copiedDrawing(doc, sel), margin);
 }
 
 /** drawingSvg of a drawing already taken out of the document. */
@@ -991,7 +991,7 @@ interface SharedSvg { svg: string; cropped: boolean; missed: number; unlabeled?:
  * be read, left out).
  */
 export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<SharedSvg | null> {
-  const part = extractDrawing(doc, sel);
+  const part = copiedDrawing(doc, sel);
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
   // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)

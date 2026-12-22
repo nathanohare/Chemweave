@@ -10,9 +10,8 @@ import type { Measure } from '../editor/arrange';
 import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect, headBend } from '../objects';
 import { chargesByAtoms } from './charge-signs';
 import { chainSide } from './double-bond-side';
-import { hasImplicitH, implicitHydrogens } from './elements';
-import { noteHybrid } from './hybrid';
-import { hLabel } from './hydrogen-count';
+import { implicitHydrogens } from './elements';
+import { asDrawn } from './hybrid';
 import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
@@ -95,7 +94,7 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
   /** How far a box is from an atom as drawn: its own letter, or the corner of a carbon without one. */
   const from = (o: Atom, box: Rect) => { const own = m.atomBoxes(o).filter((x) => x.x1 <= o.x && x.x2 >= o.x && x.y1 <= o.y && x.y2 >= o.y); return Math.min(...(own.length ? own : [{ x1: o.x, y1: o.y, x2: o.x, y2: o.y }]).map((x) => apart(x, box))); };
   // (a double bond's second line is beside it)
-  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.28 * L : 0.1 * L }; });
+  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = asDrawn(d.bonds.get(x)!); return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.28 * L : 0.1 * L }; });
   const bonds = d.neighbors(id).map((n) => angleOf(sub(n, a)));
   let best = { x: a.x, y: a.y - L }, least = Infinity;
   for (let k = 0; k < 24; k++) for (let r = 0.3; r < 1.5; r += 0.06) { // bounded: 24 ways, 20 steps out
@@ -123,8 +122,9 @@ function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
  * of a chain keep to one side, and three round an atom go one in each angle. A ring's are inside it.
  */
 function dashedSides(d: Doc, ids: readonly number[], /** Which side each double bond as drawn has its second line on. */ was: ReadonlyMap<number, number>): void {
-  const list = ids.map((id) => d.bonds.get(id)!).filter((b) => (b.order === 1.5 || b.line2 === 'dash') && !b.circle && !d.ringThroughBond(b.id));
-  const all = new Set(ids.filter((id) => { const b = d.bonds.get(id)!; return b.order === 1.5 || b.line2 === 'dash'; }));
+  const partial = (b: Bond) => b.hybrid === 1.5 || b.hybrid === 3;
+  const list = ids.map((id) => d.bonds.get(id)!).filter((b) => partial(b) && !b.circle && !d.ringThroughBond(b.id));
+  const all = new Set(ids.filter((id) => partial(d.bonds.get(id)!)));
   const side = new Map<number, 1 | -1>(list.map((b) => [b.id, 1]));
   // (between two ways as good, the one with the second line where the double bond had it)
   const had = (b: Bond, sd: number): number => { const w = was.get(b.id); return w && w !== sd ? 0.02 : 0; };
@@ -207,9 +207,9 @@ function everyTwin(r: Resonance, of: readonly Lewis[]): readonly Lewis[] {
  */
 export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: MeasureOf = plainMeasure): Doc {
   const { base, frame: f } = r;
-  const d = structureCopy(base, new Set(base.atoms.keys()));
-  if (of.length < 2) return d;
-  const best = of.find((s) => (s as Partial<Contributor>).grade !== 'minor') ?? of[0];
+  if (of.length < 2) return structureCopy(base, new Set(base.atoms.keys()));
+  // (its atoms and bonds are the best structure's: chem/hybrid.ts)
+  const best = of.find((s) => (s as Partial<Contributor>).grade !== 'minor') ?? of[0], d = drawLewis(r, best);
   of = everyTwin(r, of);
   const weight = of.map((s) => ((s as Partial<Contributor>).grade === 'minor' ? 1 : 3)), whole = weight.reduce((t, w) => t + w, 0);
   const was = new Map([...base.bonds.values()].filter((b) => b.order === 2).map((b) => [b.id, b.dpos === 'right' ? 1 : b.dpos === 'left' ? -1 : b.dpos === 'auto' ? chainSide(base, base.atoms.get(b.a1)!, base.atoms.get(b.a2)!) : 0]));
@@ -219,8 +219,8 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       const b = d.bonds.get(l.id)!;
       const mean = all.reduce((t, n, i) => t + n * weight[i], 0) / whole;
       // (between single and double, and between double and triple, with a dashed line; 2 on average is double)
-      const order = hi === lo ? lo + 1 : mean < 1 - 1e-9 ? 1.5 : mean > 1 + 1e-9 ? 3 : 2, partial = order === 3 && lo < 2 ? 'dash' as const : undefined;
-      if (order !== b.order || partial !== b.line2) d.updateBond(l.id, { order, dpos: 'auto', circle: undefined, plain: undefined, line2: partial, ...(b.display !== 'bold' ? { display: 'solid' } : {}) });
+      const order = mean < 1 - 1e-9 ? 1.5 : mean > 1 + 1e-9 ? 3 : 2;
+      if (hi !== lo) d.updateBond(l.id, { hybrid: order, dpos: 'auto', circle: undefined, plain: undefined, line2: undefined, ...(b.display !== 'bold' ? { display: 'solid' } : {}) });
     });
     dashedSides(d, f.links.map((l) => l.id), was);
     const odds: number[] = [];
@@ -228,27 +228,28 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
     const moving = systems(f).filter((sys) => [...sys].some((i) => of.some((s) => chargeOf(f, s, i) !== chargeOf(f, of[0], i))));
     f.sites.forEach((x, i) => {
       const spread = moving.some((sys) => sys.has(i));
-      const q = of.map((s) => spread ? 0 : chargeOf(f, s, i)), odd = of.map((s) => s.nb[i] % 2);
+      const q = of.map((s) => chargeOf(f, s, i)), odd = of.map((s) => s.nb[i] % 2);
       const a = d.atoms.get(x.id)!;
-      const same = q.every((c) => c === q[0]), stays = odd.every((c) => c === odd[0]);
+      const stays = odd.every((c) => c === odd[0]);
       if (!stays) odds.push(x.id);
       const lone = of.map((s) => s.nb[i]);
       // (a charge every structure has stays on its atom, unless it is part of what is spread, a nitro group's N⁺)
-      if (same && stays && a.charge === q[0] && lone.every((n) => n === lone[0])) return;
+      if (stays && lone.every((n) => n === lone[0]) && !(spread && q.some(Boolean))) return;
       // (the lone pairs, dots and signs of an atom that differs from one structure to the next say one of them)
       for (const s of [...d.shapes.values()]) if (isAtomSymbol(s) && symbolAtom(d, s).id === x.id) d.removeShape(s.id);
-      d.updateAtom(x.id, { charge: same ? q[0] : 0, hideCharge: undefined, radical: stays && odd[0] ? 'doublet' : undefined });
-      const now = d.atoms.get(x.id)!;
-      if (x.hydrogens !== null && hasImplicitH(now.z) && implicitHydrogens(now.z, d.valenceSum(x.id), now.charge) !== x.hydrogens) d.updateAtom(x.id, { label: hLabel(now.z, x.hydrogens), fileLabel: false });
+      const own = (spread && !!a.charge) || (!stays && !!a.radical);
+      d.updateAtom(x.id, { hideCharge: spread && a.charge ? true : undefined, hybrid: own || undefined });
+      // (a bare carbon whose lines leave room for hydrogens it hasn't is written C: an isocyanide's)
+      const lines = (d.adj.get(x.id) ?? []).reduce((t, id) => t + asDrawn(d.bonds.get(id)!).order, 0);
+      if (a.z === 6 && !a.label && x.hydrogens !== null && implicitHydrogens(6, lines, 0) !== x.hydrogens) d.updateAtom(x.id, { showCarbon: true });
     });
-    noteHybrid(d, drawLewis(r, best));
-    chargesByAtoms(d, measure(d), f.sites.filter((x) => d.atoms.get(x.id)?.charge).map((x) => x.id));
+    chargesByAtoms(d, measure(d), f.sites.filter((x) => { const a = d.atoms.get(x.id); return a?.charge && !a.hybrid; }).map((x) => x.id));
     // (an atom with bonds all round has the least choice of where: once the others have theirs)
     odds.sort((p, q) => +(d.neighbors(p).length > 2) - +(d.neighbors(q).length > 2));
     for (const id of odds) deltaBy(d, measure(d), id, '•');
     // (round the whole ion, or round each part where others have charges of their own)
     const net = moving.map((sys) => [...sys].reduce((t, i) => t + chargeOf(f, f.drawn, i), 0));
-    const alone = net.filter(Boolean).length < 2 && ![...d.atoms.values()].some((a) => a.charge);
+    const alone = net.filter(Boolean).length < 2 && ![...d.atoms.values()].some((a) => a.charge && !a.hybrid);
     moving.forEach((sys, k) => { if (net[k]) ionBrackets(d, measure, net[k], alone ? null : new Set([...sys].map((i) => f.sites[i].id))); });
   });
   return d;

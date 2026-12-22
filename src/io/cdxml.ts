@@ -11,7 +11,7 @@ import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
 import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
-import { atomSeen, readHybridTag, soundHybridAtom, soundHybridBond } from '../chem/hybrid';
+import { readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
@@ -290,8 +290,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
   const morphTags: [number, string][] = [];
   /** Turn steps' pairings, from their atoms' tags (set once every atom is read). */
   const turnMorphTags: [number, string][] = [];
-  /** A drawn hybrid's notes, set once its atoms and bonds are as they will be. */
-  const hybridTags: ['a' | 'b', number, string][] = [];
   const pinTags: [number, string][] = [];
   /** Connectors' glue and bends, from their tags (set once the shapes are read). */
   const glueTags: [number, string][] = [];
@@ -602,6 +600,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const c = color(n);
       if (c) extra.color = c;
       if (chargeShown.has(n.getAttribute('id') ?? '')) extra.hideCharge = true;
+      Object.assign(extra, readHybridAtom(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), z, charge));
       const ls = n.getAttribute('LabelSize');
       const mw = Number(n.getAttribute('MarginWidth') ?? frag.getAttribute('MarginWidth'));
       if (mw > 0 && Math.abs(mw - st.marginWidth) > 1e-3) extra.marginWidth = mw;
@@ -691,8 +690,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       from('a', id, n);
       const turnTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TURN_MORPH_TAG)?.getAttribute('Value');
       if (turnTag) turnMorphTags.push([id, turnTag]);
-      const hybrid = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value');
-      if (hybrid) hybridTags.push(['a', id, hybrid]);
       nodeIds.set(n.getAttribute('id') ?? '', id);
       stats.atoms++;
       if (t) {
@@ -883,10 +880,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
       if (display === 'wavy' && kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SHAPE_WAVY_TAG)) extra.shapeWavy = true;
+      const hybrid = readHybridBond(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), order);
+      if (hybrid) { order = hybrid.order; extra.hybrid = hybrid.hybrid; delete extra.line2; delete extra.plain; }
       const bond = doc.addBond(a1, a2, order, display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
-      const hybrid = kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value');
-      if (hybrid) hybridTags.push(['b', bond.id, hybrid]);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
       allBondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -2190,12 +2187,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     fillAttachments(doc, plainMeasure(doc), new Map([...attachNodes].map(([id, h]) => [id, { atom: h.node === undefined ? undefined : atomOfNode.get(h.node), by: h.by, box: h.box }])));
     readGroups();
     if ((pg && kids(pg).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === STACK_TAG)) || shapeOverStructure()) readStack();
-    for (const [k, id, text] of hybridTags) {
-      const a = k === 'a' ? doc.atoms.get(id) : undefined, b = k === 'b' ? doc.bonds.get(id) : undefined;
-      const ha = a && readHybridTag(text, atomSeen(a), soundHybridAtom), hb = b && readHybridTag(text, String(b.order), soundHybridBond);
-      if (ha) doc.updateAtom(id, { hybridOf: ha });
-      if (hb) doc.updateBond(id, { hybridOf: hb });
-    }
   });
   doc.reserveIds(maxId);
   const things: Partial<Record<Kind, Map<number, { piece?: number }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
@@ -2805,7 +2796,7 @@ export const MORPH_TAG = 'Chem Illustrator animation';
 export const TURN_MORPH_TAG = 'Chem Illustrator turn animation';
 /** An atom that is part of its structure's focal point (Atom.focal), value "yes". */
 export const FOCAL_TAG = 'Chem Illustrator focal point';
-/** On an atom or bond of a drawn resonance hybrid: what it is in the best resonance structure (chem/hybrid.ts). */
+/** On an atom or bond of a drawn resonance hybrid: its charge, or its order, in the best resonance structure (chem/hybrid.ts). */
 export const HYBRID_TAG = 'Chem Illustrator hybrid';
 /** A metal's electron count as set by hand (Atom.ecount, as JSON). */
 export const ECOUNT_TAG = 'Chem Illustrator electron count';
