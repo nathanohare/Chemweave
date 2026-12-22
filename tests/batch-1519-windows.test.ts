@@ -33,6 +33,7 @@ import { askGeomView } from '../src/ui/geom-view-dialog';
 import { askMo } from '../src/ui/mo-dialog';
 import { askNewman, type NewmanChoice, type NewmanHost } from '../src/ui/newman-dialog';
 import { newmanSettings } from '../src/ui/newman-settings';
+import { setAutoNumber } from '../src/ui/num-range';
 import { dialogChanged, watchOutsideClick } from '../src/ui/outside-click';
 import { editDrawingStyle } from '../src/ui/style-dialog';
 import { StylePanel } from '../src/ui/style-panel';
@@ -504,19 +505,18 @@ describe('stepping a box whose blank means Automatic', () => {
 
   it('never leaves a size that stops Insert: the Newman Projection window', () => {
     // (automatic sizes are given to 0.1 pt, so most are not on the box's 0.5 steps)
-    for (let auto = 5; auto <= 74; auto = Math.round((auto + 0.1) * 10) / 10) {
+    void askNewman(newmanStart(), newmanHost({ autoTextSize: 5.3 }), false);
+    const form = dialog('newman-dialog').querySelector('form')!, size = form.querySelector<HTMLInputElement>('input[name=size]')!;
+    expect(size.dataset.auto).toBe('5.3');
+    for (let tenths = 50; tenths <= 740; tenths++) {
       for (const [key, shiftKey] of [['ArrowUp', false], ['ArrowDown', false], ['ArrowUp', true], ['ArrowDown', true]] as const) {
-        void askNewman(newmanStart(), newmanHost({ autoTextSize: auto }), false);
-        const d = dialog('newman-dialog'), size = d.querySelector<HTMLInputElement>('input[name=size]')!;
+        size.value = '';
+        setAutoNumber(size, tenths / 10);
         press(size, key, { shiftKey });
-        const form = d.querySelector('form')!;
-        expect(form.noValidate || form.checkValidity(), `${auto} ${key}`).toBe(true);
-        expect(Number(size.value)).toBeGreaterThanOrEqual(4);
-        expect(Number(size.value)).toBeLessThanOrEqual(72);
-        d.remove();
+        if (!(form.noValidate || form.checkValidity()) || !(Number(size.value) >= 4 && Number(size.value) <= 72)) throw new Error(`${tenths / 10} ${key}: ${size.value}`);
       }
     }
-  }, 60000);
+  });
 
   it('lets a projection whose size is between the box\'s steps be drawn again: the Newman Projection window', () => {
     void askNewman({ ...newmanStart(), text: { auto: true, size: 5.3 } } as NewmanChoice, newmanHost(), true);
