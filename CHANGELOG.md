@@ -2,7 +2,33 @@
 
 <!-- Made by scripts/changelog.mjs from changes/ each time a version is published. Edit the files in changes/, not this one. -->
 
-Every version of Chemweave, newest first: 189 versions and 1135 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+Every version of Chemweave, newest first: 190 versions and 1140 pull requests so far. Each version's installers are on the [Releases](https://github.com/nathanohare/Chemweave/releases) page, and the app shows what's new in **Help ▸ What's New**. Found a problem? **Help ▸ Send Feedback**, or [open an issue](https://github.com/nathanohare/Chemweave/issues); the fix's entry here names the issue it fixes.
+
+## 0.1.356 (2026-12-21)
+
+### Added
+
+- File ▸ Print (Ctrl+P) opens one Print screen in every mode, with the settings on the left and a live preview of each page on the right: page ranges, the selection, odd or even pages, paper, orientation, margins you can drag, scaling, several pages per sheet, Color, Grayscale or Pure Black and White, and Picture Quality (300, 600 or 1200 dpi). ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+- Document: Print Markup prints tracked changes marked, or the document as it would be with every change accepted. ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+- Presentation: print the Outline, print comments on pages after their slides, and leave hidden slides out. The print settings are saved in the PowerPoint file when you print. ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+- Spreadsheet: Print Entire Workbook, its pages numbered from sheet to sheet. Gridlines, headings, print titles, margins, orientation and scaling can be changed on the Print screen and are saved with the sheet. ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+- Desktop app: on Windows, choose Collated or Uncollated copies and printing on one side or both sides. ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+
+### Changed
+
+- Canvas: reshaping a curved arrow with its handles keeps both ends where they are, and dragging the middle of a curved arrow bends it smoothly (hold Shift for 15° steps). ([#1359](https://github.com/nathanohare/Chemweave/pull/1359))
+- Dark Gray theme: the ribbon shows each mode's accent color and the Color by Type icon colors at their usual brightness again, instead of a darker, muddier shade. ([#1335](https://github.com/nathanohare/Chemweave/pull/1335))
+- On a Mac, on Linux and in the web version, printing shows the Print screen first; its Print… button then opens the system's Print window. ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+- Spreadsheet: Print Preview opens the Print screen in place of its own window. ([#1342](https://github.com/nathanohare/Chemweave/pull/1342))
+
+### Fixed
+
+- Canvas: dragging the width or height handle of a curved arrow no longer makes the arrow jump or collapse as it passes a circle. Each handle now changes only its own dimension, sits on the curve and follows the pointer. ([#1359](https://github.com/nathanohare/Chemweave/pull/1359))
+- Dark Gray theme: the card chosen with the keyboard in Insert ▸ Diagrams on the Canvas ribbon has a clearly visible focus border. ([#1341](https://github.com/nathanohare/Chemweave/pull/1341))
+
+### Under the hood
+
+- Files: the readers share one way to drop a byte order mark and to read an on/off setting, and new checks catch a copy of code already written, a regular expression that can hang on a long line, a reader sized by a number from the file, an edited print that older saved files hold, and wording slips in these notes. ([#1323](https://github.com/nathanohare/Chemweave/pull/1323))
 
 ## 0.1.353 (2026-12-21)
 
