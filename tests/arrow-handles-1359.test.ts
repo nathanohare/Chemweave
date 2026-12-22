@@ -86,9 +86,9 @@ describe('curved arrow handles', () => {
 
   it('Width/Height of a leaning ellipse changes smoothly as it turns', () => {
     let last: number | null = null;
+    // (its ends slid round the same ellipse, so the line between them turns against its axes)
     for (let deg = 0; deg <= 180; deg += 2) {
-      const c = Math.cos(deg * DEG), s = Math.sin(deg * DEG);
-      const e = change(arc(90), ellipseArrow({ x: 0, y: 0 }, { x: 40 * c, y: 40 * s }, { x: -20 * s, y: 20 * c }, 0.3, 2.2));
+      const e = change(arc(90), ellipseArrow({ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 20 }, deg * DEG, 2.2));
       const now = arcRatio(arcSpan(e)!);
       if (last !== null) expect(Math.abs(now / last - 1)).toBeLessThan(0.1);
       last = now;
