@@ -3,11 +3,11 @@
 
 import { Doc } from '../model';
 import { Renderer, withMeasure, pictureMeasure, pictureCharWidth, type TextMeasure } from './renderer';
-import { VectorContext, VecPath, Item, itemBounds } from './vector';
+import { VectorContext, VecPath, Item, itemBounds, mitersInside } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
 import { cropPicturesForSvg, itemsToSvg } from './svg';
-import { fxCanvas, hidesPart } from './picture-fx';
+import { fxCanvas, hidesPart, showsFx } from './picture-fx';
 
 export interface Picture {
   items: Item[];
@@ -34,7 +34,8 @@ export function recordPicture(doc: Doc, margin = 2, /** Change the renderer firs
   withMeasure(measure, () => r.drawDocument(ctx as unknown as CanvasRenderingContext2D, doc));
   const b = itemBounds(ctx.items);
   if (!b) return null;
-  return { items: ctx.items, box: { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin }, ...(ctx.missed ? { missed: ctx.missed } : {}) };
+  const box = mitersInside(ctx.items, { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin });
+  return { items: ctx.items, box, ...(ctx.missed ? { missed: ctx.missed } : {}) };
 }
 
 /** The picture as an EMF without the pictures (photos) in it: for where its pixels can't be read (no browser, or no time to wait). */
@@ -74,7 +75,7 @@ export function holdsCroppedPicture(doc: Doc): boolean {
  */
 export function unreadFxPictures(doc: Doc): number[] {
   // (a hidden one isn't drawn, so it isn't one left out: as the renderer's sortedShapes)
-  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && !s.hidden && !s.ole?.hidden && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
+  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && !s.hidden && !s.ole?.hidden && showsFx(s) && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
 }
 
 /**

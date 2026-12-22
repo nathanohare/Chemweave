@@ -2,6 +2,29 @@
 // answers, refuses (a structure too deep for it rejects the call with its reason) or is asked
 // again for the loose form.
 
+import type { Doc } from '../model';
+import { pushAll } from '../io/min-max';
+
+/**
+ * Structures gathered so that ones with atoms in the same and/or stereo group (&1 on two
+ * separate structures) are together: each set is written as one SMILES, whose &1 covers both.
+ * Written one by one, each would have an &1 of its own, two mixtures rather than one.
+ */
+export function withSharedStereo(doc: Doc, structures: readonly Set<number>[]): Set<number>[][] {
+  const sets: Set<number>[][] = [];
+  const at = new Map<string, number>();
+  for (const s of structures) {
+    const keys = new Set<string>();
+    for (const id of s) { const e = doc.atoms.get(id)?.enhStereo; if (e && e.type !== 'abs') keys.add(`${e.type}${e.group ?? 1}`); }
+    const met = [...new Set([...keys].map((k) => at.get(k)).filter((i): i is number => i !== undefined))].sort((a, b) => a - b);
+    const to = met[0] ?? sets.push([]) - 1;
+    for (const i of met.slice(1)) { pushAll(sets[to], sets[i]); sets[i] = []; for (const [k, v] of at) if (v === i) at.set(k, to); }
+    sets[to].push(s);
+    for (const k of keys) at.set(k, to);
+  }
+  return sets.filter((x) => x.length);
+}
+
 export interface CopySmilesSteps {
   /** The engine's SMILES for a molfile (`loose` keeps what can't be read strictly); null when it can't be read. */
   toSmiles(molblock: string, loose?: boolean): Promise<string | null>;

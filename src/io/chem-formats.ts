@@ -26,7 +26,7 @@
 
 import { sdTitle } from './sd-text';
 import { C4W_NS, cmlLabel, MAX_CML_LABEL } from './cml';
-import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
+import { Doc, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
@@ -42,7 +42,7 @@ import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, type RepeatGroup } from '../chem/polymer';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
-import { parseNoDoctype } from './xml';
+import { parseNoDoctype, xmlChars } from './xml';
 import { atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
@@ -3354,7 +3354,27 @@ function scaled(scene: FScene, bond: number, yDown = false): FScene {
   };
 }
 
-const att = (v: string | number) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const att = (v: string | number, instead?: string) => xmlChars(String(v), instead).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** A label as an attribute: a character XML has no place for becomes U+FFFD, as leaving it out of "D\u0001" would make the label deuterium. */
+// (and the space a vertical tab became at the end of "T\u000B", which a reader takes off, leaving tritium)
+const attLabel = (v: string) => att(/^\s*[DT]\s*$/.test(v) && v.length > 1 ? v.replace(/\s/g, '\ufffd') : v, '\ufffd');
+
+/** A molecule's N-oxides, sulfoxides and phosphine oxides drawn R3N→O as R3N⁺–O⁻, for plain CML, which has no dative bond (oxideBond in model.ts, for a file's atoms). */
+function chargedOxides(m: FMol): FMol {
+  if (!m.bonds.some((b) => b.dative)) return m;
+  const sums = bondSums(m.bonds), atoms = m.atoms.map((a) => ({ ...a }));
+  const gives = new Map<number, number>(), takes = new Map<number, number>();
+  for (const b of m.bonds) if (b.dative) { gives.set(b.a, (gives.get(b.a) ?? 0) + 1); takes.set(b.b, (takes.get(b.b) ?? 0) + 1); }
+  const bonds = m.bonds.map((b) => {
+    const from = m.atoms[b.a], to = m.atoms[b.b];
+    if (!b.dative || !['O', 'S', 'Se'].includes(to.sym) || [from, to].some((a) => a.charge || a.rad) || sums.get(b.b) || to.hCount || takes.get(b.b) !== 1
+      || gives.get(b.a)! > pairsToGive(elementNumber(from.sym) ?? 0, (sums.get(b.a) ?? 0) + (from.hCount ?? 0))) return b;
+    atoms[b.a].charge = (atoms[b.a].charge ?? 0) + 1;
+    atoms[b.b].charge = (atoms[b.b].charge ?? 0) - 1;
+    return { ...b, dative: undefined };
+  });
+  return { ...m, atoms, bonds };
+}
 
 /**
  * CML-style molecule XML (MRV and CML both use it), atoms numbered from `first`; `used` is how
@@ -3387,7 +3407,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     // (a "*" atom as Marvin's own "*", which RDKit's Marvin reader takes too: as R it would come back as an R)
     const el = z !== undefined ? a.sym : r || a.sym === 'R' ? 'R' : mrv ? (a.sym === '*' ? '*' : 'R') : 'Du';
     // (a label kept as an alias: Marvin's mrvAlias; in CML the atom's label)
-    const label = z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && !mrv ? `<label value="${att(a.sym)}"/>` : '';
+    const label = z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && !mrv ? `<label value="${attLabel(a.sym)}"/>` : '';
     // enhanced stereo as ChemAxon's mrvStereoGroup (abs, and1, or2), in plain CML too: CML has no mark of its own
     const enh = a.enh ? (a.enh.type === 'abs' ? 'abs' : `${a.enh.type}${a.enh.group ?? 1}`) : '';
     // CML's hydrogenCount (plain CML; Marvin works its own out): the hydrogens on an element, drawn ones included
@@ -3412,7 +3432,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       a.map && mrv ? ` mrvMap="${a.map}"` : '',
       // (hydrogens the drawing states, as Marvin's mrvValence: the atom's whole valence)
       mrv && a.hCount !== undefined && z !== undefined ? ` mrvValence="${a.hCount + Math.round(sums.get(i) ?? 0)}"` : '',
-      z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && mrv ? ` mrvAlias="${att(a.sym)}"` : '',
+      z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && mrv ? ` mrvAlias="${attLabel(a.sym)}"` : '',
       enh ? ` mrvStereoGroup="${enh}"` : '',
       attach,
     ].join('');
@@ -3451,7 +3471,7 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
     const inG = new Set(g.atoms);
     const near = bondIndicesAt(byAtom, inG);
     const bonded = near.some((j) => inG.has(m.bonds[j].a) !== inG.has(m.bonds[j].b));
-    lines.push(`${indent}  <molecule molID="${id}_${k + 1}" id="sg${first}_${k + 1}" role="SuperatomSgroup" title="${att(g.label)}">`, `${indent}    <atomArray>`);
+    lines.push(`${indent}  <molecule molID="${id}_${k + 1}" id="sg${first}_${k + 1}" role="SuperatomSgroup" title="${attLabel(g.label)}">`, `${indent}    <atomArray>`);
     g.atoms.forEach((i, j) => lines.push(atomXml(m.atoms[i], i, `${indent}      `, j === 0 && bonded ? ' sgroupAttachmentPoint="1"' : '')));
     lines.push(`${indent}    </atomArray>`);
     const inner = near.map((i) => [m.bonds[i], i] as const).filter(([b]) => inG.has(b.a) && inG.has(b.b));
@@ -3502,7 +3522,7 @@ export function writeMrvFile(doc: Doc): WrittenChem {
   for (const t of scene.texts) {
     const lines = t.text.split('\n');
     const w = maxOf(lines.map((l) => l.length)) * 0.3 + 0.2, h = lines.length * 0.5 + 0.1;
-    out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${t.text.replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
+    out.push(`  <MTextBox id="o${oid++}" fontScale="10.0" halign="CENTER" valign="TOP" autoSize="true"><Field name="text"><![CDATA[${xmlChars(t.text).replace(/]]>/g, ']]]]><![CDATA[>')}]]></Field><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y + h / 2)}"/><MPoint x="${fx(t.x + w / 2)}" y="${fx(t.y - h / 2)}"/><MPoint x="${fx(t.x - w / 2)}" y="${fx(t.y - h / 2)}"/></MTextBox>`);
   }
   out.push('</MDocument>', '</cml>');
   const notes = [...hiddenTextNote(got.hiddenText), ...bondNotes(scene.mols, true), ...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got), ...numberedLeftNote(got.numberedLeft, 'a Marvin file holds a count only on a group joined by two bonds or none'), ...unitLabelsNote(got.unitLabelsLeft, UNIT_UNCLEAR),
@@ -3520,7 +3540,7 @@ export function writeCmlFile(doc: Doc): WrittenChem {
   const scene = scaled(got.scene, 1.54);
   let next = 1, mid = 1;
   const firsts = new Map<FMol, number>();
-  const molXml = (m: FMol, ind: string) => { firsts.set(m, next); const s = cmlMoleculeXml(absMarked(m), `m${mid++}`, next, ind, false); next += s.used; return s.xml; };
+  const molXml = (m: FMol, ind: string) => { firsts.set(m, next); const s = cmlMoleculeXml(chargedOxides(absMarked(m)), `m${mid++}`, next, ind, false); next += s.used; return s.xml; };
   const out = ['<?xml version="1.0" encoding="UTF-8"?>', '<cml xmlns="http://www.xml-cml.org/schema">'];
   const inStep = scene.mols.filter((m) => m.role);
   let linked = 0;

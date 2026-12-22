@@ -490,7 +490,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     front: view.front, back: view.back, turn,
     conformer: conf,
     ...(all[conf].energy !== null ? { energy: all[conf].energy! } : {}),
-    method: 'MMFF94s+',
+    method: m.method ?? 'MMFF94s+',
     source: p.dihedral === undefined ? 'stable' : 'angle',
     // (drawn at the angle asked, its back groups not fanned apart; where a back group would sit on a
     // front one (an eclipsed angle: 0°, 120°, 240° for butane), they are fanned as the app fans an

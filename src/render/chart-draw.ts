@@ -893,11 +893,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       if (stackable) up.forEach((v, j) => (lower[j] = v));
       return { d, up, low };
     });
+    // (on a log axis zero is at minus infinity: an edge there runs along the axis' lowest value, which is
+    // the top of the plot when the axis is reversed, not always the bottom)
+    const edgeY = (v: number) => clampY(vAxis.log && !(v > 0) ? base : valAt(v), plot);
     for (const f of fills) {
       ctx.beginPath();
-      f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), clampY(valAt(v), plot)) : ctx.moveTo(catAt(j), clampY(valAt(v), plot))));
+      f.up.forEach((v, j) => (j ? ctx.lineTo(catAt(j), edgeY(v)) : ctx.moveTo(catAt(j), edgeY(v))));
       // (back along the bottom from the series' own last category: a shorter series ends where its values do)
-      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), clampY(stackable ? valAt(f.low[j]) : base, plot));
+      for (let j = f.up.length - 1; j >= 0; j--) ctx.lineTo(catAt(j), stackable ? edgeY(f.low[j]) : clampY(base, plot));
       ctx.closePath();
       ctx.fillStyle = stackable ? f.d.color : withAlpha(f.d.color, 0.75);
       (ctx as CanvasRenderingContext2D).fill();
@@ -1001,7 +1004,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
         const x = ptX(d, j);
         if (!Number.isFinite(v) || !Number.isFinite(x) || x < plot.x || x > plot.x + plot.w) return;
         ctx.moveTo(x, zeroY);
-        ctx.lineTo(x, clampY(Y(vAxis.frac(v)), plot));
+        ctx.lineTo(x, vAxis.log && !(v > 0) ? zeroY : clampY(Y(vAxis.frac(v)), plot));
       });
       ctx.stroke();
       ctx.setLineDash([]);
