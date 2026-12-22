@@ -76,7 +76,7 @@ type Place = 'base' | 'sub' | 'sup';
 
 /** The runs with those that go over the end of a paragraph cut there, so each is in one paragraph (for placesOf). */
 const byParagraph = (runs: readonly TextRun[]): readonly TextRun[] =>
-  runs.some((r) => r.raise) ? runs.flatMap((r) => (r.text.includes('\n') ? r.text.split(/(?<=\n)/).map((text) => ({ ...r, text })) : r)) : runs;
+  runs.some((r) => r.raise) ? runs.flatMap((r) => (r.text.includes('\n') ? (r.text.match(/[^\n]*\n|[^\n]+/g) ?? []).map((text) => ({ ...r, text })) : r)) : runs;
 
 /**
  * Where each run is set by hand: subscript or superscript, or lowered or raised (Word's Position) by a point
