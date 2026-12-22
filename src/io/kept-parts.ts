@@ -117,6 +117,11 @@ export interface KeptParts {
    */
   numbering?: { abs: { id: string; xml: string }[]; nums: { id: string; abs: string; xml: string }[] };
   trees?: KeptTree[];
+  /**
+   * Parts embedded in the text (w:altChunk, 17.17.2.1) that are not shown here (too much to show, or of a kind not
+   * read), by the key their stand-in in the text has (CHUNK_FIELD): written back in its place, with their w:altChunkPr.
+   */
+  chunks?: Record<string, { tree: KeptTree; pr?: string }>;
   docProps?: KeptProps;
   /**
    * The theme part as the file had it (Word and Excel), written back while the theme isn't changed
