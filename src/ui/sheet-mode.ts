@@ -378,7 +378,7 @@ export class SheetMode {
       },
       snap: (stroke, look) => {
         const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => ({ x: p.x / PT, y: p.y / PT }))) : [];
-        if (cells.length) this.edit('Highlight', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
+        if (cells.length) this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
         return cells.length > 0;
       },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),

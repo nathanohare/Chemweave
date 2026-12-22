@@ -44,7 +44,7 @@ import {
 import { DocPanel, parseLength, showLength, type DocBoxKey } from './doc-panel';
 import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
-import { FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
+import { closeHighlightMenu, FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
 import { pasteLacksText } from '../io/clipboard';
 import { DocFind } from './doc-find';
 import { findIn } from '../document/find';
@@ -1381,6 +1381,7 @@ export class DocumentMode {
     this.stopReading();
     t.document.listener = () => {};
     this.closeMenu();
+    closeHighlightMenu();
     this.notes.clear();
     this.finder.close(false);
   }
@@ -2806,8 +2807,10 @@ export class DocumentMode {
       },
       snap: (stroke, look) => {
         const f = this.file, t = f && highlightUnder(f.t, f.layout(), stroke, look.color, f.ed.track?.() ?? null);
-        if (t) change('Highlight', (d) => ({ ...d, t }));
-        return !!t;
+        if (!f || !t) return false;
+        const was = f.t;
+        change('Highlight', (d) => ({ ...d, t }));
+        return f.t !== was;
       },
       remove: (ids) => change('Erase Ink', (d) => removeInk(d, ids)),
       move: (ids, dx, dy) => change('Move', (d, lay) => moveInk(d, lay, ids, dx, dy)),

@@ -11,6 +11,9 @@ export const HIGHLIGHT_LOOK = '<span class="hl-ab" aria-hidden="true">ab</span><
 
 let close: (() => void) | null = null;
 
+/** Takes the menu away, where it is showing (its document or tab is going). */
+export function closeHighlightMenu(): void { close?.(); }
+
 /** Drops the menu down under `anchor` (or takes it away, when it is there already). `now` is the highlighting of the text in hand, `other` the color offered first for any other. */
 export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; other: string }, use: (c: string | undefined) => void): void {
   if (close) { close(); return; }

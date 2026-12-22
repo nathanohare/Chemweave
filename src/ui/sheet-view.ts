@@ -941,12 +941,28 @@ export class SheetView {
     return { row, col, dx: Math.max(0, (sheetX - this.cols.pos(col)) / this.zoom), dy: Math.max(0, (sheetY - this.rows.pos(row)) / this.zoom) };
   }
 
+  /** The column of the cell whose text shows at `x` in this cell: its own, or for an empty one that of a text to its left too long for its cell (as drawText runs it on). */
+  private spilledFrom(row: number, col: number, x: number): number {
+    const s = this.sheet!, empty = (c: number) => { const v = s.values.get(keyOf(row, c)); return (v === undefined || v === null || v === '') && !s.cell(row, c)?.structure && !s.mergeAt(row, c); };
+    let c = col;
+    while (c > 0 && col - c < 60 && empty(c)) c--; // bounded: 60 columns, as far as a text runs on
+    const v = s.values.get(keyOf(row, c)), style = s.shownStyleAt(row, c);
+    if (c === col || typeof v !== 'string' || !v || style?.wrap || style?.rotate || s.mergeAt(row, c)) return col;
+    const shown = formatValue(v, style?.numFmt);
+    if ((style?.align ?? shown.align) !== 'left') return col;
+    return x <= this.cols.pos(c) + 3 * this.zoom + this.textWidth(shown.text.replace(/\n/g, ' '), this.font(style)) ? c : col;
+  }
+
   /** The cells with something in them that a line on the sheet is over (its points evenly apart, in the sheet's own pixels), merged ones whole; none where less than half of it is over such cells. */
   cellsUnder(stroke: { x: number; y: number }[]): Range[] {
     const s = this.sheet, by = new Map<string, { area: Range; n: number }>();
-    if (!s) return [];
+    if (!s || stroke.length < 2) return [];
+    // (a chart, picture or shape is over the cells: a line on it is a mark on it)
+    const over = [...s.charts, ...this.objectsShown().filter((o) => !isSheetInk(o))].map((o) => ({ x: this.cols.pos(o.at.col) + o.at.dx * this.zoom, y: this.rows.pos(o.at.row) + o.at.dy * this.zoom, w: o.w * this.zoom, h: o.h * this.zoom }));
     for (const p of stroke) {
-      const { row, col } = this.anchorAt(p.x * this.zoom, p.y * this.zoom), area = s.mergeAt(row, col) ?? { r1: row, c1: col, r2: row, c2: col };
+      const x = p.x * this.zoom, y = p.y * this.zoom;
+      if (over.some((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) continue;
+      const { row, col: on } = this.anchorAt(x, y), col = this.spilledFrom(row, on, x), area = s.mergeAt(row, col) ?? { r1: row, c1: col, r2: row, c2: col };
       const key = `${area.r1},${area.c1}`, had = by.get(key);
       if (had) had.n++; else by.set(key, { area, n: 1 });
     }
@@ -956,10 +972,9 @@ export class SheetView {
     for (const { area, n } of by.values()) {
       const cell = s.cell(area.r1, area.c1);
       if (!cell?.structure && !s.shownText(area.r1, area.c1)) continue;
-      on += n;
       // (a corner only brushed past is not one it was drawn over)
       const w = this.cols.pos(area.c2 + 1) - this.cols.pos(area.c1), h = this.rows.pos(area.r2 + 1) - this.rows.pos(area.r1);
-      if ((n / stroke.length) * len * this.zoom >= Math.min(w, h, len * this.zoom) * 0.3) out.push(area);
+      if ((n / stroke.length) * len * this.zoom >= Math.min(w, h, len * this.zoom) * 0.3) { out.push(area); on += n; }
     }
     return on * 2 >= stroke.length ? out : [];
   }

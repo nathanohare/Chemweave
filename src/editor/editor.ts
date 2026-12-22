@@ -104,7 +104,7 @@ import {
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
   shapeOrder, portNear, shapePorts, isCurved, headBend, swapHalf, bezPoints,
 } from '../objects';
-import { alongStroke, cellsUnder, structureUnder, textUnder, type InkCell, type InkText } from '../design/ink-snap';
+import { alongStroke, onText, structureUnder, textsUnder, type InkPlace, type InkText } from '../design/ink-snap';
 import { defaultInkLooks, inkLine, inkShape, inkWidthPatch, isHighlighterInk, isInk, isPenInk, lineNear, thinLine, type InkLook, type InkLooks, type InkPen } from '../design/ink';
 import { freeformShape, smoothThrough, straightThrough } from '../design/freeform';
 import { bezFrom, fitPath, dragCurveAt, throughPoints, dragPathPoint, firstBend, reversePath, shapeBez, shapeOf, simplifyPath, smoothPath, type ArrowShape, insertJoin, joinIndexes, nearestOnPath, pathPoints, removeJoin, setJoin } from '../arrow-path';
@@ -1026,35 +1026,44 @@ export class Editor {
     this.changed();
   }
 
-  /** Snap to Text: a Highlighter stroke over text (of a text box or a table) or over atoms and bonds colors those, in one step; false where it is over neither. */
+  /** Snap to Text: a Highlighter stroke over text (of a text box, a shape or a table) or over atoms and bonds colors those, in one step; false where it is over neither. */
   private snapInk(path: Vec[], look: InkLook): boolean {
     const doc = this.doc, held = figureHeld(doc).locked, stroke = alongStroke(path, this.tol(1));
-    const at = (o: Vec, rot?: number) => stroke.map((p) => { const q = rot ? turnAbout(p, o, -rot) : p; return { x: q.x - o.x, y: q.y - o.y }; });
-    const color = (runs: TextRun[], t: InkText) => rt.applyStyle(runs, t.start, t.end, { highlight: look.color });
-    let best: { t: InkText; go: () => void } | null = null;
-    for (const c of doc.captions.values()) {
-      if (isHidden(c) || held.captions.has(c.id) || !c.runs.some((r) => r.text)) continue;
-      const t = textUnder(this.r.captionLayout(c), at(c, c.rot));
-      if (t && t.share >= (best?.t.share ?? 0)) best = { t, go: () => doc.updateCaption(c.id, { runs: color(c.runs, t) }) };
+    if (stroke.length < 2) return false;
+    type Place = InkPlace & { color: (t: InkText) => void };
+    const colored = (runs: TextRun[], t: InkText) => t.spans.reduce((r, [from, to]) => rt.applyStyle(r, from, to, { highlight: look.color }), runs);
+    // each text the stroke may be on, back to front, and which of its places a point is on
+    const texts: ((p: Vec) => Place | null)[] = [];
+    const lines = (place: Place) => { const on = onText(place, stroke); texts.push((p) => (on(p) ? place : null)); };
+    for (const { kind, ids: [id] } of stackItems(doc)) {
+      const c = kind === 'caption' ? doc.captions.get(id) : undefined, s = kind === 'shape' ? doc.shapes.get(id) : undefined;
+      if (c && !isHidden(c) && !held.captions.has(id) && c.runs.some((r) => r.text)) {
+        lines({ lay: this.r.captionLayout(c), to: (p) => { const q = c.rot ? turnAbout(p, c, -c.rot) : p; return { x: q.x - c.x, y: q.y - c.y }; }, color: (t) => doc.updateCaption(id, { runs: colored(c.runs, t) }) });
+      } else if (s?.text && this.shapePickable(id)) {
+        // (a shape turned over top to bottom has its text a half turn round: render/renderer.ts)
+        const g = this.r.geoText(s.flipV ? { ...s, flipH: !s.flipH, flipV: false } : s), text = s.text, turn = shapeTurn(s) + (s.flipV ? 180 : 0), mid = shapeMid(s);
+        if (g) lines({ lay: g.lay, to: (p) => { const q = turn ? turnAbout(p, mid, -turn) : p; return { x: q.x - g.x, y: q.y - g.y }; }, color: (t) => doc.updateShape(id, { text: { ...text, runs: colored(text.runs, t) } }) });
+      } else if (s?.table && this.shapePickable(id)) {
+        const table = s.table, lay = this.r.tableLayout(table), cells = new Map<string, Place | null>();
+        texts.push((p) => {
+          const part = partAt(table, lay, { x: p.x - s.x1, y: p.y - s.y1 });
+          if (!part) return null;
+          const key = JSON.stringify(part);
+          if (!cells.has(key)) {
+            const text = part === 'title' ? lay.title : part === 'notes' ? lay.notes : lay.cells[part.r]?.[part.c];
+            cells.set(key, text ? { lay: text.lay, cell: true, to: (q) => ({ x: q.x - s.x1 - text.x, y: q.y - s.y1 - text.y }), color: (t) => {
+              const now = doc.shapes.get(id)!.table!, was = partRuns(now, part);
+              this.updateTable(id, setPart(now, part, { runs: colored(was.runs, t), paras: was.paras }));
+            } } : null);
+          }
+          return cells.get(key) ?? null;
+        });
+      }
     }
-    for (const s of doc.shapes.values()) {
-      const table = s.table;
-      if (!table || !this.shapePickable(s.id)) continue;
-      const lay = this.r.tableLayout(table), cells = new Map<string, InkCell & { part: TablePart }>();
-      const got = cellsUnder(at({ x: s.x1, y: s.y1 }), (p) => {
-        const part = partAt(table, lay, p);
-        if (!part) return null;
-        const key = JSON.stringify(part), text = part === 'title' ? lay.title : part === 'notes' ? lay.notes : lay.cells[part.r]?.[part.c];
-        if (text && !cells.has(key)) cells.set(key, { part, ...text });
-        return cells.get(key) ?? null;
-      });
-      if (!got) continue;
-      const go = () => this.updateTable(s.id, got.reduce((t, { cell: { part }, t: on }) => { const was = partRuns(t, part); return setPart(t, part, { runs: color(was.runs, on), paras: was.paras }); }, table));
-      best = { t: got[0].t, go };
-    }
-    if (best) { doc.edit('Highlight', best.go); return true; }
-    // (Lock Structures is against moving them by mistake, not against this)
-    const hit = structureUnder(doc, stroke, look.width, doc.style.bondLength, (id) => atomPickable(doc, id));
+    texts.reverse();
+    const got = textsUnder(stroke, (p) => { for (const at of texts) { const place = at(p); if (place) return place; } return null; });
+    if (got) { doc.edit('Highlight', () => { for (const { place, t } of got) place.color(t); }); return true; }
+    const hit = structureUnder(doc, stroke, look.width, doc.style.bondLength, this.pickableAtom);
     if (!hit) return false;
     doc.edit('Highlight', () => {
       for (const id of hit.atoms) doc.updateAtom(id, { highlight: look.color });

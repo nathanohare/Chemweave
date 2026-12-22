@@ -5,7 +5,7 @@
 import type { Vec } from '../geom';
 import type { Doc } from '../model';
 import { offsetInLine, type LaidLine, type TextLayout } from '../text/layout';
-import { lineNear } from './ink';
+import { lineNear, thinLine } from './ink';
 
 /** More points than this along a stroke tell nothing more. */
 const MOST_POINTS = 2000;
@@ -30,8 +30,26 @@ export function alongStroke(pts: Vec[], step = 1): Vec[] {
   return out;
 }
 
-/** Text a stroke is over: from `start` up to `end`, and how much of the stroke is on it (0 to 1). */
-export interface InkText { start: number; end: number; share: number }
+/** Text a stroke is over: each stretch from its first character up to its end (more than one only where it runs across columns), and how much of the stroke is on it (0 to 1). */
+export interface InkText { spans: [number, number][]; share: number }
+
+/** The line of a text each of a stroke's points is on (-1: none), measured as the layout is; the nearest one's middle, where the lines' heights overlap. */
+function linesUnder(lay: TextLayout, stroke: Vec[], cell: boolean): (p: Vec) => number {
+  let y1 = Infinity, y2 = -Infinity;
+  for (const p of stroke) { y1 = Math.min(y1, p.y); y2 = Math.max(y2, p.y); }
+  const lines: { l: LaidLine; i: number }[] = [];
+  lay.lines.forEach((l, i) => { if (l.end > l.start && l.width > 0 && l.y + l.descent + 4 >= y1 && l.y - l.ascent - 4 <= y2) lines.push({ l, i }); });
+  return (p) => {
+    let best = -1, far = Infinity;
+    for (const { l, i } of lines) {
+      const m = Math.min(4, (l.ascent + l.descent) / 4);
+      if ((!cell && (p.x < l.x - m || p.x > l.x + l.width + m)) || p.y < l.y - l.ascent - m || p.y > l.y + l.descent + m) continue;
+      const d = Math.abs(p.y - (l.y + (l.descent - l.ascent) / 2));
+      if (d < far) { far = d; best = i; }
+    }
+    return best;
+  };
+}
 
 /**
  * The text under a stroke whose points are measured as the layout's are; null where less than half
@@ -41,54 +59,78 @@ export interface InkText { start: number; end: number; share: number }
  * row crosses the empty parts of its cells.
  */
 export function textUnder(lay: TextLayout, stroke: Vec[], cell = false): InkText | null {
+  const lineAt = linesUnder(lay, stroke, cell);
+  const by = new Map<number, { n: number; from: number; to: number }>(), seen: { i: number; x: number }[] = [];
   let y1 = Infinity, y2 = -Infinity;
-  for (const p of stroke) { y1 = Math.min(y1, p.y); y2 = Math.max(y2, p.y); }
-  const lines: { l: LaidLine; i: number; n: number; from: number; to: number }[] = [];
-  lay.lines.forEach((l, i) => { if (l.end > l.start && l.width > 0 && l.y + l.descent + 4 >= y1 && l.y - l.ascent - 4 <= y2) lines.push({ l, i, n: 0, from: Infinity, to: -Infinity }); });
-  if (!lines.length) return null;
-  let on = 0;
-  const seen: { at: number; x: number }[] = [];
   for (const p of stroke) {
-    // (the nearest line's middle, where the lines' heights overlap)
-    let best = -1, far = Infinity;
-    lines.forEach(({ l }, k) => {
-      const m = Math.min(4, (l.ascent + l.descent) / 4);
-      if ((!cell && (p.x < l.x - m || p.x > l.x + l.width + m)) || p.y < l.y - l.ascent - m || p.y > l.y + l.descent + m) return;
-      const d = Math.abs(p.y - (l.y + (l.descent - l.ascent) / 2));
-      if (d < far) { far = d; best = k; }
-    });
-    if (best < 0) continue;
-    const L = lines[best];
-    on++; L.n++; L.from = Math.min(L.from, p.x); L.to = Math.max(L.to, p.x);
-    seen.push({ at: best, x: p.x });
+    y1 = Math.min(y1, p.y); y2 = Math.max(y2, p.y);
+    const i = lineAt(p);
+    if (i < 0) continue;
+    const had = by.get(i);
+    if (had) { had.n++; had.from = Math.min(had.from, p.x); had.to = Math.max(had.to, p.x); } else by.set(i, { n: 1, from: p.x, to: p.x });
+    seen.push({ i, x: p.x });
   }
+  const on = seen.length;
   if (on * 2 < stroke.length || !on) return null;
-  const main = lines.reduce((a, b) => (b.n > a.n ? b : a));
-  let start: number, end: number;
-  if (main.n >= on * 0.7) { start = offsetInLine(lay, main.i, main.from); end = offsetInLine(lay, main.i, main.to); }
-  else {
-    const place = (s: { at: number; x: number }) => offsetInLine(lay, lines[s.at].i, s.x);
-    const a = place(seen[0]), b = place(seen[seen.length - 1]);
-    start = Math.min(a, b); end = Math.max(a, b);
+  // lines that follow one another go together; one the stroke never came near parts them (the rest of the column, between two columns)
+  const parts: number[][] = [];
+  let last = -1;
+  for (const i of [...by.keys()].sort((a, b) => a - b)) {
+    const apart = last >= 0 && lay.lines.slice(last + 1, i).some((l) => l.end > l.start && l.width > 0 && (l.y - l.ascent > y2 || l.y + l.descent < y1));
+    if (last < 0 || apart) parts.push([i]); else parts[parts.length - 1].push(i);
+    last = i;
   }
-  return end > start ? { start, end, share: on / stroke.length } : null;
+  const spans: [number, number][] = [];
+  for (const part of parts) {
+    const main = part.reduce((a, b) => (by.get(b)!.n > by.get(a)!.n ? b : a)), L = by.get(main)!;
+    const all = part.reduce((n, i) => n + by.get(i)!.n, 0);
+    let start = offsetInLine(lay, main, L.from), end = offsetInLine(lay, main, L.to);
+    if (L.n < all * 0.7) {
+      const mine = seen.filter((q) => part.includes(q.i)), at = [mine[0], mine[mine.length - 1]].map((q) => offsetInLine(lay, q.i, q.x));
+      start = Math.min(...at); end = Math.max(...at);
+    }
+    if (end > start) spans.push([start, end]);
+  }
+  return spans.length ? { spans, share: on / stroke.length } : null;
 }
 
-/** A cell of a table (or its title or notes): its text, and where that is laid out from. */
-export interface InkCell { lay: TextLayout; x: number; y: number }
-/** The text of a table's cells under a stroke; null where less than half of it is along any. `at` gives the cell a point is in, the same one each time. */
-export function cellsUnder<C extends InkCell>(stroke: Vec[], at: (p: Vec) => C | null): { cell: C; t: InkText }[] | null {
-  const by = new Map<C, Vec[]>();
+/** A text on the page: laid out, and a point of the page measured as its layout is. */
+export interface InkPlace { lay: TextLayout; to: (p: Vec) => Vec; /** A table's cell (or its title or notes): beside its text counts as on it. */ cell?: boolean }
+
+/** Whether a point is on a text's own lines, for `at` below: the stroke is that point's. */
+export function onText(place: InkPlace, stroke: Vec[]): (p: Vec) => boolean {
+  const lineAt = linesUnder(place.lay, stroke.map(place.to), !!place.cell);
+  return (p) => lineAt(place.to(p)) >= 0;
+}
+
+/**
+ * The texts under a stroke, each with what of it is; null where less than half of the stroke is along
+ * any. `at` gives the text a point is on, the front one where they overlap, and the same one each time.
+ */
+export function textsUnder<C extends InkPlace>(stroke: Vec[], at: (p: Vec) => C | null): { place: C; t: InkText }[] | null {
+  const by = new Map<C, { pts: Vec[]; x1: number; x2: number }>();
+  let on = 0;
   for (const p of stroke) {
     const c = at(p);
     if (!c) continue;
-    const q = { x: p.x - c.x, y: p.y - c.y }, had = by.get(c);
-    if (had) had.push(q); else by.set(c, [q]);
+    on++;
+    const had = by.get(c);
+    if (had) { had.pts.push(c.to(p)); had.x1 = Math.min(had.x1, p.x); had.x2 = Math.max(had.x2, p.x); } else by.set(c, { pts: [c.to(p)], x1: p.x, x2: p.x });
   }
-  let on = 0;
-  const out: { cell: C; t: InkText }[] = [];
-  for (const [cell, pts] of by) { const t = textUnder(cell.lay, pts, true); if (t) { out.push({ cell, t }); on += t.share * pts.length; } }
-  return out.length && on * 2 >= stroke.length ? out : null;
+  if (!on || on * 2 < stroke.length) return null;
+  const main = [...by.values()].reduce((a, b) => (b.pts.length > a.pts.length ? b : a));
+  const out: { place: C; t: InkText }[] = [];
+  let along = 0;
+  for (const [place, got] of by) {
+    const t = textUnder(place.lay, got.pts, place.cell);
+    if (!t) continue;
+    along += t.share * got.pts.length;
+    // (a text above or below, that an unsteady hand only brushed, is not one it was drawn along)
+    const mid = (got.x1 + got.x2) / 2;
+    if (!place.cell && got !== main && got.pts.length < on * 0.2 && mid > main.x1 && mid < main.x2) continue;
+    out.push({ place, t });
+  }
+  return out.length && along * 2 >= stroke.length ? out : null;
 }
 
 /**
@@ -98,9 +140,11 @@ export function cellsUnder<C extends InkCell>(stroke: Vec[], at: (p: Vec) => C |
  */
 export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLength: number, ok: (atom: number) => boolean): { atoms: number[]; bonds: number[] } | null {
   const near = bondLength * 0.12, r = near + width / 2;
+  // (its corners are enough for how near it comes, and some of its points for how much of it is by a structure: a long scribble over a large drawing is still quick)
+  const path = thinLine(stroke, near / 2), some = stroke.filter((_, i) => i % Math.ceil(stroke.length / 200) === 0);
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
   for (const p of stroke) { x1 = Math.min(x1, p.x - r); y1 = Math.min(y1, p.y - r); x2 = Math.max(x2, p.x + r); y2 = Math.max(y2, p.y + r); }
-  const over = (p: Vec) => p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2 && lineNear(stroke, width, p, near);
+  const over = (p: Vec) => p.x >= x1 && p.x <= x2 && p.y >= y1 && p.y <= y2 && lineNear(path, width, p, near);
   const atoms: number[] = [], bonds: number[] = [], ends: [Vec, Vec][] = [];
   for (const a of doc.atoms.values()) if (over(a) && ok(a.id)) { atoms.push(a.id); ends.push([a, a]); }
   for (const b of doc.bonds.values()) {
@@ -111,6 +155,6 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
     if (n > 5 && ok(b.a1) && ok(b.a2)) { bonds.push(b.id); ends.push([p, q]); }
   }
   if (!ends.length) return null;
-  const by = stroke.filter((p) => ends.some((e) => lineNear(e, width, p, near))).length;
-  return by * 2 >= stroke.length ? { atoms, bonds } : null;
+  const by = some.filter((p) => ends.some((e) => lineNear(e, width, p, near))).length;
+  return by * 2 >= some.length ? { atoms, bonds } : null;
 }

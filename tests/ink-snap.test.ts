@@ -13,6 +13,8 @@ import { boxTextTop, DocLayouter } from '../src/document/doc-layout';
 import { highlightUnder } from '../src/document/ink-highlight';
 import { parseRev } from '../src/document/revisions';
 import { readDocx, writeDocx } from '../src/io/docx';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { emptyTable, setPart } from '../src/table';
 import { layoutText } from '../src/text/layout';
 import { inkOptions } from '../src/ui/draw-tab';
@@ -39,7 +41,7 @@ describe('the text under a stroke', () => {
   const lay = layoutText({ runs: [{ text: 'The first line\nand the second\nthen a third' }], paras: [], justify: 'left' } as never, 10, measure);
   const text = 'The first line\nand the second\nthen a third';
   const at = (i: number) => lay.lines[i].y - 3;
-  const got = (pts: Vec[]) => { const t = textUnder(lay, alongStroke(pts)); return t && text.slice(t.start, t.end); };
+  const got = (pts: Vec[]) => { const t = textUnder(lay, alongStroke(pts)); return t && t.spans.map(([a, b]) => text.slice(a, b)).join(' | '); };
 
   it('is from one end of the stroke to the other, however the hand shook or went back', () => {
     expect(got([{ x: 20, y: at(0) }, { x: 45, y: at(0) }])).toBe('first');
@@ -114,6 +116,65 @@ describe('Snap to Text on a drawing', () => {
     expect([lit(d.doc.captions.get(t.c.id)!.runs).length, d.ink().length]).toEqual([0, 1]);
   });
 
+  it('highlights the words in a shape, turned over or not', () => {
+    for (const flipV of [undefined, true]) {
+      const d = drawing();
+      const s = made(d, () => d.doc.addShape({ kind: 'geo', geo: 'rect', x1: 100, y1: 100, x2: 300, y2: 160, text: { runs: [{ text: 'Workup' }] }, ...(flipV ? { flipV } : {}) } as never) as Shape);
+      const g = d.ed.r.geoText(s)!, l = g.lay.lines[0], y = flipV ? 260 - (g.y + l.y - 3) : g.y + l.y - 3;
+      d.stroke([{ x: g.x + l.x, y }, { x: g.x + l.x + l.width, y }]);
+      expect([lit(d.doc.shapes.get(s.id)!.text!.runs), d.ink().length]).toEqual([[`Workup:${YELLOW}`], 0]);
+      d.doc.undo();
+      expect(lit(d.doc.shapes.get(s.id)!.text!.runs)).toEqual([]);
+    }
+  });
+
+  it('highlights every text box along it, but not one above that it only brushed', () => {
+    const d = drawing(), t = words(d, 'One');
+    const w = t.w * 14 / 6, more = [w + 6, 2 * w + 12].map((dx) => made(d, () => d.doc.addCaption({ x: 100 + dx, y: 100, runs: [{ text: 'One' }] } as never)).id);
+    const above = made(d, () => d.doc.addCaption({ x: 100 + w, y: 86, runs: [{ text: 'One' }] } as never)).id;
+    const end = 100 + 3 * w + 12;
+    d.stroke([{ x: 100, y: t.y }, { x: 100 + w + 1, y: t.y }, { x: 100 + w + 2, y: 84 }, { x: 100 + w + 3, y: t.y }, { x: end, y: t.y }]);
+    expect([t.c.id, ...more, above].map((id) => lit(d.doc.captions.get(id)!.runs).length)).toEqual([1, 1, 1, 0]);
+    d.doc.undo();
+    expect([t.c.id, ...more].map((id) => lit(d.doc.captions.get(id)!.runs).length)).toEqual([0, 0, 0]);
+  });
+
+  it('colors the text in front, where a text box lies over a table', () => {
+    const d = drawing(), table = setPart(emptyTable(1, 1, 200), { r: 0, c: 0 }, { runs: [{ text: 'Underneath' }] });
+    const s = made(d, () => d.doc.addShape({ kind: 'table', x1: 90, y1: 85, x2: 290, y2: 115, table } as never) as Shape), t = words(d, 'Reflux for 2 h');
+    d.stroke([{ x: t.x, y: t.y }, { x: t.x + t.w, y: t.y }]);
+    expect([lit(d.doc.captions.get(t.c.id)!.runs), lit(d.doc.shapes.get(s.id)!.table!.rows[0][0].runs)]).toEqual([[`Reflux:${YELLOW}`], []]);
+  });
+
+  it('is saved with the text and the structure', () => {
+    const d = drawing(), t = words(d, 'Reflux for 2 h');
+    const id = made(d, () => d.doc.addAtom(100, 300).id), to = made(d, () => d.doc.addAtom(130, 300).id);
+    made(d, () => d.doc.addBond(id, to));
+    d.stroke([{ x: t.x, y: t.y }, { x: t.x + t.w, y: t.y }]);
+    d.stroke([{ x: 100, y: 300 }, { x: 130, y: 300 }]);
+    const back = readCdxml(writeCdxml(d.doc)).doc;
+    expect(lit([...back.captions.values()][0].runs)).toEqual([`Reflux:${YELLOW}`]);
+    expect([[...back.atoms.values()].map((a) => a.highlight), [...back.bonds.values()].map((b) => b.highlight)]).toEqual([[YELLOW, YELLOW], [YELLOW]]);
+  });
+
+  it('is quick for a long scribble over a very large drawing', () => {
+    const doc = new Doc();
+    doc.edit('Setup', () => { for (let i = 0; i < 4000; i++) doc.addAtom((i % 80) * 14, Math.floor(i / 80) * 14); });
+    const pts: Vec[] = Array.from({ length: 100 }, (_, k) => ({ x: k % 2 ? 1106 : 0, y: k * 7 }));
+    const t0 = performance.now(), got = structureUnder(doc, alongStroke(pts), 12, 14.4, () => true)!;
+    expect(got.atoms.length).toBeGreaterThan(3000);
+    expect(performance.now() - t0).toBeLessThan(1500);
+  });
+
+  it('leaves structures alone while they are locked, and a dot is a dot', () => {
+    const d = drawing();
+    const ids = [0, 1].map((k) => made(d, () => d.doc.addAtom(100 + k * 30, 300).id));
+    d.stroke([{ x: 100, y: 300 }]);
+    d.ed.structuresLocked = true;
+    d.stroke([{ x: 100, y: 300 }, { x: 130, y: 300 }]);
+    expect(ids.map((i) => d.doc.atoms.get(i)!.highlight)).toEqual([undefined, undefined]);
+  });
+
   it('highlights a row of a table, cell by cell, in one step', () => {
     const d = drawing();
     let table = emptyTable(2, 3, 60);
@@ -179,6 +240,39 @@ describe('Snap to Text in a document', () => {
     expect(inBox.kind === 'textbox' && lit(inBox.runs)).toEqual([`In:${YELLOW}`]);
   });
 
+  it('draws on a picture, a chart or a drawing, in the text or over it', () => {
+    const pic = (float?: unknown) => ({ kind: 'picture', src: 'data:image/png;base64,', w: 200, h: 100, ...(float ? { float } : {}) });
+    const t = doc([{ text: 'Text ', size: 12 }, { text: '\uFFFC', size: 12, obj: 1 }, { text: ' and more text\nBelow it\n', size: 12 }, { text: '\uFFFC', size: 12, obj: 2 }], { 1: pic(), 2: pic({ wrap: 'front', xFrom: 'page', yFrom: 'page', x: 60, y: 160 }) });
+    const lay = layouter().layout(t);
+    for (const id of [1, 2]) {
+      const at = lay.objects.find((o) => o.id === id)!;
+      expect(highlightUnder(t, lay, line(at.x + 10, at.y + 50, at.x + 190, at.y + 50), YELLOW, null)).toBeNull();
+      expect(highlightUnder(t, lay, line(at.x + 10, at.y + at.h - 3, at.x + 190, at.y + at.h - 3), YELLOW, null)).toBeNull();
+    }
+  });
+
+  it('colors the text in front: a text box over a table, the text over a box behind it', () => {
+    const table = setPart(emptyTable(1, 1, 300), { r: 0, c: 0 }, { runs: [{ text: 'Underneath the box here', size: 12 }] });
+    const box = (wrap: string, x: number, y: number) => ({ kind: 'textbox', runs: [{ text: 'In the box', size: 12 }], w: 200, h: 40, float: { wrap, xFrom: 'page', yFrom: 'page', x, y } });
+    const base = doc([{ text: 'Some words of text\n', size: 12 }, { text: '\uFFFC', size: 12, obj: 1 }, { text: '\n', size: 12 }, { text: '\uFFFC\uFFFC', size: 12, obj: 2 }], { 1: { kind: 'table', table }, 2: box('front', 0, 0) });
+    const first = layouter().layout(base), row = first.tables.get(1)!.rows[0], body = first.text.lines[0];
+    const over = doc(base.runs, { 1: base.objects[1], 2: box('front', row.x, row.y - 6) }), lay = layouter().layout(over);
+    const at = lay.objects.find((x) => x.id === 2)!, l = lay.boxes.get(2)!.lines[0], y = boxTextTop({}, at, lay.boxes.get(2)!) + l.y - 3;
+    const got = highlightUnder(over, lay, line(at.x + 7.2 + l.x, y, at.x + 7.2 + l.x + l.width, y), YELLOW, null)!;
+    const o = got.objects[2], u = got.objects[1];
+    expect([o.kind === 'textbox' && lit(o.runs).length, u.kind === 'table' && lit(u.table.rows[0][0].runs).length]).toEqual([1, 0]);
+    const under = doc(base.runs, { 1: base.objects[1], 2: box('behind', body.x, body.y - 20) }), lay2 = layouter().layout(under), b = lay2.text.lines[0];
+    expect(lit(highlightUnder(under, lay2, line(b.x, b.y - 3, b.x + b.width, b.y - 3), YELLOW, null)!.runs)).toHaveLength(1);
+  });
+
+  it('colors only what is under it, where it runs across two columns', () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `Line ${i} of it`), lay = layoutText({ runs: [{ text: lines.join('\n') }], paras: [], justify: 'left' } as never, 10, measure);
+    // (the second twenty lines beside the first)
+    const two = { ...lay, lines: lay.lines.map((l, i) => (i < 20 ? l : { ...l, y: lay.lines[i - 20].y, x: l.x + 200, pieces: l.pieces.map((g) => ({ ...g, x: g.x + 200 })) })) };
+    const y = lay.lines[3].y - 3, got = textUnder(two, line(0, y, 60, y).concat(line(200, y, 260, y)))!;
+    expect(got.spans.map(([a, b]) => lines.join('\n').slice(a, b))).toEqual(['Line 3 of it', 'Line 23 of it'.slice(0, 12)]);
+  });
+
   it('is a tracked change of formatting while changes are tracked, and one step of Undo on the page', async () => {
     const { dm, f } = await docMode({ runs: [{ text: 'Stir the mixture', size: 12 }] }, { ink: { tool: () => 'highlighter', always: () => null, look: () => LOOK, snap: () => true, stop: () => {}, changed: () => {} } });
     const l = f.layout().text.lines[0], host = (dm.pageInk as unknown as { host: PageInkHost }).host;
@@ -207,6 +301,21 @@ describe('Snap to Text on a sheet', () => {
     // (just past the edge of the next cell is not over it, and empty cells are drawn on)
     expect(view.cellsUnder(line(a.x + 4, a.y, b.x + 3, b.y))).toEqual([{ r1: 1, c1: 0, r2: 1, c2: 0 }]);
     expect(view.cellsUnder(line(e.x + 4, e.y, e.x + 60, e.y))).toEqual([]);
+    expect(view.cellsUnder([{ x: a.x + 4, y: a.y }])).toEqual([]);
+  });
+
+  it('knows a long text that runs on over the empty cells beside it, and leaves the cells under a chart', () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    const view = new SheetView(root, new Proxy({} as Partial<SheetViewHost>, { get: () => () => false }) as SheetViewHost);
+    const wb = new Workbook(), s = wb.sheets[0], W = DEFAULT_COL_W, y = 1.5 * DEFAULT_ROW_H;
+    s.setInput(1, 0, 'A long title that runs on over the columns beside it');
+    view.show(wb, null);
+    expect(view.cellsUnder(line(4, y, 3 * W, y))).toEqual([{ r1: 1, c1: 0, r2: 1, c2: 0 }]);
+    s.setInput(1, 1, 'Stop');
+    expect(view.cellsUnder(line(W + 4, y, 2 * W - 4, y))).toEqual([{ r1: 1, c1: 1, r2: 1, c2: 1 }]);
+    s.charts = [{ id: 1, kind: 'column', at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 300, h: 200 } as never];
+    expect(view.cellsUnder(line(4, y, 2 * W, y))).toEqual([]);
   });
 });
 
