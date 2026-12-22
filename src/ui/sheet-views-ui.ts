@@ -47,7 +47,7 @@ export class SheetViews {
     const s = this.view.sheet;
     if (!s) return;
     const shown = s.viewOpts?.[what] !== false;
-    this.set(what === 'gridlines' ? (shown ? 'Hide gridlines' : 'Show gridlines') : (shown ? 'Hide headings' : 'Show headings'), { [what]: shown ? false : undefined });
+    this.set(what === 'gridlines' ? (shown ? 'Hide Gridlines' : 'Show Gridlines') : (shown ? 'Hide Headings' : 'Show Headings'), { [what]: shown ? false : undefined });
   }
 
   toggleFormulaBar(): void {

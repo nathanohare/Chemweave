@@ -114,6 +114,8 @@ export interface SheetViewHost {
   dropDown?(r: number, c: number, at: { x: number; y: number }): void;
   /** Typing broke a cell's data validation rule: what to do about it. */
   invalid?(rule: Validation, text: string): Promise<'retry' | 'keep' | 'cancel'>;
+  /** The file's name, for &[File] in the headers and footers Page Layout view shows. */
+  fileName?(): string;
   /** Page Layout view: a header or footer was double-clicked (open the Header and Footer window). */
   headerFooter?(): void;
   /** Escape or an edit cancelled a pending copy or cut. */
@@ -223,6 +225,16 @@ export function tintPieces(outer: TintBox, hole: TintBox): TintBox[] {
 type Floating = { at: Chart['at']; w: number; h: number };
 
 const HANDLE = 7;
+/** How many texts' line counts are kept (linesOf). */
+const MAX_LINE_COUNTS = 100_000;
+/** Do two states of a chart look the same (all but where it sits on the sheet)? */
+function samePicture(a: Chart, b: Chart): boolean {
+  if (a === b) return true;
+  const names = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof Chart)[]);
+  names.delete('at');
+  return [...names].every((k) => a[k] === b[k]);
+}
+
 /** The room beside a cell's text, in pixels at 100%: more with an indent. */
 const textPad = (style: CellStyle | undefined, align: string | undefined): number => 3 + (align === 'center' ? 0 : 9 * (style?.indent ?? 0));
 /** Letters and signs that reach under the baseline (in a lowered part of a cell's text). */
@@ -282,6 +294,8 @@ export class SheetView {
   private pendingPictures = false;
   /** Point mode: a reference put in a formula by clicking, replaced as the pointer moves. */
   private pointRef: { start: number; end: number } | null = null;
+  /** The cell that reference was clicked at: Shift+click extends it from there. */
+  private pointFrom: Cursor = { r: 0, c: 0 };
   /** The chart picked (by its id), on the sheet showing. */
   chartSel: number | null = null;
   /** A chart being dragged, drawn in place of the saved one until the drag ends. */
@@ -306,7 +320,7 @@ export class SheetView {
   readonly noteLayer: HTMLDivElement;
   /** Data > Circle Invalid Data: red rings round cells that break their rules, until cleared. */
   circleInvalid = false;
-  private circles: { gen: number; sheet: Sheet; rules: Validation[]; cells: { row: number; col: number }[] } | null = null;
+  private circles: { gen: number; sheet: Sheet; rules: Validation[]; merges: Range[]; cells: { row: number; col: number; block: Range | null }[] } | null = null;
   /** The cell with a note the pointer is over. */
   private hovered: Cursor | null = null;
   /** An alert about typing that broke a rule is showing. */
@@ -411,6 +425,8 @@ export class SheetView {
     this.chartSel = null;
     this.objSel = null;
     this.chartCache.clear();
+    this.lineCounts.clear();
+    this.lineCountsKept = 0;
     this.wb = wb;
     this.copied = null;
     if (state) {
@@ -536,7 +552,7 @@ export class SheetView {
       // (as Excel does, a merged cell doesn't fit its row: its text isn't wrapped at its first column's width)
       if (s.mergeAt(row, col)) return 0;
       const w = (s.colWidths.get(col) ?? DEFAULT_COL_W) - 2 * textPad(style, style.align);
-      const lines = this.wrapLines(s.shownText(row, col), this.font(style, 1), w).length;
+      const lines = this.linesOf(s.shownText(row, col), this.font(style, 1), w);
       h = lines * this.lineHeight(style) + 6;
     } else if (style?.rotate && c.input) {
       if (s.mergeAt(row, col)) return 0;
@@ -557,9 +573,35 @@ export class SheetView {
     return h;
   }
 
+  /**
+   * How many lines texts take, by the font and width they were wrapped at: every edit, zoom step and
+   * long scroll lays the rows out again, and most texts are as they were.
+   */
+  private lineCounts = new Map<string, Map<string, number>>();
+  private lineCountsKept = 0;
+  /** The width of a few letters in each font as it measures now: a font that arrives later measures otherwise, so its counts are made again. */
+  private fontMark = new Map<string, number>();
+
+  private linesOf(text: string, font: string, width: number): number {
+    let mark = this.fontMark.get(font);
+    if (mark === undefined) this.fontMark.set(font, mark = this.textWidth('Hamburg 0123', font));
+    const look = `${width}|${mark}|${font}`;
+    let kept = this.lineCounts.get(look);
+    const known = kept?.get(text);
+    if (known !== undefined) return known;
+    const n = this.wrapLines(text, font, width).length;
+    // (dragging a border wraps a column at every width it passes: they aren't all kept)
+    if (this.lineCountsKept >= MAX_LINE_COUNTS) { this.lineCounts.clear(); this.lineCountsKept = 0; kept = undefined; }
+    if (!kept) this.lineCounts.set(look, kept = new Map());
+    kept.set(text, n);
+    this.lineCountsKept++;
+    return n;
+  }
+
   /** The height a row needs for its structures and wrapped text (null: the standard height). */
   autoHeights(s: Sheet): Map<number, number> {
     const out = new Map<number, number>();
+    this.fontMark.clear();
     const add = (row: number, h: number) => { if (h > DEFAULT_ROW_H) out.set(row, Math.min(MAX_AUTO_ROW, Math.max(out.get(row) ?? 0, Math.ceil(h)))); };
     const d = this.autoDrag;
     if (d && d.sheet === s && d.edits === this.wb!.edits) {
@@ -891,6 +933,7 @@ export class SheetView {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, vw, vh);
     this.pendingPictures = false;
+    this.dropPictures();
     let budget = { n: 6 };
     const regions = this.regions();
     for (const g of regions) {
@@ -1061,9 +1104,10 @@ export class SheetView {
     const dpr = window.devicePixelRatio || 1;
     const scale = this.zoom * dpr;
     // (the values of every sheet, as worked out: chemistry answers arriving change them without an edit)
-    const key = `${this.wb!.edits}|${scale}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
+    const key = `${s.uid}|${this.wb!.edits}|${scale}|${this.wb!.sheets.map((x) => `${x.values.size}.${x.valuesGen}`).join(',')}`;
     const got = this.chartCache.get(c.id);
-    if (got && got.chart === c && got.key === key && got.hits) return got;
+    // (moved, by dragging or an arrow key, it is the same picture somewhere else)
+    if (got && got.key === key && got.hits && samePicture(got.chart, c)) { got.chart = c; return got; }
     const canvas = got?.canvas ?? document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(c.w * scale));
     canvas.height = Math.max(1, Math.round(c.h * scale));
@@ -1074,6 +1118,13 @@ export class SheetView {
     const entry = { key, chart: c, canvas, hits };
     this.chartCache.set(c.id, entry);
     return entry;
+  }
+
+  /** Let go of the pictures of charts no longer in the workbook (deleted, or undone). */
+  private dropPictures(): void {
+    if (!this.chartCache.size) return;
+    const there = new Set(this.wb!.sheets.flatMap((x) => x.charts.map((c) => c.id)));
+    for (const id of [...this.chartCache.keys()]) if (!there.has(id)) this.chartCache.delete(id);
   }
 
   /** The fitted lines and plot area of a chart as last drawn (for the side panel). */
@@ -1968,7 +2019,7 @@ export class SheetView {
     const ps = s.pageSetup, ctx = this.ctx, m = pg.margins;
     const first = ps?.differentFirst && page === (ps.firstPage ?? 1);
     const head = first ? ps?.firstHeader : ps?.header, foot = first ? ps?.firstFooter : ps?.footer;
-    const hf = { page, pages, sheet: s.name, file: '', date: new Date() };
+    const hf = { page, pages, sheet: s.name, file: this.host.fileName?.() ?? '', date: new Date() };
     ctx.save();
     ctx.font = `${(11 * 96) / 72 * this.zoom}px ${CELL_FONT}`;
     ctx.fillStyle = '#3a414d';
@@ -2785,12 +2836,12 @@ export class SheetView {
     // level buttons
     if (this.OW && x < this.OW && y >= this.HH - OUTLINE_STEP - 1 && y < this.HH) {
       const n = Math.floor((x - 3) / OUTLINE_STEP) + 1;
-      if (n >= 1 && n <= maxLevel(s, 'row') + 1) act(`Show row level ${n}`, () => showLevel(s, 'row', n));
+      if (n >= 1 && n <= maxLevel(s, 'row') + 1) act(`Show Row Level ${n}`, () => showLevel(s, 'row', n));
       return true;
     }
     if (this.OH && y < this.OH && x >= this.HW - OUTLINE_STEP - 1 && x < this.HW) {
       const n = Math.floor((y - 3) / OUTLINE_STEP) + 1;
-      if (n >= 1 && n <= maxLevel(s, 'col') + 1) act(`Show column level ${n}`, () => showLevel(s, 'col', n));
+      if (n >= 1 && n <= maxLevel(s, 'col') + 1) act(`Show Column Level ${n}`, () => showLevel(s, 'col', n));
       return true;
     }
     // a group's button
@@ -3444,7 +3495,7 @@ export class SheetView {
         const start = carry ? t.c : a.c;
         this.move(0, dc);
         this.tabStart = { sheet: this.sheet!, c: start, at: { ...this.sel.active } };
-      } else if (dr === 1 && carry) this.selectCell(a.r + 1, t.c);
+      } else if (dr === 1 && carry) this.selectCell(this.step(a, 1, 0).r, t.c);
       else this.move(dr, dc);
       return;
     }
@@ -3537,6 +3588,17 @@ export class SheetView {
     this.host.typing(inp.value);
   }
 
+  /**
+   * The block a formula is given for cells pointed at from one to another: as wide as the merged cells
+   * it touches. A merged cell alone is its first cell, which holds its value.
+   */
+  private pointed(from: Cursor, to: Cursor): Range {
+    const s = this.sheet!;
+    const r = growToMerges(s, { r1: from.r, c1: from.c, r2: to.r, c2: to.c });
+    const m = s.mergeAt(from.r, from.c);
+    return m && sameRange(m, r) ? { r1: m.r1, c1: m.c1, r2: m.r1, c2: m.c1 } : r;
+  }
+
   // ---------------------------------------------------------------- keys
 
   private onInputKey(e: KeyboardEvent): void {
@@ -3571,6 +3633,8 @@ export class SheetView {
       this.commitEdit(dr, dc);
       return;
     }
+    // (Shift alone is on its way to a Shift+click, which extends the reference just put in)
+    if (/^(?:Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(k)) return;
     this.pointRef = null;
   }
 
@@ -3778,8 +3842,10 @@ export class SheetView {
     const h = this.hit(x, y);
     if (this.pointing() && h.where === 'cell') {
       this.scroller.setPointerCapture(e.pointerId);
-      this.drag = { kind: 'point', pointer: e.pointerId, start: { r: h.r, c: h.c } };
-      this.putRef({ r1: h.r, c1: h.c, r2: h.r, c2: h.c });
+      // Shift+click goes on from the cell clicked before, as in Excel
+      if (!e.shiftKey || !this.pointRef) this.pointFrom = { r: h.r, c: h.c };
+      this.drag = { kind: 'point', pointer: e.pointerId, start: this.pointFrom };
+      this.putRef(this.pointed(this.pointFrom, h));
       this.input.focus();
       return;
     }
@@ -3936,7 +4002,7 @@ export class SheetView {
         break;
       }
       case 'point': {
-        this.putRef(normRange({ r1: d.start.r, c1: d.start.c, r2: h.r, c2: h.c }));
+        this.putRef(this.pointed(d.start, h));
         break;
       }
     }
@@ -4021,7 +4087,9 @@ export class SheetView {
       wb.edit(p.kind === 'col' ? 'Column Width' : 'Row Height', () => {
         // with several whole columns (or rows) selected, they all get the new size
         for (const [from, to] of lines) for (let i = from; i <= to; i++) {
-          if (p.kind === 'col') s.setColWidth(i, p.size);
+          // (dragged shut, it is hidden, and has its size again when it is shown)
+          const shut = Math.round(p.size) === 0;
+          if (p.kind === 'col') { if (shut) s.setColHidden(i, true); else s.setColWidth(i, p.size); } else if (shut) s.setRowHidden(i, true);
           else s.setRowHeight(i, p.size);
         }
       }, this.place());
@@ -4189,7 +4257,8 @@ export class SheetView {
       const text = s.shownText(r, index);
       let most = 0;
       for (const line of style?.wrap ? text.split('\n') : [text]) most = Math.max(most, chem ? this.piecesWidth(line, style) / this.zoom : this.textWidth(line, this.font(style, 1)));
-      return most + 10;
+      // (and the room drawText leaves at its sides, more with an indent)
+      return most + 4 + 2 * textPad(style, style?.align);
     };
     for (const k of s.keysIn({ r1: 0, c1: index, r2: Math.max(0, s.lastRow), c2: index })) {
       const r = rowOf(k);
@@ -4508,8 +4577,9 @@ export class SheetView {
   private drawCircles(regions: Region[]): void {
     const s = this.sheet!;
     if (!this.circleInvalid || !s.validations.length || !regions.length) return;
-    if (!this.circles || this.circles.gen !== s.valuesGen || this.circles.sheet !== s || this.circles.rules !== s.validations) {
-      this.circles = { gen: s.valuesGen, sheet: s, rules: s.validations, cells: invalidCells(s, this.wb!.validationHost(s)) };
+    if (!this.circles || this.circles.gen !== s.valuesGen || this.circles.sheet !== s || this.circles.rules !== s.validations || this.circles.merges !== s.merges) {
+      const cells = invalidCells(s, this.wb!.validationHost(s)).map((x) => ({ ...x, block: s.merges.length ? s.mergeAt(x.row, x.col) : null }));
+      this.circles = { gen: s.valuesGen, sheet: s, rules: s.validations, merges: s.merges, cells };
     }
     const ctx = this.ctx;
     ctx.save();
@@ -4518,7 +4588,9 @@ export class SheetView {
     ctx.clip();
     ctx.strokeStyle = '#e02020';
     ctx.lineWidth = 1.6;
-    for (const { row, col } of this.circles.cells) {
+    for (const { row, col, block } of this.circles.cells) {
+      // (there can be thousands, most of them out of view)
+      if (!regions.some((g) => row <= g.r2 && (block?.r2 ?? row) >= g.r1 && col <= g.c2 && (block?.c2 ?? col) >= g.c1)) continue;
       if (s.hiddenRows.has(row) || s.hiddenCols.has(col)) continue;
       const rect = this.cellRect(row, col);
       if (!rect) continue;
