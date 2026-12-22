@@ -177,7 +177,7 @@ describe('a paste into a text box after a drawing the browser would not put on t
     let onPaste: (e: Event) => void = () => {};
     runnable(mainBody("window.addEventListener('paste', (e) => {", '\n});\n'), '0', {
       window: { addEventListener: (_: string, f: (e: Event) => void) => { onPaste = f; } }, pasteTarget: () => 'none', isTyping: () => true, siActive: () => false, sheetActive: () => false, docActive: () => false,
-      fieldPasteNeedsText: () => false, nativeClipboard: false, copyWasRefused: clip.copyWasRefused, modalWindowOpen: () => false, flash: (m: string) => said.push(m), NO_TEXT_IN_DRAWING: (clip as { NO_TEXT_IN_DRAWING?: string }).NO_TEXT_IN_DRAWING,
+      fieldPasteNeedsText: () => false, nativeClipboard: false, copyWasRefused: clip.copyWasRefused, modalWindowOpen: () => false, keyNotForPage: () => false, flash: (m: string) => said.push(m), NO_TEXT_IN_DRAWING: (clip as { NO_TEXT_IN_DRAWING?: string }).NO_TEXT_IN_DRAWING,
     });
     document.body.addEventListener('paste', onPaste);
     const paste = (el: Element, text: string) => {
