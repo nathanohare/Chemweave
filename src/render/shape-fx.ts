@@ -86,6 +86,12 @@ function grownArea(area: MP, g: number): MP {
   return polygonClipping.union(area, ...solid, ...pieces);
 }
 
+/** The part of an area inside another. */
+function within(a: MP, b: MP): MP {
+  if (!a.length) return a;
+  try { return polygonClipping.intersection(a, b); } catch { return []; }
+}
+
 /** How a bevel of each kind lights up: the light and dark edges' strength, and how gently they fade inward (steps). */
 const BEVEL_LOOK: Record<BevelKind, { light: number; dark: number; steps: number; inset?: boolean }> = {
   circle: { light: 0.5, dark: 0.3, steps: 6 },
@@ -194,15 +200,23 @@ export function shapeFx(s: Shape, polys: Vec[][], colour: string, width = s.line
     for (const p of polys) for (const v of p) { x1 = Math.min(x1, v.x); x2 = Math.max(x2, v.x); y1 = Math.min(y1, v.y); y2 = Math.max(y2, v.y); }
     const w = Math.min(s.bevel.w, (x2 - x1) / 2, (y2 - y1) / 2);
     // the edge splits at the line from bottom left to top right through the middle: light above it, dark below
-    const d = { x: Math.SQRT1_2, y: Math.SQRT1_2 }, k = ((x1 + x2) / 2) * d.x + ((y1 + y2) / 2) * d.y;
+    const d = { x: Math.SQRT1_2, y: Math.SQRT1_2 };
+    // (each side as an area the band is cut to, not the band's inner and outer outlines cut one by one:
+    // those would share an edge right across the flat face, which shows there as a thin line)
+    const mid = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, far = 2 * (x2 - x1 + y2 - y1 + 1);
+    const sideOf = (way: 1 | -1): MP => {
+      const a = { x: mid.x + d.y * far, y: mid.y - d.x * far }, b = { x: mid.x - d.y * far, y: mid.y + d.x * far }, out = { x: d.x * way * far, y: d.y * way * far };
+      const ring = [a, b, { x: b.x + out.x, y: b.y + out.y }, { x: a.x + out.x, y: a.y + out.y }];
+      return polysMP([way > 0 ? ring : ring.reverse()]);
+    };
+    const lit = sideOf(-1), shaded = sideOf(1);
     let outer = area;
     for (let i = 1; i <= look.steps; i++) {
       const inner = offsetArea(area, -(w * i) / look.steps);
-      const band = regionOf(minus(outer, inner));
+      const band = minus(outer, inner);
       // strongest at the edge (or, set in, at the inside of the edge), fading across the bevel
       const t = look.steps === 1 ? 1 : look.inset ? i / look.steps : 1 - (i - 1) / look.steps;
-      const top = band.map((r) => clipHalf(r, { x: -d.x, y: -d.y }, -k)).filter((r) => r.length > 2);
-      const bottom = band.map((r) => clipHalf(r, d, k)).filter((r) => r.length > 2);
+      const top = regionOf(within(band, lit)), bottom = regionOf(within(band, shaded));
       const light = look.inset ? bottom : top, dark = look.inset ? top : bottom;
       if (light.length) out.over.push({ region: light, colour: rgba('#ffffff', look.light * t * solid) });
       if (dark.length) out.over.push({ region: dark, colour: rgba('#000000', look.dark * t * solid) });

@@ -1878,6 +1878,12 @@ export class Player {
     return true;
   }
 
+  /** Show the view another window is looking round at (presenter view's to the audience's), or, for null, glide back to the show. */
+  lookAt(view: Rect | null): void {
+    if (!view) this.lookBack();
+    else if ([view.x1, view.y1, view.x2, view.y2].every(Number.isFinite) && view.x2 > view.x1 && this.lookRound()) this.setFreeView(view);
+  }
+
   /** Glide back from looking round to where the show was. False when not looking round. */
   lookBack(): boolean {
     if (!this.free || this.free.back) return false;

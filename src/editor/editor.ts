@@ -67,6 +67,7 @@ import { fillRings, refitRingFills, ringFillsOn } from '../chem/ring-fill';
 import { removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplicitHydrogens, type MethylStyle } from '../chem/hydrogens';
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
+import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, type GroupSizing, type GroupText } from './group-scale';
 import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
@@ -95,7 +96,7 @@ import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFra
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -424,6 +425,8 @@ interface Drag {
   arrow0?: Arrow;
   /** A text box being resized by a handle (Slides, Design): its frame and place when the drag began. */
   capFrom?: { frame: Rect; x: number; y: number };
+  /** A whole group being resized by a handle on its box: its members, its box and its text as they were when the drag began. */
+  groupFrom?: { sel: Selection; box: Rect; sizing: GroupSizing; texts: GroupText[] };
   /** Pressed on a text box's border (Slides, Design): a drag moves it, a click selects it without typing. */
   border?: boolean;
   /** Where the pointer has been (which way a curved arrow is drawn bending). */
@@ -1371,13 +1374,68 @@ export class Editor {
       const c = this.doc.captions.get(id)!;
       return textBoxHandles(id, this.textBoxFrame(id)!).map((h) => (c.rot ? { ...h, at: turnAbout(h.at, c, c.rot) } : h));
     });
-    const s = this.sel;
-    const n = s.arrows.size + s.shapes.size;
+    // a whole group: handles on its box, which resize it as one (as in PowerPoint), and none on its members
+    const groups = this.wholeGroups();
+    const s = groups.length ? this.lessGroups(groups) : this.sel;
+    const n = s.arrows.size + s.shapes.size + groups.length;
     if (!n || n > 4 || s.atoms.size || s.bonds.size) return [];
     const out: Handle[] = [];
+    for (const g of groups) {
+      const sel = withFrameContents(this.doc, this.withGroupsPicked(groupMembers(this.doc, g, (k, id) => this.sel[`${k}s`].has(id))));
+      const b = selectionBox(this.doc, sel, this.measure());
+      if (b) out.push(...groupHandles(g, b, groupSizing(this.doc, sel)));
+    }
     for (const id of s.arrows) { const r = this.doc.arrows.get(id); if (r) out.push(...arrowHandles(r).map((h) => (h.which === 'mid' ? this.clearOfText(r, h) : h))); }
     for (const id of s.shapes) { const sh = this.doc.shapes.get(id); if (sh) out.push(...shapeHandles(sh)); }
     return out;
+  }
+
+  /** The groups selected whole (every member that can be picked), up to four; none when the selection touches more. */
+  private wholeGroups(): number[] {
+    const s = this.sel, groups = selectedGroups(this.doc, s);
+    if (!groups.size || groups.size > 4) return [];
+    return [...groups].filter((g) => {
+      const m = this.withGroupsPicked(groupMembers(this.doc, g, (k, id) => s[`${k}s`].has(id)));
+      if (m.captions.size + m.arrows.size + m.shapes.size + (m.atoms.size ? 2 : 0) < 2) return false;
+      return (['atoms', 'captions', 'arrows', 'shapes'] as const).every((k) => [...m[k]].every((id) => s[k].has(id)));
+    });
+  }
+
+  /** The selection without the members of these groups. */
+  private lessGroups(groups: number[]): Selection {
+    const doc = this.doc, s = this.sel, out = (g: number | undefined) => g === undefined || !groups.includes(g);
+    return {
+      atoms: new Set([...s.atoms].filter((id) => out(doc.atoms.get(id)?.grp))),
+      bonds: new Set([...s.bonds].filter((id) => out(doc.atoms.get(doc.bonds.get(id)?.a1 ?? -1)?.grp))),
+      captions: new Set([...s.captions].filter((id) => out(doc.captions.get(id)?.grp))),
+      arrows: new Set([...s.arrows].filter((id) => out(doc.arrows.get(id)?.grp))),
+      shapes: new Set([...s.shapes].filter((id) => out(doc.shapes.get(id)?.grp))),
+    };
+  }
+
+  /** A handle on a group's box pressed: the group as it is now, which the whole drag is worked out from. */
+  private startGroupScale(d: Drag, grp: number): void {
+    const doc = this.doc, sel = withFrameContents(doc, this.withGroupsPicked(groupMembers(doc, grp, (k, id) => this.sel[`${k}s`].has(id))));
+    const box = selectionBox(doc, sel, this.measure());
+    if (!box) return;
+    const texts = [...sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c).map((c) => ({ c: { ...c }, frame: this.r.captionFrame(c) }));
+    d.groupFrom = { sel, box, sizing: groupSizing(doc, sel), texts };
+  }
+
+  /** A handle of a group's box dragged: every member is sized and moved with it, from what the group was when the drag began. */
+  private scaleGroup(d: Drag, p: Vec, keep: boolean, centre: boolean): void {
+    const g = d.groupFrom, doc = this.doc;
+    if (!g) return;
+    const { fx, fy, about } = groupPull(g.box, d.handle!.which, sub(p, d.start), keep || g.sizing !== 'free', centre);
+    doc.abandon();
+    doc.begin('Resize');
+    if (g.sizing === 'rigid') {
+      // (structures, their bond lengths and their marks: as Scale sizes them)
+      const was = this.sel;
+      this.sel = g.sel;
+      try { this.scaleSelection(fx, about); } finally { this.sel = was; }
+    } else stretchGroup(doc, g.sel, fx, fy, about);
+    placeGroupText(doc, g.texts, fx, fy, about, (c) => this.r.captionFrame(c));
   }
 
   /**
@@ -1415,6 +1473,8 @@ export class Editor {
     if (this.tool.kind !== 'select') return [];
     const s = this.sel;
     if (!s.captions.size || s.captions.size > 4 || s.atoms.size || s.bonds.size || s.arrows.size || s.shapes.size) return [];
+    // (a group of text boxes shows the group's own box and handles)
+    if (this.wholeGroups().length) return [];
     return [...s.captions].filter(ok);
   }
 
@@ -1760,6 +1820,7 @@ export class Editor {
       ...(this.hasSelection() ? { hadSel: true } : {}),
     };
     if (handle) this.drag.handle = handle;
+    if (handle?.kind === 'group') this.startGroupScale(this.drag, handle.id);
     if (handle?.kind === 'caption') {
       const c = this.doc.captions.get(handle.id)!;
       this.drag.capFrom = { frame: this.r.captionFrame(c), x: c.x, y: c.y };
@@ -1922,7 +1983,7 @@ export class Editor {
         this.selectOnly({ kind: 'shape', id: d.spot!.frame });
       }
       if (d.mode === 'reshape') this.doc.begin('Bend Arrow');
-      if (d.mode === 'handle') this.doc.begin(d.handle!.which === 'mid' || d.handle!.which[0] === 'b' ? 'Bend Arrow' : d.handle!.which === 'ea' || d.handle!.which === 'eb' ? 'Reshape Arc' : this.cropping === d.handle!.id ? 'Crop Picture' : 'Resize');
+      if (d.mode === 'handle') this.doc.begin(d.handle!.which === 'mid' || d.handle!.which[0] === 'b' ? 'Bend Arrow' : d.handle!.which === 'ea' || d.handle!.which === 'eb' ? 'Reshape Arc' : d.handle!.kind === 'shape' && this.cropping === d.handle!.id ? 'Crop Picture' : 'Resize');
       if (d.mode === 'rotate') this.doc.begin('Rotate');
       if (d.mode === 'move') {
         this.r.overlay.style.cursor = d.ctrl ? 'copy' : 'grabbing';
@@ -2112,6 +2173,12 @@ export class Editor {
         d.last = p;
         this.requestScene(e.timeStamp);
         this.requestOverlay(e.timeStamp);
+        return;
+      }
+      if (h.kind === 'group') {
+        this.scaleGroup(d, p, e.shiftKey, e.ctrlKey || e.metaKey);
+        d.last = p;
+        this.requestScene(e.timeStamp);
         return;
       }
       if (h.kind === 'arrow') {
@@ -7682,6 +7749,12 @@ export class Editor {
     return this.pointerInside ? { ...this.pointer } : null;
   }
 
+  /** An empty title or text placeholder of a slide: only its prompt shows, so what is put down needn't keep clear of its box. */
+  private onlyPrompt(id: number): boolean {
+    const c = this.doc.captions.get(id);
+    return !!c?.ph && isEmptyText(c);
+  }
+
   /**
    * Move what was just pasted (the selection) the least it takes to sit clear of everything
    * else, so pasting twice doesn't stack one copy on the other. Call inside an edit.
@@ -7693,11 +7766,14 @@ export class Editor {
     if (!b) return;
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
-    for (const id of doc.captions.keys()) if (!mine.captions.has(id)) others.captions.add(id);
+    for (const id of doc.captions.keys()) if (!mine.captions.has(id) && !this.onlyPrompt(id)) others.captions.add(id);
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     const boxes = units(doc, others, m).map((u) => u.box);
-    const t = clearOffset(b, boxes, doc.style.bondLength, page);
+    const gap = doc.style.bondLength;
+    let t = clearOffset(b, boxes, gap, page);
+    // (no clear spot near, on a full slide: never exactly over a copy put there before, a step down and to the right of it instead)
+    if (!t.x && !t.y) t = clearOfCopies(b, boxes, gap / 2, page);
     // (what was there before stays: a table or diagram pasted over its original doesn't take the original's structures along)
     const stay = new Set([...doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id)));
     if (t.x || t.y) this.moveSelection(t.x, t.y, stay);
@@ -7717,7 +7793,7 @@ export class Editor {
     if (!b) return null;
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
-    for (const id of doc.captions.keys()) others.captions.add(id);
+    for (const id of doc.captions.keys()) if (!this.onlyPrompt(id)) others.captions.add(id);
     for (const id of doc.arrows.keys()) others.arrows.add(id);
     for (const id of doc.shapes.keys()) others.shapes.add(id);
     return spotBeside(b, w, h, units(doc, others, m).map((u) => u.box), doc.style.bondLength, page);
@@ -7734,7 +7810,7 @@ export class Editor {
     const mine = withFrameContents(doc, this.sel, stay);
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
-    for (const id of doc.captions.keys()) if (!mine.captions.has(id)) others.captions.add(id);
+    for (const id of doc.captions.keys()) if (!mine.captions.has(id) && !this.onlyPrompt(id)) others.captions.add(id);
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     const b = selectionBox(doc, mine, m);
@@ -8346,12 +8422,13 @@ export class Editor {
   /**
    * Make the selection bigger or smaller about its middle: positions, bond lengths, labels and
    * line widths together (captions keep their font size). False with nothing selected.
+   * `about`: the point that stays put instead, during a drag of a group's handle.
    */
-  scaleSelection(f: number): boolean {
+  scaleSelection(f: number, about?: Vec): boolean {
     const b = this.selBox();
     if (!b || !this.hasSelection() || !(f > 0) || f === 1) return false;
     const doc = this.doc, s = withFrameContents(this.doc, this.sel);
-    const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    const c = about ?? { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     const at = (p: Vec): Vec => add(c, mul(sub(p, c), f));
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
@@ -8389,7 +8466,7 @@ export class Editor {
         if (line) doc.updateShape(id, inkWidthPatch(doc.shapes.get(id)!, line.width * f));
       }
     });
-    this.changed();
+    if (!about) this.changed();
     return true;
   }
 
@@ -10345,7 +10422,9 @@ export class Editor {
         return true;
       },
     };
-    const ed = new CaptionEditor(host, at, { runs: shown.runs, paras: shown.paras, justify, wrap }, {}, (res) => {
+    // (what is typed in an empty cell has no run to take the style's look from: it starts out as the style's)
+    const typed = { ...(look?.color ? { color: look.color } : {}), ...(look?.bold ? { bold: true } : {}) };
+    const ed = new CaptionEditor(host, at, { runs: shown.runs, paras: shown.paras, justify, wrap }, typed, (res) => {
       if (this.captionEd === ed) { this.captionEd = null; this.captionEdId = null; }
       const cur = doc.shapes.get(id);
       if (this.r.tableEdit?.id === id) {
