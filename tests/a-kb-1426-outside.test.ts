@@ -59,11 +59,9 @@ describe('a solution\'s values are not the compound\'s', () => {
 
 describe('records that held another structure', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let RDKit: any, CORRECTIONS: Record<string, { formula: string; mw: number; smiles: string | null }>;
+  let RDKit: any;
   beforeAll(async () => {
     RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
-    const at = '../scripts/kb/corrections.mjs';
-    ({ CORRECTIONS } = await import(/* @vite-ignore */ at));
   }, 60000);
   // Abridged standard atomic weights, IUPAC (CIAAW, 2021)
   const WEIGHT: Record<string, number> = { H: 1.008, Li: 6.94, B: 10.81, C: 12.011, N: 14.007, O: 15.999, Na: 22.990, Si: 28.085, P: 30.974, S: 32.06, Cl: 35.45, As: 74.922, I: 126.90 };
@@ -77,7 +75,9 @@ describe('records that held another structure', () => {
       expect(Math.abs(Number(row(n).mw) - mass(f)), n).toBeLessThan(0.02);
     }
   });
-  it('every correction is in the table, and its formula, mass and structure agree', () => {
+  it('every correction is in the table, and its formula, mass and structure agree', async () => {
+    const at = '../scripts/kb/corrections.mjs';
+    const { CORRECTIONS } = await import(/* @vite-ignore */ at) as { CORRECTIONS: Record<string, { formula: string; mw: number; smiles: string | null }> };
     for (const [cid, c] of Object.entries(CORRECTIONS)) {
       const r = ALL.find((x) => x.cid === Number(cid))!;
       expect({ formula: r.formula, mw: r.mw, smiles: r.smiles }, r.name).toEqual(c);
