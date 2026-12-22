@@ -941,8 +941,8 @@ export function restoreSheet(
   const byExcel = (r: number, c: number) => !!s.cell(r, c)?.input?.startsWith('=') || inArray(r, c);
   const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote)
     && !(savedAsValue(i) && byExcel(r, c));
-  /** Whether a cell looks like the one a structure was saved in: in the format that hides its SMILES, unless that was shown. */
-  const hides = (i: number, r: number, c: number) => !ms.cells[i].structure || !!ms.cells[i].shown || s.cell(r, c)?.style?.numFmt === hidden;
+  /** Whether a saved cell is a structure whose SMILES its format hid: text typed and shown is not it, wherever it went. */
+  const onlyHidden = (i: number) => !!ms.cells[i].structure && !ms.cells[i].shown;
   const claim = (i: number, r: number, c: number) => { at.set(i, { r, c }); claimed.add(keyOf(r, c)); };
   // saved as a value, and its cell (where the grid says it is now) given a formula in Excel: that
   // formula took its place, and it is not looked for in other cells holding the same value
@@ -962,16 +962,20 @@ export function restoreSheet(
     const byCol = new Map<string, number[]>();
     // the cells holding a value, by row, for a structure looking in other columns
     const sorted = new Map<string, number[]>();
+    // (those in the format that hides a SMILES are listed on their own as well, under HIDE and the key: onlyHidden)
+    const HIDE = 'hidden|';
     for (const [k, v] of raw) {
       if (v === null || v === '') continue;
       const key = valueKey(v);
       // (not a cell already claimed: each formula not found would look through them all, and hold none of them)
       if (!wanted.has(key) || claimed.has(k)) continue;
-      const list = byValue.get(key);
-      if (list) list.push(k); else byValue.set(key, [k]);
-      const ck = `${key}|${colOf(k)}`;
-      const rows = byCol.get(ck);
-      if (rows) rows.push(rowOf(k)); else byCol.set(ck, [rowOf(k)]);
+      for (const kk of s.cell(rowOf(k), colOf(k))?.style?.numFmt === hidden ? [key, HIDE + key] : [key]) {
+        const list = byValue.get(kk);
+        if (list) list.push(k); else byValue.set(kk, [k]);
+        const ck = `${kk}|${colOf(k)}`;
+        const rows = byCol.get(ck);
+        if (rows) rows.push(rowOf(k)); else byCol.set(ck, [rowOf(k)]);
+      }
     }
     for (const rows of byCol.values()) rows.sort((a, b) => a - b);
     // the nearest row holding it in a column, outward from where it was (the upper one of two as near); one found
@@ -986,8 +990,13 @@ export function restoreSheet(
         const dl = L >= 0 ? r0 - rows[L] : Infinity, dr = R < rows.length ? rows[R] - r0 : Infinity;
         const left = dl <= dr;
         const j = left ? L : R;
-        // (text typed and shown is no structure whose own cell was taken away)
-        if (hides(i, rows[j], c0) && holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
+        // (one taken since, from the other list it is in, or by a structure of another column)
+        if (claimed.has(keyOf(rows[j], c0))) {
+          rows.splice(j, 1);
+          if (left) { L--; R--; }
+          continue;
+        }
+        if (holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
         if (left) L--; else R++;
       }
       return false;
@@ -995,7 +1004,7 @@ export function restoreSheet(
     ms.cells.forEach((x, i) => {
       if (at.has(i) || replaced.has(i) || x.wrote === null || x.wrote === '') return;
       const r0 = m.row(x.r) ?? x.r, c0 = m.col(x.c);
-      const key = valueKey(x.wrote);
+      const key = (onlyHidden(i) ? HIDE : '') + valueKey(x.wrote);
       // (a cell other than a structure's looks in its own column only)
       if (c0 !== null && nearestIn(i, key, c0, r0)) return;
       if (!x.structure) return;
@@ -1024,18 +1033,11 @@ export function restoreSheet(
           continue;
         }
         const r = rowOf(k), c = colOf(k);
-        if (c !== c0 && holds(i, r, c) && hides(i, r, c)) { best = k; break; }
+        if (c !== c0 && holds(i, r, c)) { best = k; break; }
         if (left) L--; else R++;
       }
       if (best !== null) {
         claim(i, rowOf(best), colOf(best));
-        // and off the by-column list, so a later cell with the same value does not look at it
-        const rows = byCol.get(`${key}|${colOf(best)}`);
-        if (rows) {
-          let lo = 0, hi = rows.length;
-          while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < rowOf(best)) lo = mid + 1; else hi = mid; }
-          if (rows[lo] === rowOf(best)) rows.splice(lo, 1);
-        }
       }
     });
   }

@@ -324,9 +324,12 @@ export class FeedbackDialog {
     const empty = (f: Feedback): boolean => !f.title.trim() && !f.details.trim() && !f.extra;
     show();
 
-    const close = () => { read(); if (d.open) d.close(); };
+    // what the window holds has gone (its fields may be gone from it too): closing it keeps no draft
+    let gone = false;
+    const keepDraft = (): void => { if (!gone) read(); };
+    const close = () => { keepDraft(); if (d.open) d.close(); };
     // (a report that is still sending when the window is closed leaves the earlier draft, now back, alone)
-    const sent = () => { if (swapped) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
+    const sent = () => { gone = true; if (swapped) return; this.draft = { kind: this.draft.kind, title: '', details: '', steps: '' }; this.extra = ''; this.file = null; this.withPicture = false; };
     const openOnGitHub = (f: Feedback): void => {
       const issue = feedbackIssue(f);
       const { url, cut } = issueUrl(issue);
@@ -408,9 +411,9 @@ export class FeedbackDialog {
       sent();
       if (d.open) d.close();
     });
-    for (const el of [title, details, steps, email]) el.addEventListener('input', () => say(''));
+    for (const el of [title, details, steps, email]) el.addEventListener('input', () => { say(''); gone = false; });     // (typed in again: a draft again)
     cancel.addEventListener('click', close);
-    d.addEventListener('cancel', () => read());
+    d.addEventListener('cancel', keepDraft);
     // (closing keeps the draft: a click outside closes it without asking)
     d.dataset.outsideClick = 'cancel';
     d.addEventListener('close', () => { restore(); d.remove(); });

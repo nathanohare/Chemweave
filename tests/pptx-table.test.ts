@@ -374,3 +374,32 @@ describe('a table\'s line width in ChemDraw\'s table tag', () => {
     expect(applyTableTag(t, { v: 1, head: 2, lines: 'acs', lineW: -1 }, { lines: 'acs', head: 2 }).lineW).toBeUndefined();
   });
 });
+
+describe('a table whose rows lack most of their cells (batch 1546)', () => {
+  /** A slide with these tables on it, each given as its number of columns and its rows' XML. */
+  async function read(tables: { cols: number; rows: string }[]) {
+    const bytes = await save(sample());
+    const frames = tables.map((t, i) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${50 + i}" name="Table ${50 + i}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="3657600" cy="741680"/></p:xfrm>`
+      + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>${'<a:gridCol w="12700"/>'.repeat(t.cols)}</a:tblGrid>${t.rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`).join('');
+    const back = readPptx(withSlide(bytes, slideXml(bytes).replace(/<p:graphicFrame>.*<\/p:graphicFrame>/s, frames).replace(/<p:sp>.*?<\/p:sp>/gs, '')));
+    return { tables: back.slides[0].contents.shapes.flatMap((s) => (s.table ? [s.table] : [])), warnings: back.warnings };
+  }
+  const cell = '<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>x</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>';
+
+  it('is cut to its first rows, and says so; a whole table after it is kept', async () => {
+    const got = await read([{ cols: 1100, rows: '<a:tr h="1"/>'.repeat(400) }, { cols: 2, rows: `<a:tr h="1">${cell}${cell}</a:tr>`.repeat(3) }]);
+    expect(got.tables[0].cols).toHaveLength(1024);
+    // (100,000 empty cells at most)
+    expect(got.tables[0].rows).toHaveLength(97);
+    expect(got.tables[1].rows).toHaveLength(3);
+    expect(got.warnings).toContain('Some tables have rows with most of their cells missing. They were cut to their first rows.');
+    expect(got.warnings).toContain('Tables wider than 1024 columns were cut to their first 1024 columns.');
+  });
+
+  it('is filled out as before at the largest size PowerPoint makes (75 x 75)', async () => {
+    const got = await read([{ cols: 75, rows: `<a:tr h="1">${cell}</a:tr>`.repeat(75) }]);
+    expect(got.tables[0].rows).toHaveLength(75);
+    expect(got.tables[0].rows[74]).toHaveLength(75);
+    expect(got.warnings).toEqual([]);
+  });
+});

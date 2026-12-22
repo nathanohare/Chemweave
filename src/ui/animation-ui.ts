@@ -24,6 +24,7 @@ import type { View } from '../render/renderer';
 import { captionGroups, captionParas, paraBands, Player } from '../deck/playback';
 import { isCamera, timedCamera, unionRect } from '../deck/canvas';
 import { onImageReady } from '../render/images';
+import { modalWindowOpen } from './window-drop';
 import { onStereoWorkedOut } from '../chem/off-screen-stereo';
 
 /** Click numbers by the original animation row, using the same paragraph expansion as playback. */
@@ -393,7 +394,7 @@ export class AnimationUI {
   private triggerChoices = new Map<string, AnimTarget>();
   /** The Animation Painter's animations (copied from an object on a slide), and whether it keeps painting. */
   private painter: { anims: Anim[]; from: Part; slide?: object | null; sticky: boolean } | null = null;
-  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
+  private painterKeys = (e: KeyboardEvent) => { if (e.key === 'Escape' && this.painter && !modalWindowOpen()) { e.preventDefault(); e.stopPropagation(); this.stopPainter(); } };
 
   /** Pick up the selected object's animations, to give to the next object clicked. */
   private startPainter(sticky: boolean): void {

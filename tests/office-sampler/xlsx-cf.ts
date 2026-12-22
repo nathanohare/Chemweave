@@ -152,9 +152,9 @@ rule('Data bar, bar only (no value)', 'supported', `${C}, dataBar@showValue`, 't
   (rs) => db(rs)?.getAttribute('showValue') === '0');
 rule('Data bar with number limits', 'supported', `${C}, dataBar cfvo num`, 'type="dataBar"', '<dataBar><cfvo type="num" val="0"/><cfvo type="num" val="200"/><color rgb="FFFF555A"/></dataBar>',
   (rs) => xKids(db(rs), 'cfvo')[1]?.getAttribute('val') === '200');
-rule('Data bar, solid fill with border (Excel 2010 x14:dataBar)', 'loss', `${C}; MS-XLSX 2.6.21 x14:dataBar; Data Bars ▸ Solid Fill`, 'type="dataBar"', '<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>',
+rule('Data bar, solid fill with border (Excel 2010 x14:dataBar)', 'kept', `${C}; MS-XLSX 2.6.21 x14:dataBar; Data Bars ▸ Solid Fill`, 'type="dataBar"', '<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>',
   (_, v) => x14RulesOf(v, rowItemId('Data bar, solid fill')).some((r) => r.getElementsByTagNameNS(X14, 'dataBar')[0]?.getAttribute('gradient') === '0'), undefined,
-  { x14: '<x14:cfRule type="dataBar" id="{id}"><x14:dataBar minLength="0" maxLength="100" gradient="0" border="1" negativeBarBorderColorSameAsPositive="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF638EC6"/><x14:negativeFillColor rgb="FFFF0000"/><x14:negativeBorderColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule>', basis: 'xlsx-format.ts readCondFormats (rules only in the extLst)' });
+  { x14: '<x14:cfRule type="dataBar" id="{id}"><x14:dataBar minLength="0" maxLength="100" gradient="0" border="1" negativeBarBorderColorSameAsPositive="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:borderColor rgb="FF638EC6"/><x14:negativeFillColor rgb="FFFF0000"/><x14:negativeBorderColor rgb="FFFF0000"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule>' });
 // Icon Sets
 const icons = (rs: Element[]) => kid(rs.find((r) => r.getAttribute('type') === 'iconSet'), 'x:iconSet');
 const iconCfvo = (n: number) => `<cfvo type="percent" val="0"/>${Array.from({ length: n - 1 }, (_, k) => `<cfvo type="percent" val="${Math.round(((k + 1) * 100) / n)}"/>`).join('')}`;
@@ -174,7 +174,7 @@ rule('Icon set with number limits', 'supported', `${C}, iconSet cfvo num`, 'type
   (rs) => xKids(icons(rs), 'cfvo')[1]?.getAttribute('type') === 'num' && xKids(icons(rs), 'cfvo')[2]?.getAttribute('val') === '75');
 rule('Icon set 3 Stars (Excel 2010 x14:iconSet)', 'supported', `${C}; MS-XLSX 2.6.33 x14:iconSet`, '', '',
   (_, v) => x14RulesOf(v, rowItemId('Icon set 3 Stars')).some((r) => r.getElementsByTagNameNS(X14, 'iconSet')[0]?.getAttribute('iconSet') === '3Stars'), undefined,
-  { x14: '<x14:cfRule type="iconSet" priority="900" id="{id}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>', basis: 'xlsx-format.ts readCondFormats (rules only in the extLst)' });
+  { x14: '<x14:cfRule type="iconSet" priority="900" id="{id}"><x14:iconSet iconSet="3Stars"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>' });
 rule('Icon set with custom icons (x14 mixed icons)', 'loss', `${C}; MS-XLSX 2.6.33 x14:iconSet@custom, x14:cfIcon`, '', '',
   (_, v) => x14RulesOf(v, rowItemId('Icon set with custom icons')).some((r) => r.getElementsByTagNameNS(X14, 'cfIcon').length === 3), undefined,
   { x14: '<x14:cfRule type="iconSet" priority="901" id="{id}"><x14:iconSet iconSet="3Arrows" custom="1"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>33</xm:f></x14:cfvo><x14:cfvo type="percent"><xm:f>67</xm:f></x14:cfvo><x14:cfIcon iconSet="3Flags" iconId="0"/><x14:cfIcon iconSet="3Symbols" iconId="1"/><x14:cfIcon iconSet="3Arrows" iconId="2"/></x14:iconSet></x14:cfRule>' });
