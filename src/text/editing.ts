@@ -269,7 +269,8 @@ export class TextEditing {
     if (who) {
       const got = trackedReplace(this.t, start, end, runs, paras, who);
       this.keptLast = got.kept;
-      if (this.anchorsIn(start, end).length) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && this.isAnchor!(r) ? { ...r, rev: undefined } : r)) };
+      const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
+      if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
       this.commit(kind, got.t, got.caret);
       return;
     }
@@ -283,10 +284,15 @@ export class TextEditing {
     this.commit(kind, t, start + anchors.length + inserted.length);
   }
 
-  /** The anchors in part of one paragraph, which stay when its text is replaced (those of whole paragraphs go with them, as in Word). */
-  private anchorsIn(start: number, end: number): TextRun[] {
-    if (!this.isAnchor || end <= start || this.text.slice(start, end).includes('\n')) return [];
-    return rt.sliceRuns(this.t.runs, start, end).filter(this.isAnchor);
+  /** The anchors in parts of paragraphs, which stay when the text there is replaced (those of whole paragraphs go with them, as in Word). */
+  private anchorsIn(start: number, end: number, runs = this.t.runs): TextRun[] {
+    if (!this.isAnchor || end <= start) return [];
+    const text = runs === this.t.runs ? this.text : rt.plainText(runs), first = text.indexOf('\n', start), last = text.lastIndexOf('\n', end - 1);
+    const of = (a: number, b: number) => rt.sliceRuns(runs, a, b).filter(this.isAnchor!);
+    if (first < 0 || first >= end) return of(start, end);
+    // (over a paragraph's end: the first keeps its own when text before the place is left in it, the last when text after is)
+    const before = start > 0 && text[start - 1] !== '\n', after = end < text.length && text[end] !== '\n';
+    return [...(before ? of(start, first) : []), ...(after ? of(last + 1, end) : [])];
   }
 
   /** A place past the anchors beside it, before (-1) or after (1). */
@@ -327,7 +333,7 @@ export class TextEditing {
     const p = paraAt(text, this.start);
     const ps = this.t.paras[p] ?? {};
     const range = paraRange(text, p);
-    if (!soft && this.collapsed && ps.list && range.start === range.end) {
+    if (!soft && this.collapsed && ps.list && this.pastAnchors(range.start, 1) >= range.end) {
       this.setParas(p, p, { list: undefined, level: undefined, cont: undefined }, 'list');
       return;
     }
@@ -622,7 +628,10 @@ export class TextEditing {
       return;
     }
     const before = this.text;
+    // (new words over the old: the ink anchored there stays)
+    const anchors = text === undefined || text === before.slice(start, end) ? [] : this.anchorsIn(start, end);
     const got = setLinkRuns(this.t.runs, start, end, link, text);
+    if (anchors.length ) { got.runs = rt.replaceRange(got.runs, start, start, anchors); got.end += anchors.length; }
     const inserted = rt.plainText(got.runs).slice(start, got.end);
     const t: RichText = { ...this.t, runs: got.runs, paras: text !== undefined ? editParas(this.t.paras, before, start, end, inserted) : this.t.paras };
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
@@ -830,9 +839,10 @@ export class TextEditing {
         continue;
       }
       paras = editParas(paras, text, e.start, e.end, e.text!);
-      runs = rt.replaceRange(runs, e.start, e.end, [{ ...style, text: e.text! }]);
-      anchor = moved(anchor, e, e.text!.length);
-      focus = moved(focus, e, e.text!.length);
+      const stay = this.anchorsIn(e.start, e.end, runs);
+      runs = rt.replaceRange(runs, e.start, e.end, [...stay, { ...style, text: e.text! }]);
+      anchor = moved(anchor, e, stay.length + e.text!.length);
+      focus = moved(focus, e, stay.length + e.text!.length);
     }
     this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
   }

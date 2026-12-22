@@ -1367,6 +1367,14 @@ export class SheetView {
     return { row: clientY - b.top < this.HH + FH ? 0 : fr, col: clientX - b.left < this.HW + FW ? 0 : fc };
   }
 
+  /** The pane a point in the window is in, by name; null where objects aren't drawn (a split window draws them only in its lower right pane). */
+  objectPane(clientX: number, clientY: number): string | null {
+    const b = this.scroller.getBoundingClientRect(), { SH, SW, x0, y0 } = this.frozen();
+    if ((SH && clientY - b.top < y0) || (SW && clientX - b.left < x0)) return null;
+    const p = this.paneCell(clientX, clientY);
+    return `${p.row},${p.col}`;
+  }
+
   /** A point in the window as a point on the sheet (pixels at 100%), measured in the pane it is in, or in `pane`. */
   sheetPoint(clientX: number, clientY: number, pane = this.paneCell(clientX, clientY)): { x: number; y: number } {
     const b = this.scroller.getBoundingClientRect();
@@ -1383,6 +1391,12 @@ export class SheetView {
   /** Where an object's top left corner is on the sheet (pixels at 100%). */
   placeOf(o: Pick<SheetObject, 'at'>): { x: number; y: number } {
     return { x: this.cols.pos(o.at.col) / this.zoom + o.at.dx, y: this.rows.pos(o.at.row) / this.zoom + o.at.dy };
+  }
+
+  /** The cell an object's top left corner is in once it has moved so far (pixels at 100%). */
+  anchorMoved(o: Pick<SheetObject, 'at'>, dx: number, dy: number): SheetObject['at'] {
+    const p = this.placeOf(o);
+    return this.anchorAt((p.x + dx) * this.zoom, (p.y + dy) * this.zoom);
   }
 
   /** Every object on the sheet changed as one step of Undo. */

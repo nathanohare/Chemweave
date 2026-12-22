@@ -216,7 +216,7 @@ export class SheetObjects {
     put('line', got.noLine === 'true' ? 'none' : got.line, dflt.line);
     if (isSheetInk(cur)) {
       const width = n(got.lineW, look.lineW, INK_WIDTH_MIN, INK_WIDTH_MAX);
-      next = recolorSheetInk(cur, { color: got.line, transparency: n(got.clear, 0, 0, 95) / 100, ...(width !== look.lineW ? { width } : {}) });
+      next = recolorSheetInk(cur, { color: got.line, transparency: n(got.clear, 0, 0, 95) / 100, ...(width !== look.lineW ? { width } : {}) }, (dx, dy) => this.view.anchorMoved(cur, dx, dy));
     } else put('lineW', n(got.lineW, dflt.lineW, 0, 20), dflt.lineW);
     if ('size' in got) {
       put('size', n(got.size, 11, 4, 200), 11);

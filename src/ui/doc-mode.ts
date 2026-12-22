@@ -462,7 +462,7 @@ export class DocumentMode {
     const q = this.navFound.q;
     const k = this.navHits;
     if (k && k.t === f.t && k.q === q) return k.hits;
-    const hits = findIn(f.t.runs, f.ed.text, q);
+    const hits = findIn(f.t.runs, f.ed.text, q, {}, f.ed.isAnchor);
     this.navHits = { t: f.t, q, hits };
     return hits;
   }
@@ -1857,7 +1857,7 @@ export class DocumentMode {
       for (const runs of splitParagraphs(f.t.runs)) {
         const text = runs.map((r) => r.text).join('');
         // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
-        const read = proofedRuns(runs);
+        const read = proofedRuns(runs, f.ed.isAnchor);
         const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
         let got = this.checkCache.get(key);
         if (!got) {
@@ -1929,7 +1929,7 @@ export class DocumentMode {
       if (issue) line();
       const [a, b] = word;
       // (the word as it reads, without text tracked as deleted in it, which a suggestion leaves as it is)
-      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b)).runs);
+      const text = rt.plainText(proofedRuns(rt.sliceRuns(ed.t.runs, a, b), ed.isAnchor).runs);
       const sugg = this.speller?.suggestions(text) ?? [];
       for (const w of sugg) item(w, () => ed.fix(keepDeleted(ed.t.runs, [{ start: a, end: b, text: w }]), 'spell'));
       if (!sugg.length) item('No Suggestions', null);
@@ -2821,7 +2821,8 @@ export class DocumentMode {
       if (!f) return;
       const lay = f.layout(), ed = f.ed;
       const d = how({ t: f.t, anchor: ed.anchor, focus: ed.focus }, lay);
-      if (d && d.t !== f.t) ed.update(d.t, label, d.anchor, d.focus);
+      // (the page stays where it is, wherever the caret is in the text)
+      if (d && d.t !== f.t) this.stayPut(() => ed.update(d.t, label, d.anchor, d.focus));
     };
     return new PageInk({
       el: v.scroller,
@@ -4798,7 +4799,7 @@ export class DocumentMode {
       case 'find': case 'replace': this.find(cmd === 'replace'); return true;
       case 'paste': void this.paste(null); break;
       case 'copy': case 'cut': this.focus(); document.execCommand(cmd); break;
-      case 'delete': this.focus(); this.ed.deleteForward(); break;
+      case 'delete': this.focus(); if (!this.pageInk?.erase()) this.ed.deleteForward(); break;
       case 'font-box': {
         this.fontBox ??= new FontBox({
           look: () => (this.file ? this.ed.currentStyle() : null),

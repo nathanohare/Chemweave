@@ -44,6 +44,8 @@ export interface PageInkHost {
   begin(clientX: number, clientY: number, tool: PageInkTool): void;
   /** Whether a line can start at a point in the window (on a page, not beside it). */
   on(clientX: number, clientY: number): boolean;
+  /** The part of the window a point is in, where several show parts of the page (panes); null where ink isn't shown. */
+  pane?(clientX: number, clientY: number): unknown;
   /** A point in the window as a point on the page. */
   toPage(clientX: number, clientY: number): Vec;
   /** A point of the page in the window. */
@@ -70,7 +72,7 @@ export interface InkPreview { ids: ReadonlySet<number>; dx: number; dy: number; 
 
 type Press =
   | { kind: 'draw'; pen: InkPen; pts: Vec[]; seen: Vec[] }
-  | { kind: 'erase'; ids: Set<number>; lines: PageLine[]; last: Vec }
+  | { kind: 'erase'; ids: Set<number>; lines: PageLine[]; last: Vec; pane: unknown }
   | { kind: 'loop'; seen: Vec[]; pts: Vec[] }
   | { kind: 'move'; from: Vec; dx: number; dy: number };
 
@@ -183,11 +185,12 @@ export class PageInk {
     this.host.el.setPointerCapture?.(e.pointerId);
     if (tool !== 'eraser' && tool !== 'lasso' && !this.host.on(e.clientX, e.clientY)) return true;
     const p = this.host.toPage(e.clientX, e.clientY), at = { x: e.clientX, y: e.clientY };
-    const id = e.pointerId;
+    const id = e.pointerId, pane = this.host.pane?.(e.clientX, e.clientY);
     if (tool === 'eraser') {
-      this.press = { id, kind: 'erase', ids: new Set(), lines: this.host.lines(), last: p };
-      this.rub(this.press, p);
+      this.press = { id, kind: 'erase', ids: new Set(), lines: this.host.lines(), last: p, pane };
+      if (pane !== null) this.rub(this.press, p);
     } else if (tool === 'lasso') {
+      if (pane === null) return true;
       const box = this.box();
       const m = 4 / this.host.scale();
       if (box && p.x >= box.x1 - m && p.x <= box.x2 + m && p.y >= box.y1 - m && p.y <= box.y2 + m) this.press = { id, kind: 'move', from: p, dx: 0, dy: 0 };
@@ -213,7 +216,11 @@ export class PageInk {
     for (const q of all.length ? all : [e]) {
       const at = { x: q.clientX, y: q.clientY }, p = this.host.toPage(q.clientX, q.clientY);
       if (d.kind === 'erase') {
-        const step = 6 / this.host.scale(), n = Math.min(200, Math.ceil(Math.hypot(p.x - d.last.x, p.y - d.last.y) / step));
+        // (from one pane into another there is nothing between: the sheet jumps by what is scrolled out of sight)
+        const pane = this.host.pane?.(q.clientX, q.clientY);
+        if (pane !== d.pane) { d.pane = pane; d.last = p; }
+        if (pane === null) continue;
+        const step = 6 / this.host.scale(), n = Math.max(1, Math.min(200, Math.ceil(Math.hypot(p.x - d.last.x, p.y - d.last.y) / step)));
         for (let i = 1; i <= n; i++) this.rub(d, { x: d.last.x + ((p.x - d.last.x) * i) / n, y: d.last.y + ((p.y - d.last.y) * i) / n });
         d.last = p;
       } else if (d.kind === 'move') { d.dx = p.x - d.from.x; d.dy = p.y - d.from.y; }
@@ -300,12 +307,22 @@ export class PageInk {
     this.update();
     if (!this.selected.size || !this.host.ready()) return false;
     const ids = [...this.selected];
-    if (e.key === 'Delete' || e.key === 'Backspace') { this.clear(); this.host.remove(ids); return true; }
+    if (e.key === 'Delete' || e.key === 'Backspace') return this.erase();
     const step = (e.shiftKey ? 7.5 : 0.75);
     const by: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (!by[e.key] || e.ctrlKey || e.metaKey || e.altKey) return false;
     this.host.move(ids, ...by[e.key]);
     this.paint();
+    return true;
+  }
+
+  /** Delete (its key, a button or a menu): the ink selected goes; false when there is none, and it is the text or the cells to delete. */
+  erase(): boolean {
+    this.update();
+    if (!this.selected.size || !this.host.ready()) return false;
+    const ids = [...this.selected];
+    this.clear();
+    this.host.remove(ids);
     return true;
   }
 

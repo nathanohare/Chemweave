@@ -50,7 +50,7 @@ The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger
 
 Pen ink goes in front of everything there. Highlighter ink goes in front of pictures and shapes and behind structures and text, so they stay sharp. **Format ▸ Order** changes that. In a document and a spreadsheet all ink goes in front.
 
-In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. To mark words so that the mark goes with them, use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
+In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. It goes to another page only when the paragraph beside it does. To mark words so that the mark goes with them, use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
 
 Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
 
