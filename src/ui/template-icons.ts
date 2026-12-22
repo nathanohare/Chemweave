@@ -5,11 +5,12 @@
 
 import { placedHDot, templateEnhStereo, type Template } from '../chem/templates';
 import { Doc, enhancedText, outsideValence } from '../model';
-import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
+import { chargeInk, labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
 import { inkCut, ownInk, placeInk, type Ink } from '../chem/label-ink';
 import { ACS_1996 } from '../style';
+import { passParam } from '../geom';
 import { circleIn, ellipseAxes } from '../chem/aromatic';
 import { chainArc, chainOrder } from '../chem/hapto';
 
@@ -175,11 +176,23 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   // Bonds stop short of labels, with the drawing's clearance.
   const clear: Ink[][] = t.atoms.map((_, i) => {
     const lay = layouts[i], p = P(i);
-    return lay ? ownInk(lay).map((r) => placeInk(r, p, k)) : [];
+    return lay ? ownInk(lay, MARGIN).map((r) => placeInk(r, p, k)) : [];
   });
+  // (past the charge too where it would touch the sign, as the drawing's bonds are)
+  const signs = t.atoms.map((_, i) => {
+    const lay = layouts[i], run = lay?.charge !== undefined ? lay.runs[lay.charge] : undefined, p = P(i);
+    if (!run) return null;
+    const boxes = chargeInk(run.text, run.dx, run.dy, run.size, (s, sz) => arialWidth(s, sz));
+    const grow = (m: number) => boxes.map((b) => ({ x1: p.x + (b.x1 - m) * k, y1: p.y + (b.y1 - m) * k, x2: p.x + (b.x2 + m) * k, y2: p.y + (b.y2 + m) * k }));
+    return { hit: grow(0.05 * FONT), cut: grow(0.75 * MARGIN) };
+  });
+  const cutOf = (i: number, p: { x: number; y: number }, to: { x: number; y: number }) => {
+    const s = signs[i], t = inkCut(p, to, clear[i], MARGIN * k);
+    return s?.hit.some((r) => passParam(p, to, r) > 0) ? Math.max(t, ...s.cut.map((r) => passParam(p, to, r))) : t;
+  };
   const ends = (a: number, b: number) => {
     const p = P(a), q = P(b);
-    let t1 = inkCut(p, q, clear[a], MARGIN * k), t2 = inkCut(q, p, clear[b], MARGIN * k);
+    let t1 = cutOf(a, p, q), t2 = cutOf(b, q, p);
     if (t1 + t2 >= 0.95) { t1 = Math.min(t1, 0.45); t2 = Math.min(t2, 0.45); }
     return [{ x: p.x + (q.x - p.x) * t1, y: p.y + (q.y - p.y) * t1 }, { x: q.x + (p.x - q.x) * t2, y: q.y + (p.y - q.y) * t2 }];
   };
@@ -320,14 +333,14 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const c = arcEnd.get(members.join(' ')) ?? members.reduce((acc, i) => ({ x: acc.x + P(i).x / members.length, y: acc.y + P(i).y / members.length }), { x: 0, y: 0 });
     const p = P(m);
     let u = 0;
-    u = Math.max(u, inkCut(p, c, clear[m], MARGIN * k));
+    u = Math.max(u, cutOf(m, p, c));
     line({ x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, c, 1, disp === 'dash');
   }
   // variable attachments: from the group (clear of its label) to the middle of its ring
   for (const [from, , ring, disp, , bo] of t.variable ?? []) {
     const m = middle(ring), c = { x: m.x * k + ox, y: m.y * k + oy }, p = P(from);
     let u = 0;
-    u = Math.max(u, inkCut(p, c, clear[from], MARGIN * k));
+    u = Math.max(u, cutOf(from, p, c));
     const s = { x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, dash = disp === 'dash' || disp === 'hash';
     // (a double or triple one, an =O on any ring atom, as lines side by side; an aromatic one as
     // two, a quadruple one as four: #321 on #1145)

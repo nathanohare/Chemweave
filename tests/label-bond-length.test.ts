@@ -47,6 +47,9 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
   it('a typed OMe, and a star point of attachment', () => withMeasure(measure, () => {
     expect(spread(ANGLES.map((d) => drawn(d, 8, { label: 'OMe' }).length))).toBeLessThan(0.05);
     expect(spread(ANGLES.map((d) => drawn(d, 6, { attach: 'Star' } as Partial<Atom>).length))).toBeLessThan(0.01);
+    // (a line drawn off the atoms' centers, as a crossed double bond's, stops at the star too)
+    const { r, doc, x } = drawn(0, 6, { attach: 'Star' } as Partial<Atom>);
+    expect((r.atomInfo(doc, x) as unknown as { allInk: unknown[] }).allInk).toHaveLength(1);
   }));
 
   it('does not jump between neighboring angles, even at the corners of an N or a Cl', () => withMeasure(measure, () => {
@@ -105,6 +108,37 @@ describe('a bond to an atom label keeps its visible length as it turns', () => {
     }
   }));
 
+  it('stops at a letter beside the atom too, in a centered label', () => withMeasure(measure, () => {
+    for (const label of ['A B', 'Il', 'I I', 'l   l']) for (let d = 0; d < 360; d += 5) {
+      const { r, doc, x, s, e } = drawn(d, 6, { label, centred: true }, 40);
+      const u = { x: (e.x - s.x) / Math.hypot(e.x - s.x, e.y - s.y), y: (e.y - s.y) / Math.hypot(e.x - s.x, e.y - s.y) };
+      const { allInk } = r.atomInfo(doc, x) as unknown as { allInk: number[][] };
+      expect(allInk.length).toBeGreaterThan(0);
+      for (const ink of allInk) for (let i = 0; i < ink.length; i += 2) {
+        // no corner of a letter on the bond's line lies on the drawn side of its end
+        const px = ink[i] - e.x, py = ink[i + 1] - e.y;
+        if (Math.abs(py * u.x - px * u.y) < 0.3) expect(px * u.x + py * u.y, `${label} at ${d}`).toBeGreaterThan(0);
+      }
+    }
+  }));
+
+  it('keeps a hash bond, a hollow wedge and a plain line off the letters when the margin is narrow', () => withMeasure(measure, () => {
+    for (const [display, h] of [['hash', 2], ['hollowWedge', 3], ['solid', 0.3]] as const) for (const d of ANGLES) {
+      const doc = new Doc(), v = at(d), u = at(d, 1);
+      const [c, x] = doc.edit('Draw', () => {
+        doc.style = { ...doc.style, marginWidth: 0.1, boldWidth: 4 };
+        const c = doc.addAtom(0, 0), x = doc.addAtom(v.x, v.y, 8);
+        doc.addBond(c.id, x.id, 1, display);
+        return [c, x];
+      });
+      const r = new Renderer(noCanvas, noCanvas), [, e] = r.bondEnds(doc, c, x);
+      for (const ink of r.atomInfo(doc, x).ink) for (let i = 0; i < ink.length; i += 2) {
+        const px = ink[i] - e.x, py = ink[i + 1] - e.y;
+        if (Math.abs(py * u.x - px * u.y) < h) expect(px * u.x + py * u.y, `${display} at ${d}`).toBeGreaterThan(0.1 - 1e-6);
+      }
+    }
+  }));
+
   it('leaves the atoms where they are', () => withMeasure(measure, () => {
     const { x } = drawn(45, 8);
     expect(Math.hypot(x.x - 100, x.y - 100)).toBeCloseTo(L, 9);
@@ -137,5 +171,14 @@ describe('the animation and the template pictures cut bonds the same way', () =>
     };
     expect(line(45) / line(0)).toBeGreaterThan(0.95);
     expect(line(45) / line(0)).toBeLessThan(1.05);
+  });
+
+  it('a template\'s picture keeps a bond off a charge', () => {
+    // N+ with a bond up to the right, past its sign, and one up to the left
+    const v = at(-30, 1);
+    const t = { id: 'x', name: 'x', group: 'ring', atoms: [[0, 0, 'N', 1], [v.x, v.y, 'C'], [-v.x, v.y, 'C'], [0, 1, 'C'], [0.5, 1, 'C']], bonds: [[0, 1, 1], [0, 2, 1], [0, 3, 1], [0, 4, 1]] } as unknown as Template;
+    const lines = [...templateIcon(t, 400, 100).matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+    const long = lines.map(([x1, y1, x2, y2]) => Math.hypot(x2 - x1, y2 - y1));
+    expect(long[0]).toBeLessThan(0.9 * long[1]);
   });
 });

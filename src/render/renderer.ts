@@ -503,13 +503,15 @@ export class Renderer {
       if (weight) layout.bold = true;
       const m = margin;
       labelInk(layout).forEach((r, i) => { if (r && i !== layout!.charge) allInk.push(placeInk(r, a)); });
-      for (const r of ownInk(layout)) ink.push(placeInk(r, a));
+      for (const r of ownInk(layout, m)) ink.push(placeInk(r, a));
       for (const b of layout.boxes) boxes.push({ x1: a.x + b.x1 - m, y1: a.y + b.y1 - m, x2: a.x + b.x2 + m, y2: a.y + b.y2 + m });
     }
     // a star point of attachment: the bond stops short of its asterisk, as at a label
     if (a.attach === 'Star') {
       const h = attachStarSize(size) + margin;
-      ink.push(placeInk(roundInk(attachStarSize(size)), a));
+      const star = placeInk(roundInk(attachStarSize(size)), a);
+      ink.push(star);
+      allInk.push(star);
       boxes.push({ x1: a.x - h, y1: a.y - h, x2: a.x + h, y2: a.y + h });
     }
     const c: AtomCache = { layout, boxes, ink, allInk, margin, stack };
@@ -1392,7 +1394,14 @@ export class Renderer {
     const ps = b ? this.attachPoint(doc, p, p.id === b.a1 ? b.beginAttach : b.endAttach) : p;
     const qs = b ? this.attachPoint(doc, q, q.id === b.a1 ? b.beginAttach : b.endAttach) : q;
     // (the corners of a bold bond's or a wedge's wide end clear the letters too)
-    const wide = (a: Atom) => (b?.display === 'bold' ? bondWidths(doc.style, b).boldWidth / 2 : b?.display === 'wedge' || b?.display === 'hashWedge' ? (a.id === b.a2 ? 0.75 * bondWidths(doc.style, b).boldWidth : 0) : 0);
+    const widths = b && bondWidths(doc.style, b), line = (widths?.lineWidth ?? doc.style.lineWidth) / 2;
+    const wide = (a: Atom) => {
+      switch (b?.display) {
+        case 'bold': case 'hash': return Math.max(line, widths!.boldWidth / 2);
+        case 'wedge': case 'hashWedge': case 'hollowWedge': return a.id === b.a2 ? Math.max(line, 0.75 * widths!.boldWidth) : line;
+        default: return line;
+      }
+    };
     // (from a letter off the atom it may cross the rest of the label on its way out)
     let t1 = Math.max(inkCut(ps, qs, ps === p ? ip.ink : ip.allInk, ip.margin, Math.max(ip.margin, wide(p))), chargeCut(ps, qs, ip.charge));
     let t2 = Math.max(inkCut(qs, ps, qs === q ? iq.ink : iq.allInk, iq.margin, Math.max(iq.margin, wide(q))), chargeCut(qs, ps, iq.charge));

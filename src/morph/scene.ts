@@ -321,7 +321,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const m = atomMargin(doc.style, a);
     const runs = lay.runs.filter((_, i) => i !== lay.charge);
     const boxes = lay.boxes.filter((_, i) => i !== lay.charge).map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
-    const ink = ownInk(lay);
+    const ink = ownInk(lay, m);
     // the glyph the bonds meet sits on the atom: the run across x = 0 on the label's own line
     const main = runs.length ? runs[0].dy : 0;
     let at = runs.findIndex((g) => Math.abs(g.dy - main) < 0.01 && g.dx <= 0.01 && g.dx + r.measure(g.text, g.size) >= -0.01);

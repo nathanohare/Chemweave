@@ -1,7 +1,7 @@
 // Where the letters of an atom label are, and where a bond stops at them.
 //
 // A bond ends where a line drawn across its end clears the ink of the label by the margin (Drawing
-// Style ▸ Margin Width). Measured to the letters themselves, a bond to an O is cut by the same amount
+// Style ▸ Margin width). Measured to the letters themselves, a bond to an O is cut by the same amount
 // whichever way it points; measured to a box around the letter it would lose more at 45°, where the box's
 // corner sticks out past the round O, and its visible length would swing as the structure is rotated.
 
@@ -92,17 +92,24 @@ export function labelInk(layout: Pick<LabelLayout, 'runs' | 'boxes'>): (Ink | nu
 }
 
 /**
- * The ink a bond from the atom stops at: the piece of the label on the atom. The rest of the label is laid
- * out clear of the bonds where it can be; where it can't (the 13 of a ¹³C with a bond from the left, a CO2
- * between two bonds) a bond cut past all of it would all but disappear.
+ * The ink a bond from the atom stops at: the piece of the label on the atom, and any other full-size
+ * letters within `margin` of the atom (the A and the B of a centered "A B"). The rest of the label is laid out clear of the
+ * bonds where it can be; where it can't (the 13 of a ¹³C with a bond from the left, a CO2 between two
+ * bonds) a bond cut past all of it would all but disappear. With the atom in a gap between two pieces,
+ * the ones on either side of it.
  */
-export function ownInk(layout: LabelLayout): Ink[] {
-  const inks = labelInk(layout), out: Ink[] = [];
-  layout.boxes.forEach((b, i) => {
-    const ink = inks[i];
-    if (ink && i !== layout.charge && b.x1 <= 1e-6 && b.x2 >= -1e-6 && b.y1 <= 1e-6 && b.y2 >= -1e-6) out.push(ink);
-  });
-  return out;
+export function ownInk(layout: LabelLayout, margin: number): Ink[] {
+  const inks = labelInk(layout), { runs, boxes } = layout;
+  const on = (i: number, m: number) => { const b = boxes[i]; return !!inks[i] && i !== layout.charge && b.x1 <= m && b.x2 >= -m && b.y1 <= m && b.y2 >= -m; };
+  const all = runs.map((_, i) => i), full = Math.max(0, ...runs.map((r) => r.size));
+  const own = all.filter((i) => on(i, runs[i].size > 0.99 * full ? Math.max(margin, 1e-6) : 1e-6));
+  if (!own.length) {
+    const line = all.filter((i) => inks[i] && i !== layout.charge && boxes[i].y1 <= margin && boxes[i].y2 >= -margin);
+    const left = line.filter((i) => boxes[i].x2 < 0).sort((a, b) => boxes[b].x2 - boxes[a].x2)[0];
+    const right = line.filter((i) => boxes[i].x1 > 0).sort((a, b) => boxes[a].x1 - boxes[b].x1)[0];
+    for (const i of [left, right]) if (i !== undefined) own.push(i);
+  }
+  return own.map((i) => inks[i]!);
 }
 
 /** A round mark of this radius on the atom (a star point of attachment). */
