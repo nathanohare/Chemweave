@@ -365,6 +365,16 @@ export function imageSize(b: Uint8Array, mime: string): { w: number; h: number }
   return null;
 }
 
+/**
+ * The size in points a picture is placed at: `own`, the size it was copied at here, else 96 of its
+ * pixels to the inch; made smaller to fit `room`, keeping its shape.
+ */
+export function placedSize(px: { w: number; h: number }, room: { w: number; h: number }, own?: { w: number; h: number }): { w: number; h: number } {
+  const w = own?.w ?? px.w * 0.75, h = own?.h ?? px.h * 0.75;
+  const k = Math.min(1, room.w / w, room.h / h);
+  return { w: w * k, h: h * k };
+}
+
 /** CSS pixels in one of each unit an SVG's width and height may be given in (CSS Values and Units, 96 px to the inch). */
 const PX_PER: Record<string, number> = { '': 1, px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6 };
 

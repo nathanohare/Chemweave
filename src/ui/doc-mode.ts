@@ -230,7 +230,7 @@ export interface DocPaste {
   drawingNote?: string;
   /** The drawing is the last one copied here, read back: that copy's number (see DocHost.lastCopyStamp). */
   own?: number;
-  picture?: { bytes: Uint8Array; mime: string };
+  picture?: { bytes: Uint8Array; mime: string; /** The size in points it was copied at here. */ size?: { w: number; h: number } };
   html?: string;
   text?: string;
 }
@@ -2618,7 +2618,7 @@ export class DocumentMode {
       if (got.drawingNote) this.host.flash(got.drawingNote, 8000);
       return;
     }
-    if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime); this.caretAfterPaste(); return; }
+    if (got.picture && !plain && !got.text && !got.html && !html) { this.dropPicture(got.picture.bytes, got.picture.mime, got.picture.size); this.caretAfterPaste(); return; }
     const h = plain ? '' : html || got.html || '';
     // cells (from a sheet, a slide's table, Excel or Word) become a table in the text
     // (HTML of several tables and nothing else: each of them, one after another, as one paste)
@@ -4798,12 +4798,12 @@ export class DocumentMode {
   }
 
   /** A picture dropped on the pages: it goes in the text at the caret. */
-  dropPicture(bytes: Uint8Array, mime: string): void {
+  dropPicture(bytes: Uint8Array, mime: string, /** The size in points it was copied at here (a chart); unset: 96 of its pixels to the inch. */ size?: { w: number; h: number }): void {
     const f = this.file;
     if (!f) return;
     const src = dataUrl(bytes, mime);
     const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
-    this.insertObject({ kind: 'picture', src, w: px.w * 0.75, h: px.h * 0.75, px }, 'Insert Picture');
+    this.insertObject({ kind: 'picture', src, w: size?.w ?? px.w * 0.75, h: size?.h ?? px.h * 0.75, px }, 'Insert Picture');
     this.focus();
   }
 

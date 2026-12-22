@@ -13,6 +13,7 @@ import { addChart, readChart } from '../src/io/office-chart';
 import { soundChart } from '../src/io/clip-check';
 import { boxData, newChartBox, withoutBook } from '../src/sheet/chart-box';
 import { withKind } from '../src/ui/sheet-chart-ui';
+import { placedSize } from '../src/render/images';
 import { rig, settleFrames, stubBrowser } from './review-batch12-harness';
 
 /** A sheet of typed cells and a chart of all of them. */
@@ -456,5 +457,45 @@ describe('L5-17 ▸ formulas in the labels of a chart', () => {
     const read = readChart(new PackageReader(pkg.build()), 'word/charts/chart1.xml', 300, 200)!.box;
     expect(boxed(read)).toContain('KMnO4');
     expect(soundChart(withoutBook(read))).toBe(true);
+  });
+});
+
+describe('L9-15 ▸ a chart copied as a picture', () => {
+  /** A PNG's signature and header: all a picture's size is read from. */
+  const png = (w: number, h: number) => { const b = new Uint8Array(33); b.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]); new DataView(b.buffer).setUint32(16, w); new DataView(b.buffer).setUint32(20, h); return b; };
+  let shade = 200;
+  beforeEach(() => {
+    shade = 200;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ fillRect() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(16 * 16 * 4).fill(shade) }) })) as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(new Blob(['x'], { type: 'image/png' })));
+    vi.stubGlobal('ClipboardItem', class { constructor(public formats: unknown) {} });
+    vi.stubGlobal('createImageBitmap', async () => ({ close() {} }));
+  });
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  /** Copies a 480 by 290 pixel chart at 300 dpi, then pastes a picture the browser gives. */
+  const pasted = async (w = 1500, h = 906, between: (clip: typeof import('../src/io/clipboard')) => void = () => {}) => {
+    const clip = await import('../src/io/clipboard');
+    const blob = { arrayBuffer: async () => png(w, h).buffer };
+    vi.stubGlobal('navigator', { clipboard: { write: async () => {}, readText: async () => '', read: async () => [{ types: ['image/png'], getType: async () => blob }] } });
+    const canvas = document.createElement('canvas');
+    canvas.width = 1500; canvas.height = 906;
+    await clip.copyPictureItems([], { x1: 0, y1: 0, x2: 360, y2: 217.5 }, canvas, 300, null);
+    between(clip);
+    return clip.readWebClipboard();
+  };
+
+  it('is pasted at the size it has on its sheet', async () => {
+    expect(await pasted()).toMatchObject({ kind: 'picture', size: { w: 360, h: 217.5 } });
+    expect(placedSize({ w: 1500, h: 906 }, { w: 2000, h: 2000 }, { w: 360, h: 217.5 })).toEqual({ w: 360, h: 217.5 });
+    // (still made smaller where there is no room, keeping its shape)
+    expect(placedSize({ w: 1500, h: 906 }, { w: 180, h: 2000 }, { w: 360, h: 217.5 })).toEqual({ w: 180, h: 108.75 });
+  });
+
+  it('does not lend its size to another picture', async () => {
+    expect(await pasted(1500, 900)).not.toHaveProperty('size');
+    expect(await pasted(1500, 906, () => { shade = 20; })).not.toHaveProperty('size');
+    expect(await pasted(1500, 906, (clip) => clip.forgetCopy())).not.toHaveProperty('size');
+    expect(placedSize({ w: 400, h: 200 }, { w: 1000, h: 1000 })).toEqual({ w: 300, h: 150 });
   });
 });
