@@ -21,7 +21,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { NOTHING_TO_COPY } from '../editor/can-run';
-import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
+import { hasMolfile, listOnly, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type OleMark, type PictureFx, type TableData } from '../model';
 import { withoutBook } from '../sheet/chart-box';
@@ -48,7 +48,7 @@ import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 export { extractDrawing };
-import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
+import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { cxSmiles, isReactionSmiles, reactionSmiles } from '../chem/reaction-io';
 import { plainMeasure, reactionSteps, schemeItems } from '../chem/reaction';
@@ -1027,14 +1027,21 @@ export const unlabeledNote = (got: { svg: string; unlabeled?: true }): string =>
 
 /**
  * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
- * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
- * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
+ * background removed), cropped, turned or flipped drawn as shown, through drawingSvgToShare, never as its original;
+ * others as themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
  */
-export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; crop?: { l: number; t: number; r: number; b: number }; fx?: PictureFx; rot?: number; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
   const k = pictureScale(o.scale), w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
-  if (hasFx(o.fx)) {
+  // (less than 0, as Word has it, is room round the picture)
+  const c = o.crop, cropped = !!c && !!(c.l || c.t || c.r || c.b);
+  if (hasFx(o.fx) || cropped || (o.rot ?? 0) % 360 || o.flipH || o.flipV) {
     const d = new Doc();
-    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
+    // (without a drawing of ours the picture holds from before, as below)
+    let src = o.src;
+    if (/^data:image\/svg\+xml/.test(src)) {
+      try { src = dataUrl(new TextEncoder().encode(withoutDrawing(new TextDecoder().decode(fromDataUrl(src).bytes))), 'image/svg+xml'); } catch { /* as it is */ }
+    }
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src, ...(o.px ? { px: o.px } : {}), ...(cropped ? { crop: c } : {}), ...(o.fx ? { fx: o.fx } : {}), ...(o.rot ? { rot: o.rot } : {}), ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
     const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
@@ -1422,6 +1429,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
   const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
+  // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
+  if (text.trim() && listOnly(htmlText)) return fromText(text, htmlText);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
   // beats a PNG of the same thing; a metafile that only wraps a photo, or can't be shown, does not
   if (emf && (emfToSvg(emf[1])?.vectors ?? 0) > 0) return { kind: 'picture', mime: 'image/x-emf', bytes: emf[1] };
@@ -1435,7 +1444,7 @@ export async function readNativeClipboard(): Promise<Pasted> {
     // (a bitmap too short to be one is left out, and the text, if any, is pasted)
     try { return { kind: 'picture', mime: 'image/bmp', bytes: dibToBmp(data) }; } catch { /* no picture */ }
   }
-  return text.trim() ? fromText(text, html ? fromCfHtml(html[1]) : null) : { kind: 'nothing' };
+  return text.trim() ? fromText(text, htmlText) : { kind: 'nothing' };
 }
 
 /**
@@ -1492,6 +1501,9 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
     }
     return fromText(text);
   }
+  // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
+  const listHtml = e.clipboardData?.getData('text/html');
+  if (text.trim() && listOnly(listHtml)) return fromText(text, listHtml);
   const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
   // (a drawing with no structures copied in another window here puts no text beside its picture: read the clipboard for
   // the drawing before taking the picture, as the Paste menu does)
@@ -1561,6 +1573,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }):
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
+  if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
     const type = it.types.find((t) => t.startsWith('image/'));
     if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);

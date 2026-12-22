@@ -284,13 +284,15 @@ export function toggleStyle(runs: TextRun[], start: number, end: number, key: To
   return applyStyle(runs, start, end, togglePatch(commonStyle(runs, start, end), key, base));
 }
 
+/** What of a run is its look, not its words, figures, links, comments or tracked changes: what Format Painter paints, and Clear Formatting takes off with the looks kept from Word and PowerPoint. */
+// duplicate-ok: KEYS above is every field of a run; which of them are look is said only here
+export const RUN_LOOK_KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle', 'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise'] as const;
+
 /**
  * The character formatting Clear Formatting takes off (links, comments and tracked changes stay):
  * the Font box's text effects too, and the Word and PowerPoint looks kept with the text.
  */
-// duplicate-ok: the part of KEYS that is formatting, not what the text is
-export const CLEARED: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'font', 'color', 'highlight', 'strike', 'spacing', 'smallCaps', 'allCaps', 'cstyle',
-  'noKern', 'kernAt', 'noFill', 'transparency', 'outline', 'outlineW', 'shadow', 'ukind', 'ucolor', 'dstrike', 'raise', 'wfx', 'wrx', 'pfx'];
+export const CLEARED: (keyof RunStyle)[] = [...RUN_LOOK_KEYS, 'wfx', 'wrx', 'pfx'];
 
 /** Clear Formatting: the text between two offsets back to plain text in the text's own font and size. */
 export function clearFormatting(runs: TextRun[], start: number, end: number): TextRun[] {
