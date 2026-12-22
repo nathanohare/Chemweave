@@ -7,7 +7,7 @@
 // that can't be read rank above every real atom.
 
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
-import { implicitHydrogens } from './elements';
+import { hasImplicitH, implicitHydrogens } from './elements';
 import { drawnAsSingle } from './aromatic';
 import { axialTags } from './axial';
 import { drawnAxes } from './axis-keep';
@@ -45,8 +45,8 @@ export function stereoSense(b: Bond): StereoSense | null {
  * The atom a stereo bond describes, or null for an ordinary bond. A wedge describes the atom at
  * its narrow end (where it starts). Plain bold, hashed and dashed bonds have no narrow end, so,
  * as in ChemDraw, they describe whichever end can be a stereocentre: where the bond starts,
- * unless only the other end has three or more bonds. An end with two hydrogens or more, a CH2 or CH3
- * whose hydrogens are drawn, can't be one, so the bond says the same with them shown or hidden.
+ * unless only the other end has three or more bonds. Hydrogens drawn on an end don't count, so the
+ * bond says the same with them shown or hidden.
  */
 export function stereoAnchor(doc: Doc, b: Bond): number | null {
   if (!stereoSense(b)) return null;
@@ -54,12 +54,24 @@ export function stereoAnchor(doc: Doc, b: Bond): number | null {
   return !canBeCentre(doc, b.a1) && canBeCentre(doc, b.a2) ? b.a2 : b.a1;
 }
 
-/** Whether an atom has bonds for a stereocentre: three or more, and at most one plain hydrogen, drawn or not. */
+/**
+ * Whether an atom has bonds enough for a stereocentre: three or more besides the hydrogens drawn on it, as
+ * with them hidden (a CHO's or an NH's one hydrogen too), and no two deuteriums or tritiums alike (CD3).
+ * A metal's hydrides are ligands like any other.
+ */
 function canBeCentre(doc: Doc, id: number): boolean {
-  if (doc.degree(id) < 3) return false;
-  const h = doc.neighbors(id).filter((n) => n.z === 1 && !n.label && !n.isotope && !n.charge && doc.degree(n.id) === 1).length;
-  const a = doc.atoms.get(id)!;
-  return h < 2 && (h < 1 || !!a.label || implicitHydrogens(a.z, doc.valenceSum(id), a.charge) < 1);
+  const adj = doc.adj.get(id) ?? [];
+  if (adj.length < 3) return false;
+  if (!hasImplicitH(doc.atoms.get(id)!.z)) return true;
+  let others = 0, d = 0, t = 0;
+  for (const bid of adj) {
+    const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1, n = doc.atoms.get(o)!;
+    const h = n.z === 1 && !n.charge && (!n.label || n.label === 'H') && doc.adj.get(o)?.length === 1;
+    if (!h || n.isotope) others++;
+    if (h && n.isotope === 2) d++;
+    if (h && n.isotope === 3) t++;
+  }
+  return others >= 3 && d < 2 && t < 2;
 }
 
 /**

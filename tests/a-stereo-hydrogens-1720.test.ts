@@ -48,7 +48,29 @@ describe('a plain bold or hashed bond from a carbon whose hydrogens are drawn', 
     }
   });
 
-  it('is still its own where that carbon can be a stereocentre: one hydrogen, or a deuterium beside it', () => {
+  it('stays it beside an aldehyde, an amine, a vinyl group and a CD3 too', () => {
+    // no source needed: 1-X-1-fluoro-1-chloromethanes, one stereocentre each, written by hand
+    for (const [build, bare] of [
+      [(doc: Doc, c: number) => { const o = doc.addAtom(-35, 0, 8); doc.addBond(c, o.id, 2); }, 'O=C[C@'],
+      [(doc: Doc, c: number) => { doc.updateAtom(c, { z: 7 }); const m = doc.addAtom(-35, 0); doc.addBond(c, m.id, 1); }, 'CN[C@'],
+      [(doc: Doc, c: number) => { const m = doc.addAtom(-35, 0); doc.addBond(c, m.id, 2); }, 'C=C[C@'],
+      [(doc: Doc, c: number) => { for (const [x, y] of [[-35, 0], [-17, -30], [-30, -25]]) { const d = doc.addAtom(x, y, 1, { isotope: 2 }); doc.addBond(c, d.id, 1); } }, '[C@'],
+    ] as const) {
+      const doc = new Doc();
+      const at = doc.edit('Draw', () => {
+        const c = doc.addAtom(-17, -10), x = doc.addAtom(0, 0), f = doc.addAtom(17, -10, 9), cl = doc.addAtom(0, 20, 17);
+        doc.addBond(c.id, x.id, 1, 'bold'); doc.addBond(x.id, f.id, 1); doc.addBond(x.id, cl.id, 1);
+        build(doc, c.id);
+        return c.id;
+      });
+      const was = smiles(doc);
+      expect(was).toContain(bare);
+      doc.edit('Show', () => addExplicitHydrogens(doc, [at]));
+      expect(smiles(doc)).toBe(was);
+    }
+  });
+
+  it('is still its own where that carbon can be a stereocentre: a deuterium beside its hydrogen', () => {
     const { doc, end, c2, bond } = butanol('bold', 'CH2');
     // no source needed: CHD has four different groups here
     doc.edit('D', () => { const d = doc.addAtom(-17, -30, 1, { isotope: 2 }); doc.addBond(end, d.id, 1); });
