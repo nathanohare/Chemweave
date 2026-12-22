@@ -420,7 +420,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
       // M  SDI sssnn4 x1 y1 x2 y2: a bracket of a multiple group
       const m = mul.get(parseInt(l.slice(6, 10), 10));
       const v = [0, 1, 2, 3].map((k) => parseFloat(l.slice(13 + k * 10, 23 + k * 10)));
-      if (m && v.every(Number.isFinite)) m.brackets.push(v as [number, number, number, number]);
+      if (m && v.every(bracketPlace)) m.brackets.push(v as [number, number, number, number]);
     } else if (l.startsWith('M  SBT')) {
       const n = parseInt(l.slice(6, 9), 10);
       for (let k = 0; k < n; k++) { const m = mul.get(parseInt(l.slice(10 + k * 8, 13 + k * 8), 10)); if (m && parseInt(l.slice(14 + k * 8, 17 + k * 8), 10) === 1) m.round = true; }
@@ -636,7 +636,7 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
       if (w[1] === 'MUL' || w[1] === 'SRU') {
         const rest = w.slice(3);
         const brackets = rest.filter((x) => x.startsWith('BRKXYZ=')).map((x) => x.slice(7).replace(/[()]/g, '').trim().split(/\s+/).slice(1).map(Number))
-          .filter((v) => v.length >= 5 && v.every(Number.isFinite)).map((v) => [v[0], v[1], v[3], v[4]] as [number, number, number, number]);
+          .filter((v) => v.length >= 5 && v.every(bracketPlace)).map((v) => [v[0], v[1], v[3], v[4]] as [number, number, number, number]);
         const mult = v3Field(rest, 'MULT') ?? '';
         mul.push({ kind: w[1], atoms: listOf(v3Field(rest, 'ATOMS')), parents: listOf(v3Field(rest, 'PATOMS')), mult: /^\d+$/.test(mult) ? Number(mult) : 0,
           label: w[1] === 'MUL' ? mult : (v3Field(rest, 'LABEL') ?? '').replace(/^"(.*)"$/, '$1').replace(/""/g, '"'), brackets, ...(v3Field(rest, 'BRKTYP') === 'PAREN' ? { round: true } : {}) });
@@ -662,6 +662,9 @@ function v3000At(lines: string[], from: number, name?: string, keepSup = false, 
 
 /** A superatom S-group as read: its atoms, label, and whether the file shows it expanded. */
 interface SupGroup { atoms: number[]; label: string; expanded?: boolean }
+
+/** Whether a number can be a bracket's place: what a molfile's ten-character coordinate holds (one far outside it would move the structure out of reach). */
+const bracketPlace = (v: number): boolean => Math.abs(v) < 1e5;
 
 /**
  * A repeat group as read: a multiple group (MUL) with all its units' atoms, the shown unit's and

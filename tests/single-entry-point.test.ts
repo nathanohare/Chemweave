@@ -32,6 +32,16 @@ export interface EntryRule {
 
 export const RULES: EntryRule[] = [
   {
+    use: 'readChemdrawObject',
+    home: 'src/io/chemdraw-object.ts',
+    raw: 'cdxToCdxml',
+    scope: ['src/'],
+    // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    known: {},
+    why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
+  },
+  {
     use: 'isStepArrow',
     home: 'src/chem/reaction.ts',
     raw: 'isReactionArrow',
@@ -140,7 +150,7 @@ export const RAW_FORMS: RawForm[] = [
     known: {
       'src/chem/expand.ts': 1, 'src/chem/markush.ts': 1, 'src/chem/move-structure.ts': 2, 'src/chem/polymer.ts': 1, 'src/cli/figures.ts': 1,
       'src/cli/ops.ts': 2, 'src/deck/deck.ts': 1, 'src/editor/arrange.ts': 1, 'src/editor/editor.ts': 1,
-      'src/model.ts': 1, 'src/si/scheme-draw.ts': 3,
+      'src/model.ts': 1, 'src/si/scheme-draw.ts': 1,
     },
     why: "a repeat group is the atoms its brackets enclose: a structure moved without them is another compound (hexane drawn as CH3-[CH2]4-CH3 read as propane), and each command that moved one had to remember it (Clean Up Reaction did; Arrange Scheme, a fitted arrow, Align and a paste moved clear didn't)",
   },

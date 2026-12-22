@@ -126,6 +126,7 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
 /// Make a folder (and those it sits in) if it isn't there.
 #[tauri::command]
 pub fn make_folder(path: String) -> Result<(), String> {
+    crate::test_copy::may_change(&path)?;
     if cfg!(windows) && crate::windows_device_part(&path) {
         return Err(format!("Could not make the folder {path}: a name in it is one Windows keeps for a device (such as CON, NUL or AUX)."));
     }
@@ -285,6 +286,8 @@ fn really_inside(project: &Path, p: &Path) -> bool {
 /// must be inside the same project folder: nothing is ever moved into or out of a project here.
 #[tauri::command]
 pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
+    crate::test_copy::may_change(&from)?;
+    crate::test_copy::may_change(&to)?;
     // (the AI keys are never moved, as they are never read or written, for the page: by any name)
     crate::ai::guard_key_file(&app, &from)?;
     crate::ai::guard_key_file(&app, &to)?;
@@ -336,6 +339,7 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
 /// (mirroring `si_move`'s update) when `from` and `to` are both inside one SI project folder.
 #[tauri::command]
 pub fn si_copy_kept_hidden(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
+    crate::test_copy::may_change(&to)?;
     crate::ai::guard_key_file(&app, &from)?;
     crate::ai::guard_key_file(&app, &to)?;
     copy_kept_hidden_in_project(from, to, root)
@@ -364,6 +368,7 @@ fn copy_kept_hidden_in_project(from: String, to: String, root: Option<String>) -
 /// file called .lock beside a project.json is ever deleted here.
 #[tauri::command]
 pub fn si_remove_lock(path: String) -> Result<(), String> {
+    crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
     let is_lock = p.file_name().and_then(|n| n.to_str()) == Some(".lock") && p.parent().is_some_and(|d| d.join("project.json").is_file());
     if !is_lock {
@@ -465,6 +470,7 @@ fn in_place(x: &Path) -> bool {
 /// project's trash folder or an entry directly inside it is ever deleted here.
 #[tauri::command]
 pub fn si_remove_trash(path: String) -> Result<(), String> {
+    crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
     // ("trash/x/": the link x would be followed to the folder it points to and that emptied)
     if ends_in_separator(&path) {
