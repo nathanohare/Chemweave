@@ -7,7 +7,7 @@ Fixed: Document: a value the Paragraph settings can't take, such as 0 for line s
 Fixed: Settings: the "i" in Mode Colors names all six kinds of file, SI projects included.
 Fixed: Settings: deleting one of your drawing styles that is not the one in use on the Drawing Style page, even one just saved, turns Apply on, so the deletion can be applied.
 Fixed: SI Project: the ribbon fits its groups again when the window is resized, and has its collapse button and its drop-down buttons announced to screen readers, as the other ribbons do.
-Fixed: Slides: the Font and Paragraph format buttons of the Presentation and Design ribbons (Bold, Increase Font Size, Bullets) can be added to a group of your own in Customize the Ribbon, and the copy formats the text, shows as pressed and is grayed out as the button is.
+Fixed: Slides: the Font and Paragraph format buttons of the Presentation and Design ribbons (Bold, Increase Font Size, Bullets) can be added to a custom group in Customize the Ribbon, and the copy formats the text, shows as pressed and is grayed out as the button is.
 Fixed: Slides: a drop-down opened from a copy of a ribbon button in a group of your own, such as Shape Styles or Icons, now opens under that button instead of at the top corner of the window, and a copy of an on/off button shows as pressed when the button does.
 Fixed: Settings: typing in Find a setting while the page has changes not yet applied no longer pops up "Apply your changes?" in the middle of a word; Enter goes to the page found, asking first.
 Fixed: Settings: Style Check looks at a window open over the File page, not at the File page's own buttons under it.
