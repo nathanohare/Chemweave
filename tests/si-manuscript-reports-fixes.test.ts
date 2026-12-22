@@ -192,11 +192,12 @@ describe('Mass spectrometry reports', () => {
     expect(readTableText('Sample,Area\nfoo,245.3456\nbar,300.1234\n').mz).toEqual([]);
   });
   it('a mass named theory or predicted is calculated, one named exp. is found', () => {
-    // C8H9O2+, [M+H]+ of methyl benzoate: 137.0597 (AME2020 atomic masses); the readings are made up
+    // [M+H]+ of methyl benzoate, C8H8O2, 136.05243 (PubChem CID 7150) + 1.00728 = 137.0597; the readings are made up
     const both = readTableText('Compound,1a\nm/z (theory),137.0597\nm/z (exp.),137.0600\n');
     expect([both.calculated, both.mz]).toEqual([[137.0597], [137.06]]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(chooseMatch([both], [{ mz: 137.0597, mono: true } as any], 5)).toMatchObject({ mz: 137.06, measured: true });
+    // (the same mass, PubChem CID 7150)
     for (const name of ['Predicted m/z', 'm/z (theory)', 'Theory', 'm/z (predicted)']) expect(readTableText(`Compound,1a\n${name},137.0597\n`).mz, name).toEqual([]);
     expect(readTableText('m/z (theory),m/z (exp.),ppm\n137.0597,137.0600,2.2\n').mz).toEqual([137.06]);
   });
