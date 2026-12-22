@@ -14,7 +14,7 @@
 import { normaliseDoi } from '../../document/references';
 import { parsePyJson } from '../pyjson';
 import { differences, hasSeen, rename, type Entry, type State, type Ver } from './engine';
-import { dec, fileKeyOf, filesOf, itemsOf, type Blobs, type Items } from './items';
+import { atKey, dec, fileKeyOf, filesOf, itemsOf, type Blobs, type Items } from './items';
 import { HOLDERS, inTrash, isObj, kindAt, placeOf, type Reg } from './registers';
 
 const CHECKED = new Set<Reg['type']>(['node', 'file', 'para', 'value', 'line', 'cell', 'reply']);
@@ -39,6 +39,12 @@ class Said {
   #said = new Map<string, Set<string>>();
   #keys = new Map<string, string[]>();
   constructor(readonly items: Items) { for (const k of items.keys()) { const f = fileKeyOf(k); if (f) { const l = this.#keys.get(f); if (l) l.push(k); else this.#keys.set(f, [k]); } } }
+  /** Whether a folder is in the Trash, by itself or in another one. */
+  isTrashed(id: string): boolean {
+    let at = this.items.get(atKey(id))?.value;
+    for (let n = 0; at !== undefined && n < 99; n++) { const i = at.indexOf(':'); if (at.startsWith(':')) return at.startsWith(':trash/'); at = this.items.get(atKey(at.slice(0, i)))?.value; }
+    return false;
+  }
   in(at: string): Set<string> {
     let out = this.#said.get(at);
     if (!out) {
@@ -81,7 +87,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
   // (the copy in the Trash of what is not deleted yet: the thing itself is there)
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
   /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it). */
-  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v) => !!v.entry && !v.undo && gone(v) && (!v.group?.contested || (mine && v.entry.who === who)) && (!e || since(v.entry, e)));
+  const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v) => !!v.entry && !v.undo && gone(v) && (!v.group?.contested || (mine && v.entry.who === who)) && (!e || v.entry === e || since(v.entry, e)));
   const isDeleted = (v: Ver, mine: boolean): boolean => {
     const { reg, entry: e } = v, none = (x: Ver): boolean => x.value === null;
     if (reg.file) {
@@ -110,7 +116,8 @@ export function lostIn(s: State, who: string | null = null): string[] {
       if (v.value === null || v.value === '-' || v.value === 'text' || v.value === 'json' || HOLDERS.includes(v.value) || v.value.startsWith('=') || copies.has(v)) continue;
       // (a reference that is one with another is there under that one's name)
       const file = reg.type === 'node' ? ':project.json' : reg.type === 'file' || reg.type === 'para' || reg.file === REFS ? reg.file : reg.item, says = said(v.value, reg.type !== 'para', file === REFS), there = (x: Said): boolean => x.items.get(file)?.value === v.value || (x.in(file).size > 0 && says.every((t) => isIn(t, x.in(file)))) || waiting.has(v);
-      const here = there(all), mine = !own || v.entry?.who !== who || there(own);
+      // (in the Trash it is there, but someone who had it must have put it there)
+      const here = there(all) && !(v.entry && reg.owner && all.isTrashed(reg.owner)), mine = !own || v.entry?.who !== who || there(own);
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());
     }
   }

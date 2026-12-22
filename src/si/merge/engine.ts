@@ -337,7 +337,11 @@ export class State {
   }
   #touching(g: Group): Iterable<Ver> {
     const out = new Set<Ver>(), ids = new Set(g.d.ids), of = new Set(g.of.map((v) => v.key));
-    const look = (key: string, also: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && !v.undo && apart(v.entry, g.entry) && also(v)) out.add(v); };
+    // (it was taken back, and that was too: then it is deleted again, for those who had not seen that either)
+    let again: Entry | null = null;
+    for (const d of g.of) for (const v of this.versions(d.key)) if (v.undo && v.ord > d.ord && (v.undo.undo === d || (!v.undo.undo && replaces(v.undo, d))) && (!again || v.entry!.n > again.n)) again = v.entry;
+    const unseen = (e: Entry | null): boolean => apart(e, g.entry) || apart(e, again);
+    const look = (key: string, also: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && !v.undo && unseen(v.entry) && also(v)) out.add(v); };
     for (const v of g.with) if (v.reg.type !== 'pos') look(v.key, (x) => x.value !== null);
     if (g.kind === 'folder') {
       for (const id of ids) for (const key of this.owned(id)) {
@@ -347,7 +351,7 @@ export class State {
         else if (r.type === 'file' || r.type === 'row' || r.type === 'col') look(key, (v) => v.value !== null);
         else look(key);
       }
-      for (const id of ids) for (const v of this.#inside.get(id) ?? []) if (apart(v.entry, g.entry)) out.add(v);
+      for (const id of ids) for (const v of this.#inside.get(id) ?? []) if (unseen(v.entry)) out.add(v);
     } else for (const v of g.of) {
       const { reg } = v, f = this.file(reg.file)!, p = f.parts.get(reg.item) ?? {};
       if (g.kind === 'reopen') for (const k of p.reply ?? []) look(k, (x) => x.value !== null);

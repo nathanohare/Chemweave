@@ -285,6 +285,17 @@ describe('files and histories of any content', () => {
     type(['Three', 'Three!'])(b); b.save(); a.get(b);
     expect(textIn(a.files)).toBe('One\nTyped anew\nTwo\nThree!');
   });
+  it('deleting again by going back twice waits for what someone typed in between', () => {
+    for (const kind of ['compound', 'row'] as const) {
+      const [a, b] = team('a', 'b')(fixture());
+      if (kind === 'compound') trash(C)(b); else table((o) => { o.rows.splice(2, 1); })(b);
+      b.save(); undo(b); a.get(b);
+      if (kind === 'compound') y('61')(a); else table((o) => { o.rows[2][1].text = 'typed'; })(a);
+      a.save(); undo(b); a.get(b); b.get(a);
+      expect([kinds(a), kinds(b)], kind).toEqual(kind === 'compound' ? [['deleted'], ['deleted']] : [['part'], ['part']]);
+      if (kind === 'compound') expect([yieldOf(shared(a)), yieldOf(a.files), live(b.files)]).toEqual(['61', '61', false]); else expect(waiting(b)).toContain('typed');
+    }
+  });
   it('hundreds of paragraphs that wait are shown quickly', () => {
     const lines = Array.from({ length: 400 }, (_, i) => `Paragraph ${i} of the text\n`), t = (v: string) => (p: Person) => p.text(p.path(TEXT, 'content.txt'), () => lines.map((l, i) => l.replace('\n', ` ${v}${i}\n`)).join('\n'));
     const { b, s } = apart(t('one'), t('two'), written(lines.join('\n')));
