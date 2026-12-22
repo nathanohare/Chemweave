@@ -2,7 +2,7 @@ Fixed: Canvas: text such as SO₄²− or O²−, with the number raised and an 
 Fixed: Canvas: the electron count table now raises an ordinary minus, hyphen or plus typed after a raised number, as in O²−, with the number.
 Fixed: Canvas: Flip, Preserve Stereochemistry now turns over a ring's bold edge at a stereocenter that also has a lone 1½ bond from an old file, so the configuration is kept.
 Fixed: Canvas: Contract Label on a single labeled atom, such as a CH2 radical or an N, and on a single radical atom, such as the O of a methoxy radical, now keeps the hydrogens it has instead of adding more.
-Fixed: Canvas: drawing rings with circles no longer turns a ring that an old file has with every other bond 1½, which is read as cyclohexane, into benzene.
+Fixed: Canvas: drawing rings with circles no longer changes a ring that an old file has with every other bond 1½, which is read as cyclohexane, to benzene.
 Fixed: Canvas: the Cyclopentadiene tool used on an atom that already has a double bond now draws both of its ring double bonds, as in cyclopentadienone, whichever ring atom it is.
 Fixed: Canvas: the mass number of a label with a written double bond, such as ¹³CH=CH₂, is now shown when the label is to the left of its bond.
 Fixed: Canvas: a label typed hydrogen first, such as H3Sn, D3Sn, H3SnCH2, H2S or HCl, now makes the atom that element, as SnH3 does, so a ¹¹⁹Sn typed H3Sn keeps its mass number.
