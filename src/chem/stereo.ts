@@ -9,6 +9,7 @@
 import { Doc, Bond, Atom, StereoInfo, PARTIAL, isWedge, joinValence, otherIsMetal, outsideValence, radicalElectrons, turnedOverWedge, type BondDisplay, type StereoLabel } from '../model';
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
+import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
@@ -331,7 +332,8 @@ export function turnedDisplay(d: BondDisplay): BondDisplay {
  * (hashed and hollow too), and a plain bold, hashed or dashed single bond read for a stereocentre
  * (stereoAnchor) that is not a ring bond. A ring's plain bold or hashed edge is turned over when
  * the chemistry engine reads it as the wedge of a stereocentre (one it can read a configuration
- * for, possibleStereocentres): kept as it was, the mirror image would invert that centre. On a
+ * for, possibleStereocentres), or as the one that shows a chiral axis (a biaryl's ring drawn with a
+ * bold edge, axis-keep.ts): kept as it was, the mirror image would invert that centre or axis. On a
  * ring atom with no configuration to keep (the front edge of a ring in perspective, a
  * methylcyclohexane's C1) it stays as drawn. Any other bond stays as drawn.
  */
@@ -348,6 +350,17 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     }
     return got.has(id);
   };
+  // the bonds that show the chiral axes of each structure asked about
+  const axes = new Map<number, Set<number>>();
+  const showsAxis = (b: Bond) => {
+    let got = axes.get(b.a1);
+    if (!got) {
+      const f = doc.fragmentOf(b.a1);
+      got = new Set(drawnAxes(doc, f).flatMap((x) => x.shownBy));
+      for (const x of f) axes.set(x, got);
+    }
+    return got.has(b.id);
+  };
   return (b) => {
     const at = stereoAnchor(doc, b);
     if (at === null) return b.display;
@@ -356,7 +369,7 @@ export function mirrorRule(doc: Doc): (b: Bond) => BondDisplay {
     // transition state's chair, is: see contactBond)
     rings ??= ringBondIds(doc, contactBond);
     if (!rings.has(b.id)) return turnedDisplay(b.display);
-    return stereoSense(b) !== 'either' && isCentre(at) ? turnedDisplay(b.display) : b.display;
+    return stereoSense(b) !== 'either' && (isCentre(at) || showsAxis(b)) ? turnedDisplay(b.display) : b.display;
   };
 }
 

@@ -72,7 +72,7 @@ import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, t
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
 import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
-import { endnotePages, pageTotals, paragraphPages } from './document/doc-file';
+import { endnotePages, goneAsShown, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
@@ -154,7 +154,7 @@ import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
 import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation';
 import { solid } from './deck/background';
-import { pictureFormat } from './ui/picture-dialog';
+import { applyPictureFormat, pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
@@ -3131,8 +3131,8 @@ async function show3dModel(): Promise<void> {
       // (edits still being made go into the history first, so the rotation's step is the last one)
       settlePendingEdits();
       const stepBefore = doc.topStep;
-      let unshown = 0;
-      doc.edit('3-D Rotation', () => ({ unshown } = placeView(doc, ex.map, v.view)));
+      let unshown = 0, otherAxis: boolean | undefined;
+      doc.edit('3-D Rotation', () => ({ unshown, otherAxis } = placeView(doc, ex.map, v.view)));
       editor.changed();
       // (the rotation's own undo step: changes that join it later, a linked projection worked out again, don't count)
       const placed = doc.topStep, history = deckNow()?.historyLength;
@@ -3140,7 +3140,7 @@ async function show3dModel(): Promise<void> {
       // (an engine that stopped leaves the placed view as it is: nothing to compare it with)
       const before = await chem.molToSmiles(was).catch(() => null);
       const after = await chem.molToSmiles(toMolfile(doc, doc.fragmentOf(root), '').molblock).catch(() => null);
-      if (unshown || (before && after && after !== before)) {
+      if (unshown || otherAxis || (before && after && after !== before)) {
         // only while the rotation is still the last change: never an edit made during the check (review F307),
         // and never an earlier step of the person's when the rotation made none (notes or text typed
         // meanwhile saved first, as Undo would save them and then take them back instead)
@@ -3149,8 +3149,8 @@ async function show3dModel(): Promise<void> {
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
-          flash(unclearStereoMessage(true, true), 7000);
-        } else flash(unclearStereoMessage(false, placed !== stepBefore), 7000);
+          flash(unclearStereoMessage(true, true, otherAxis), 7000);
+        } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
@@ -4520,6 +4520,9 @@ async function assistantItems(): Promise<SendItem[] | null> {
   return items;
 }
 
+/** Why text sent to the document (the Assistant, the live link) did not go in. */
+const DOC_NOT_TYPED = 'The document can\'t be typed in now: it may be in Read Mode, or protected against changes (Review ▸ Restrict Editing).';
+
 /**
  * Carry out a proposal the person accepted, as one step of Undo; what happened, for the pane.
  * Structures are read again by RDKit first, and one that doesn't read isn't drawn.
@@ -4530,7 +4533,7 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   const target = proposalTarget(mode);
   if (a.type === 'check') return 'Nothing to change.';
   if (a.type === 'text') {
-    if (target === 'document') return docMode?.writeText(a.text, a.replace) ? (a.replace ? 'Replaced the selected text.' : 'Added the text.') : 'The document can\'t be typed in now (Read Mode?).';
+    if (target === 'document') return docMode?.writeText(a.text, a.replace) ? (a.replace ? 'Replaced the selected text.' : 'Added the text.') : `${DOC_NOT_TYPED} Nothing was changed.`;
     // (what the Assistant is told is what happened: not copied when the clipboard couldn't be used)
     if (target === 'copy') return copiedFor(a.text, 'Copied the text: paste it where you want it.', 'Copied the text.', (m) => flash(m));
     // (as plain text: words that look like a SMILES string or a molfile stay words, never a structure)
@@ -4704,10 +4707,7 @@ const liveHost: LiveHost = {
       // (the same as for a drawing: not behind a slide show, a window or a structure being drawn)
       const busy = windowBusy(liveWindowState());
       if (busy) throw new Error(busy);
-      const before = docMode?.undoMark();
-      if (!docMode?.writeText(text, false)) throw new Error('The document can\'t be typed in now (it may be in Read Mode).');
-      // (a document protected against changes, Review ▸ Restrict Editing, turns the text away without saying so here)
-      if (docMode.undoMark() === before) throw new Error('The text was not added: the document did not accept it (it may be protected against changes: Review ▸ Restrict Editing). Nothing was changed.');
+      if (!docMode?.writeText(text, false)) throw new Error(`The text was not added. ${DOC_NOT_TYPED} Nothing was changed.`);
     } else {
       liveFront();
       const before = doc.topStep;
@@ -5122,7 +5122,7 @@ async function cleanUpStructures(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left()) return;
   const r = editor.cleanUp(seeds);
-  if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond.', 5000);
+  if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
   else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
@@ -6425,7 +6425,7 @@ const sheetFiles: SheetFileDeps = {
 };
 
 /** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
-const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t));
+const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t), (t) => pageTotals.get(t), (t) => endnotePages.get(t), goneAsShown);
 
 /**
  * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
@@ -8178,6 +8178,11 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
   const r = editor.flip(axis, keep);
   const after = () => flipMolfile(doc, ids.filter((id) => doc.atoms.has(id)));
   const smiles = (mb: string) => chem.molToSmiles(mb);
+  // (said after the flip, and after it is done again below)
+  const axisLost = () => {
+    if (editor.lastFlipAxisLost) flash('Flipped, but the configuration of a chiral axis (Ra or Sa) may now be reversed: its wedge couldn\'t be turned over to keep it. Select the whole structure to flip it with its configuration.', 8000);
+    return editor.lastFlipAxisLost;
+  };
   if (keep) {
     if (r && editor.lastFlipHaworths && before) {
       // (redone only while the flip is still the last change, as the note's Undo button)
@@ -8199,29 +8204,31 @@ function flipSelection(axis: 'h' | 'v', keep: boolean): void {
         if (doc.topStep === step && deckNow()?.historyLength === history) return;
         editor.sel = sel;
         editor.flip(axis, true, false);
+        if (axisLost()) return;
         flash('Flipped as an ordinary ring, its bold edge turned hashed, so each stereocenter keeps its configuration.', 6000);
       });
     }
     flipped(r);
+    if (r) axisLost();
     return;
   }
   flipped(r, r === 'stereo' && before ? flipMadeOtherMolecule(before, after(), smiles) : undefined);
 }
 
 /** After a flip: nothing selected, or a plain flip that made the mirror image of a structure with wedges (`other`: whether the engine reads another molecule). */
-function flipped(r: boolean | 'stereo', other?: Promise<boolean>): void {
+function flipped(r: boolean | 'stereo', other?: Promise<boolean | 'axis'>): void {
   if (!r) flash(WHY.flip);
   else if (r === 'stereo') {
     // the button undoes the flip only while it is still the last change (review F322)
     // (the flip's own undo step still the newest; changes joining it later don't count)
     const key = doc.contentsKey, step = doc.topStep, history = deckNow()?.historyLength;
     const still = () => doc.contentsKey === key && doc.topStep === step && deckNow()?.historyLength === history;
-    const say = () => flash('Flipped: the stereocenters are now inverted (the enantiomer). To keep the configuration, undo and use Flip, Preserve Stereochemistry.', 7000, {
+    const say = (axis = false) => flash(`Flipped: ${axis ? 'the chiral axis (Ra or Sa) is now inverted' : 'the stereocenters are now inverted (the enantiomer)'}. To keep the configuration, undo and use Flip, Preserve Stereochemistry.`, 7000, {
       label: 'Undo',
       run: () => { if (still()) undo(); else flash('Not undone: something else has changed since the flip. Use Undo until the flip is taken back.', 6000); },
     });
     // (a meso structure flipped is the same molecule: nothing to say)
-    if (other) void other.then((yes) => { if (yes && still()) say(); });
+    if (other) void other.then((yes) => { if (yes && still()) say(yes === 'axis'); });
     else say();
   }
 }
@@ -9952,7 +9959,7 @@ function cropPicture(): void {
 
 /**
  * Picture Format…: the selected pictures' corrections, colours, see-through, Remove Background
- * and shape; the first one's crop too (cropping to proportions keeps its width).
+ * and shape; proportions chosen, and Reset Picture, go to each of them (its width kept).
  */
 async function formatPicture(): Promise<void> {
   const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture' && !!x.src && !x.chart && !x.math && !x.video);
@@ -9961,15 +9968,10 @@ async function formatPicture(): Promise<void> {
   const here = sameDrawing('The picture format', 'applied');
   const got = await pictureFormat({ src: p.src!, fx: p.fx, crop: p.crop, w: Math.abs(p.x2 - p.x1), h: Math.abs(p.y2 - p.y1), count: pics.length });
   if (!got || here.left()) return;
-  doc.edit('Picture Format', () => {
-    for (const x of pics) doc.updateShape(x.id, { fx: got.fx && structuredClone(got.fx) });
-    // (proportions chosen change its height even when the crop stays as it was)
-    if (got.crop || got.aspect) {
-      const c = got.crop;
-      const x1 = Math.min(p.x1, p.x2), y1 = Math.min(p.y1, p.y2), w = Math.abs(p.x2 - p.x1);
-      doc.updateShape(p.id, { ...(c ? { crop: c.l || c.t || c.r || c.b ? c : undefined } : {}), ...(got.aspect ? { x1, y1, x2: x1 + w, y2: y1 + w / got.aspect } : {}) });
-    }
-  });
+  // (each picture's own proportions, for the ones that go back to them or are cropped to others)
+  const own = await Promise.all(pics.map((x, i) => (i && (got.reset || got.ratio) ? loadImage(x.src!).then((m) => ({ w: m.naturalWidth, h: m.naturalHeight }), () => undefined) : undefined)));
+  if (here.left()) return;
+  applyPictureFormat(doc, pics, got, own);
   // (changed(): the file shows as having unsaved changes, and AutoSave and Close know of them)
   editor.changed();
   stylePanel.refresh();
@@ -10034,7 +10036,7 @@ onImageReady(() => {
     slideList.refreshAll();
     // (a document's figure laid out while its picture loaded was measured without it: laid out again)
     // (a document not showing then is laid out again when it is shown: DocMode.show, by figures.loadTick)
-    if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
+    if (figures.takeLoadingSeen()) { if (docActive()) docMode?.fontsChanged(); siMode?.picturesLoaded(); }
   }, 60);
 });
 
@@ -11041,19 +11043,22 @@ function printSource(tab: Tab): PrintSource | null {
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     if (figures.takeLoadingSeen()) docMode?.fontsChanged();
-    const picked = docMode?.file === docFile ? docMode.selectionAsDoc() : null;
+    // every change marked, whatever Review shows on screen (its Show Markup choices kept), or as
+    // they'd be with every change accepted (Print Markup off)
+    const reviewOf = (markup: boolean): ReviewView => (markup ? { ...docFile.review, mode: 'all' } : { mode: 'none' });
+    // (the selection's numbers are those of the markup it prints in)
+    const pick = (markup: boolean) => (docMode?.file === docFile ? docMode.selectionAsDoc(reviewOf(markup)) : null);
+    const picked = { marked: pick(true), plain: pick(false) };
     return {
       mode: 'document', title: tab.name,
       hasChanges: hasChangesAnywhere(docFile.t),
       // (Page Setup is a panel beside the document, so the Print screen closes for it)
       pageSetup: () => { docMode.run('box-page'); }, pageSetupLeaves: true,
-      hasSelection: !!picked,
+      hasSelection: !!picked.marked,
       makeKey: (o) => `${o.markup}|${o.which === 'selection'}`,
       make: async (o) => {
-        // every change marked, whatever Review shows on screen (its Show Markup choices kept), or as
-        // they'd be with every change accepted (Print Markup off)
-        const review: ReviewView = o.markup ? { ...docFile.review, mode: 'all' } : { mode: 'none' };
-        const only = o.which === 'selection' ? picked : null;
+        const review = reviewOf(o.markup);
+        const only = o.which === 'selection' ? (o.markup ? picked.marked : picked.plain) : null;
         const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic);
         if (!pages.length) return { error: 'There is nothing in this document to print.' };
         const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
@@ -11933,7 +11938,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     // (a structure in a cell has no picture command to name)
     const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -13798,11 +13803,12 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (looksLikeCdxml(text)) { const d = cdxmlOnClipboard(text); if (d) return drawn(d); }
   // the editable drawing before its SMILES text, which a drawing copied here puts beside itself
   // (the Paste menu asks the browser for the clipboard's other formats only when the text may have a drawing beside it, or there is no text)
-  const p = e ? await readPasteEvent(e, true) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
-  if (p?.kind === 'drawing') return drawn(p.doc);
-  // (with its HTML when that is asked for, where the browser gives it: a box's copy is known by the mark in it, DocMode.isClip)
-  const withHtml = !e && text && wantHtml ? p ?? await readWebClipboard(true) : null;
-  if (text) return { text, ...(withHtml?.kind === 'text' && withHtml.html ? { html: withHtml.html } : {}) };
+  // (with its HTML when that is asked for, where the browser gives it: this window's copy is known by the mark in it, DocMode.isClip)
+  const seen: { html?: string } | undefined = !e && text && wantHtml ? {} : undefined;
+  const p = e ? await readPasteEvent(e, true) : seen ? await readWebClipboard(true, seen) : !text || mayHoldOwnDrawing(text) ? await readWebClipboard(true) : null;
+  // (a drawing beside text that only a look for the mark read is pasted as that text, as before)
+  if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime } };
   return {};
 }
@@ -13897,7 +13903,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
     const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
   },
   'paste-smiles': async () => {
     const file = docMode?.file;
@@ -13951,7 +13957,7 @@ function accessibilityIssues(): Issue[] {
   // (said in the pane, open from another tab: never the empty drawing behind the project checked instead)
   if (siActive()) throw new Error(NO_SI_ACCESSIBILITY);
   if (sheetActive()) return ws.active.book ? checkWorkbook(ws.active.book) : [];
-  if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t, t.pageColor) : []; }
+  if (docActive()) { const f = docMode.file; return f ? checkDocument(f.t, f.t.pageColor, f.printLayout().pages) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') {
     const out: Issue[] = [];
@@ -13973,6 +13979,7 @@ function goToIssue(p: IssuePlace): void {
   if (docActive()) {
     if (p.kind === 'doc-object') docMode.goToObject(p.id);
     else if (p.kind === 'doc-para') docMode.revealPara(p.para);
+    else if (p.kind === 'doc-hf') docMode.revealHf(p.section, p.key, p.id);
     return;
   }
   if (p.kind !== 'drawing') return;
@@ -14015,7 +14022,7 @@ const accessibility = new AccessibilityPane({
   goTo: goToIssue,
   fixAlt: async (p) => {
     if (sheetActive()) return sheetMode.altText();
-    if (docActive()) return p.kind === 'doc-object' ? docMode.altText(p.id) : false;
+    if (docActive()) return (p.kind === 'doc-object' || p.kind === 'doc-hf') && p.id !== undefined ? docMode.altText(p.id) : false;
     return drawingAltText();
   },
 });
