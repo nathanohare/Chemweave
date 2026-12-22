@@ -14,7 +14,7 @@ Fixed: Files: Batch Convert says which objects of a ChemDraw file it could not s
 Fixed: Files: signs in the Symbol font such as ®, ™, ⊂ and ∧ are no longer read as accented letters.
 Fixed: Files: restoring a kept version of a Ketcher .json file, or of a V3000 molfile, keeps saving it in the same format.
 Fixed: Design: a CIF file with values on the line that ends a text field is read without shifting the columns after them.
-Fixed: Design: a solvent molecule disordered about a special position in a CIF file is drawn once, not fused to its own symmetry copy.
+Fixed: Design: a solvent molecule disordered about a special position in a CIF file is drawn once, not fused to its own symmetry copy, and a molecule lying across the face of a slanted cell is drawn whole.
 Fixed: Canvas: a reaction SMILES with a dative bond (N->[Pd]) can be pasted as a reaction.
 Fixed: Canvas: pasting a reaction CXSMILES names each field it leaves out once, not pieces of coordinates.
 Fixed: Library: Find in Files reads a ChemDraw file named .cdx that holds CDXML text.

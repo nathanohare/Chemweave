@@ -286,6 +286,57 @@ ${[...ring, [0.35 + 1.39 + 1.51, 0]].map(([x, y], i) => `C${i + 1} C ${(x / 10).
     expect([h.atoms.length, h.bonds.length, h.molecules]).toEqual([7, 7, 1]);
   });
 
+  // Molecules on and beside special positions, by the formula each is known by (dichloromethane, carbon monoxide, water,
+  // iodine): rows of label, element, x, y, z in Å from the center, occupancy and disorder group.
+  type Row = [string, string, number, number, number, number, string];
+  const cell = (rows: Row[], { gamma = 90, ops = ["'-x, -y, -z'"], moved = 0, a = 10 } = {}) => {
+    const g = (gamma * Math.PI) / 180;
+    // (Å to fractions of a cell slanted by gamma, `a` × 10 × 10 Å; `moved` cells along a for the last atom)
+    const at = ([, , x, y, z]: Row, last: boolean) => { const v = y / Math.sin(g); return [(x - v * Math.cos(g)) / a + (last ? moved : 0), v / 10, z / 10].map((q) => q.toFixed(5)).join(' '); };
+    return `data_x\n_cell_length_a ${a}\n_cell_length_b 10\n_cell_length_c 10\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma ${gamma}\nloop_\n_space_group_symop_operation_xyz\n'x, y, z'\n${ops.join('\n')}\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_U_iso_or_equiv\n_atom_site_occupancy\n_atom_site_disorder_group\n${rows.map((r, i) => `${r[0]} ${r[1]} ${at(r, i === rows.length - 1)} 0.04 ${r[5]} ${r[6]}`).join('\n')}\n`;
+  };
+  const formulas = (text: string) => {
+    const g = grow(structureFromCif(readCif(text)[0]));
+    return Array.from({ length: g.molecules }, (_, m) => crystalFormula(g.atoms.filter((a) => a.molecule === m).map((a) => ({ el: a.element, label: a.label, part: a.part, occ: a.occupancy, xyz: a.xyz }))));
+  };
+  it('disordered molecules about a special position have their own formulas, whichever parts their atoms are in', () => {
+    // (C–Cl 1.77 Å, C–H 1.09 Å: CRC Handbook)
+    const arms = (part: string, occ = 0.5): Row[] => [['Cl1', 'Cl', 1.45, 1.02, 0, occ, part], ['Cl2', 'Cl', 1.45, -1.02, 0, occ, part], ['H1', 'H', -0.63, 0, 0.89, occ, part], ['H2', 'H', -0.63, 0, -0.89, occ, part]];
+    const dcm: [string, Row[]][] = [
+      ['the carbon in the part', [['C1', 'C', 0, 0, 0, 1, '-1'], ...arms('-1')]],
+      ['the carbon outside it', [['C1', 'C', 0, 0, 0, 1, '.'], ...arms('-1')]],
+      ['the carbon half there, in the part', [['C1', 'C', 0.3, 0, 0, 0.5, '-1'], ...arms('-1')]],
+    ];
+    for (const gamma of [90, 60, 120]) for (const [name, rows] of dcm) expect(formulas(cell(rows, { gamma })), `${name}, ${gamma}`).toEqual(['CH2Cl2']);
+    // (as a list of the atoms of one orientation: the carbon whole, each of its four arms half there)
+    const one = (rows: Row[]) => crystalFormula(rows.map(([label, el, x, y, z, occ, part]) => ({ el, label, part, occ, xyz: [x, y, z] })));
+    for (const [name, rows] of dcm) expect(one(rows), name).toBe('CH2Cl2');
+    expect(one([['C1', 'C', 0, 0, 0, 1, '-1'], ...arms('-1', 0.25)])).toBe('CH2Cl2');
+    // one oxygen over two places, in parts of either sign, beside a whole carbon (C≡O 1.13 Å)
+    for (const [p, q] of [['-1', '-2'], ['-1', '2'], ['1', '-2'], ['1', '2']]) {
+      expect(one([['C1', 'C', 0, 0, 0, 1, '0'], ['O1', 'O', 1.12, 0.1, 0, 0.5, p], ['O2', 'O', 1.12, -0.1, 0, 0.5, q]]), `${p} ${q}`).toBe('CO');
+      expect(one([['C1', 'C', 0, 0, 0, 1, '0'], ['O1', 'O', 1.12, 0.1, 0, 0.7, p], ['O2', 'O', 1.12, -0.1, 0, 0.3, q]]), `${p} ${q}, 70/30`).toBe('CO');
+    }
+    // two regions of one molecule: an oxygen over parts 1 and 2, and the hydrogens in part -1 (methanediol without its O–H)
+    expect(one([['C1', 'C', 0, 0, 0, 1, '0'], ['O1', 'O', 1.2, 0.1, 0, 0.5, '1'], ['O2', 'O', 1.2, -0.1, 0, 0.5, '2'], ['H1', 'H', -0.6, 0.9, 0, 0.5, '-1'], ['H2', 'H', -0.6, -0.9, 0, 0.5, '-1']])).toBe('CH2O');
+    // a water whose oxygen is on the center
+    expect(formulas(cell([['O1', 'O', 0, 0, 0, 1, '-1'], ['H1', 'H', 0.76, 0.59, 0, 0.5, '-1'], ['H2', 'H', -0.76, 0.59, 0, 0.5, '-1']]))).toEqual(['H2O']);
+  });
+  it('a bond across the face of a slanted cell is found, however the file writes the atoms round it', () => {
+    // (I–I 2.67 Å: CRC Handbook; both ends listed, the second one some cells away)
+    for (const gamma of [60, 75, 90, 105, 120, 135]) for (const angle of [0, 40, 80, 120, 160]) for (const moved of [-1, 0, 1]) for (const part of ['.', '-1']) {
+      const t = (angle * Math.PI) / 180, x = 1.335 * Math.cos(t), y = 1.335 * Math.sin(t);
+      const rows: Row[] = [['I1', 'I', x, y, 0.1, 1, part], ['I2', 'I', -x, -y, 0.1, 1, part]];
+      expect(formulas(cell(rows, { gamma, moved, ops: [] })), `${gamma} ${angle} ${moved} ${part}`).toEqual(['I2']);
+    }
+    // (a cell 5.31 Å along a, its bond at a right angle to b: written one cell over, the second atom is 0.42 of a cell from
+    // the first and 3.28 Å away, further than a bond, while its copy 0.58 of a cell the other way is the one bonded to it)
+    for (const part of ['.', '-1']) for (const moved of [-1, 0, 1]) {
+      const rows: Row[] = [['I1', 'I', 0, 0, 0, 1, part], ['I2', 'I', 2.67 * Math.cos(Math.PI / 6), 2.67 * Math.sin(Math.PI / 6), 0, 1, part]];
+      expect(formulas(cell(rows, { gamma: 120, a: 5.31, moved, ops: [] })), `${part} ${moved}`).toEqual(['I2']);
+    }
+  });
+
   it('a molecule completed by symmetry inside a negative part\'s own copy is not cut', () => {
     // two carbons in the part, away from the center: their bond stays
     const text = `data_x\n_cell_length_a 10\n_cell_length_b 10\n_cell_length_c 10\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_space_group_symop_operation_xyz\n'x, y, z'\n'-x, -y, -z'\nloop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_disorder_group\nC1 0.3 0.3 0.3 -1\nC2 0.45 0.3 0.3 -1\nC3 0.6 0.3 0.3 .\n`;

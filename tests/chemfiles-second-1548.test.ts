@@ -21,7 +21,7 @@ import { run } from '../src/cli/main';
 import { shapeBox } from '../src/objects';
 import { makePin } from '../src/chem/pins';
 import { pptxOptionsWith } from '../src/io/office-options';
-import { emptyTable } from '../src/table';
+import { emptyTable, insertColumn, insertRow } from '../src/table';
 
 installDom();
 const read = (xml: string) => readCdxml(xml).doc;
@@ -260,6 +260,46 @@ describe('a ChemDraw file', () => {
     const out = read(saved);
     out.edit('Out', () => { out.moveAtoms(one(out, 8), 0, 150); });
     expect(roles(again(out))).toEqual([[8], [7]]);
+  });
+
+  it('keeps a reaction set by hand when a row or a column is added to the table its structures are in', () => {
+    const d = new Doc();
+    d.edit('Table', () => { d.addShape({ kind: 'table', x1: 20, y1: 20, x2: 20, y2: 20, table: emptyTable(2, 2, 100) } as Omit<Shape, 'id'>); });
+    const t = [...d.shapes.values()][0];
+    const put = (col: number, z: number) => { const a = d.addAtom(t.x1 + 100 * col + 30, t.y1 + 12, z).id; d.addBond(a, d.addAtom(t.x1 + 100 * col + 50, t.y1 + 12, 6).id); return a; };
+    d.edit('Draw', () => { const o = put(0, 8), n = put(1, 7); d.addArrow({ ...ARROW, tail: { x: 100, y: 200 }, head: { x: 200, y: 200 }, step: { reactants: [`a${o}`], products: [`a${n}`], above: [], below: [], manual: true } } as Omit<Arrow, 'id'>); });
+    const heads = (doc: Doc) => { const s = [...doc.arrows.values()][0].step!; return [s.reactants, s.products].map((l) => l.map((r) => [...doc.fragmentOf(Number(r.slice(1)))].map((i) => doc.atoms.get(i)!.z).find((z) => z !== 6))); };
+    for (const add of [insertRow, insertColumn]) {
+      const back = read(writeCdxml(d));
+      back.edit('Insert', () => { const s = [...back.shapes.values()].find((x) => x.table)!; back.updateShape(s.id, { table: add(s.table!, 2) }); });
+      expect(heads(again(back)), add.name).toEqual([[8], [7]]);
+    }
+  });
+
+  it('names what a table reaction has above its arrow as the file did, also text with no id, and keeps the step\'s other arrows', () => {
+    const cellFor = (id: number, col: number, frag: string) => `<page id="${id}" BoundingBox="${100 * col} 0 ${100 * col + 100} 40">${frag}</page>`;
+    const label = (t: string) => `<fragment id="80"><n id="81" p="250 180" NodeType="Fragment" NeedsClean="yes"><t${t} p="240 184" BoundingBox="240 175 265 185"><s font="3" size="10" face="96">DMAP</s></t></n></fragment>`;
+    for (const t of ['', ' id="82"']) for (const named of ['80', '81']) {
+      const src = file(`<table id="60" BoundingBox="100 100 300 140">${cellFor(61, 0, '<fragment id="9"><n id="5" p="30 20" Element="8"/><n id="6" p="60 20"/><b id="7" B="5" E="6"/></fragment>')}${cellFor(62, 1, '<fragment id="20"><n id="21" p="130 20" Element="7"/><n id="22" p="160 20"/><b id="23" B="21" E="22"/></fragment>')}</table>${label(t)}<arrow id="30" Head3D="300 200 0" Tail3D="200 200 0" ArrowheadHead="Full"/><arrow id="90" Head3D="300 210 0" Tail3D="200 210 0" ArrowheadHead="Full"/><scheme id="50"><step id="51" ReactionStepReactants="9" ReactionStepProducts="20" ReactionStepArrows="30 90" ReactionStepObjectsAboveArrow="${named}"/></scheme>`);
+      const d = read(src);
+      const step = [...d.arrows.values()].find((r) => r.step)!.step!;
+      expect(step.above).toHaveLength(1);
+      d.edit('Type', () => { const s = [...d.shapes.values()].find((x) => x.table)!; d.updateShape(s.id, { x1: s.x1 + 1, x2: s.x2 + 1 }); });
+      const st = new DOMParser().parseFromString(writeCdxml(d), 'application/xml').querySelector('step')!;
+      expect([st.getAttribute('ReactionStepObjectsAboveArrow'), st.getAttribute('ReactionStepArrows')], `${t} ${named}`).toEqual([named, '30 90']);
+      const back = [...again(d).arrows.values()].find((r) => r.step)!.step!;
+      expect([back.reactants.length, back.products.length, back.above.length]).toEqual([1, 1, 1]);
+      expect(back.above[0]).toMatch(/^c/);
+    }
+  });
+
+  it('keeps the hidden structure of an abbreviation of its own when its charge is changed', () => {
+    const src = file('<fragment id="2"><n id="5" p="100 100"/><n id="6" p="130 100" NodeType="Nickname" GenericNickname="MyLig"><fragment id="7"><n id="8" p="130 100"/><n id="9" p="160 100" Element="7"/><n id="10" p="100 100" NodeType="ExternalConnectionPoint"/><b id="11" B="8" E="9"/><b id="12" B="10" E="8"/></fragment><t p="126 104" BoundingBox="126 95 150 105"><s font="3" size="10" face="96">MyLig</s></t></n><b id="13" B="5" E="6"/></fragment>');
+    const d = read(src);
+    d.edit('Charge', () => { d.updateAtom([...d.atoms.values()].find((a) => a.label === 'MyLig')!.id, { charge: 1 }); });
+    const n = new DOMParser().parseFromString(writeCdxml(d), 'application/xml').querySelector('n[id="6"]')!;
+    expect(n.getAttribute('NodeType')).toBe('Nickname');
+    expect(n.querySelectorAll('fragment n').length).toBe(3);
   });
 
   it('gives a new atom no id an attachment point names, and drops the point once its atoms are deleted', () => {

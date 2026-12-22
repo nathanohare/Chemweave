@@ -342,6 +342,9 @@ function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
 /** A disorder part disordered about a special position (SHELXL's PART -1): it lies on top of its own symmetry copies, and bonds none of them. */
 const ownCopiesOnly = (a: XAtomSite, b: XAtomSite): boolean => a.part === b.part && a.part.startsWith('-') && a.part !== '-0';
 
+/** A cell and the 26 round it. */
+const AROUND: V3[] = [0, -1, 1].flatMap((a) => [0, -1, 1].flatMap((b) => [0, -1, 1].map((c) => [a, b, c] as V3)));
+
 /** The molecules of a structure: the asymmetric unit completed through bonds to its symmetry-related copies. */
 export function grow(s: Structure): Grown {
   const ops = s.symops;
@@ -413,11 +416,15 @@ export function grow(s: Structure): Grown {
       for (const j of nearSites(i)) {
         if (shiftOf[j]) continue;
         const fj = s.atoms[j].frac;
-        // the copy of j nearest to i (i where it now is)
-        // j moved as i was (as written, for most files), or else the copy of j nearest to i
-        const near: V3 = [0, 1, 2].map((k) => si[k] - Math.round(fj[k] - fi[k])) as V3;
+        // j moved as i was (as written, for most files), or else the copy of j nearest to i (i where it now is): by
+        // its distance, among the cells round the one nearest along each axis, which in a slanted cell is not always it
         const apart = (t: V3) => norm3(mvec(s.orth, [fj[0] + t[0] - fi[0] - si[0], fj[1] + t[1] - fi[1] - si[1], fj[2] + t[2] - fi[2] - si[2]]));
-        const t = [si, near].find((c) => bonded(s.atoms[i], s.atoms[j], apart(c)));
+        let t: V3 | null = bonded(s.atoms[i], s.atoms[j], apart(si)) ? si : null;
+        if (!t) {
+          const near: V3 = [0, 1, 2].map((k) => si[k] - Math.round(fj[k] - fi[k])) as V3;
+          let least = Infinity;
+          for (const c of AROUND) { const at: V3 = [near[0] + c[0], near[1] + c[1], near[2] + c[2]], d = apart(at); if (d < least && bonded(s.atoms[i], s.atoms[j], d)) { least = d; t = at; } }
+        }
         if (!t) continue;
         shiftOf[j] = [t[0], t[1], t[2]];
         todo.push(j);

@@ -11,7 +11,7 @@ Fixed: Command line: looking at one slide of a PowerPoint file no longer draws t
 Fixed: Command line: converting a figure that Word shows scaled, rotated or flipped to another format says that the file has it as it was drawn.
 Fixed: Files: a design shape given another color, dashes or line weight in ChemDraw keeps it when the file is opened again.
 Fixed: Files: a design shape whose fill was removed in ChemDraw opens without it.
-Fixed: Files: a mechanism arrow attached to a structure in a table cell stays attached when a CDXML file is opened again; so do its reaction step and Animate Reaction pairs.
+Fixed: Files: a mechanism arrow attached to a structure in a table cell stays attached when a CDXML file is opened again; so do its reaction step and Animate Reaction pairs, also after a row or column is added to the table.
 Fixed: Files: a ChemDraw attachment point whose atoms can't be found is no longer deleted from the file on saving.
 Fixed: Files: reagent text that ChemDraw saved as a lone label stays in its reaction step's list of reagents.
 Fixed: Files: a CDXML file with a damaged curved-arrow setting opens instead of failing.

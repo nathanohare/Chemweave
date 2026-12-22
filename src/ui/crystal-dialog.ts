@@ -583,24 +583,36 @@ export function moleculeFormula(atoms: readonly XAtom[], sharedSites: CrystalSpe
 }
 
 /**
- * What the shares of a negative disorder part's atoms (SHELXL's PART -n, disordered about a special position) are
+ * What the shares of the atoms of negative disorder parts (SHELXL's PART -n, disordered about a special position) are
  * multiplied by for one whole orientation: each site's share times its images in the molecule, the parts added up,
- * made up to 1. 1 where they already come to that, beside atoms outside the part where they are no even share, or
- * where an atom has no label to tell its images by.
+ * made up to 1. A site already there whole (an atom on the special position itself, which every orientation has) says
+ * nothing of the others' shares and keeps its own. Positive parts that don't come to whole atoms among themselves are
+ * the other alternatives of the same place and are added in (parts -1 and 2, half each). 1 where they already come to
+ * that, beside atoms outside the part where they are no even share, or where an atom has no label to tell its images by.
  */
-function oneOrientation<A extends { label?: string; part?: string }>(atoms: readonly A[], weight: (a: A) => number, joined: boolean): number {
-  const sites = new Map<string, Map<string, number>>();
+function oneOrientation<A extends { label?: string; part?: string }>(atoms: readonly A[], weight: (a: A) => number, joined: boolean): (a: A) => number {
+  const as = () => 1;
+  const sites = new Map<string, Map<string, number>>(), others = new Map<string, number>();
   for (const a of atoms) {
-    if (!(Number(a.part) < 0)) continue;
-    if (!a.label) return 1;
+    const k = Number(a.part);
+    if (k > 0) others.set(a.part!, Math.max(others.get(a.part!) ?? 0, weight(a)));
+    if (!(k < 0)) continue;
+    if (!a.label) return as;
     const part = sites.get(a.part!) ?? new Map<string, number>();
     sites.set(a.part!, part);
     part.set(a.label, (part.get(a.label) ?? 0) + weight(a));
   }
+  const whole = (w: number) => w >= 0.98;
   let total = 0;
-  for (const part of sites.values()) { let most = 0; for (const w of part.values()) most = Math.max(most, w); total += most; }
-  if (!(total > 0) || total >= 0.98) return 1;
-  return joined && Math.abs(1 / total - Math.round(1 / total)) > 0.04 ? 1 : 1 / total;
+  for (const part of sites.values()) { let most = 0; for (const w of part.values()) if (!whole(w)) most = Math.max(most, w); total += most; }
+  let rest = 0;
+  for (const w of others.values()) rest += w;
+  rest -= Math.floor(rest + 0.02);
+  if (!(total > 0) || whole(total + Math.max(0, rest))) return as;
+  // (positive alternatives that leave the place short of a whole atom are shares of the same one: scaled alike)
+  const mixed = rest > 0.02, sum = mixed ? total + rest : total;
+  if (joined && Math.abs(1 / sum - Math.round(1 / sum)) > 0.04) return as;
+  return (a) => { const k = Number(a.part); return k < 0 ? (whole(sites.get(a.part!)?.get(a.label!) ?? 0) ? 1 : 1 / sum) : k > 0 && mixed ? 1 / sum : 1; };
 }
 
 export function formulaOf(atoms: { el: string; label?: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
@@ -673,8 +685,8 @@ export function formulaOf(atoms: { el: string; label?: string; part?: string; oc
     if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
   }
   const hd = { H: 0, D: 0 };
-  const about = special ? oneOrientation(atoms, weight, plain.length > 0) : 1;
-  const share = (a: (typeof atoms)[number]) => { const w = weight(a) * (Number(a.part) < 0 ? about : 1); return top > 0 && top < 1 ? w / top : w; };
+  const about = special ? oneOrientation(atoms, weight, plain.length > 0) : () => 1;
+  const share = (a: (typeof atoms)[number]) => { const w = weight(a) * about(a); return top > 0 && top < 1 ? w / top : w; };
   for (const a of atoms) {
     const w = share(a);
     // (deuterium keeps its own symbol, D, as in D₂O: IUPAC Red Book 2005, IR-3.3.2)

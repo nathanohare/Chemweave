@@ -217,6 +217,8 @@ class CdxmlWriter {
   private tableEls = new Map<number, Element>();
   /** The ids a table's cell pages gave their structures before it was written again. */
   private cellFrags = new Map<Element, Element[]>();
+  /** The ids of every structure the file had in a table now written again, whatever cell each is in now. */
+  private cellFragIds = new Set<string>();
   /** The element written for each bond. */
   private bondEls = new Map<number, Element>();
   /** Neighbours of each atom as read from the file. */
@@ -1494,7 +1496,7 @@ class CdxmlWriter {
       .filter((b) => !outsideValence(b) && !donations.has(b.id)).map((b) => b.order));
     // (a charged N2 or O2 ligand with its charge, as the molfile writer has it)
     const g = chargedDiatomic(label, ext, a.charge) ?? labelGraph(label, readingBonds(label, ext, a.charge));
-    if (!g) { n.setAttribute('NodeType', 'Unspecified'); return; }
+    if (!g) { if (!this.keptInner(n, a, true)) n.setAttribute('NodeType', 'Unspecified'); return; }
     // (an element with its hydrogens that gives a metal its lone pair, NH3, OH2 or PH3 on Pt, is
     // written as a fragment like a longer ligand label, its line to the metal a dative bond inside it:
     // as one atom, the line would be an ordinary bond, an NH3 with four bonds)
@@ -1573,10 +1575,11 @@ class CdxmlWriter {
    * A ChemDraw label's own inner fragment, as the file had it (its ids made new), while the label
    * is unchanged and it still has a connection point for each bond. False when there is none.
    */
-  private keptInner(n: Element, a: Atom): boolean {
+  private keptInner(n: Element, a: Atom, anyCharge = false): boolean {
     const k = a.cdxInner;
-    // (nor one saved with another charge: its bonds and charges are that species')
-    if (!k || k.label !== a.label || (k.charge !== undefined && k.charge !== a.charge)) return false;
+    // (nor one saved with another charge, whose bonds and charges are that species', where the label can be read; `anyCharge`: a
+    // name only the file explains, kept as the file has it)
+    if (!k || k.label !== a.label || (!anyCharge && k.charge !== undefined && k.charge !== a.charge)) return false;
     let f: Element;
     try {
       // (its DOCTYPE cut out, and one declaring entities refused, as for a whole file: these strings come
@@ -2867,6 +2870,7 @@ class CdxmlWriter {
     const tableIn = (e: Element) => (e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table'));
     const a = tableIn(was), b = tableIn(now);
     if (!a || !b) return;
+    for (const f of descendants(a)) { const id = f.nodeName === 'fragment' && f.getAttribute('id'); if (id) this.cellFragIds.add(id); }
     // (each matched by its place in the grid, as the table was read: a file may list its cells in
     // any order)
     // (both in grid order; where either can't be, both as listed, as before: never one of each)
@@ -3345,6 +3349,9 @@ class CdxmlWriter {
       }
       return arrowOf;
     };
+    /** The file's steps whose roles are kept with one of their arrows: another arrow a step names has none of its own to give. */
+    const led = new Set<Element | undefined>();
+    for (const [el, a] of stepOf.size ? arrowEls() : []) if (a.step) led.add(stepOf.get(el));
     for (const r of doc.arrows.values()) {
       // (a line graphic only for leaving its step: a step arrow kept as one is left as the file has it)
       const e = this.source('r', r.id, ['arrow', 'curve']) ?? this.findArrow(r.id) ?? (isStepArrow(doc, r) ? null : this.source('r', r.id, ['graphic']));
@@ -3358,6 +3365,7 @@ class CdxmlWriter {
         if (old && o && this.wasStepArrow(o)) this.leaveStep(old, e, stepOf, byId, arrowEls());
         continue;
       }
+      if (old && !r.step && led.has(old)) continue;
       // a step from the file whose roles weren't changed stays exactly as ChemDraw wrote it
       // (and that reads no more now: a starting material or product drawn in line since is saved too)
       // (only for one added to what the file's step names, so a file's step is never rewritten otherwise)
@@ -3453,32 +3461,57 @@ class CdxmlWriter {
     return null;
   }
 
-  /** The element id a role's reference becomes in the file. */
-  private stepRef(ref: string): string | null {
+  /** An element's id, given it now where the file has none for it. */
+  private idOf(e: Element): string {
+    let id = e.getAttribute('id');
+    if (!id) { e.setAttribute('id', (id = this.id())); this.changed = true; }
+    return id;
+  }
+
+  /**
+   * The element id a role's reference becomes in the file. Text read from a lone label (ChemDraw's Interpret
+   * Chemically) goes by its structure, or its own node beside others there, as ChemDraw names it, or by whichever of
+   * them `named` (the ids the step has now) holds.
+   */
+  private stepRef(ref: string, named?: ReadonlySet<string>): string | null {
     const id = Number(ref.slice(1));
     switch (ref[0]) {
-      case 'a': return this.fragOfAtom.get(id)?.getAttribute('id') ?? null;
-      case 'c': return this.doc.captions.has(id) ? this.source('c', id, ['t'])?.getAttribute('id') ?? String(id) : null;
-      case 's': return this.doc.shapes.has(id) ? this.source('s', id, TAGGED_SHAPE_ELEMENTS)?.getAttribute('id') ?? String(id) : null;
+      case 'a': { const f = this.fragOfAtom.get(id); return f ? this.idOf(f) : null; }
+      case 'c': {
+        if (!this.doc.captions.has(id)) return null;
+        const t = this.source('c', id, ['t']);
+        if (!t) return String(id);
+        const n = t.parentElement?.nodeName === 'n' ? t.parentElement : null, f = n?.parentElement?.nodeName === 'fragment' ? n.parentElement : null;
+        if (!n) return this.idOf(t);
+        const had = [f, n, t].find((e) => e && named?.has(e.getAttribute('id') ?? ''));
+        return this.idOf(had ?? (f && kids(f).filter((k) => k.nodeName === 'n').length === 1 ? f : n));
+      }
+      case 's': {
+        if (!this.doc.shapes.has(id)) return null;
+        const e = this.source('s', id, TAGGED_SHAPE_ELEMENTS);
+        return e ? this.idOf(e) : String(id);
+      }
     }
     return null;
   }
 
-  /** Does a step from the file name a structure that was in a table cell now written again (cellFrags)? */
+  /** Does a step from the file name a structure that was in a table cell now written again (cellFragIds)? */
   private namesCellStructure(st: Element): boolean {
-    if (!this.cellFrags.size) return false;
-    const was = new Set([...this.cellFrags.values()].flat().map((f) => f.getAttribute('id')));
-    return ['ReactionStepReactants', 'ReactionStepProducts', 'ReactionStepPlusses', 'ReactionStepObjectsAboveArrow', 'ReactionStepObjectsBelowArrow']
+    const was = this.cellFragIds;
+    if (!was.size) return false;
+    return STEP_LISTS
       .some((k) => (st.getAttribute(k) ?? '').split(/\s+/).some((x) => x && was.has(x)));
   }
 
   private fillStep(st: Element, roles: StepRoles, arrow: Element): void {
-    const ids = (refs: string[] | undefined) => [...new Set((refs ?? []).map((r) => this.stepRef(r)).filter((x): x is string => !!x))].join(' ');
+    const named = new Set(STEP_LISTS.flatMap((k) => (st.getAttribute(k) ?? '').split(/\s+/)).filter(Boolean));
+    const ids = (refs: string[] | undefined) => [...new Set((refs ?? []).map((r) => this.stepRef(r, named)).filter((x): x is string => !!x))].join(' ');
+    // (a step can name more arrows than this one: they stay)
+    this.fixStepArrow(st, arrow);
     const want: [string, string][] = [
       ['ReactionStepReactants', ids(roles.reactants)],
       ['ReactionStepProducts', ids(roles.products)],
       ['ReactionStepPlusses', ids(roles.plusses)],
-      ['ReactionStepArrows', this.arrowRef(arrow)],
       ['ReactionStepObjectsAboveArrow', ids(roles.above)],
       // a cycle's step names count as below the arrow in ChemDraw; a tag says which they are
       ['ReactionStepObjectsBelowArrow', ids([...(roles.inside ?? []), ...roles.below])],
@@ -4280,6 +4313,8 @@ function shift(e: Element, dx: number, dy: number): void {
 }
 
 /** The elements a shape may have been read from (for its group, place in the stacking order, tags and steps). */
+/** What a reaction step lists its structures and text in. */
+const STEP_LISTS = ['ReactionStepReactants', 'ReactionStepProducts', 'ReactionStepPlusses', 'ReactionStepObjectsAboveArrow', 'ReactionStepObjectsBelowArrow'];
 const SHAPE_ELEMENTS = ['graphic', 'embeddedobject', 'table', 'group', 'curve', ...CD_OBJECTS];
 /** The elements a shape's own tags (name, hidden, animation piece) can be put on: a ring fill is written as a ColoredMolecularArea in its structure. */
 const TAGGED_SHAPE_ELEMENTS = [...SHAPE_ELEMENTS, 'ColoredMolecularArea'];
