@@ -377,7 +377,8 @@ export function printedOf(text: string, spans: readonly SourceSpan[], src: strin
   const starts: { doc: number; at: number; end: number }[] = [];
   mine.forEach((s, i) => {
     const between = i ? text.slice(mine[i - 1].end, s.start) : '';
-    if (between.includes('\n')) { marked += PARA_END; length++; }
+    // (a label that ends its paragraph is there too, so what is typed on its two sides is told apart)
+    if (between.includes('\n')) { marked += between.startsWith('\n') ? PARA_END : LABEL + PARA_END; length++; }
     if (between && !between.endsWith('\n')) marked += LABEL;
     starts.push({ doc: s.start, at: length, end: s.end });
     marked += noMarks(text.slice(s.start, s.end));
@@ -807,11 +808,28 @@ function withEmptied(was: readonly string[], now: readonly string[]): string[] |
  * text on each side of a label is compared on its own, so a change beside a label is on the side it was made.
  */
 function markedHunks(before: string, now: string): { pa: number; pb: number; typed: string; afterLabel?: boolean }[] {
-  const was = before.split(LABEL), is = withEmptied(was, now.split(LABEL));
+  const was = before.split(LABEL), parts = now.split(LABEL);
+  // (a paragraph between two others whose words are all gone, its label alone left: nothing marks it, and the texts on
+  // its two sides are one with one paragraph's end. They are told apart again)
+  for (let k = 0; k + 1 < was.length && parts.length < was.length; k++) {
+    const head = was[k].slice(0, was[k].lastIndexOf(PARA_END) + 1);
+    if (!head || head === was[k] || !was[k + 1].startsWith(PARA_END)) continue;
+    const one = parts.indexOf(head + was[k + 1].slice(1));
+    if (one >= 0) parts.splice(one, 1, head, was[k + 1]);
+  }
+  const is = withEmptied(was, parts);
   if (!is) return printedHunks(unlabelled(before), unlabelled(now));
+  // (a paragraph whose typed text is all gone but that holds a label is still there: only its text was deleted, not the
+  // paragraph's end, which nothing marks once there is no text on its one side)
+  const texts = is.map((x, k) => {
+    const w = was[k];
+    if (w.startsWith(PARA_END) && k > 0 && was[k - 1] && !is[k - 1] && !x.startsWith(PARA_END)) return PARA_END + x;
+    if (w.endsWith(PARA_END) && k + 1 < was.length && was[k + 1] && !is[k + 1] && !x.endsWith(PARA_END)) return x + PARA_END;
+    return x;
+  });
   let at = 0;
   return was.flatMap((w, k) => {
-    const from = at, x = is[k];
+    const from = at, x = texts[k];
     at += w.length;
     if (w === x) return [];
     // (typing just after the label, also when the letter typed is the one that was there)
@@ -842,12 +860,14 @@ export function takeOut(had: TakenOut | undefined, start: number, end: number): 
 }
 
 /** The one change that is the deletion of `took` (with the paragraph's end beside it, gone with a paragraph's last letter), or null when `now` isn't that. */
-function deletionOf(before: string, now: string, took: TakenOut): { pa: number; pb: number; typed: string } | null {
-  const { start: a, end: b } = took;
+function deletionOf(marked: string, now: string, took: TakenOut): { pa: number; pb: number; typed: string } | null {
+  const { start: a, end: b } = took, before = unlabelled(marked);
   for (const [pa, pb] of [[a, b], [a, b + 1], [a - 1, b]]) {
     if (pa < 0 || pb > before.length || pb <= pa || before.length - (pb - pa) !== now.length) continue;
     if ((pb > b && before[b] !== PARA_END) || (pa < a && before[pa] !== PARA_END)) continue;
-    if (before.slice(0, pa) + before.slice(pb) === now) return { pa, pb, typed: '' };
+    if (before.slice(0, pa) + before.slice(pb) !== now) continue;
+    // (a paragraph that holds a label too is still there: only its words go)
+    return pb - pa > b - a && labelInside(marked, { start: a - 1, end: b + 1 }) ? { pa: a, pb: b, typed: '' } : { pa, pb, typed: '' };
   }
   return null;
 }
@@ -860,8 +880,16 @@ function deletionOf(before: string, now: string, took: TakenOut): { pa: number; 
  */
 export function applyPrintedChange(raw: string, markedBefore: string, markedNow: string, markup: Markup, took?: TakenOut | null): string | null {
   const before = unlabelled(markedBefore), now = unlabelled(markedNow);
+  // (a label that starts or ends the field has nothing of the field's on its other side: only the stored text says it is there)
+  if (markup && markup !== 'name') {
+    const links = linksIn(raw), first = links[0], last = links[links.length - 1];
+    const lead = first && /^[*_^{]*$/.test(raw.slice(Math.min(first[0], markerLength(raw.split('\n', 1)[0])), first[0])) ? LABEL : '';
+    const tail = last && /^[*_}]*$/.test(raw.slice(last[1])) ? LABEL : '';
+    markedBefore = lead + markedBefore + tail;
+    markedNow = lead + markedNow + tail;
+  }
   // (text taken out on both sides of a label is two deletions: the label is still there)
-  const known = took && !labelInside(markedBefore, took) ? deletionOf(before, now, took) : null;
+  const known = took && !labelInside(markedBefore, took) ? deletionOf(markedBefore, now, took) : null;
   let hunks: ReturnType<typeof markedHunks> = known ? [known] : markedHunks(markedBefore, markedNow);
   // (many changes, as a field retyped, aren't separate edits but one rewrite: one change, as before)
   if (hunks.length > MAX_HUNKS) {

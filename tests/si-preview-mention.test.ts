@@ -12,7 +12,7 @@ import { compileSi } from '../src/si/compile-doc';
 import { plainText } from '../src/richtext';
 import { frontSrc, sectionSrc, sourceAccess, type SourceSpan } from '../src/si/source-map';
 import { SiPreview } from '../src/ui/si-preview';
-import { applyPrintedChange, applyToRaw, editKind, printedOf, shiftSpans, takeOut } from '../src/si/preview-edit';
+import { applyPrintedChange, applyToRaw, editKind, printedOf, shiftSpans, takeOut, type TakenOut } from '../src/si/preview-edit';
 
 const ROOT = join(__dirname, 'fixtures', 'si-example');
 const folder = (): MemoryFolder => {
@@ -146,6 +146,38 @@ describe('text typed beside a label in the stored text', () => {
     const took = takeOut(takeOut(undefined, 4, 5)!, 4, 5);
     expect(took).not.toBeNull();
     expect(applyPrintedChange('with @{c-1} was', marked('with ', ' was'), marked('with', 'was'), true, took)).toBe('with@{c-1}was');
+  });
+  /** `shown`: the printed text, the field's own words in « » (a label without them), with none for words all deleted, as shiftSpans leaves it. */
+  const printed = (shown: string): string => {
+    let t = '';
+    const ss: SourceSpan[] = [];
+    for (const [k, part] of shown.split(/[«»]/).entries()) { if (k % 2 && part) ss.push({ start: t.length, end: t.length + part.length, src }); t += part; }
+    return printedOf(t, ss, src).marked;
+  };
+  /** `raw` once the words of `was` in [ ] are deleted: known as the one deletion they are (one stretch), and not. */
+  const without = (raw: string, was: string): (string | null)[] => {
+    const before = printed(was.replace(/[[\]]/g, '')), now = printed(was.replace(/\[[^\]]*\]/g, ''));
+    let at = 0;
+    const own = was.split(/[«»]/).filter((_x, k) => k % 2).join('').replace(/\n/g, ''), took: TakenOut[] = [];
+    for (const [k, part] of own.split(/[[\]]/).entries()) { if (k % 2) took.push({ start: at, end: at + part.length }); at += part.length; }
+    return [applyPrintedChange(raw, before, now, true), ...(took.length === 1 && !was.slice(0, was.indexOf('[')).includes('\n') ? [applyPrintedChange(raw, before, now, true, took[0])] : [])];
+  };
+  it('text deleted on both sides of a mention leaves the citation after it, at the end of its paragraph too', () => {
+    expect(without('Compound @{c-1} @cite{r-1}\nNext.', '«Compound[ ]»2e«[ ]»[1]\n«Next.»'.replace('[1]', '1'))).toEqual(['Compound@{c-1}@cite{r-1}\nNext.']);
+    expect(without('Compound @{c-1} @cite{r-1}.\nNext.', '«Compound[ ]»2e«[ ]»1«.»\n«Next.»')).toEqual(['Compound@{c-1}@cite{r-1}.\nNext.']);
+  });
+  it('the only words of a paragraph deleted leave its mention or citation, and the paragraph', () => {
+    expect(without('See @{c-1}\nNext.', '«[See ]»2e\n«Next.»')).toEqual(['@{c-1}\nNext.', '@{c-1}\nNext.']);
+    expect(applyPrintedChange('@{c-1} rose.\nNext.', printed('2e« rose.»\n«Next.»'), printed('2e\n«Next.»'), true, { start: 0, end: 6 })).toBe('@{c-1}\nNext.');
+    // (selected on to the next paragraph's start, the two are joined, as before)
+    expect(applyPrintedChange('@{c-1} rose.\nNext.', printed('2e« rose.»\n«Next.»'), printed('2e«Next.»'), true, { start: 0, end: 7 })).toBe('@{c-1}Next.');
+    expect(without('Intro.\n@{c-1}.', '«Intro.»\n2e«[.]»')).toEqual(['Intro.\n@{c-1}']);
+    expect(applyPrintedChange('Intro.\n@{c-1}.', printed('«Intro.»\n2e«.»'), printed('«Intro.»\n2e'), true, { start: 7, end: 8 })).toBe('Intro.\n@{c-1}');
+    expect(applyPrintedChange('A.\nSee @{c-1}\nNext.', printed('«A.»\n«See »2e\n«Next.»'), printed('«A.»\n2e\n«Next.»'), true, { start: 3, end: 7 })).toBe('A.\n@{c-1}\nNext.');
+    expect(applyPrintedChange('A.\nSee @{c-1}\nNext.', printed('«A.»\n«See »2e\n«Next.»'), printed('«A.»\n2e\n«Next.»'), true)).toBe('A.\n@{c-1}\nNext.');
+    expect(applyPrintedChange('A.\nSee @{c-1}', printed('«A.»\n«See »2e'), printed('«A.»\n2e'), true, { start: 3, end: 7 })).toBe('A.\n@{c-1}');
+    // (a paragraph with no mention goes with its words, as before)
+    expect(applyPrintedChange('A.\nSee\nNext.', printed('«A.»\n«See»\n«Next.»'), printed('«A.»\n\n«Next.»'), true, { start: 3, end: 6 })).toBe('A.\nNext.');
   });
   it('text deleted beside a label leaves the mention', () => {
     expect(applyPrintedChange('with @{c-1} was', marked('with ', ' was'), marked('with ', 'was'), true)).toBe('with @{c-1}was');
