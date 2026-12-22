@@ -129,14 +129,14 @@ describe('a ChemDraw object whose abbreviation has stereochemistry', () => {
     expect(Object.keys(files).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).length).toBe(3);
     const back = readPptx(rezip(files));
     expect(back.slides.length).toBe(1);
-    expect(back.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from the ChemDraw objects: 1 cross-reference.']);
+    expect(back.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from a ChemDraw object: 1 cross-reference.']);
     // (the first keyframe slide without the object, as edited in PowerPoint: the next one's is counted)
     const s1 = 'ppt/slides/slide1.xml';
     const xml = new TextDecoder().decode(files[s1]);
     const cut = xml.replace(/<p:graphicFrame>[\s\S]*?<\/p:graphicFrame>/, '');
     expect(cut).not.toBe(xml);
     const edited = readPptx(rezip({ ...files, [s1]: strToU8(cut) }));
-    expect(edited.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from the ChemDraw objects: 1 cross-reference.']);
+    expect(edited.warnings.filter((w) => w.startsWith('Not shown yet'))).toEqual(['Not shown yet from a ChemDraw object: 1 cross-reference.']);
   });
 });
 
