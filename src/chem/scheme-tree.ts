@@ -181,6 +181,9 @@ export interface TreeSizes {
   /** Each species' width and height. */
   w: number[];
   h: number[];
+  /** How far what is written over and under each species (its number) reaches past its box: arrows start and end clear of it. */
+  over?: number[];
+  under?: number[];
   /** Each step: how long its arrow is drawn across the page and down it (to fit its conditions). */
   lenAcross: number[];
   lenDown: number[];
@@ -225,6 +228,9 @@ interface Sub { pos: Map<number, P>; rects: R[]; arrows: Map<number, { tail: P; 
 export function layoutTree(tree: Tree, links: TreeLink[], z: TreeSizes, opts: TreeOptions = {}): TreePlace {
   const V = !!opts.vertical, fan = !!opts.fan, g = z.gap;
   const hm = (i: number) => (V ? z.h[i] : z.w[i]) / 2, hc = (i: number) => (V ? z.w[i] : z.h[i]) / 2;
+  // the same with the number written over or under the species, on the side it is (−1 or 1)
+  const tag = (i: number, s: number) => (s < 0 ? z.over?.[i] : z.under?.[i]) ?? 0;
+  const eM = (i: number, s: number) => hm(i) + (V ? tag(i, s) : 0), eC = (i: number, s: number) => hc(i) + (V ? 0 : tag(i, s));
   const lenM = (l: number) => (V ? z.lenDown[l] : z.lenAcross[l]), lenC = (l: number) => (V ? z.lenAcross[l] : z.lenDown[l]);
   // how far a step's conditions reach to each side of an arrow along the flow, [towards −c, towards +c]
   const reachM = (l: number): [number, number] => (V ? [z.reachDown[l][1], z.reachDown[l][0]] : z.reachAcross[l]);
@@ -246,15 +252,15 @@ export function layoutTree(tree: Tree, links: TreeLink[], z: TreeSizes, opts: Tr
   };
   const kids = new Map<number, number[]>();
   tree.runs.forEach((r, i) => { if (r.parent !== undefined) kids.set(r.parent, [...(kids.get(r.parent) ?? []), i]); });
-  const box = (i: number, p: P): R => ({ m1: p.m - hm(i), m2: p.m + hm(i), c1: p.c - hc(i), c2: p.c + hc(i) });
+  const box = (i: number, p: P): R => ({ m1: p.m - eM(i, -1), m2: p.m + eM(i, 1), c1: p.c - eC(i, -1), c2: p.c + eC(i, 1) });
   const moved = (r: R, by: P): R => ({ m1: r.m1 + by.m, m2: r.m2 + by.m, c1: r.c1 + by.c, c2: r.c2 + by.c });
   const hits = (a: R, b: R, mm: number, mc: number) => a.m1 < b.m2 + mm && b.m1 < a.m2 + mm && a.c1 < b.c2 + mc && b.c1 < a.c2 + mc;
   /** Where the line from p towards q leaves the box of species i (grown by the gap). */
   const leave = (i: number, p: P, q: P): P => {
     const dm = q.m - p.m, dc = q.c - p.c;
     let t = 1;
-    if (Math.abs(dm) > 1e-9) t = Math.min(t, (hm(i) + g) / Math.abs(dm));
-    if (Math.abs(dc) > 1e-9) t = Math.min(t, (hc(i) + g) / Math.abs(dc));
+    if (Math.abs(dm) > 1e-9) t = Math.min(t, (eM(i, dm) + g) / Math.abs(dm));
+    if (Math.abs(dc) > 1e-9) t = Math.min(t, (eC(i, dc) + g) / Math.abs(dc));
     return { m: p.m + dm * t, c: p.c + dc * t };
   };
 
@@ -276,8 +282,8 @@ export function layoutTree(tree: Tree, links: TreeLink[], z: TreeSizes, opts: Tr
     S.pos.set(seq[0], { m: 0, c: 0 });
     for (let k = 1; k < seq.length; k++) {
       const a = seq[k - 1], b = seq[k], l = sl[k - 1], at = S.pos.get(a)!.m, len = lenM(l);
-      const tail = back ? at - hm(a) - g - len : at + hm(a) + g, head = tail + len;
-      S.pos.set(b, { m: back ? tail - g - hm(b) : head + g + hm(b), c: 0 });
+      const tail = back ? at - eM(a, -1) - g - len : at + eM(a, 1) + g, head = tail + len;
+      S.pos.set(b, { m: back ? tail - g - eM(b, 1) : head + g + eM(b, -1), c: 0 });
       S.arrows.set(l, { tail: { m: tail, c: 0 }, head: { m: head, c: 0 } });
       const [neg, pos] = reachM(l);
       S.rects.push({ m1: tail, m2: head, c1: -Math.max(neg, thin), c2: Math.max(pos, thin) });
@@ -297,13 +303,13 @@ export function layoutTree(tree: Tree, links: TreeLink[], z: TreeSizes, opts: Tr
         const a = kid.dir === 'in' ? kid.nodes[kid.nodes.length - 1] : kid.nodes[0];
         /** The branch laid out to go on side `s`: squarely beside the species, or (`slant`) a step on from it (the same either side). */
         const K = (s: 1 | -1, slant: boolean): Sub => sub(ki, slant ? undefined : s > 0 ? -1 : 1);
-        const amOf = (slant: boolean) => (slant ? here.m + f * (hm(x) + g + lenM(via) + g + hm(a)) : here.m);
+        const amOf = (slant: boolean) => (slant ? here.m + f * (eM(x, f) + g + lenM(via) + g + eM(a, -f)) : here.m);
         const joinOf = (s: 1 | -1, slant: boolean, d: number, edge = false): { tail: P; head: P; rect: R; texts: R[] } => {
           const am = amOf(slant), ac = here.c + s * d;
           // slanted: from the middle of the side of one species to the middle of the side of the other, starting a little towards it
           // (`edge`: from the species' edge on that side instead, where words on the arrow straight on are in the way)
-          const p = slant ? (edge ? { m: here.m + f * hm(x) * 0.5, c: here.c + s * (hc(x) + g) } : { m: here.m + f * (hm(x) + g), c: here.c + s * Math.min(hc(x) * 0.5, d * 0.25) }) : { m: am, c: here.c + s * (hc(x) + g) };
-          const q = slant ? { m: am - f * (hm(a) + g), c: ac } : { m: am, c: ac - s * (hc(a) + g) };
+          const p = slant ? (edge ? { m: here.m + f * hm(x) * 0.5, c: here.c + s * (eC(x, s) + g) } : { m: here.m + f * (eM(x, f) + g), c: here.c + s * Math.min(hc(x) * 0.5, d * 0.25) }) : { m: am, c: here.c + s * (eC(x, s) + g) };
+          const q = slant ? { m: am - f * (eM(a, -f) + g), c: ac } : { m: am, c: ac - s * (eC(a, -s) + g) };
           const r = slant ? thin : Math.max(reachC(via), thin);
           const rect = { m1: Math.min(p.m, q.m) - r, m2: Math.max(p.m, q.m) + r, c1: Math.min(p.c, q.c), c2: Math.max(p.c, q.c) };
           // what is written on a slanted arrow sits off its middle, square to it: room is kept for that too
@@ -326,7 +332,7 @@ export function layoutTree(tree: Tree, links: TreeLink[], z: TreeSizes, opts: Tr
         };
         const fit = (s: 1 | -1, slant: boolean): { s: 1 | -1; slant: boolean; d: number; blocked: boolean; edge: boolean } => {
           const am = amOf(slant), k = K(s, slant);
-          let d = slant ? hc(a) + Math.min(hc(x), hc(a)) + z.rowGap * 0.5 : hc(x) + g + lenC(via) + g + hc(a);
+          let d = slant ? hc(a) + Math.min(hc(x), hc(a)) + z.rowGap * 0.5 : eC(x, s) + g + lenC(via) + g + eC(a, -s);
           // (clear of the species first; then, a slanted arrow, moved further for the words, but not for ever)
           let edge = false, clear = -1, pushes = 0;
           for (let round = 0; round < 90; round++) {

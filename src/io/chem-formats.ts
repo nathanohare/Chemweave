@@ -36,7 +36,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, numberedRGroup, repeatsTo
 export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { cxLeftOutNote, nextRecord, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
+import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
@@ -1236,7 +1236,7 @@ export function readRxnFile(text: string): FScene | null {
     const had: Record<FRole, number> = { reactant: 0, product: 0, agent: 0 };
     for (let i = head + 1; i < lines.length; i++) {
       // (past the header's name, program and comment lines, free text that can start with $RXN)
-      if (i > head + 3 && nextRecord(lines[i])) break;
+      if (i > head + 3 && RD_RECORD.test(lines[i])) break;
       const w = v30Words(lines[i]);
       if (w === null) continue;
       const c = /^COUNTS\s+(\d+)\s+(\d+)(?:\s+(\d+))?/.exec(w);
@@ -1268,7 +1268,7 @@ export function readRxnFile(text: string): FScene | null {
     if (!counts) return null;
     const { nr, np, na } = counts;
     let i = head + 5, k = 0;
-    while (i < lines.length && !nextRecord(lines[i])) {
+    while (i < lines.length && !RD_RECORD.test(lines[i])) {
       if (!lines[i].startsWith('$MOL')) { i++; continue; }
       const got = molAt(lines, i + 1);
       if (!got) return null;
@@ -1277,8 +1277,8 @@ export function readRxnFile(text: string): FScene | null {
       k++;
       i = got.end;
     }
-    // (with no agent count, any more than the reactants and products are agents, as in the V3000 branch)
-    if (na === null ? k < nr + np : k !== nr + np + na) return null;
+    // (fewer molecules than the counts line names, or more: not read, rather than one left out without a word)
+    if (k < nr + np + (na ?? 0) || (na !== null && k > nr + np + na)) return null;
   }
   // (every program's molecules are kept where they stand, as this program's are, unless the file
   // gives them no usable places: the maintainer, 2026-11-23, F7b Needs Owner 1)
