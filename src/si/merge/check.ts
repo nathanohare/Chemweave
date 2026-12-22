@@ -26,7 +26,7 @@ const LAYOUT = new Set(['colspan', 'rowspan']);
 function* saidIn(v: unknown, ref: boolean, name = ''): Generator<string> {
   if (Array.isArray(v)) for (const x of v) yield* saidIn(x, ref);
   else if (isObj(v)) for (const [k, x] of Object.entries(v)) { if (!LAYOUT.has(k)) yield* saidIn(x, ref, k); }
-  else if (typeof v === 'string' ? v !== '' : typeof v === 'number') { if (!ref || name !== 'id') yield ref && name === 'doi' ? normaliseDoi(String(v)).toLowerCase() : String(v); }
+  else if (typeof v === 'string' ? v !== '' : typeof v === 'number' || typeof v === 'boolean') { if (!ref || name !== 'id') yield ref && name === 'doi' ? normaliseDoi(String(v)).toLowerCase() : String(v); }
 }
 /** What a version of a register, or a piece, says. */
 function said(text: string, json: boolean, ref: boolean): string[] {
@@ -34,16 +34,17 @@ function said(text: string, json: boolean, ref: boolean): string[] {
   try { return [...saidIn(parsePyJson(text), ref)]; } catch { return [text]; }
 }
 
-/** What is said in each file of a project, and by all that waits. */
+/** What is said in each piece of a project, or in all of a file. */
 class Said {
-  #files = new Map<string, Set<string>>();
+  #said = new Map<string, Set<string>>();
   #keys = new Map<string, string[]>();
   constructor(readonly items: Items) { for (const k of items.keys()) { const f = fileKeyOf(k); if (f) { const l = this.#keys.get(f); if (l) l.push(k); else this.#keys.set(f, [k]); } } }
-  in(file: string): Set<string> {
-    let out = this.#files.get(file);
+  in(at: string): Set<string> {
+    let out = this.#said.get(at);
     if (!out) {
-      this.#files.set(file, (out = new Set()));
-      for (const k of this.#keys.get(file) ?? []) { const it = this.items.get(k)!; for (const x of said(it.value, it.kind !== 'text', file === REFS)) out.add(x); }
+      this.#said.set(at, (out = new Set()));
+      const file = fileKeyOf(at);
+      for (const k of this.items.has(at) ? [at] : at === file ? this.#keys.get(at) ?? [] : []) { const it = this.items.get(k)!; for (const x of said(it.value, it.kind !== 'text', file === REFS)) out.add(x); }
     }
     return out;
   }
@@ -63,11 +64,12 @@ function standing(s: State, key: string): Ver[] {
 
 /** What was entered that is nowhere any more, as `<register> <entry>` (empty: nothing). `who`: also what they entered that they do not have before them. */
 export function lostIn(s: State, who: string | null = null): string[] {
-  const all = new Said(s.items), own = who === null ? null : new Said(s.view(who).items), waits = new Set<string>(), lost: string[] = [];
+  const all = new Said(s.items), own = who === null ? null : new Said(s.view(who).items), waits = new Set<string>(), waiting = new Set<Ver>(), lost: string[] = [];
   const wait = (t: string | null | undefined): void => { if (t) { for (const x of said(t, false, false)) waits.add(x); if (/^[[{]/.test(t)) for (const ref of [false, true]) for (const x of said(t, true, ref)) waits.add(x); } };
   for (const c of s.conflicts) if (c.state === 'open') {
-    wait(c.base); wait(c.other);
-    for (const [key, entry, text] of [...c.accept, ...c.reject]) wait(text ?? (entry === null ? null : s.version(key, entry)?.value));
+    // (only the side that waits: the other one has to be there itself)
+    wait(c.other);
+    for (const [key, entry, text] of c.accept) { const v = entry === null ? undefined : s.version(key, entry); if (v) waiting.add(v); wait(text ?? v?.value); }
   }
   const to = new Map([...s.aliases].flatMap(([one, l]) => l.map((k): [string, string] => [last(k), last(one)])));
   const isIn = (x: string, there: Set<string>): boolean => {
@@ -106,8 +108,9 @@ export function lostIn(s: State, who: string | null = null): string[] {
     if (!CHECKED.has(reg.type) || (reg.type === 'value' && kindAt(key) === 'quiet')) continue;
     for (const v of standing(s, key)) {
       if (v.value === null || v.value === '-' || v.value === 'text' || v.value === 'json' || HOLDERS.includes(v.value) || v.value.startsWith('=') || copies.has(v)) continue;
-      const file = reg.type === 'node' ? ':project.json' : reg.file, says = said(v.value, reg.type !== 'para', file === REFS);
-      const here = says.every((x) => isIn(x, all.in(file))), mine = !own || v.entry?.who !== who || says.every((x) => isIn(x, own.in(file)));
+      // (a reference that is one with another is there under that one's name)
+      const file = reg.type === 'node' ? ':project.json' : reg.type === 'file' || reg.type === 'para' || reg.file === REFS ? reg.file : reg.item, says = said(v.value, reg.type !== 'para', file === REFS), there = (x: Said): boolean => x.items.get(file)?.value === v.value || (x.in(file).size > 0 && says.every((t) => isIn(t, x.in(file)))) || waiting.has(v);
+      const here = there(all), mine = !own || v.entry?.who !== who || there(own);
       if ((!here && !isDeleted(v, false)) || (!mine && !isDeleted(v, true))) lost.push(`${key} ${v.entry?.id ?? ''}`.trimEnd());
     }
   }
