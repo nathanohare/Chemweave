@@ -8,7 +8,7 @@ import { cleanPara, fitParas, paraCount, paraRange, splitParagraphs } from '../t
 import { coveringCell, isCovered, rowHeights, rowSpanOf, spanOf } from '../table';
 import { nextObjectId, objectOffsets, objectRun, paraFromStyle, styleOf, type DocObject, type DocText } from './document';
 import type { CellBlock } from './table-styles';
-import { linkedHf, sectionsOf } from './sections';
+import { asLinked, linkedHf, sectionsOf } from './sections';
 
 /** What separates the cells in the text: tabs, commas, semicolons, each paragraph its own cell, or another character. */
 export type Separator = 'tab' | 'comma' | 'semicolon' | 'para' | { other: string };
@@ -29,15 +29,21 @@ export function guessSeparator(lines: string[]): Separator {
   return 'para';
 }
 
-/** A paragraph's runs cut at each separator character (the separators left out). */
+/** The most columns a table made from text has (Word's Convert Text to Table takes up to 63). */
+export const MAX_COLUMNS = 63;
+
+/** A paragraph's runs cut at each separator character (the separators left out), into MAX_COLUMNS cells at most: the last one keeps the rest of the text, separators and all. */
 function cutRuns(runs: TextRun[], ch: string): TextRun[][] {
   const out: TextRun[][] = [[]];
   for (const r of runs) {
     if (r.obj !== undefined) { out[out.length - 1].push(r); continue; }
-    r.text.split(ch).forEach((piece, i) => {
-      if (i > 0) out.push([]);
-      if (piece) out[out.length - 1].push({ ...r, text: piece });
-    });
+    let from = 0;
+    for (let at = r.text.indexOf(ch); at >= 0 && out.length < MAX_COLUMNS; at = r.text.indexOf(ch, from)) {
+      if (at > from) out[out.length - 1].push({ ...r, text: r.text.slice(from, at) });
+      out.push([]);
+      from = at + ch.length;
+    }
+    if (from < r.text.length) out[out.length - 1].push({ ...r, text: r.text.slice(from) });
   }
   return out.map((cell) => rt.normalizeRuns(cell).filter((r) => r.text));
 }
@@ -66,13 +72,13 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   let rows: { runs: TextRun[]; ps: ParaStyle }[][] = [];
   if (ch === '\n') {
     const cells = parts.slice(first, last + 1).map((runs, i) => ({ runs: rt.normalizeRuns(runs).filter((r) => r.text), ps: paras[first + i] }));
-    const n = Math.max(1, Math.floor(opts.cols ?? 1));
+    const n = Math.max(1, Math.min(MAX_COLUMNS, Math.floor(opts.cols ?? 1) || 1));
     for (let i = 0; i < cells.length; i += n) rows.push(cells.slice(i, i + n));
   } else {
     // (a paragraph's index entries and citations go with its first cell)
     rows = parts.slice(first, last + 1).map((runs, i) => cutRuns(runs, ch).map((cell, c) => ({ runs: cell, ps: c === 0 ? paras[first + i] : { ...paras[first + i], xe: undefined, ta: undefined } })));
   }
-  const n = Math.max(1, opts.cols ?? 0, ...rows.map((r) => r.length));
+  const n = rows.reduce((most, r) => Math.max(most, r.length), Math.max(1, Math.min(MAX_COLUMNS, Math.floor(opts.cols ?? 0) || 0)));
   const width = Math.max(18 * n, opts.width);
   const w = Math.floor((width / n) * 100) / 100;
   const table: TableData = {
@@ -112,6 +118,8 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
   const out = [...paras.slice(0, first), tp, ...(atEnd ? [N] : []), ...paras.slice(last + 1)];
   // a section break inside the text taken in moves to the paragraph after the table, so the text
   // after it keeps that section's page setup, and its own headers and footers when it has none
+  // (at the end of the document it goes on the empty paragraph under the table as a Continuous break: the
+  // section is kept, with no page of its own there unless its paper is another size)
   const inside = paras.slice(first + 1, last + 1).map((p) => p.section).filter((x) => !!x);
   if (inside.length) {
     const at = first + 1;
@@ -125,8 +133,23 @@ export function textToTable(t: DocText, first: number, last: number, opts: TextT
     const next = out[at]?.section;
     if (!next) {
       const br = inside[inside.length - 1];
-      out[at] = { ...(out[at] ?? N), section: { ...br, page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg) } : {}) } };
-    } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg) } : {}) } };
+      out[at] = { ...(out[at] ?? N), section: { ...br, ...(atEnd ? { kind: 'continuous' as const } : {}), page: was.page, ...(!br.hf && ownHf ? { hf: linkedHf(ownHf, br.titlePg, br.firstNumber), titlePg: undefined, firstNumber: undefined } : {}) } };
+    } else out[at] = { ...out[at], section: { ...next, page: next.page ?? was.page, ...(!next.hf && ownHf ? { hf: linkedHf(ownHf, next.titlePg, next.firstNumber), titlePg: undefined, firstNumber: undefined } : {}) } };
+    // (sections linked on through it showed the header and footer that went into the table: each shows
+    // what it did, still linked where its own Different First Page can say so, else with that header
+    // and footer as its own, which the ones after it link to)
+    if (ownHf && !next?.hf) {
+      let owner = out[at].section!.hf!;
+      for (const s of secs) {
+        if (s.first <= last + 1) continue;
+        if (!s.linked) break;
+        const p = s.first - last + first;
+        const { titlePg: own, firstNumber: num, ...br } = out[p].section!;
+        const as = asLinked(owner, s.hf, own, num);
+        if (!as) { out[p] = { ...out[p], section: { ...br, hf: s.hf } }; owner = s.hf; }
+        else out[p] = { ...out[p], section: { ...br, ...as } };
+      }
+    }
   }
   return { t: { ...t, runs, paras: out, objects: { ...t.objects, [id]: { kind: 'table', table } } }, id };
 }
