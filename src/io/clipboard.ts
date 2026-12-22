@@ -23,7 +23,7 @@ import { freshGroups } from '../editor/groups';
 import { NOTHING_TO_COPY } from '../editor/can-run';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type OleMark, type PictureFx, type TableData } from '../model';
 import { withoutBook } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
@@ -235,11 +235,36 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
  * pasted is left out.
  */
 export function keepPasted(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>>): void {
+  const own = ownObjects(doc, src, ids);
   // (one that names nothing belongs to its whole ChemDraw object from PowerPoint: a copy of the object
   // beside it shares it, so copying it again and again doesn't add one each time)
   const have = (k: Doc['kept'][number]) => k.ole !== undefined && !Object.keys(k.refs).length && doc.kept.some((x) => x.ole === k.ole && x.xml === k.xml);
   // (one step of Undo takes them back with the paste)
-  doc.addKept(remapKept(src.kept, ids).filter((k) => !have(k)));
+  doc.addKept(remapKept(src.kept, ids).map((k) => (k.ole !== undefined && own.has(k.ole) ? { ...k, ole: own.get(k.ole)! } : k)).filter((k) => !have(k)));
+}
+
+const bareOf = (doc: Doc, ole: number): string => [...new Set(doc.kept.filter((k) => k.ole === ole && !Object.keys(k.refs).length).map((k) => k.xml))].sort().join('\n');
+
+/**
+ * ChemDraw objects from PowerPoint are numbered from 1 in each file read, so a pasted one can have the number of another
+ * object here: with other kept records it is another object, and its pasted things get a number of their own. Those, by the old.
+ */
+function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>>): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!src.kept.some((k) => k.ole !== undefined) && !doc.kept.some((k) => k.ole !== undefined)) return out;
+  const lists = [[doc.atoms, new Set(ids.a.values())], [doc.captions, new Set(ids.c.values())], [doc.arrows, new Set(ids.r.values())], [doc.shapes, new Set(ids.s.values())]] as const;
+  const pasted = new Set<number>(), here = new Set<number>();
+  for (const [list, news] of lists) for (const x of list.values()) if (x.ole) (news.has(x.id) ? pasted : here).add(x.ole.id);
+  // (past any number a file's objects get, so not another slide's object either)
+  let next = Math.max(1_000_000, ...here, ...pasted);
+  for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);
+  if (!out.size) return out;
+  const mark = <T extends { ole?: OleMark }>(x: T | undefined): { ole: OleMark } | null => (x?.ole && out.has(x.ole.id) ? { ole: { ...x.ole, id: out.get(x.ole.id)! } } : null);
+  for (const id of ids.a.values()) { const m = mark(doc.atoms.get(id)); if (m) doc.updateAtom(id, m); }
+  for (const id of ids.c.values()) { const m = mark(doc.captions.get(id)); if (m) doc.updateCaption(id, m); }
+  for (const id of ids.r.values()) { const m = mark(doc.arrows.get(id)); if (m) doc.updateArrow(id, m); }
+  for (const id of ids.s.values()) { const m = mark(doc.shapes.get(id)); if (m) doc.updateShape(id, m); }
+  return out;
 }
 
 // ---------------------------------------------------------------- the block sent to the desktop app

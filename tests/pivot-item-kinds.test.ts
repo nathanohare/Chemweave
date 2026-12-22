@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { pivotParts, readPivot } from '../src/io/xlsx-pivot';
 import { readXlsx, writeXlsx, type XlsxPictures } from '../src/io/xlsx';
-import { detailRecords, fieldItems, layoutPivot, newPivotId, type PivotReport, type PivotTable } from '../src/sheet/pivot';
+import { detailRecords, fieldItems, hiddenList, hidesItem, itemKey, layoutPivot, newPivotId, type PivotReport, type PivotTable } from '../src/sheet/pivot';
 import { pivotChart } from '../src/sheet/pivot-sheet';
 import type { Chart } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
@@ -163,5 +163,14 @@ describe('Filter Items on a PivotTable field', () => {
     expect(s.value(s.pivots[0].last!.r2, 1)).toBe(14);
     wb.undo();
     expect(s.pivots[0].hidden).toEqual({});
+  });
+});
+
+describe('a label that starts as an item key does', () => {
+  it('hides only itself', () => {
+    const odd = { fields: ['Code', 'Amount'], records: [['\u0000s:A', 5], ['A', 7], [2, 9]] as [string | number, number][] };
+    const keys = odd.records.map((r) => itemKey(r[0]));
+    const hidden = hiddenList(keys, (k) => k === keys[0]);
+    expect(keys.map((k) => hidesItem(new Set(hidden), k))).toEqual([true, false, false]);
   });
 });

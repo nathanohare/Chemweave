@@ -146,15 +146,17 @@ const itemKind = (v: Value): string => (v === null || v === '' ? 'm' : typeof v 
 
 /**
  * What tells an item from the field's others: its kind and its label, so the number 1 and the text
- * "1" are two items, as in Excel. (No label starts with the character a key does.)
+ * "1" are two items, as in Excel. (A label that starts with the character a key does is only ever listed by its key.)
  */
 export const itemKey = (v: Value): string => `\u0000${itemKind(v)}:${itemText(v)}`;
 
+const isKey = (s: string): boolean => s.startsWith('\u0000');
+
 /** The label in an item's key (a label itself is given back as it is). */
-export const keyText = (key: string): string => (key.startsWith('\u0000') ? key.slice(3) : key);
+export const keyText = (key: string): string => (isKey(key) ? key.slice(3) : key);
 
 /** Whether a field's hidden list (PivotTable.hidden) hides the item with this key: by its key, or by its label. */
-export const hidesItem = (hidden: ReadonlySet<string>, key: string): boolean => hidden.has(key) || hidden.has(keyText(key));
+export const hidesItem = (hidden: ReadonlySet<string>, key: string): boolean => hidden.has(key) || (!isKey(keyText(key)) && hidden.has(keyText(key)));
 
 /**
  * A field's hidden list from the keys of all its items and which of them are hidden: a label where every
@@ -163,7 +165,7 @@ export const hidesItem = (hidden: ReadonlySet<string>, key: string): boolean => 
 export function hiddenList(keys: Iterable<string>, isHidden: (key: string) => boolean): string[] {
   const all = [...new Set(keys)];
   const shown = new Set(all.filter((k) => !isHidden(k)).map(keyText));
-  return [...new Set(all.filter(isHidden).map((k) => (shown.has(keyText(k)) ? k : keyText(k))))];
+  return [...new Set(all.filter(isHidden).map((k) => (shown.has(keyText(k)) || isKey(keyText(k)) ? k : keyText(k))))];
 }
 
 const KIND_NAMES: Record<string, string> = { m: 'Blank', n: 'Number', b: 'Logical', e: 'Error', s: 'Text' };

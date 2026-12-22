@@ -19,6 +19,7 @@ import { chemdrawObject, OLE_REL, CHEMDRAW_PROG } from '../src/io/ole-object';
 import { oleIds, oleIdsBack, readOleIds, OLE_IDS_MOST, type MergedIds } from '../src/io/ole-kept';
 import { followIds, READING_IDS } from '../src/io/remap-refs';
 import { extractDrawing, holdsRef } from '../src/io/extract-drawing';
+import { withoutHidden } from '../src/live/visible';
 import { insertDrawing, nativeDrawing, nativeDrawingText } from '../src/io/clipboard';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
@@ -415,6 +416,30 @@ describe('what a ChemDraw object on a slide holds that is not shown here (Doc.ke
       whole(back);
       expect(back.atoms.get(a.id)!.x).toBeCloseTo(x, 1);
     }
+  });
+
+  it('is not mixed with another presentation\'s object when that is pasted beside it', () => {
+    const here = docOf(deckWithKept()), there = docOf(deckWithKept());
+    there.kept = there.kept.map((k) => (Object.keys(k.refs).length ? k : { ...k, xml: k.xml.replace('id="41"', 'id="77"') }));
+    expect([...there.atoms.values()][0].ole!.id).toBe([...here.atoms.values()][0].ole!.id);
+    const mine = [...here.atoms.keys()];
+    const sel = insertDrawing(here, there, { x: 200, y: 200 });
+    const part = (ids: Iterable<number>) => extractDrawing(here, { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() } as never).kept.filter((k) => !Object.keys(k.refs).length).map((k) => /id="(\d+)"/.exec(k.xml)?.[1]);
+    expect(part(mine)).toEqual(['41']);
+    expect(part(sel.atoms)).toEqual(['77']);
+    // (a copy of the object itself still shares its record)
+    const again = docOf(deckWithKept());
+    insertDrawing(again, docOf(deckWithKept()), { x: 200, y: 200 });
+    expect(again.kept.filter((k) => !Object.keys(k.refs).length)).toHaveLength(1);
+  });
+
+  it('goes with a copy of what shows when something else on the slide is hidden, not when part of the object is', () => {
+    const d = docOf(deckWithKept());
+    const bare = (x: Doc) => x.kept.filter((k) => !Object.keys(k.refs).length).length;
+    d.edit('Add', () => d.addCaption({ x: 5, y: 5, justify: 'left', runs: [{ text: 'Step 1' }], hidden: true } as never));
+    expect(bare(withoutHidden(d))).toBe(1);
+    d.edit('Hide', () => d.updateAtom([...d.atoms.keys()][2], { hidden: true }));
+    expect(bare(withoutHidden(d))).toBe(0);
   });
 
   it('leaves an object that is not changed as the file had it', async () => {
