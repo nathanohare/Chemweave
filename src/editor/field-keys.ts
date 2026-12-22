@@ -30,7 +30,7 @@ export function isTypingField(t: EventTarget | null): t is HTMLElement {
 export function boxKeepsKey(t: EventTarget | null, e: Pick<KeyboardEvent, 'key' | 'code'>): boolean {
   const el = t as HTMLElement | null;
   if (!el || !el.tagName) return false;
-  if (isTypingField(el) || el.tagName === 'SELECT') return true;
+  if (el.tagName === 'SELECT' || isTypingField(t)) return true;
   if (el.tagName !== 'INPUT') return false;
   const type = (el as HTMLInputElement).type;
   if (type !== 'checkbox' && type !== 'radio') return true;

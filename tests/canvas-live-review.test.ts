@@ -6,7 +6,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import ts from 'typescript';
 import { Doc } from '../src/model';
 import { Renderer } from '../src/render/renderer';
@@ -19,6 +19,7 @@ import { labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { Toolboxes, clearSpot, defaultToolboxes, parseToolboxes } from '../src/ui/toolboxes';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
 /** Top-level functions of main.ts made runnable, with what they use from the rest of the app passed in. */
@@ -303,5 +304,75 @@ describe('the label of an atom with no bonds', () => {
     const hand = readCdxml(writeCdxml(doc, { name: 'a.cdxml' })).doc, b = [...hand.atoms.values()][0];
     expect(shown(hand, b.id)).toBe('ClH');
     expect(shown(readCdxml(writeCdxml(hand, { name: 'a.cdxml' })).doc, [...hand.atoms.keys()][0])).toBe('ClH');
+  });
+});
+
+describe('floating toolboxes', () => {
+  type Place = { shown: boolean; dock: string; x: number; y: number; corner?: boolean; past?: boolean };
+  /** The toolboxes `boxes` (width by height) over a drawing area from 0 to `size.right`, with a window `size.window` wide. */
+  const floating = (boxes: Record<string, [number, number]>, places: Record<string, Place>, size: { right: number; window: number }) => {
+    const frames = new Map<string, HTMLElement>();
+    for (const [id, [w, h]] of Object.entries(boxes)) {
+      const f = document.createElement('section');
+      f.dataset.id = id;
+      f.className = 'toolbox floating' + (id === 'details' ? ' ss-empty' : '');
+      // (the side panel has no size while nothing is selected, unless it is asked for)
+      const wide = () => (f.classList.contains('ss-empty') && !f.classList.contains('ss-asked') ? 0 : w);
+      Object.defineProperty(f, 'offsetWidth', { get: wide });
+      Object.defineProperty(f, 'offsetHeight', { get: () => (wide() ? h : 0) });
+      f.getBoundingClientRect = () => new DOMRect(parseFloat(f.style.left) || 0, parseFloat(f.style.top) || 0, wide(), wide() ? h : 0);
+      document.body.append(f);
+      frames.set(id, f);
+    }
+    onTestFinished(() => frames.forEach((f) => f.remove()));
+    let st: any = { places };
+    const work = { getBoundingClientRect: () => new DOMRect(0, 60, size.right, 600) };
+    const self: any = Object.assign(Object.create(Toolboxes.prototype), {
+      frames, watchRows() {}, render() { for (const [id, f] of frames) if (!st.places[id].corner) { f.style.left = `${st.places[id].x}px`; f.style.top = `${st.places[id].y}px`; } self.keepOnScreen(); },
+      hooks: { get: () => st, set: (x: unknown) => { st = x; }, work: () => work, folded: () => undefined },
+    });
+    const resize = (right: number, window: number) => { size.right = right; vi.stubGlobal('innerWidth', window); self.keepOnScreen(); };
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    vi.stubGlobal('innerWidth', size.window);
+    return { self, resize, rect: (id: string) => { const r = frames.get(id)!.getBoundingClientRect(); return { x1: r.left, y1: r.top, x2: r.right, y2: r.bottom }; } };
+  };
+  const at = (x: number, y: number, more: Partial<Place> = {}): Place => ({ shown: true, dock: 'float', x, y, ...more });
+
+  it('one just shown goes clear of the side panel, though the panel is hidden with nothing selected', () => {
+    const t = floating({ structure: [140, 120], details: [304, 340] }, { structure: at(1100, 90), details: at(900, 90, { corner: true }) }, { right: 1300, window: 1300 });
+    t.self.findRoom('structure');
+    expect(t.rect('structure').x2).toBeLessThanOrEqual(1300 - 304 - 6);
+    // (no free column beside the panel: over its place rather than off the drawing)
+    const small = floating({ structure: [140, 120], details: [304, 340] }, { structure: at(1100, 90), details: at(900, 90, { corner: true }) }, { right: 390, window: 390 });
+    small.self.findRoom('structure');
+    expect(small.rect('structure').x1).toBeGreaterThanOrEqual(0);
+    expect(small.rect('structure').x2).toBeLessThanOrEqual(390);
+  });
+
+  it('in a narrower window stay over the drawing, off the docks and each other, and go back when it is wider', () => {
+    const places = { structure: at(1150, 70), arrange: at(1000, 70), text: at(700, 300) };
+    const t = floating({ structure: [140, 120], arrange: [150, 100], text: [560, 120] }, places, { right: 1300, window: 1389 });
+    t.self.render();
+    const before = ['structure', 'arrange', 'text'].map(t.rect);
+    t.resize(935, 1024);
+    const now = ['structure', 'arrange', 'text'].map(t.rect);
+    for (const b of now) expect(b.x2).toBeLessThanOrEqual(935);
+    now.forEach((a, i) => now.slice(i + 1).forEach((b) => expect(over(a, b)).toBe(false)));
+    t.resize(1300, 1389);
+    expect(['structure', 'arrange', 'text'].map(t.rect)).toEqual(before);
+  });
+
+  it('one put over a dock by hand stays there, also when the settings are read again', () => {
+    const places = { structure: at(1240, 70, { past: true }) };
+    const t = floating({ structure: [140, 120] }, places, { right: 1300, window: 1389 });
+    t.self.keepOnScreen();
+    expect(t.rect('structure').x1).toBe(1240);
+    const st = defaultToolboxes();
+    const read = (past: unknown) => parseToolboxes(JSON.parse(JSON.stringify({ ...st, places: { ...st.places, structure: { ...at(1240, 70), past } } }))).places.structure.past;
+    expect([read(true), read('yes'), read(undefined)]).toEqual([true, undefined, undefined]);
+  });
+
+  it('clearSpot says when nothing is free', () => {
+    expect(clearSpot(50, 50, { left: 0, top: 0, right: 100, bottom: 100 }, [{ left: 0, top: 0, right: 100, bottom: 100 }])).toBeNull();
   });
 });
