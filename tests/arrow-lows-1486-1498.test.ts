@@ -14,6 +14,7 @@ import { makePin, pinPoint } from '../src/chem/pins';
 import { removableHydrogens } from '../src/chem/hydrogens';
 import { productDrawing, readPushes } from '../src/chem/push-electrons';
 import { arrowEllipse, ellipseArrow } from '../src/objects';
+import { atomMargin } from '../src/style';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 
@@ -117,7 +118,9 @@ describe('Arrow fixes', () => {
     // (the label does reach past 60 points from its atom, where the search used to stop)
     expect(Math.max(...boxes.map((b) => b.x2)) - 100).toBeGreaterThan(60);
     for (const { tail, head } of [pushArrow(doc, m, { kind: 'atom', id: e }, { kind: 'atom', id: n })!, pushArrow(doc, m, { kind: 'atom', id: n }, { kind: 'atom', id: e })!]) {
-      for (const p of [tail, head]) for (const b of boxes) expect(p.x < b.x1 || p.x > b.x2 || p.y < b.y1 || p.y > b.y2).toBe(true);
+      // (the boxes less the margin round the letters: a head stops the same small space from the letters themselves)
+      const g = atomMargin(doc.style, doc.atoms.get(e)!);
+      for (const p of [tail, head]) for (const b of boxes) expect(p.x < b.x1 + g || p.x > b.x2 - g || p.y < b.y1 + g || p.y > b.y2 - g).toBe(true);
     }
   });
 

@@ -16,6 +16,7 @@ import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { dist, dot, norm, sub, type Vec } from '../src/geom';
 import { arrowEllipse } from '../src/objects';
+import { atomMargin } from '../src/style';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 
@@ -213,8 +214,9 @@ describe('how textbook arrows are placed', () => {
     const { off } = ways(r);
     // within 45° of square to the (upright) bond: it turns in to point right at the O
     expect(Math.abs(off.x)).toBeGreaterThan(Math.cos((45 * Math.PI) / 180));
-    // its head beside the O, clear of the label, turned toward it
-    for (const b of label) expect(r.head.x > b.x2 || r.head.x < b.x1 || r.head.y > b.y2 || r.head.y < b.y1).toBe(true);
+    // its head beside the O, clear of its letter (its box less the margin round it), turned toward it
+    const g = atomMargin(doc.style, O);
+    for (const b of label) expect(r.head.x > b.x2 - g || r.head.x < b.x1 + g || r.head.y > b.y2 - g || r.head.y < b.y1 + g).toBe(true);
     expect(dist(r.head, O)).toBeLessThan(0.75 * L);
     expect(dot(ways(r).into, norm(sub(O, r.head)))).toBeGreaterThan(Math.cos((15 * Math.PI) / 180));
   });

@@ -91,7 +91,7 @@ function signSpot(doc: Doc, m: Measure, id: number, size: number, arrows: Vec[],
     for (const b of bonds) { const t = normAngle(b - deg * DEG), off = Math.min(t, 2 * Math.PI - t); if (off < 40 * DEG) bad += 2 * (1 - off / (40 * DEG)) + 0.3; }
     for (const [ps, room] of [[things, 0.33 * L], [near, 0.38 * L], [charges, 0.5 * L]] as const) { const gap = Math.min(...ps.map((p) => dist(p, at)), Infinity); if (gap < room) bad += (ps === near ? 2 : 3) * (1 - gap / room); }
     // (nothing between it and its atom: not beyond a lone pair or dot)
-    if (things.some((p) => dist(p, a) < dist(at, a) && Math.abs(normAngle(angleOf(sub(p, a)) - deg * DEG + Math.PI) - Math.PI) < 22 * DEG)) bad += 1.5;
+    if (things.some((p) => dist(p, a) < dist(at, a) - 0.12 * L && Math.abs(normAngle(angleOf(sub(p, a)) - deg * DEG + Math.PI) - Math.PI) < 22 * DEG)) bad += 1.5;
     // (nor as near another atom as its own, which it would read as the charge of)
     for (const o of labeled) bad += Math.max(0, 1.6 - dist(o, at) / Math.max(dist(at, a), 1e-9));
     bad += Math.max(0, dist(at, a) / L - 0.7);

@@ -13,6 +13,7 @@ import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/foca
 // cycle is harmless)
 import { diagramContents } from '../design/diagrams';
 import { addStructureParts } from './compound-parts';
+import type { Ink } from '../chem/label-ink';
 
 export interface Selection {
   atoms: Set<number>;
@@ -25,6 +26,8 @@ export interface Selection {
 /** How big things are on the page: label boxes round atoms, and caption boxes. */
 export interface Measure {
   atomBoxes(a: Atom): Rect[];
+  /** The outlines of an atom's label's letters as drawn, in the order of its boxes (without them, they are taken to fill the boxes). */
+  atomInk?(a: Atom): Ink[];
   /** Which side a double bond's second line is drawn on (+1 right of a1→a2 on screen, −1 left, 0 centred), as drawn. */
   bondSide?(b: Bond): number;
   captionBox(c: Caption): Rect;
@@ -46,6 +49,7 @@ export function rememberingMeasure(m: Measure): Measure {
       if (!got) atoms.set(a, (got = m.atomBoxes(a)));
       return got;
     },
+    ...(m.atomInk ? { atomInk: (a: Atom) => m.atomInk!(a) } : {}),
     ...(m.bondSide ? { bondSide: (b: Bond) => m.bondSide!(b) } : {}),
     captionBox(c) {
       let got = caps.get(c);

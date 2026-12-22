@@ -163,9 +163,9 @@ describe('where mechanism arrows start and end', () => {
         arrowGaps.start = g; arrowGaps.end = g;
         const p = pushArrow(doc, m, { kind: 'atom', id: o }, { kind: 'atom', id: c }, { side: 1 })!;
         expect(dist(p.tail, at)).toBeCloseTo(g, 6);
-        // a bare carbon: the gap beyond the room its corner always has (the head stops in small steps round its curve)
-        expect(dist(p.head, carbon)).toBeGreaterThanOrEqual(0.1 * L + g - 1e-6);
-        expect(dist(p.head, carbon)).toBeLessThan(0.1 * L + g + 0.1 * L);
+        // a bare carbon: the gap from its corner, or a little more to clear its bond's line by as much
+        expect(dist(p.head, carbon)).toBeGreaterThanOrEqual(g - 1e-6);
+        expect(dist(p.head, carbon)).toBeLessThan((g + doc.style.lineWidth / 2) / 0.6 + 1e-6);
       }
     } finally {
       arrowGaps.start = null; arrowGaps.end = null;

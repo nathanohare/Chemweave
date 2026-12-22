@@ -2,6 +2,7 @@
 // pan. The editor changes the document and asks for a repaint; hover and drawing previews
 // only repaint the overlay layer.
 
+import { labelLetters } from '../chem/label-ink';
 import { guideAt, guideLines, movedGuide, snapToGuides, ticksBetween, type GuideLine as CanvasGuideLine, type CanvasGuides } from './guides';
 import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutText, type CursorAidPrefs, type HintState, type Mods } from './cursor-aids';
 import { installPenAndTouch } from './touch';
@@ -6562,7 +6563,7 @@ export class Editor {
   measure(): Measure {
     this.r.invalidate(this.doc);
     if (this.sel.atoms.size > 5000) return { ...POINTS, captionBox: (c) => this.r.captionBox(c) };
-    return { atomBoxes: (a) => this.r.atomInfo(this.doc, a).boxes, captionBox: (c) => this.r.captionBox(c), bondSide: (b) => this.r.doubleSide(this.doc, b) };
+    return { atomBoxes: (a) => this.r.atomInfo(this.doc, a).boxes, atomInk: (a) => labelLetters(this.r.atomInfo(this.doc, a), a), captionBox: (c) => this.r.captionBox(c), bondSide: (b) => this.r.doubleSide(this.doc, b) };
   }
 
   private selBoxCache: { key: string; box: Rect | null } = { key: '', box: null };
@@ -7396,7 +7397,7 @@ export class Editor {
   /** Label and caption sizes for every atom (schemes need whole structures, however big the selection). */
   fullMeasure(): Measure {
     this.r.invalidate(this.doc);
-    return { atomBoxes: (a) => this.r.atomInfo(this.doc, a).boxes, captionBox: (c) => this.r.captionBox(c), bondSide: (b) => this.r.doubleSide(this.doc, b) };
+    return { atomBoxes: (a) => this.r.atomInfo(this.doc, a).boxes, atomInk: (a) => labelLetters(this.r.atomInfo(this.doc, a), a), captionBox: (c) => this.r.captionBox(c), bondSide: (b) => this.r.doubleSide(this.doc, b) };
   }
 
   /**
@@ -7406,7 +7407,7 @@ export class Editor {
    */
   pageMeasure(doc: Doc): Measure {
     if (doc === this.doc) return this.fullMeasure();
-    return { atomBoxes: (a) => this.r.atomLayout(doc, a).boxes, captionBox: (c) => this.r.captionBox(c) };
+    return { atomBoxes: (a) => this.r.atomLayout(doc, a).boxes, atomInk: (a) => labelLetters(this.r.atomLayout(doc, a), a), captionBox: (c) => this.r.captionBox(c) };
   }
 
   /**

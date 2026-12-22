@@ -3,9 +3,10 @@
 // the page grid's boundaries and fixed edges, Reading Mode's colours, and small ones beside a
 // single choice (bond ends, charges). Each is drawn again as the settings change.
 
+import { inkNearest, labelLetters } from '../chem/label-ink';
 import { newTextLook } from '../chem/arrow-text';
 import { labelPieces, styleLabel, type AlkylLook } from '../chem/labels';
-import { Doc } from '../model';
+import { Doc, type Atom } from '../model';
 import { lookCaption } from '../editor/tied-look';
 import { placeAttached } from '../editor/attached';
 import type { Vec } from '../geom';
@@ -114,7 +115,7 @@ function laidOut(doc: Doc, scheme: Partial<SchemePrefs>): void {
   try {
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
-    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, captionBox: (c) => r.captionBox(c) };
+    const m: Measure = { atomBoxes: (a) => r.atomInfo(doc, a).boxes, atomInk: (a) => labelLetters(r.atomInfo(doc, a), a), captionBox: (c) => r.captionBox(c) };
     withSchemePrefs(scheme, () => {
       const plan = planCleanUp(doc, m);
       if (plan) applySchemePlan(doc, m, plan);
@@ -471,7 +472,7 @@ function measureOf(doc: Doc): Measure {
   try {
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
-    return { atomBoxes: (a) => r.atomInfo(doc, a).boxes, captionBox: (c) => r.captionBox(c) };
+    return { atomBoxes: (a) => r.atomInfo(doc, a).boxes, atomInk: (a) => labelLetters(r.atomInfo(doc, a), a), captionBox: (c) => r.captionBox(c) };
   } catch { return plainMeasure(doc); }
 }
 
@@ -595,7 +596,7 @@ export function mechanismPreview(gaps: { start: number | null; end: number | nul
   return box;
 }
 
-/** The gap a mechanism arrow's tail ('startGap') or head ('endGap') leaves in mechanismDoc's drawing: from the label's edge to the arrow's end. */
+/** The gap a mechanism arrow's tail ('startGap') or head ('endGap') leaves in mechanismDoc's drawing: from the edge of the label's letters to the arrow's end. */
 function mechanismSpan(doc: Doc, which: 'startGap' | 'endGap', value: number | null): Span | null {
   const atoms = [...doc.atoms.values()];
   const arrows = [...doc.arrows.values()];
@@ -609,20 +610,15 @@ function mechanismSpan(doc: Doc, which: 'startGap' | 'endGap', value: number | n
   const mid = dots && { x: (dots[0].x + dots[1].x) / 2, y: (dots[0].y + dots[1].y) / 2 };
   const off = mid && Math.hypot(end.x - mid.x, end.y - mid.y);
   const reach = dots && Math.hypot(dots[1].x - dots[0].x, dots[1].y - dots[0].y) / 2;
-  const edge = mid && off && reach !== undefined ? { x: mid.x + (end.x - mid.x) * reach / off, y: mid.y + (end.y - mid.y) * reach / off } : nearestOnBoxes(measureOf(doc).atomBoxes(a), end) ?? a;
+  const edge = mid && off && reach !== undefined ? { x: mid.x + (end.x - mid.x) * reach / off, y: mid.y + (end.y - mid.y) * reach / off } : nearestOnLetters(measureOf(doc), a, end);
   const measured = Math.hypot(end.x - edge.x, end.y - edge.y);
   return { from: edge, to: end, label: `${(value ?? measured).toFixed(1)} pt` };
 }
 
-/** The point of these boxes nearest p. */
-function nearestOnBoxes(boxes: { x1: number; y1: number; x2: number; y2: number }[], p: { x: number; y: number }): { x: number; y: number } | null {
-  let best: { x: number; y: number } | null = null, bd = Infinity;
-  for (const b of boxes) {
-    const q = { x: Math.max(b.x1, Math.min(p.x, b.x2)), y: Math.max(b.y1, Math.min(p.y, b.y2)) };
-    const d = Math.hypot(q.x - p.x, q.y - p.y);
-    if (d < bd) { bd = d; best = q; }
-  }
-  return best;
+/** The point of an atom's label's letters nearest p (the atom itself where it has none). */
+function nearestOnLetters(m: Measure, a: Atom, p: { x: number; y: number }): { x: number; y: number } {
+  const inks = m.atomInk?.(a) ?? [];
+  return inks.length ? inks.map((ink) => inkNearest(p, ink)).reduce((x, y) => (Math.hypot(y.x - p.x, y.y - p.y) < Math.hypot(x.x - p.x, x.y - p.y) ? y : x)) : a;
 }
 
 /** The scheme distances a settings box sets, as they come out in a laid-out sample scheme. */

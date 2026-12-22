@@ -9,7 +9,7 @@
 
 import { isMetalAtom } from '../model';
 import type { Arrow, Atom, Bond, Doc, Pin, Shape } from '../model';
-import { bondWidths, doubleBondGap } from '../style';
+import { atomMargin, bondWidths, doubleBondGap } from '../style';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, arcCenter, crosses, DEG, dist, distToSegment, dot, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -17,6 +17,7 @@ import { type ArcSpan, arcSpan, bezPathAt, bezPoints, boxOf, chordLocal, chordPo
 import { electronsOf } from './atom-electrons';
 import { makePin, shapeAxis } from './pins';
 import { SYMBOLS } from './elements';
+import { inkReach, type Ink } from './label-ink';
 import { arrowDrawn, atomDrawn, atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
 import { radicalDotSpots } from '../render/radical-dots';
@@ -115,12 +116,41 @@ function aimPoint(doc: Doc, m: Measure, id: number): Vec {
   return { x: (boxes[0].x1 + boxes[0].x2) / 2, y: (boxes[0].y1 + boxes[0].y2) / 2 };
 }
 
+/** The space between a mechanism arrow's head and what it points at, the same at a letter, a carbon's corner and a bond's line. */
+const headGap = (doc: Doc): number => arrowGaps.end ?? 0.1 * doc.style.bondLength;
+
+/** The outlines of an atom's label's letters (its boxes less the margin round them, where the letters aren't measured). */
+function lettersOf(doc: Doc, m: Measure, a: Atom): Ink[] {
+  if (m.atomInk) return m.atomInk(a);
+  const g = atomMargin(doc.style, a);
+  return m.atomBoxes(a).map((b) => {
+    const [x1, y1, x2, y2] = [Math.min(b.x1 + g, a.x), Math.min(b.y1 + g, a.y), Math.max(b.x2 - g, a.x), Math.max(b.y2 - g, a.y)];
+    return b.x1 <= a.x && b.x2 >= a.x ? [x1, y1, x2, y1, x2, y2, x1, y2] : [b.x1 + g, b.y1 + g, b.x2 - g, b.y1 + g, b.x2 - g, b.y2 - g, b.x1 + g, b.y2 - g];
+  });
+}
+
+/** How far out along d from a bare carbon's corner a head clears the lines of its bonds by the head's space (not one it nearly runs along: that can't be). */
+function cornerReach(doc: Doc, m: Measure, a: Atom, d: Vec): number {
+  let reach = headGap(doc);
+  for (const n of doc.neighbors(a.id)) {
+    const b = doc.bondBetween(a.id, n.id), u = norm(sub(n, a));
+    if (!b || dot(u, d) <= 0) continue;
+    const side = Math.sign(dot(perp(u), d)) || 1, across = mul(perp(u), side);
+    // (a double bond's lines are beside the one from atom to atom)
+    const mid = { x: (a.x + n.x) / 2, y: (a.y + n.y) / 2 }, wide = dot(sub(bondMiddle(doc, m, b.id), mid), across) + bondHalfWidth(doc, b);
+    reach = Math.max(reach, (wide + doc.style.lineWidth / 2 + headGap(doc)) / Math.max(0.6, dot(across, d)));
+  }
+  return reach;
+}
+
 /** How far from an atom an arrow should stop when it leaves or reaches it along d. */
 function stopAt(doc: Doc, m: Measure, id: number, d: Vec, end: 'start' | 'end' = 'end', at?: Vec): number {
   const a = doc.atoms.get(id)!;
   const L = doc.style.bondLength;
+  // (a head stops the same way from whatever is drawn: the letters themselves, or a bare carbon's corner)
+  if (end === 'end') return Math.max(inkReach(at ?? a, d, lettersOf(doc, m, a), headGap(doc)), m.atomBoxes(a).length ? 0 : cornerReach(doc, m, a, d));
   const boxes = m.atomBoxes(a);
-  const gap = arrowGaps[end];
+  const gap = arrowGaps.start;
   // a bare carbon's corner keeps the same extra room beyond the gap as it has by default
   if (gap !== null) return boxes.length ? labelReach(at ?? a, boxes, d) + gap : (BARE - CLEAR) * L + gap;
   return boxes.length ? labelReach(at ?? a, boxes, d) + CLEAR * L : BARE * L;
@@ -141,6 +171,8 @@ export const arrowRules = { fromMinus: false };
 /** A lone pair symbol's size as symbolSpot counts it, and how far each dot is from its middle, in points. */
 export const PAIR_SIZE = 2.6;
 export const PAIR_HALF = 1.12;
+/** How far the middle of a lone pair is from the letters of its atom's label, in bond lengths. */
+const PAIR_OUT = 0.2;
 
 /** The two ends of a lone pair symbol centred at `at` and pointing along `dir`. */
 export function pairBox(at: Vec, dir: Vec): Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'> {
@@ -444,6 +476,12 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
   const starts = toDraw.length ? toDraw : arrowStarts(doc, m, from, c1, tail, lean, facing);
   // (from one of the atom's own bonds onto it: there is little room between them)
   const target = to.kind === 'atom' ? to.id : -1, by = from.kind === 'bond' ? from.id : -1, close = by >= 0 && !!p0?.includes(target);
+  // (from an atom's lone pair onto one of its own bonds: a compact path, not a loop out past the structure)
+  const ownPair = !!p1 && (from.kind === 'atom' ? p1.includes(from.id) : from.kind === 'pair' && p1.includes(pairOwner(doc, doc.shapes.get(from.id)!) ?? -1));
+  const nearby = ownPair ? p1!.flatMap((id) => doc.neighbors(id).filter((n) => !p1!.includes(n.id)).map((n) => [doc.atoms.get(id)!, n] as const)) : [];
+  const loops = (pts: Vec[], t: ArrowStart) => (ownPair && t.out ? 2 * Math.max(0, Math.max(...pts.map((p) => dot(sub(p, t.at), t.out!))) / L - 0.45)
+    // (its head clear of the bonds beside that one)
+    + 2 * Math.max(0, 1 - Math.min(L, ...pts.slice(-10).flatMap((p) => nearby.map(([a, b]) => distToSegment(p, a, b)))) / (0.25 * L)) : 0);
   const around = arrowHeads(doc, m, to, o.fishhook ? tail : null, close);
   // (not across another of the atom's bonds)
   const open = close ? around.filter((h) => !acrossBond(doc, target, by, h.at)) : around;
@@ -479,15 +517,17 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       // a U that sets off straight from its lone pair or bond and comes in straight at what it points to
       // (the line still bends under the head, which so points short of the way the line ends: tried with the end turned to make up for it)
       // (from one of the atom's own bonds it may be a narrower hook: nearly straight out, one tight bend, nearly straight back to the atom)
-      if (tallest > 1.02 && t.out && h.aim) for (const more of close ? [0, 10, 20, 30] : [0]) for (const full of close ? [tallest, 2.4, 3.4] : [tallest]) {
+      if (tallest > 1.02 && t.out && h.aim) for (const more of close || ownPair ? [0, 10, 20, 30] : [0]) for (const full of close || ownPair ? [tallest, 2.4, 3.4] : [tallest]) {
         const way = Math.sign(t.out.x * h.aim.y - t.out.y * h.aim.x);
         const u = leaningU(t.at, t.out, h.at, more ? fromAngle(angleOf(h.aim) + way * more * DEG) : h.aim, full, 1.7 * headLen);
-        if (!u || u.wide <= (close ? 0.2 : 0.45) * L || (side !== undefined && u.side !== side)) continue;
-        let looks = 0.35 * Math.abs(u.turn - (close ? HOOK_TURN : curl)) / (90 * DEG) + 0.18 * chordLen / L + t.cost + h.cost + (to.kind === 'atom' ? 2.4 : 1.2) * past(u.miss, 0);
-        if (close) {
+        if (!u || u.wide <= (close ? 0.2 : ownPair ? 0.3 : 0.45) * L || (side !== undefined && u.side !== side)) continue;
+        let looks = 0.35 * Math.abs(u.turn - (close || ownPair ? HOOK_TURN : curl)) / (90 * DEG) + 0.18 * chordLen / L + t.cost + h.cost + (to.kind === 'atom' ? 2.4 : 1.2) * past(u.miss, 0);
+        if (close || ownPair) {
           // as drawn: which way its head points, how much line shows behind the head, and no farther out than it needs
-          const seen = behindHead(arrowPath(spanArrow({ tail: t.at, head: h.at }, u.span), 24), headLen);
-          looks += 5 * past(angleBetween(sub(h.at, seen.base), h.aim), 4) + 4 * Math.max(0, 0.75 - seen.line / L) + 1.5 * Math.max(0, chordLen / L - 0.62) + 2 * Math.max(0, u.reach / L - 0.62);
+          const line = arrowPath(spanArrow({ tail: t.at, head: h.at }, u.span), 24), seen = behindHead(line, headLen);
+          // (its way back is long enough to show beyond the head, or it is a J, not a U)
+          const back = Math.max(...line.map((p) => dot(sub(h.at, p), h.aim!)));
+          looks += 5 * past(angleBetween(sub(h.at, seen.base), h.aim), 4) + 4 * Math.max(0, 0.75 - seen.line / L) + 1.5 * Math.max(0, chordLen / L - 0.62) + 2 * Math.max(0, u.reach / L - 0.75) + 1.5 * Math.max(0, 1.7 - back / headLen);
         } else looks += 2 * Math.max(0, headLen * u.endCurve - 0.35) + 1.4 * past(u.lean, 25) + low(u.rise);
         if (u.side !== usual) looks += lean ? 0.08 : 0.2;
         tries.push({ t, h: h.at, sweep: 0, looks, small, tall: 1, lean: u });
@@ -519,8 +559,8 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
           // (too short to show its curve and its head)
           if (close) looks += 1.5 * Math.max(0, 0.6 - chordLen / L) + 1.5 * Math.max(0, chordLen / L - 0.62);
           // (a short one from its own bond leaves square to it and comes in right at the atom, or it looks tipped over)
-          if (t.out) looks += close ? 1.8 * past(angleBetween(fromAngle(off), t.out), 8) : 1.4 * past(angleBetween(fromAngle(off), t.out), 20) ** 2;
-          if (h.aim) looks += close ? 1.8 * past(angleBetween(fromAngle(inward), h.aim), 6) : h.pull * past(angleBetween(fromAngle(inward), h.aim), to.kind === 'atom' ? 0 : 15) ** 2;
+          if (t.out) looks += close || ownPair ? 1.8 * past(angleBetween(fromAngle(off), t.out), 8) : 1.4 * past(angleBetween(fromAngle(off), t.out), 20) ** 2;
+          if (h.aim) looks += close || ownPair ? 1.8 * past(angleBetween(fromAngle(inward), h.aim), 6) : h.pull * past(angleBetween(fromAngle(inward), h.aim), to.kind === 'atom' ? 0 : 15) ** 2;
           if (-sg !== usual) looks += lean ? 0.08 : 0.2;
           // (the line bending away under the head, which hides one of its barbs)
           looks += 2 * Math.max(0, headLen * endCurve(chordLen, size, tall) - 0.35) + (tallest > 1.02 ? low(0.5 * chordLen * tall * Math.tan(arcOfU(size, tall) / 4)) : 0);
@@ -533,6 +573,10 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const scene = clashScene(doc, m, padRect(boxOf([...starts.map((x) => x.at), ...heads.map((x) => x.at)]), room), o.addPair);
     // (the charge beside an atom makes way for the arrow, but a side where it needn't is better)
     const signs = close ? [...doc.shapes.values()].filter((q) => !q.hidden && (q.symbol === 'Plus' || q.symbol === 'Minus')).map((q) => ({ x: (q.x1 + q.x2) / 2, y: (q.y1 + q.y2) / 2 })).filter((q) => dist(q, c1) < 1.2 * L) : [];
+    // (two arrows from one bond look better one on each side)
+    const others = from.kind === 'bond' ? otherArrows(doc).filter((r) => r.id !== o.self) : [];
+    // (nor does one start under another's head)
+    const beside = (p: Vec) => (others.some((r) => dist(r.pts[0], p) < 0.15 * L) ? 0.5 : 0) + (others.some((r) => r.heads && dist(r.head, p) < 0.35 * L) ? 0.8 : 0);
     for (const [i, x] of tries.entries()) {
       // (nothing further down can beat what was found)
       if (x.looks >= bestScore || i > 240) break;
@@ -540,7 +584,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
       const pts = arrowPath(shape, 28).slice(1, -1);
       const clash = pathClash(doc, m, pts, x.t.at, x.h, skip, { self: o.self, meets, scene, limit: bestScore - x.looks });
       if (x.looks + clash >= bestScore) continue;
-      const score = x.looks + clash + (signs.some((q) => pts.some((w) => dist(w, q) < 0.3 * L)) ? 0.7 : 0) + 1.2 * crossings(doc, skip, [x.t.at, ...pts, x.h]) + (meets ? 0 : 1.5 * arrowsCrossed(doc, [x.t.at, ...pts, x.h], o.self)) + (to.kind === 'atom' ? 3 * headOnBonds(doc, to.id, c1, x.h, pts, hl) : 0);
+      const score = x.looks + clash + loops(pts, x.t) + beside(x.t.at) + (signs.some((q) => pts.some((w) => dist(w, q) < 0.3 * L)) ? 0.7 : 0) + 1.2 * crossings(doc, skip, [x.t.at, ...pts, x.h]) + (meets ? 0 : 1.5 * arrowsCrossed(doc, [x.t.at, ...pts, x.h], o.self)) + (to.kind === 'atom' ? 3 * headOnBonds(doc, to.id, c1, x.h, pts, hl) : 0);
       if (score < bestScore) { bestScore = score; bestClash = clash; best = { ...shape, start: x.t.end ?? from, ...(x.t.pair ? { pair: x.t.pair } : {}), ...(x.small ? { small: true } : {}) }; }
     }
   }
@@ -646,9 +690,8 @@ function pairStarts(doc: Doc, m: Measure, id: number, c1: Vec): ArrowStart[] {
 function radicalStarts(doc: Doc, m: Measure, id: number): ArrowStart[] {
   const a = doc.atoms.get(id)!;
   return radicalDotSpots(doc, a, m.atomBoxes(a).map((b) => ({ x1: b.x1 - a.x, y1: b.y1 - a.y, x2: b.x2 - a.x, y2: b.y2 - a.y })), doc.style.labelSize * (a.s ?? 1)).map((p) => {
-    const d = norm(sub(p, a));
-    return { at: add(p, mul(d, pairGap(doc, 0))), out: d, cost: 0 };
-  });
+    return dotWays(norm(sub(p, a))).map((d) => ({ at: add(p, mul(d, pairGap(doc, 0))), out: d, cost: 0 }));
+  }).flat();
 }
 
 /**
@@ -859,9 +902,14 @@ const pairGap = (doc: Doc, size: number): number => (arrowGaps.start !== null ? 
 function besidePair(doc: Doc, pair: Shape, to: Vec): { at: Vec; out: Vec } {
   const owner = pairOwner(doc, pair);
   const pc = shapeCentre(pair);
-  const out = owner !== null ? norm(sub(pc, doc.atoms.get(owner)!)) : norm(sub(to, pc));
+  let out = owner !== null ? norm(sub(pc, doc.atoms.get(owner)!)) : norm(sub(to, pc));
+  // (a single electron is a dot: the arrow leaves it whichever way it goes, only not back through the atom)
+  if (owner !== null && pair.symbol === 'Electron') out = dotWays(out).reduce((x, y) => (dot(y, sub(to, pc)) > dot(x, sub(to, pc)) + 1e-9 ? y : x));
   return { at: add(pc, mul(out, pairGap(doc, Math.hypot(pair.x2 - pair.x1, pair.y2 - pair.y1)))), out };
 }
+
+/** The ways an arrow may leave a single electron's dot, which its atom is behind: straight out first, then up to 90° to either side. */
+const dotWays = (out: Vec): Vec[] => [0, 15, -15, 30, -30, 45, -45, 60, -60, 75, -75, 90, -90].map((t) => fromAngle(angleOf(out) + t * DEG));
 
 /**
  * Where an arrow may start: beside the middle of its bond as drawn, on either side; at any of the
@@ -873,6 +921,15 @@ function arrowStarts(doc: Doc, m: Measure, from: PushEnd, c1: Vec, tail: Vec, le
   if (from.kind === 'bond') {
     const mid = shownMiddle(doc, m, from.id), half = bondHalfWidth(doc, doc.bonds.get(from.id)!);
     return offBond(doc, from).map((n) => ({ at: add(mid, mul(n, half + bondGap(L))), out: n, cost: 0 }));
+  }
+  // (from a single electron the arrow sets off from the dot itself, whichever way it leaves)
+  if (facing.some((s) => s.symbol === 'Electron')) {
+    return facing.flatMap((s, i): ArrowStart[] => {
+      const at = besidePair(doc, s, c1), owner = pairOwner(doc, s), pc = shapeCentre(s), end = { kind: 'pair', id: s.id } as const, cost = i ? 0.15 : 0;
+      if (s.symbol !== 'Electron' || owner === null) return [{ ...at, cost, end }];
+      const gap = dist(at.at, pc);
+      return dotWays(norm(sub(pc, doc.atoms.get(owner)!))).map((out) => ({ at: add(pc, mul(out, gap)), out, cost, end }));
+    });
   }
   // (the first is the one `from` names)
   return facing.length < 2 ? [{ at: tail, out: lean, cost: 0 }]
@@ -893,9 +950,8 @@ function arrowHeads(doc: Doc, m: Measure, to: PushEnd, from: Vec | null, close =
     const bonds = bondDirs(doc, to.id);
     // (the rest of its label: its hydrogens, a charge after them)
     const at = doc.atoms.get(to.id)!, others = m.atomBoxes(at).filter((b) => b.x1 > at.x || b.x2 < at.x || b.y1 > at.y || b.y2 < at.y);
-    // (a little nearer or farther out too: from one of the atom's own bonds a short arrow needs the room to turn in and point at it)
-    const rings = close ? [...(arrowGaps.end === null && m.atomBoxes(at).length ? [-0.08] : []), 0, 0.12, 0.24] : [0], beyond = behindLabel(doc, m, to.id);
-    return rings.flatMap((more) => Array.from({ length: 24 }, (_, k) => {
+    const beyond = behindLabel(doc, m, to.id);
+    return Array.from({ length: 24 }, (_, k) => {
       const d = fromAngle(k * 15 * DEG);
       // (along one of the atom's bonds the head would hide in it)
       const hides = bonds.reduce((t, b) => t + Math.max(0, dot(d, b) - Math.cos((close ? 45 : 50) * DEG)), 0);
@@ -903,8 +959,8 @@ function arrowHeads(doc: Doc, m: Measure, to: PushEnd, from: Vec | null, close =
       // (at the far end of a long label, or by its hydrogens, it would point at the wrong part of it)
       const by = others.length ? Math.min(...others.map((b) => dist(add(c, mul(d, off)), { x: Math.max(b.x1, Math.min(b.x2, c.x + d.x * off)), y: Math.max(b.y1, Math.min(b.y2, c.y + d.y * off)) }))) : Infinity;
       const wrong = Math.max(0, 1 - by / (0.3 * L));
-      return { at: add(c, mul(d, off + more * L)), aim: mul(d, -1), pull: close ? 2.4 : 1.6, cost: (close ? 6 : 2.5) * hides + 1.5 * wrong + (beyond(d) ? 1.5 : 0) + 0.8 * Math.max(0, off / L - 0.65) + 1.2 * Math.max(0, more) };
-    }));
+      return { at: add(c, mul(d, off)), aim: mul(d, -1), pull: close ? 2.4 : 1.6, cost: (close ? 6 : 2.5) * hides + 1.5 * wrong + (beyond(d) ? 1.5 : 0) + 0.8 * Math.max(0, off / L - 0.65) };
+    });
   }
   const [q1, q2] = endPair(doc, to)!.map((id) => doc.atoms.get(id)!);
   if (to.kind === 'gap') {
@@ -917,7 +973,7 @@ function arrowHeads(doc: Doc, m: Measure, to: PushEnd, from: Vec | null, close =
     });
   }
   const mid = shownMiddle(doc, m, to.id), half = bondHalfWidth(doc, doc.bonds.get(to.id)!);
-  return offBond(doc, to).map((n) => ({ at: add(mid, mul(n, half + 0.1 * L)), aim: mul(n, -1), pull: 0.8, cost: 0 }));
+  return offBond(doc, to).map((n) => ({ at: add(mid, mul(n, half + doc.style.lineWidth / 2 + headGap(doc))), aim: mul(n, -1), pull: 0.8, cost: 0 }));
 }
 
 /**
@@ -1524,7 +1580,8 @@ export function chargeOnAtom(a: Atom): boolean {
 }
 
 /** Label boxes less the charge, which is laid out last (unless it is another atom's of the label). */
-export const withoutCharge = (m: Measure): Measure => ({ ...m, captionBox: (c) => m.captionBox(c), atomBoxes: (a) => { const b = m.atomBoxes(a); return Math.abs(a.charge) === 1 && !a.hideCharge && b.length > 1 && chargeOnAtom(a) ? b.slice(0, -1) : b; } });
+export const withoutCharge = (m: Measure): Measure => ({ ...m, captionBox: (c) => m.captionBox(c), atomBoxes: (a) => lessCharge(a, m.atomBoxes(a)), ...(m.atomInk ? { atomInk: (a: Atom) => lessCharge(a, m.atomInk!(a)) } : {}) });
+const lessCharge = <T>(a: Atom, parts: T[]): T[] => (Math.abs(a.charge) === 1 && !a.hideCharge && parts.length > 1 && chargeOnAtom(a) ? parts.slice(0, -1) : parts);
 
 /** Whether something else of an atom's label (its charge, an H, the rest of the group) is in the way out from the atom in a direction, so a symbol there would sit beyond it. */
 export function behindLabel(doc: Doc, m: Measure, id: number): (d: Vec) => boolean {
@@ -1561,7 +1618,7 @@ export const SIGN_OUT = [0, 0.1, 0.2] as const;
 export function signAt(doc: Doc, m: Measure, id: number, dir: Vec, size: number, out = 0): Vec {
   const a = doc.atoms.get(id)!, L = doc.style.bondLength;
   if (!m.atomBoxes(a).length) return add(a, mul(dir, (0.24 + out) * L + size / 2));
-  return add(symbolAt(doc, m, id, dir, size), mul(dir, (out - 0.2 * Math.abs(dir.x * dir.y)) * L));
+  return add(byLabel(doc, m, id, dir, size), mul(dir, (out - 0.2 * Math.abs(dir.x * dir.y)) * L));
 }
 
 /** The atom whose charge this Plus or Minus sign is, where the sign is still where it was put for that atom (not moved by hand), else null. */
@@ -1576,6 +1633,14 @@ export function placedSign(doc: Doc, m: Measure, s: Shape): number | null {
 
 /** The centre of a symbol `size` across on an atom, in direction `dir` from it, just clear of its label. */
 export function symbolAt(doc: Doc, m: Measure, id: number, dir: Vec, size: number): Vec {
+  // (a lone pair or a single electron: the same space from the letters all round)
+  if (size > PAIR_SIZE) return byLabel(doc, m, id, dir, size);
+  const a = doc.atoms.get(id)!, L = doc.style.bondLength, letters = lettersOf(doc, withoutCharge(m), a);
+  return add(a, mul(dir, letters.length ? inkReach(a, dir, letters, PAIR_OUT * L) : 0.135 * L + size / 2));
+}
+
+/** Where a symbol goes on an atom, clear of the box of its label. */
+function byLabel(doc: Doc, m: Measure, id: number, dir: Vec, size: number): Vec {
   const a = doc.atoms.get(id)!;
   const L = doc.style.bondLength;
   // (close in even where the label has its charge: the charge makes room, chargesByAtoms)

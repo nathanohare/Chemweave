@@ -7,7 +7,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { arrowClash, arrowPath, arrowRules, isSBez, pushArrow, pushPins, SMALL_HEAD, type PushArrow, type PushEnd } from '../src/chem/mechanism';
+import { arrowClash, arrowGaps, arrowPath, arrowRules, bondMiddle, isSBez, pushArrow, PAIR_SIZE, pushPins, SMALL_HEAD, symbolAt, type PushArrow, type PushEnd } from '../src/chem/mechanism';
+import { inkDistance, inkReach } from '../src/chem/label-ink';
 import { chargesByAtoms } from '../src/chem/charge-signs';
 import { mapCurve, mirrorBend } from '../src/chem/pins';
 import { arrowEllipse, arrowEllipseFrame, ellipseArrow } from '../src/objects';
@@ -17,7 +18,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { dist, dot, norm, sub, type Vec } from '../src/geom';
+import { dist, distToSegment, dot, norm, sub, type Vec } from '../src/geom';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 window.requestAnimationFrame = () => 0;
@@ -93,6 +94,119 @@ describe('a short arrow from a bond onto its own atom', () => {
       expect(e.angularSize).toBeCloseTo(was.angularSize, 0);
       expect(dist(e.major, e.center)).toBeCloseTo(dist(was.major, was.center), 0);
     }
+  });
+});
+
+describe('the space beyond an arrow\'s head', () => {
+  /** How far a head is from the letters of an atom's label. */
+  const toLetters = (doc: Doc, m: ReturnType<typeof plainMeasure>, id: number, p: Vec) => Math.min(...m.atomInk!(doc.atoms.get(id)!).map((ink) => inkDistance(p, ink)));
+
+  it('is the same at a letter whichever way the arrow comes in, at a bond and at a carbon, and the one set in Settings', () => {
+    try {
+      for (const set of [null, 0.5, 3]) {
+        arrowGaps.end = set;
+        const gap = set ?? 0.1 * L;
+        // onto a letter: a short arrow from its own bond, turned all the way round
+        for (let turn = 0; turn < 360; turn += 45) {
+          const { doc, m, o, oh } = oxonium(turn, [60, 180, 300]);
+          expect(toLetters(doc, m, o, pushArrow(doc, m, bond(oh), atom(o))!.head)).toBeCloseTo(gap, 2);
+        }
+        // onto a bond, from the lone pair beside it, and onto a bare carbon with only bonds behind it
+        const { doc, m, o, c, co, n } = build((at, join) => {
+          const c = at(0, 0), o = at(0, 1, 8, { charge: -1 }), n = at(3, 0.2, 7);
+          join(c, at(-0.87, -0.5)); join(c, at(-0.87, 0.5));
+          return { c, o, co: join(c, o), n };
+        });
+        const [C, O] = [doc.atoms.get(c)!, doc.atoms.get(o)!];
+        expect(distToSegment(pushArrow(doc, m, atom(o), bond(co))!.head, C, O)).toBeCloseTo(gap + doc.style.lineWidth / 2, 2);
+        expect(dist(pushArrow(doc, m, atom(n), atom(c))!.head, C)).toBeCloseTo(gap, 1);
+      }
+    } finally { arrowGaps.end = null; }
+  });
+
+  it('is kept from the second line of a double bond drawn to one side', () => {
+    for (const side of [1, -1] as const) {
+      const { doc, m, c, o, co, n } = build((at, join) => {
+        const c = at(0, 0), o = at(0, 1, 8), n = at(-3, 0.9, 7), co = join(c, o, 2);
+        join(c, at(-0.87, -0.5)); join(c, at(0.87, -0.5));
+        return { c, o, co, n };
+      });
+      doc.edit('side', () => { doc.updateBond(co, { dpos: side === 1 ? 'left' : 'right' }); });
+      const head = pushArrow(doc, m, atom(n), atom(c))!.head, C = doc.atoms.get(c)!, O = doc.atoms.get(o)!;
+      // (its two lines: the one from atom to atom, and one as far again beyond the middle of the two)
+      const second = 2 * (bondMiddle(doc, m, co).x - C.x);
+      expect(Math.abs(second)).toBeGreaterThan(1);
+      for (const x of [0, second]) expect(distToSegment(head, { x: C.x + x, y: C.y }, { x: O.x + x, y: O.y })).toBeGreaterThan(0.09 * L);
+    }
+  });
+
+  it('from a letter to a lone pair is the same all round it, a little more than a head\'s', () => {
+    const { doc, m, o } = build((at, join) => { const o = at(0, 0, 8, { charge: -1 }); join(o, at(-1, 0)); return { o }; });
+    for (let deg = 0; deg < 360; deg += 15) {
+      const at = symbolAt(doc, m, o, { x: Math.cos(deg * DEG), y: Math.sin(deg * DEG) }, PAIR_SIZE);
+      expect(inkDistance(at, m.atomInk!(doc.atoms.get(o)!)[0])).toBeCloseTo(0.2 * L, 2);
+    }
+  });
+
+  it('is measured right from letters with two corners all but on one another', () => {
+    // a square with one corner doubled, at a place where the two round apart
+    const ink = [100.1, 100.1, 110.1, 100.1, 110.1, 110.1, 110.1 - 1e-13, 110.1 + 1e-14, 100.1, 110.1];
+    expect(inkDistance({ x: 105, y: 105 }, ink)).toBe(0);
+    expect(inkDistance({ x: 112.1, y: 105 }, ink)).toBeCloseTo(2, 9);
+    expect(inkReach({ x: 105, y: 105 }, { x: 1, y: 0 }, [ink], 2)).toBeCloseTo(7.1, 4);
+    // never near it
+    expect(inkReach({ x: 105, y: 130 }, { x: 1, y: 0 }, [ink], 2)).toBe(0);
+  });
+});
+
+describe('an arrow from a lone pair onto its atom\'s own bond', () => {
+  it('leaves the lone pair straight out, comes in square to the bond, and stays small', () => {
+    // an alkoxide on a carbon with three other bonds, and an enolate
+    for (const enolate of [false, true]) for (let turn = 0; turn < 360; turn += 60) {
+      const { doc, m, c, o, co } = build((at, join) => {
+        const u = (deg: number, r = 1): [number, number] => [r * Math.cos((turn + deg) * DEG), r * Math.sin((turn + deg) * DEG)];
+        const c = at(0, 0), o = at(...u(90), 8, { charge: -1 });
+        for (const a of enolate ? [210, 330] : [180, 270, 0]) join(c, at(...u(a)), enolate && a === 330 ? 2 : 1);
+        return { c, o, co: join(c, o) };
+      });
+      const r = pushArrow(doc, m, atom(o), bond(co), { addPair: true })!, pts = arrowPath(r, 200), C = doc.atoms.get(c)!, O = doc.atoms.get(o)!;
+      expect(r.pair).toBeTruthy();
+      const size = 0.8 * doc.style.lineWidth * SMALL_HEAD.length, base = pts.findLast((p) => dist(p, r.head) >= size)!;
+      const square = off(sub(r.head, base), sub(O, C));
+      expect(Math.abs(square - 90)).toBeLessThan(25);
+      expect(off(sub(pts[4], pts[0]), sub(r.tail, O))).toBeLessThan(25);
+      for (const p of pts) expect(distToSegment(p, C, O)).toBeLessThan(1.1 * L);
+    }
+  });
+});
+
+describe('fishhook arrows', () => {
+  it('two from one bond, one to each atom, are on opposite sides of it', () => {
+    for (let turn = 0; turn < 180; turn += 45) {
+      const { doc, m, a, b, ab } = build((at, join) => {
+        const a = at(0, 0, 35), b = at(1.4 * Math.cos(turn * DEG), 1.4 * Math.sin(turn * DEG), 35);
+        return { a, b, ab: join(a, b) };
+      });
+      const A = doc.atoms.get(a)!, B = doc.atoms.get(b)!, across = (p: Vec) => (B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x);
+      const one = pushArrow(doc, m, bond(ab), atom(a), { fishhook: true })!;
+      draw(doc, one, { headStyle: 'half-left' });
+      const two = pushArrow(doc, m, bond(ab), atom(b), { fishhook: true })!;
+      expect(Math.sign(across(one.head)) * Math.sign(across(two.head))).toBe(-1);
+    }
+  });
+
+  it('one from a single electron starts beside the dot, on the side it leaves by', () => {
+    const { doc, m, br, h } = build((at, join) => {
+      const br = at(0, 0, 35), h = at(2.4, 0.5, 1);
+      join(h, at(3.4, 0.5));
+      return { br, h };
+    });
+    const spot = { x: 200 + 0.6 * L, y: 200 };
+    doc.edit('dot', () => doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: spot.x, y1: spot.y, x2: spot.x, y2: spot.y }));
+    const r = pushArrow(doc, m, atom(br), atom(h), { fishhook: true })!, pts = arrowPath(r, 200);
+    expect(dist(r.tail, spot)).toBeLessThan(0.25 * L);
+    // the line, carried back from its start, runs through the dot
+    expect(off(sub(pts[3], pts[0]), sub(r.tail, spot))).toBeLessThan(20);
   });
 });
 

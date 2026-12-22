@@ -156,3 +156,46 @@ export function inkCut(s: Vec, e: Vec, inks: readonly Ink[], margin: number, hal
   }
   return Math.min(1, cut / l);
 }
+
+/** The outlines of a drawn label's letters, its charge too, where they are on the page (a mark with no letters, as the renderer drew it). */
+export const labelLetters = (drawn: { layout: LabelLayout | null; allInk: Ink[] }, a: Vec): Ink[] =>
+  (drawn.layout ? labelInk(drawn.layout).flatMap((r) => (r ? [placeInk(r, a)] : [])) : drawn.allInk);
+
+/** The point of an outline nearest p (p itself inside it). */
+export function inkNearest(p: Vec, ink: Ink): Vec {
+  let inside = true, best = Infinity, x = p.x, y = p.y;
+  for (let i = 0, n = ink.length, j = n - 2; i < n; j = i, i += 2) {
+    const ax = ink[j], ay = ink[j + 1], dx = ink[i] - ax, dy = ink[i + 1] - ay, l2 = dx * dx + dy * dy;
+    // (two corners all but on one another have no side to be on)
+    if (l2 < 1e-12) continue;
+    if (dx * (p.y - ay) - dy * (p.x - ax) < 0) inside = false;
+    const t = Math.max(0, Math.min(1, ((p.x - ax) * dx + (p.y - ay) * dy) / l2)), off = Math.hypot(ax + t * dx - p.x, ay + t * dy - p.y);
+    if (off < best) { best = off; x = ax + t * dx; y = ay + t * dy; }
+  }
+  return inside ? { x: p.x, y: p.y } : { x, y };
+}
+
+/** How far a point is from an outline (0 inside it). */
+export function inkDistance(p: Vec, ink: Ink): number {
+  const q = inkNearest(p, ink);
+  return Math.hypot(q.x - p.x, q.y - p.y);
+}
+
+/** How far out from c along d (a unit vector) a point is last within `gap` of any of these outlines: 0 when it never is. */
+export function inkReach(c: Vec, d: Vec, inks: readonly Ink[], gap: number): number {
+  let reach = 0;
+  for (const ink of inks) {
+    const off = (t: number) => inkDistance({ x: c.x + d.x * t, y: c.y + d.y * t }, ink);
+    let from = Infinity, to = -Infinity;
+    for (let i = 0; i < ink.length; i += 2) { const t = (ink[i] - c.x) * d.x + (ink[i + 1] - c.y) * d.y; from = Math.min(from, t); to = Math.max(to, t); }
+    if (to + gap <= reach) continue;
+    // (the outline bulges out only: the way to it falls to its least somewhere beside it, then grows)
+    let lo = Math.max(0, from), hi = Math.max(0, to);
+    for (let k = 0; k < 20; k++) { const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3; if (off(a) <= off(b)) hi = b; else lo = a; }
+    if (off(lo) > gap) continue;
+    hi = Math.max(lo, to + gap);
+    for (let k = 0; k < 24; k++) { const mid = (lo + hi) / 2; if (off(mid) <= gap) lo = mid; else hi = mid; }
+    reach = Math.max(reach, hi);
+  }
+  return reach;
+}
