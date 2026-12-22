@@ -22,6 +22,8 @@ export const INK_WIDTH_MIN = 0.25, INK_WIDTH_MAX = INK_WIDEST;
 /** The transparency highlighter ink has unless set. */
 export const HIGHLIGHT_CLEAR = 0.5;
 
+export const SNAP_TIP = 'Snap to Text: the Highlighter colors the text, cells, or atoms and bonds in a drawing it is drawn over, as if you had selected and highlighted them. Anywhere else it draws freehand';
+
 export const defaultInkLooks = (): InkLooks => ({
   pen: { color: '#111111', width: 1.5, transparency: 0 },
   highlighter: { color: HIGHLIGHT_COLORS[0], width: 12, transparency: HIGHLIGHT_CLEAR },
@@ -108,6 +110,12 @@ const lines = new WeakMap<object, { geo: string; key: string; line: { width: num
  * outline filled (one given a pattern, a gradient or an effect in another program or an older version).
  */
 export const plainInk = (s: Shape): boolean => isInk(s) && !!s.filled && !INK_NOT.some((k) => s[k]);
+
+/** The Office ink object a line of ink was read from, and which of its lines it is (from an id that ends in them: `ink:<width>:<points>:<object>/<line>`; io/inkml.ts). */
+export function inkTag(geo: string): { key: string; k: number } | null {
+  const at = geo.lastIndexOf(':'), cut = geo.lastIndexOf('/');
+  return cut > at && at > 0 ? { key: geo.slice(at + 1, cut), k: Number(geo.slice(cut + 1)) } : null;
+}
 
 /** A line of ink's path (a dot as the shortest of lines, which its round ends make a dot). */
 export function inkSteps(pts: Vec[]): GeoStep[] {

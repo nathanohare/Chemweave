@@ -284,12 +284,17 @@ export class CommandSearch {
       if (c.icon) icon.innerHTML = c.icon;
       const name = document.createElement('span');
       name.className = 'cs-name';
-      name.textContent = (c.checked === true ? '✓ ' : '') + c.label;
+      name.textContent = c.label;
+      // (the tick has a place of its own before the names, so they line up)
+      const tick = document.createElement('span');
+      tick.className = 'cs-tick';
+      tick.setAttribute('aria-hidden', 'true');
+      if (typeof c.checked === 'boolean') li.setAttribute('aria-checked', String(c.checked));
       const place = document.createElement('span');
       place.className = 'cs-place muted';
       place.textContent = c.place;
       if (c.place) place.title = c.placeTip ?? c.place;
-      li.append(icon, name, place);
+      li.append(tick, icon, name, place);
       if (c.key) {
         const k = document.createElement('kbd');
         k.textContent = c.key;

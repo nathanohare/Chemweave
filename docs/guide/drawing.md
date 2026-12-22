@@ -43,6 +43,7 @@ The drawing tools run down the left side, in groups. A button with a small arrow
 The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger (until a stylus is used: then fingers and the palm only move the page), in a canvas, a presentation, a document, a spreadsheet and a design. What you draw is ink: it stays as you drew it, and is never read as chemistry. (To draw structures, use the drawing tools; they work with a stylus too.)
 
 - **Pen** and **Highlighter** draw as you drag. Each keeps its own color, thickness and transparency, set in the **Ink** group. Esc, or the button again, puts the pen down.
+- **Snap to Text** (the **ab** button beside the Highlighter's colors) makes the Highlighter color what it passes over, the same as selecting it and choosing Text Highlight Color: the words of a text box, a shape, a document or a table cell, the fill of a spreadsheet's cells that hold something, or the atoms and bonds of a structure in a canvas, a slide or a design (unless **Lock Structures** is on). That color goes with the text or the structure when it moves. Where a stroke is over none of these, it is drawn as ink. It is off to start with. The Ink Eraser leaves this color alone: use Undo, or select the text and choose **No Color**.
 - **Ink Eraser** removes ink a stroke at a time: click it or drag over it. It leaves everything else alone. The eraser end of a stylus does the same, whatever tool is selected.
 - **Select** or **Lasso Select** picks up ink to move, resize, rotate, copy or delete it. With ink selected, the **Ink** group changes that ink instead of the pen.
 - **Pen Always Draws Ink** makes a stylus draw ink whatever tool is selected, except the erasers and Lasso Select, while the mouse and fingers keep the tool. It is off to start with, so a stylus draws bonds with the Bond tool.
@@ -50,9 +51,9 @@ The **Draw** tab writes and draws freehand with a stylus or a mouse, or a finger
 
 Pen ink goes in front of everything there. Highlighter ink goes in front of pictures and shapes and behind structures and text, so they stay sharp. **Format ▸ Order** changes that. In a document and a spreadsheet all ink goes in front.
 
-In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. It goes to another page only when the paragraph beside it does. To mark words so that the mark goes with them, use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
+In a document, ink is drawn in Print Layout view and stays where you drew it on its page when the text around it moves, as in Word. It goes to another page only when the paragraph beside it does. To mark words so that the mark goes with them, turn on **Snap to Text**, or use the **ab** button on the Home tab. In a spreadsheet, ink goes with the cell under its top left corner when rows and columns are added, removed or resized.
 
-Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
+Each stroke is one step of Undo. Ink is saved with the file, prints, and is in every picture and PDF. Word, Excel and PowerPoint show it as lines, and ink made there is ink here, saved back as Office's own until you change it or save it in another kind of file; OpenDocument files keep it too, and RTF files leave it out. The same commands are in **Insert ▸ Ink**.
 
 ### Bonds and chains
 

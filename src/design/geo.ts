@@ -651,7 +651,7 @@ function actionButtons(): GeoDef[] {
 
 /**
  * Ink drawn with the pen or highlighter in the slide show and kept: a design shape whose id holds
- * its line, `ink:<width in points>:<x,y,x,y…>` with the points as ten-thousandths of the box, so it
+ * its line, `ink:<width in points>:<x,y,x,y…>` (and, for ink from an Office file, `:` and which object's line it is: io/inkml.ts) with the points as ten-thousandths of the box, so it
  * moves and stretches with its box like any shape, and goes to PowerPoint as a freeform.
  */
 export const isInkId = (id: string | undefined): id is string => !!id && id.startsWith('ink:');
