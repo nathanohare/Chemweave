@@ -322,7 +322,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     // (a count written before its shift, "2CH 130.1": the next shift's)
     let pending: number | undefined;
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
-      if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
+      // (a number too long to be a shift is passed over, and the run goes on after it, "170, 123456789012, 128")
+      if (tooLong(body, m)) { const end = digitsEnd(body, m.index); if (run && RUN_GAP.test(body.slice(runEnd, m.index))) runEnd = end; re.lastIndex = end; continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       // (a compound's number with a colon after it, "of compound 1.2: 170.5", is no shift; nor, before the list starts (a δ

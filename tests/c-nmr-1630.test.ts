@@ -51,6 +51,17 @@ describe('the solvent a header names', () => {
   });
 });
 
+describe('leftovers of the same readers', () => {
+  it('an amount in a bracket inside the solvent\'s bracket hides no solvent', () => {
+    expect(headerWritten('2H NMR (61 MHz, CHCl3 (CH2Cl2 (0.5 mL))) δ 7.26')).toBe('CHCl3, CH2Cl2');
+    expect(headerWritten('2H NMR (61 MHz, CHCl3 (CH2Cl2 (0.5 mL), TMS)) δ 7.26')).toBe('CHCl3, CH2Cl2');
+    expect(headerWritten('2H NMR (61 MHz, (CD3)2CO (0.5 mL)) δ 7.26')).toBe('(CD3)2CO');
+  });
+  it('a number too long for a shift ends no list of whole numbers', () => {
+    expect(parsePeakLists('13C NMR (101 MHz, CDCl3) 170, 123456789012, 128, 21')[0].peaks.map((p) => p.value)).toEqual([170, 128, 21]);
+  });
+});
+
 describe('a diastereomer ratio with its first colon set apart', () => {
   it('is read whole in running text', () => {
     expect(String(parseValues('obtained in 85% yield, dr 90 : 5:5').dr)).toBe('90:5:5');

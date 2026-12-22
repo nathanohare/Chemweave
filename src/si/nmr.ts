@@ -112,7 +112,9 @@ export function headerSolvent(text: string): { name: string; written: string; pl
  *  7.26"), whether it is a known solvent or not; '' when there is none. For a report of a nucleus run in a protiated
  *  solvent, whose solvent is not read as a deuterated one: the first named, never a deuterated reference after it. */
 export function headerWritten(text: string): string {
-  const t = plainChars(text);
+  // (an amount in a bracket inside the solvent's own, "(61 MHz, CHCl3 (CH2Cl2 (0.5 mL)))", is taken out first: a header is read
+  // with one bracket inside its own)
+  const t = plainChars(text).replace(/\s{0,3}\(([^()]{1,30})\)(?=[^()]{0,60}\)[^()]{0,60}\))/g, (all, y: string) => (NUMBER_UNIT.test(y.trim()) ? '' : all));
   const head = reportHeader(t);
   // (a comma between digits is a locant's, "1,2-dichloroethane", not a part's end)
   // (each part read up to where it turns to a reference, "CHCl3 ref. TMS" (withoutReference), with no amount in brackets
