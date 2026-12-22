@@ -150,10 +150,13 @@ describe('A ligand label over a group of its own: the donors must be the ones th
   });
   it('answers for a large group in time growing in step with its size', () => {
     let run = 0;
-    // (a fresh group each run, as each answer is kept: a chain of N, and a long polyether; sizes that take milliseconds, as less than one is mostly the timer)
+    // (a fresh group each run, as each answer is kept: a chain of N, and a long polyether. 32 times the size may take
+    // 192 times as long: a quadratic one takes 1024, and memory for the larger groups costs a few times the size alone)
     const time = (make: (n: number) => string) => (n: number) => fastest(() => sameDonorAtoms({ label: 'en', group: make(n) + 'C'.repeat(++run % 7) }));
     for (const make of [(n: number) => 'N'.repeat(n), (n: number) => 'C' + 'OCC'.repeat(n) + 'O', (n: number) => 'N' + 'C'.repeat(n) + 'N']) {
-      const r = scalesLinearly(time(make), 4000, 32000);
+      const cost = time(make);
+      cost(1000); // (warmed up)
+      const r = scalesLinearly(cost, 1000, 32000, 6);
       expect(r.ok, `ratio ${r.ratio.toFixed(1)}, allowed ${r.allowed}`).toBe(true);
     }
   });
