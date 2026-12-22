@@ -154,7 +154,7 @@ export const RAW_FORMS: RawForm[] = [
         && /^\(?\w+(?:\??\.atom)?\??\.charge\b/.test(n.right.getText(sf).trim());
     },
     // (when the check began; some sum a label's or a file's own atoms, which a review may clear)
-    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/group-smiles.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 5, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
+    known: { 'src/chem/balance.ts': 2, 'src/chem/group-formula.ts': 1, 'src/chem/labels.ts': 1, 'src/chem/qm-input.ts': 2, 'src/chem/warnings.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/chem-formats.ts': 5, 'src/si/si-import-structures.ts': 1, 'src/ui/analysis-panel.ts': 1 },
     why: "a fragment's charge summed atom by atom misses a contracted label's group (BF4−) and a label's written charge (NMe3+): salts split or merged wrongly (#1153, #1165)",
   },
   {

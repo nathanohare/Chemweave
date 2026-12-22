@@ -1,0 +1,2 @@
+Fixed: Knowledge Base: when two tables are imported or removed at the same moment, both changes are kept, in one window or in two windows of the web version (in browsers with Web Locks, on https). A change with no answer for 15 seconds says it was not saved, or, if it is already being written, that it is still being saved.
+Under the hood: Canvas: a test now draws a template's preview at a full atom and checks the bond ends it leaves out, in place of a test that read the program's source text.
