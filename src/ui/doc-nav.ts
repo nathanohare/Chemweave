@@ -3,8 +3,8 @@
 // bringing what is under it), and the places a search finds, each with the words round it.
 
 import type { DocText } from '../document/document';
-import { headingAt, headingsOf, levelsOf, moveHeading, searchDocument, shownHeadings, type NavHeading, type NavHit } from '../document/navigation';
-import { subtreeEnd } from '../document/doc-views';
+import { headingAt, headingsOf, moveHeading, searchDocument, shownHeadings, type NavHeading, type NavHit } from '../document/navigation';
+import { levelsOf, subtreeEnd } from '../document/doc-views';
 import { popupMenu } from './sheet-view';
 
 /** The most results listed at once (a common word has thousands; Enter still goes through all of them). */
@@ -286,7 +286,7 @@ export class DocNav {
     if (!this.search.value.trim()) {
       const p = document.createElement('p');
       p.className = 'nav-empty';
-      p.textContent = 'Type in the box above to search text and tables. Press Enter to jump through matches.';
+      p.textContent = 'Type in the box above to search text, tables, text boxes and notes. Press Enter to jump through matches.';
       this.list.append(p);
       return;
     }
@@ -306,6 +306,7 @@ export class DocNav {
       b.textContent = hit.match;
       row.append(document.createTextNode(hit.before), b, document.createTextNode(hit.after));
       if (hit.cell) row.title = 'In a table';
+      if (hit.box) row.title = { textbox: 'In a text box', footnote: 'In a footnote', endnote: 'In an endnote' }[hit.box.kind];
       row.addEventListener('click', () => { this.at = i; this.host.goToHit(hit); this.render(); });
       this.list.append(row);
     });

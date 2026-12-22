@@ -11,6 +11,7 @@ import { atomPoints, crystalShapes, fittingZoom, paintShapes, shapesBounds, turn
 import type { QmAtom } from '../chem/qm-output';
 import type { QmBond } from '../chem/qm-bonds';
 import { dragPress } from './drag-press';
+import { markDialogChanged } from './outside-click';
 
 export type GeomViewChoice = { view: GeomView; all: boolean } | 'remove';
 
@@ -196,6 +197,7 @@ export function askGeomView(name: string, atoms: QmAtom[], bonds: QmBond[], view
     };
     const apply = (i: number) => {
       v = { ...v, ...pickAtoms(v, pick, i, group(i)) };
+      markDialogChanged(d);
       draw();
     };
 
@@ -225,13 +227,14 @@ export function askGeomView(name: string, atoms: QmAtom[], bonds: QmBond[], view
       if (!turn || styleOf() === '2d') return;
       e.preventDefault();
       v.rot = turnView(rotation(), turn[0], turn[1]);
+      markDialogChanged(d);
       draw();
     });
     for (const b of form.querySelectorAll<HTMLButtonElement>('[data-turn]')) {
       b.addEventListener('click', () => {
         const t = b.dataset.turn;
         if (t === 'best') delete v.rot;
-        else v.rot = t === 'cw' ? turnView(rotation(), 0, 0, 90) : turnView(rotation(), 0, 180);
+        else v.rot = t === 'cw' ? turnView(rotation(), 0, 0, -90) : turnView(rotation(), 0, 180);
         draw();
       });
     }

@@ -9,6 +9,7 @@
 
 import { citeFormat, preferredStyle, type CiteFormat } from '../document/cite-styles';
 import { bibLabel, cleanRef, findDuplicate, formatReference, newRefId, normaliseDoi, type CiteStyle, type Piece, type Reference } from '../document/references';
+import { widePieces } from '../text/layout';
 
 /** How each reference is written on a slide: the short form, the first author and the short form, or the style's full entry. */
 export type RefForm = 'short' | 'author' | 'full';
@@ -307,7 +308,8 @@ export type Measure = (text: string, size: number, italic: boolean, bold: boolea
 
 /**
  * The entries broken into lines no wider than `width` (at word boundaries; a word longer than
- * the width gets a line of its own). Each entry starts a new line, after its label and a space;
+ * the width gets a line of its own; a word can run on through pieces of different looks, as a bold
+ * year and the comma after it do). Each entry starts a new line, after its label and a space;
  * the lines after an entry's first are indented to line up with its text.
  */
 export function layoutEntries(entries: RefEntry[], width: number, size: number, measure: Measure): LaidLine[] {
@@ -316,20 +318,35 @@ export function layoutEntries(entries: RefEntry[], width: number, size: number, 
     const label = e.label ? e.label + ' ' : '';
     const indent = label ? measure(label, size, false, false) : 0;
     let cur: LaidLine = { pieces: label ? [{ text: label, x: 0 }] : [], width: indent, first: true };
-    const push = (text: string, look: Omit<Piece, 'text'>) => {
-      const w = measure(text, size, !!look.italic, !!look.bold);
-      const blank = !text.trim();
+    const push = (word: Piece[]) => {
+      const widths = word.map((p) => measure(p.text, size, !!p.italic, !!p.bold));
+      const w = widths.reduce((sum, x) => sum + x, 0);
+      const blank = word.every((p) => !p.text.trim());
       if (!blank && cur.width + w > width && cur.pieces.some((p) => p.text.trim()) && cur.width > indent) {
         lines.push(trimLine(cur, size, measure));
         cur = { pieces: [], width: indent };
       }
       if (blank && cur.width <= indent) return; // no space at the start of a line
-      const last = cur.pieces[cur.pieces.length - 1];
-      if (last && !!last.italic === !!look.italic && !!last.bold === !!look.bold) last.text += text;
-      else cur.pieces.push({ text, ...(look.italic ? { italic: true } : {}), ...(look.bold ? { bold: true } : {}), x: cur.width });
-      cur.width += w;
+      word.forEach((p, k) => {
+        const last = cur.pieces[cur.pieces.length - 1];
+        if (last && !!last.italic === !!p.italic && !!last.bold === !!p.bold) last.text += p.text;
+        else cur.pieces.push({ text: p.text, ...(p.italic ? { italic: true } : {}), ...(p.bold ? { bold: true } : {}), x: cur.width });
+        cur.width += widths[k];
+      });
     };
-    for (const p of e.pieces) for (const word of p.text.split(/(\s+)/)) if (word) push(word, p);
+    let word: Piece[] = [];
+    for (const p of e.pieces) for (const text of p.text.split(/(\s+)/)) {
+      if (!text) continue;
+      if (text.trim()) {
+        // (Chinese and Japanese text breaks between its characters too)
+        widePieces(text).forEach((t, k) => { if (k) { push(word); word = []; } word.push({ ...p, text: t }); });
+        continue;
+      }
+      if (word.length) push(word);
+      word = [];
+      push([{ ...p, text }]);
+    }
+    if (word.length) push(word);
     lines.push(trimLine(cur, size, measure));
   }
   return lines;
@@ -388,7 +405,7 @@ export function fitEntries(entries: RefEntry[], width: number, height: number, s
  * same title and year) are not added again, and each new one gets an id the list doesn't use.
  * `ids` maps each copied reference's id to its id in the list (the one already there or the new copy).
  * With `update` (another version of the same file: Compare's Accept), one already there (or one
- * under the same id with the same DOI or title, its year or DOI corrected) takes the
+ * under the same id with the same DOI or title, its year or DOI corrected, or all the same with neither) takes the
  * copied one's details (a corrected year, say), keeping its id and its link to a library item; those
  * are in `updated`.
  */
@@ -406,7 +423,7 @@ export function mergeReferences(into: Reference[], from: Reference[], update = f
     const sameId = update ? list.find((x) => x.id === r.id) : undefined;
     const kin = (x: Reference) => (!!x.doi && !!r.doi && normaliseDoi(x.doi).toLowerCase() === normaliseDoi(r.doi).toLowerCase())
       || (!!r.title.trim() && x.title.trim().toLowerCase() === r.title.trim().toLowerCase());
-    const same = findDuplicate(list, r) ?? (sameId && kin(sameId) ? sameId : null);
+    const same = findDuplicate(list, r) ?? (sameId && (kin(sameId) || details(cleanRef(structuredClone(sameId))) === details(r)) ? sameId : null);
     if (same) {
       ids.set(raw.id, same.id);
       if (update && details(cleanRef(structuredClone(same))) !== details(r)) {

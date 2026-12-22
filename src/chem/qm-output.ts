@@ -34,9 +34,9 @@ export interface QmResult {
   unfinished: boolean;
   /** Where `scf` came from when it isn't the SCF energy (MP2, CCSD(T), CBS-QB3 (0 K), ONIOM extrapolated, TD-DFT excited-state). */
   energyFrom?: string;
-  /** An excited-state job's state of interest (Gaussian Root=, 1 when not given). */
+  /** An excited-state job's state of interest (Gaussian Root=, ORCA IRoot, 1 when not given). */
   excitedRoot?: number;
-  /** Which excited states it asked for: Gaussian's Singlets (the default), Triplets or 50-50. Root=1 of the triplets is not Root=1 of the singlets. */
+  /** Which excited states it asked for: Gaussian's Singlets (the default), Triplets or 50-50, ORCA's IRootMult. Root=1 of the triplets is not Root=1 of the singlets. */
   excitedSpin?: 'singlets' | 'triplets' | '50-50';
   /** The route asks for a post-HF, double-hybrid, composite, ONIOM or excited-state energy that the output doesn't give, so `scf` is the SCF energy only. */
   missing?: string;
@@ -285,6 +285,21 @@ function routeMethod(route: string): string {
   return w ? w.slice(0, w.indexOf('/')) : route;
 }
 
+/**
+ * Words of a route that are no method: job types, settings and basis sets (Gaussian 16 keywords, gaussian.com/keywords,
+ * their usual short forms too), with or without options, or a setting's bracket on its own.
+ */
+const NOT_METHOD = /^(?:p?opt|freq|sp|scf|scrf|guess|geom|pop|density|(?:no)?denfit|fmm|int|integral|iop|chk\w*|gen|genecp|pseudo|units|(?:no)?symm\w*|temp\w*|press\w*|scale|em|empiricaldispersion|test|output|punch|prop|nmr|polar|force|irc|ircmax|scan|stable|volume|counterpoise|field|charge|sparse|maxdisk|cphf|transformation|window|admp|bomd|td|tda|cis|zindo|gfinput|gfprint|gfoldprint|extra\w*|name|archive|restart|[56]d|7f|10f|sto-\w+|\d-\d[^(=]*|(?:\w+-)?cc-p\w+|(?:ma-)?def2\w*|lanl\w*|sdd\w*|d95\w*|cep-\w+)?(?=$|[=(])/i;
+
+/**
+ * The method's name as a message gives it, without its options: XDH-DBL of "xdh-dbl(maxcyc=100)/def2tzvp", and of a
+ * route with no "/", "opt(tight) xdh-dbl chkbasis", the first word that is no other keyword. '' when none names it.
+ */
+function methodNamed(route: string): string {
+  const w = routeWords(route).some((x) => x.includes('/') && !/^iop\b/i.test(x)) ? routeMethod(route) : routeWords(route, true).find((x) => !NOT_METHOD.test(x)) ?? '';
+  return w.replace(/=?\(.*$/, '');
+}
+
 /** HF and density functionals (the usual Gaussian keywords): an SCF method, whose energy is the SCF energy. */
 const SCF_METHOD = /^(?:r|u|ro)?(?:hf|b3lyp|b3pw91|b3p86|blyp|bp86|pbe\w*|pw91\w*|m0\w*|m1\w*|mn1\w*|sogga\w*|wb97\w*|cam-b3lyp|lc-\w+|b97\w*|tpss\w*|revtpss|apfd|x3lyp|bmk|o3lyp|hse\w*|hcth\w*|svwn\w*|lsda|b1lyp|mpw\w*|scan|r2scan\w*|am1|pm[367]|dftb\w*|n12\w*)$/i;
 
@@ -485,8 +500,10 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const no = (k: number) => kept[k].i + 1;
   // the energy: the last job's at a correlated level (MP2, CCSD(T), a composite…) if there is one,
   // else the last job's; never a higher level's dropped without a word (review F1d-R05). An
-  // excited state's energy (TD-DFT, CIS) ranks with these.
-  const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom ? 1 : 0);
+  // excited state's energy (TD-DFT, CIS) ranks with these in a Gaussian log. An ORCA job isn't marked
+  // with its correlated method (its FINAL SINGLE POINT ENERGY is at it already), so there the last job's is
+  // taken: a TD-DFT job never goes before a coupled-cluster one after it.
+  const rank = (p: QmResult) => (p.scf === null ? -1 : p.energyFrom && p.program !== 'ORCA' ? 1 : 0);
   const top = Math.max(...parts.map(rank));
   const eAt = parts.map((p) => rank(p) === top && top >= 0).lastIndexOf(true);
   const eIdx = eAt >= 0 ? eAt : parts.length - 1;
@@ -569,7 +586,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   }
   // (another job's correlated energy, at another level, that isn't the one taken)
   const level = (p: QmResult) => `${p.energyFrom ?? ''} ${p.theory}`;
-  const unused = parts.flatMap((p, i) => (i !== eAt && rank(p) === 1 && level(p) !== level(e) ? [`The log also has ${article(p.energyFrom!)} ${p.energyFrom} energy (${p.theory || 'its route'}) in job ${no(i)}: not used; the energy is job ${no(eIdx)}'s.`] : []));
+  const unused = parts.flatMap((p, i) => (i !== eAt && p.scf !== null && p.energyFrom && level(p) !== level(e) ? [`The log also has ${article(p.energyFrom)} ${p.energyFrom} energy (${p.theory || 'its route'}) in job ${no(i)}: not used; the energy is job ${no(eIdx)}'s.`] : []));
   const lastE = parts.map((p) => p.scf !== null).lastIndexOf(true);
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
     ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
@@ -665,7 +682,9 @@ function readGaussianJob(text: string, name: string): QmResult {
       if (found && e !== null && !scfJob) { scf = e; energyFrom = found.name; }
       else if (found && e !== null) note = `The log also has a ${found.name} energy that its route (${method}) doesn't ask for: not used.`;
       else if (other) missing = other[1].toUpperCase();
-      else if (!scfJob && CORR_LINE.test(text)) missing = (method || 'post-SCF').toUpperCase();
+      // (named without its options, as below: XDH-DBL, not XDH-DBL(MAXCYC=100); its whole name
+      // otherwise, as a hyphen in it need not be a dispersion suffix)
+      else if (!scfJob && CORR_LINE.test(text)) missing = (methodNamed(route) || 'post-SCF').toUpperCase();
       // (a double hybrid this reader doesn't know, named like a DFT method, PBE… or mPW…: its own
       // E2(…) line says so)
       else if (scfJob && bare && hasE2Line(text, bare)) missing = bare.toUpperCase();
@@ -890,7 +909,9 @@ function readOrca(text: string, name: string): QmResult {
   // (each job's charge and multiplicity from its coordinates line, * xyz 0 1 or * xyzfile 1 2 …)
   const states = inputs.map(orcaState);
   const moves = inputs.map(orcaMoves);
-  if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), ...states[states.length - 1], ...(moves[moves.length - 1] ? { movesGeometry: true } : {}), unfinished };
+  const blocks = inputs.map(orcaExcitedBlock);
+  // (with no banners the excited states printed may be an earlier job's, so only the last job's own block tells)
+  if (inputs.length < 2 || !banners.length) return { ...orcaExcited(readOrcaJob(text, name, theories[theories.length - 1]), inputs.length < 2 ? text : '', blocks[blocks.length - 1]), ...states[states.length - 1], ...(moves[moves.length - 1] ? { movesGeometry: true } : {}), unfinished };
   // Each job at the level its banner's number names. Whether job 1 has a banner of its own isn't
   // relied on: text before the first banner is job 1 when that banner is a later job's, and only
   // the header (the input echoed) when it is job 1's own.
@@ -899,8 +920,66 @@ function readOrca(text: string, name: string): QmResult {
   banners.forEach((b, i) => jobs.push({ n: b.n, text: text.slice(b.at, banners[i + 1]?.at ?? text.length) }));
   return combineJobs(jobs.map((j) => {
     const k = Math.max(0, Math.min(j.n - 1, theories.length - 1));
-    return { ...readOrcaJob(j.text, name, theories[k]), ...states[k], ...(moves[k] ? { movesGeometry: true } : {}) };
+    // (a job without a block of its own that prints excited states has the block of a job before it)
+    const from = blocks.slice(0, k + 1).reverse().find((b) => b) ?? null;
+    return { ...orcaExcited(readOrcaJob(j.text, name, theories[k]), j.text, blocks[k], from), ...states[k], ...(moves[k] ? { movesGeometry: true } : {}) };
   }), unfinished);
+}
+
+/** A job's %tddft or %cis block: the state of interest, and whether it is full TD-DFT (TDA false) or spin-flip. */
+interface OrcaExcitedBlock { root: number; spin: 'singlets' | 'triplets'; tda: boolean; flip: boolean }
+
+/**
+ * The %tddft (or %cis, the same block) of an ORCA job's input, null when it has none: IRoot, the root
+ * of interest (1 when not given), IRootMult (singlet when not given), TDA (true when not given) and SF
+ * (ORCA 6.1 manual, "Excited States via RPA, CIS, TD-DFT and SF-TDA", its Keyword List,
+ * https://www.faccts.de/docs/orca/6.1/manual/contents/spectroscopyproperties/tddft.html).
+ */
+function orcaExcitedBlock(input: string[]): OrcaExcitedBlock | null {
+  const text = input.map(orcaComments).join('\n');
+  const at = /%(?:tddft|cis|rpa)\b/i.exec(text);
+  if (!at) return null;
+  const rest = text.slice(at.index + at[0].length), end = /\bend\b/i.exec(rest);
+  const block = end ? rest.slice(0, end.index) : rest;
+  const root = /\biroot[\s=]+(\d+)/i.exec(block);
+  return { root: root ? Number(root[1]) : 1, spin: /\birootmult[\s=]+triplet/i.test(block) ? 'triplets' : 'singlets', tda: !/\btda[\s=]+false/i.test(block), flip: /\bsf[\s=]+true/i.test(block) };
+}
+
+/** The heading ORCA prints over the excited states: "TD-DFT/TDA EXCITED STATES (SINGLETS)", "SF-TDA EXCITED STATES". */
+const ORCA_EXCITED = /^[ \t]*(?:TD-|SF-|CIS|RPA)[^\n]{0,40}EXCITED STATES/m;
+
+/**
+ * An ORCA job's result, named an excited state's when the job works out excited states (`own`, its
+ * block, or the excited states it prints; `block`, the settings it runs with): its FINAL SINGLE POINT
+ * ENERGY is the SCF energy plus the excitation energy of the root of interest, not the ground state's,
+ * in a single point too (seen in the ORCA 5.0 and 6.0 outputs of cclib's test data,
+ * https://github.com/cclib/cclib/blob/master/data/ORCA/basicORCA6.0/dvb_td.out: under "CIS/TD-DFT TOTAL
+ * ENERGY" come E(SCF), "DE(CIS) = … Eh (Root  1)" and their sum E(tot), which is the FINAL SINGLE POINT ENERGY). Where the output has those lines they decide: an energy without the excitation
+ * energy in it stays the ground state's. The level reads TD-B3LYP/… as for Gaussian.
+ */
+function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, block: OrcaExcitedBlock | null = own): QmResult {
+  if (!own && !ORCA_EXCITED.test(text)) return r;
+  const b = block ?? { root: 1, spin: 'singlets' as const, tda: true, flip: false };
+  const hf = /^(?:HF|ZINDO|INDO|CNDO)/i.test(r.theory);
+  const kind = b.flip ? (hf ? 'SF-CIS' : 'SF-TD-DFT') : hf ? (b.tda ? 'CIS' : 'TD-HF') : 'TD-DFT';
+  const theory = b.flip ? r.theory && `SF-TD-${r.theory}` : excitedTheory(r.theory, kind);
+  if (r.scf === null) return { ...r, theory };
+  const at = text.lastIndexOf('CIS/TD-DFT TOTAL ENERGY'), sum = at < 0 ? '' : text.slice(at, at + 600);
+  const ground = fortran(/E\(SCF\)\s*=\s*(-?\d+\.\d+)/.exec(sum)), gap = /\bDE\([^)\n]*\)\s*=\s*(-?\d+\.\d+)\s*Eh(?:\s*\(Root\s+(\d+)\))?/.exec(sum);
+  if (ground !== null && gap) {
+    // (a dispersion correction is added to the energy after these lines)
+    const over = r.scf - ground - (fortran(last(text, /^Dispersion correction\s+(-?\d+\.\d+)/m)) ?? 0);
+    if (Math.abs(over) < Math.abs(over - Number(gap[1]))) return r;
+  }
+  // (FollowIRoot: the root changes when states cross in an optimization, and the last one printed is the energy's)
+  const now = last(text, /The IROOT now is:[ .]*(\d+)/);
+  const out: QmResult = { ...r, theory, energyFrom: `${kind} excited-state`, excitedRoot: now ? Number(now[1]) : Number(gap?.[2] ?? b.root), excitedSpin: b.spin };
+  if (r.free === null && r.enthalpy === null) return out;
+  // the thermochemistry says which electronic energy it is built on: with the ground state's, its enthalpy,
+  // free energy and imaginary frequencies are the ground state's and don't go with this energy
+  const on = fortran(last(text, /^[ \t]*Electronic energy\s+\.\.\.\s+(-?\d+\.\d+)/m));
+  if (on !== null && Math.abs(on - r.scf) < 1e-3) return out;
+  return { ...out, free: null, enthalpy: null, imaginary: null, note: `The enthalpy and free energy in the output are not shown to be the excited state's (${on === null ? 'it doesn\'t say which electronic energy they are built on' : `they are built on an electronic energy of ${on} Eh`}), so they are not used with the ${out.energyFrom} energy: the free energy needs frequencies on the excited state.` };
 }
 
 /** Whether an ORCA job's input asks to move the atoms: a simple-input word for an optimization, a transition-state search, a

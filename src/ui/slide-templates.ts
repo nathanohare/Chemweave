@@ -5,7 +5,7 @@
 // the deck's look); your themes can be changed or deleted here, the ready-made ones copied.
 
 import { foldIntoInfo } from './info-tip';
-import { Doc } from '../model';
+import { Doc, putInBox } from '../model';
 import { Master, SlideSize, LayoutId, layoutFrames, frameFields, textStyles, slideColours } from '../deck/deck';
 import { paintSlide } from '../deck/slide-view';
 import { repaintWhenPictures } from '../render/images';
@@ -200,7 +200,7 @@ function sample(m: Master, size: SlideSize, layout: LayoutId, text: string[]): D
   d.edit('Sample', () => {
     layoutFrames(layout, size, m).forEach((f, i) => {
       if (!text[i]) return;
-      d.addCaption({ ...frameFields(f, styles), runs: [{ text: text[i] }], paras: f.ph === 'body' ? text[i].split('\n').map(() => ({ list: 'bullet' as const })) : undefined });
+      d.addCaption(putInBox({ ...frameFields(f, styles), runs: [{ text: text[i] }], paras: f.ph === 'body' ? text[i].split('\n').map(() => ({ list: 'bullet' as const })) : undefined }, styles[f.ph], m.drawing.captionSize));
     });
   });
   return d;

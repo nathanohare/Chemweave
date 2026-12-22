@@ -19,6 +19,7 @@ export interface CfValue {
 export interface CfLook {
   fill?: string;
   color?: string;
+  /** Bold, italic and underlined: on, off (over a cell that has it on), or left as the cell has it when unset. */
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
@@ -73,6 +74,11 @@ export interface CfHost {
   value(row: number, col: number): Value;
   /** The value of a formula for a cell (formula rules), or null when it can't be worked out. */
   formulaAt(formula: string, home: { row: number; col: number }, row: number, col: number): Value;
+}
+
+/** The cell a rule's formula is written for: the top-left corner of all its ranges, whichever is listed first. */
+export function ruleHome(ranges: Range[]): { row: number; col: number } {
+  return ranges.reduce((h, r) => ({ row: Math.min(h.row, r.r1), col: Math.min(h.col, r.c1) }), { row: Infinity, col: Infinity });
 }
 
 let nextId = 1;
@@ -143,6 +149,9 @@ export function scaleColour(x: number, stops: { at: number; color: string }[]): 
   return stops[stops.length - 1].color;
 }
 
+/** Is a rule's limit TRUE or FALSE (typed so in any case)? */
+export const isTrueFalse = (x: string): boolean => /^\s*(?:true|false)\s*$/i.test(x);
+
 /**
  * Does a value pass a comparison? Text compares as text, ignoring capitals. An empty cell counts
  * as 0, as Excel does in conditional formatting, so "not equal to 50" and "less than 20" mark it.
@@ -153,6 +162,8 @@ export function passesOp(value: Value, op: CfOp, a: number | string, b?: number 
   if (isError(value)) return false;
   const v: Value = value === null ? 0 : value;
   const cmp = (x: number | string) => {
+    // (TRUE or FALSE typed as a limit is that value, as in Excel, for a cell holding one)
+    if (typeof v === 'boolean' && typeof x === 'string' && isTrueFalse(x)) return compareValues(v, /^true$/i.test(x.trim()));
     if (typeof x === 'number' && typeof v === 'number') return sigFigs15(v) - sigFigs15(x);
     if (typeof x === 'number' || typeof v === 'number') return typeof v === 'number' ? -1 : 1; // numbers sort before text
     return compareValues(v, x);
@@ -248,7 +259,7 @@ export function emptyCellLook(rules: CondFormat[], host: CfHost, row: number, co
     const rule = cf.rule;
     let look: CellLook | null;
     if (rule.kind === 'formula') {
-      const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
+      const home = ruleHome(cf.ranges);
       look = truthy(host.formulaAt(rule.formula, home, row, col)) ? rule.look : null;
     } else look = emptyCellLookOf(rule);
     if (!look) continue;
@@ -277,7 +288,7 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
     const values = cells.map(([r, c]) => host.value(r, c));
     const nums = values.map(numOf);
     const sorted = nums.filter((x): x is number => x !== null).sort((a, b) => a - b);
-    const home = { row: Math.min(...cf.ranges.map((r) => r.r1)), col: Math.min(...cf.ranges.map((r) => r.c1)) };
+    const home = ruleHome(cf.ranges);
     const rule = cf.rule;
 
     // what the rule gives each cell (null: nothing)

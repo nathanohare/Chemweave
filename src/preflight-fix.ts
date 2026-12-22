@@ -6,6 +6,10 @@
 
 import type { Doc, TextRun } from './model';
 import type { Rect } from './geom';
+import { plainMeasure } from './chem/reaction';
+import { setLabelFont } from './editor/label-font';
+import { repeatLabelPlace } from './chem/polymer';
+import { arialWidth } from './text-metrics';
 import type { PreflightFix, PreflightIssue, PreflightResult } from './preflight';
 
 export interface FixContext {
@@ -13,6 +17,8 @@ export interface FixContext {
   captionBox(id: number): Rect;
   /** Where a shape is drawn. */
   shapeBox(id: number): Rect;
+  /** Where an atom's label is drawn, piece by piece (its subscripts too). Worked out from Arial's widths when left out. */
+  atomBoxes?(id: number): Rect[];
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;
@@ -26,7 +32,20 @@ function needIn(box: Rect, where: Rect[], sizes: number[], want: number): number
   return f;
 }
 
-/** Runs made bigger by `f` (runs with no size take `base` first). */
+/** The biggest factor the places not `used` yet over any of `labels` need (of about `size`, when given), marking them used; or 1. */
+function labelNeed(where: Rect[], sizes: number[], want: number, labels: Rect[], used: Set<number>, size?: number): number {
+  let f = 1;
+  where.forEach((r, i) => {
+    if (used.has(i) || !(sizes[i] > 0) || (size !== undefined && Math.abs(sizes[i] - size) > 0.02)) return;
+    const near = grow(r, 1);
+    if (!labels.some((b) => overlaps(near, b))) return;
+    used.add(i);
+    f = Math.max(f, want / sizes[i]);
+  });
+  return f;
+}
+
+/** Runs made bigger by `f` (runs with no size take `base`, the size they are drawn at, first). */
 const bigger = (runs: TextRun[], f: number, base: number): TextRun[] => runs.map((r) => ({ ...r, size: round2((r.size ?? base) * f) }));
 
 /** Enlarge the text a finding found too small. True when anything changed. */
@@ -42,24 +61,39 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const f = needIn(box, where, sizes, want);
       if (f <= 1.0001) continue;
       where.forEach((r, i) => { if (overlaps(r, box)) used.add(i); });
-      doc.updateCaption(c.id, { runs: bigger(c.runs, f, doc.style.captionSize) });
+      doc.updateCaption(c.id, { runs: bigger(c.runs, f, (c.ph ? doc.textStyles?.[c.ph]?.size : undefined) ?? doc.style.captionSize) });
       changed = true;
     }
     for (const s of [...doc.shapes.values()]) {
-      if (!s.text?.runs.length || s.hidden || s.locked) continue;
+      if (s.hidden || s.locked) continue;
+      if (s.kind === 'bracket' && s.repeat) {
+        // a repeat group's label (n) by its bracket: three quarters of the atom labels' size unless set
+        const size = s.repeatLook?.size || 0.75 * doc.style.labelSize, w = arialWidth(s.repeat, size), p = repeatLabelPlace(s, size, w);
+        const f = labelNeed(where, sizes, want, [{ x1: p.x, y1: p.y - 0.8 * size, x2: p.x + w, y2: p.y + 0.25 * size }], used, size);
+        if (f > 1.0001) { doc.updateShape(s.id, { repeatLook: { ...s.repeatLook, size: round2(size * f) } }); changed = true; }
+      }
+      if (!s.text?.runs.length) continue;
       const box = ctx.shapeBox(s.id);
       const f = needIn(box, where, sizes, want);
       if (f <= 1.0001) continue;
       where.forEach((r, i) => { if (overlaps(r, box)) used.add(i); });
-      doc.updateShape(s.id, { text: { ...s.text, runs: bigger(s.text.runs, f, doc.style.captionSize) } });
+      doc.updateShape(s.id, { text: { ...s.text, runs: bigger(s.text.runs, f, doc.textStyles?.body?.size ?? doc.style.captionSize) } });
       changed = true;
     }
     // what is left over the structures is their atom labels: the drawing's label size grows
-    let f = 1;
-    where.forEach((r, i) => {
-      if (used.has(i) || !(sizes[i] > 0)) return;
-      if (doc.atomsIn(grow(r, 1)).length) f = Math.max(f, want / sizes[i]);
-    });
+    // (a subscript or a charge is a piece of text of its own beside the atom, so the places are looked
+    // for in the whole label, not only at the atom; by its own size, as it is smaller than the label)
+    const labels: Rect[] = [];
+    if (used.size < where.length) {
+      const boxes = ctx.atomBoxes ?? ((id: number) => plain.atomBoxes(doc.atoms.get(id)!));
+      const plain = plainMeasure(doc);
+      for (const a of doc.atoms.values()) {
+        labels.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }, ...boxes(a.id));
+        // a charge drawn beside a carbon with no label
+        if (a.charge && a.z === 6) labels.push(grow({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }, doc.style.labelSize * (a.s ?? 1)));
+      }
+    }
+    const f = labelNeed(where, sizes, want, labels, used);
     if (f > 1.0001) {
       doc.setStyle({ ...doc.style, labelSize: round2(doc.style.labelSize * f) });
       changed = true;
@@ -122,15 +156,16 @@ export function thickenLines(doc: Doc, issue: PreflightIssue, ctx: FixContext): 
   return changed;
 }
 
-/** Change text in the fonts named to Arial (captions, shapes' text, and the drawing's label and caption fonts). */
+/** Change text in the fonts named to Arial (captions, shapes' text, atom labels with a font of their own, and the drawing's label and caption fonts). */
 export function useArial(doc: Doc, fonts: string[]): boolean {
   const off = new Set(fonts.map((f) => f.trim().toLowerCase()));
   const bad = (f: string | undefined) => !!f && off.has(f.trim().toLowerCase());
   let changed = false;
   doc.edit('Change Fonts to Arial', () => {
-    const fixRuns = (runs: TextRun[]) => runs.some((r) => bad(r.font)) ? runs.map((r) => (bad(r.font) ? { ...r, font: 'Arial' } : r)) : null;
+    // (`base`: the font a slide's title or text takes from the master where its runs have none)
+    const fixRuns = (runs: TextRun[], base?: string) => runs.some((r) => bad(r.font ?? base)) ? runs.map((r) => (bad(r.font ?? base) ? { ...r, font: 'Arial' } : r)) : null;
     for (const c of [...doc.captions.values()]) {
-      const runs = fixRuns(c.runs);
+      const runs = fixRuns(c.runs, c.ph ? doc.textStyles?.[c.ph]?.font : undefined);
       if (runs) { doc.updateCaption(c.id, { runs }); changed = true; }
     }
     for (const s of [...doc.shapes.values()]) {
@@ -142,8 +177,23 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
       doc.setStyle({ ...st, labelFont: bad(st.labelFont) ? 'Arial' : st.labelFont, captionFont: bad(st.captionFont) ? 'Arial' : st.captionFont });
       changed = true;
     }
+    // (after the drawing's own label font, which a label in Arial then follows)
+    const own = [...doc.atoms.values()].filter((a) => bad(a.font));
+    if (own.length) { setLabelFont(doc, own, 'Arial'); changed = true; }
   });
   return changed;
+}
+
+/**
+ * The finding of a new check that `was` is now: the same rule's, about at least one of the same
+ * places (another caption that is too small is another problem, shown by a new check). Undefined
+ * when there is none: put right already, or what it was about has moved. Null when the figure
+ * couldn't be checked (`r` null), which says nothing about the finding.
+ */
+export function findingNow(was: PreflightIssue, r: PreflightResult | null): PreflightIssue | undefined | null {
+  if (!r) return null;
+  const places = was.where ?? [];
+  return r.issues.find((i) => i.rule === was.rule && i.fix === was.fix && (!places.length || !!i.where?.some((b) => places.some((a) => overlaps(a, b)))));
 }
 
 /**
@@ -162,4 +212,16 @@ export function fixUntilDone(first: PreflightIssue, apply: (issue: PreflightIssu
     issue = check()?.issues.find((i) => i.fix === kind && (i.level === 'error' || i.level === 'warning'));
   }
   return any;
+}
+
+/**
+ * Put a finding right as the figure is now: `was` may be from before the last edit, with other sizes
+ * and places. 'gone' when the finding is no longer there (see findingNow), 'unchecked' when the
+ * figure can't be checked now (nothing is changed in either case), 'stuck' when it is there and
+ * nothing could be changed.
+ */
+export function fixAsItIsNow(was: PreflightIssue, apply: (issue: PreflightIssue) => boolean, check: () => PreflightResult | null): 'done' | 'gone' | 'unchecked' | 'stuck' {
+  const now = findingNow(was, check());
+  if (!now) return now === null ? 'unchecked' : 'gone';
+  return fixUntilDone(now, apply, check) ? 'done' : 'stuck';
 }

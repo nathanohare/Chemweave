@@ -4,20 +4,21 @@
 
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
+import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
+import { formulaUnits } from '../chem/r-numbers';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
-// plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl: both are in GROUPS,
-// so a word like Ac2O reads the same either way (Ac2O is acetic anhydride, not actinium oxide).
+// plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl:
+// a word like Ac2O reads the same either way (Ac2O is acetic anhydride, not actinium oxide).
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
   + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
-const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
-  'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
-// (TBS and TIPS need no entry: they read as the elements T, B, S and T, I, P, S. No entry may
-// be readable as a run of other units, or a long word could take the matcher a long time.)
+const UNITS_READ = formulaUnits(ELEMENTS, ALKYL_MARKS);
+// (one list with the R-number and label readers. TBS and TIPS need no entry: they read as the elements
+// T, B, S and T, I, P, S; formulaUnits leaves out every name readable as a run of other units.)
 // Ligands written in lower case: part of a formula inside brackets (Pd2(dba)3, Ni(cod)2,
 // [Ir(cod)Cl]2); "pin" also straight after B (B2pin2).
 const LIGANDS = ['dba', 'cod', 'nbd', 'bpy', 'bipy', 'dtbbpy', 'dtbpy', 'ppy', 'phen', 'py', 'acac',
@@ -29,7 +30,7 @@ const alternatives = (words: string[]) => [...words].sort((a, b) => b.length - a
 // one unit of a formula: an element, a group, or an alkyl group with an i/n/s/t in front
 // (iPr2NEt, nBu4NI, tBu3P, N(iPr)2, Ti(OiPr)4)
 // (the i, n, s or t that counts is marked first: see formula-marks.ts)
-const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${alternatives([...ELEMENTS, ...GROUPS])})`;
+const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${UNITS_READ})`;
 const INNER = `(?:${alternatives(LIGANDS).replace(/\bpin\b/, `[p${PIN_MARK}]in`)}|${UNIT})`;
 const PAREN = `\\((?:${INNER}\\d*)+\\)\\d*`;
 const BRACKET = `\\[(?:${INNER}\\d*|${PAREN})+\\]\\d*`;
@@ -39,7 +40,8 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
 const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C/;
 // (U2OS, UV\d* and Ho2C: read as elements once U, V and Ho became elements: the U2OS cell line, UV
-// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o)
+// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o;
+// names such as HAdV5 and TrCP1, readable as Ad and Tr with elements, are told apart by formulaUnits)
 const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
 
 /** Is this whole word one of those (SN2, IC50, HCT116), so not a formula whatever its letters? */
@@ -84,8 +86,6 @@ const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011]d(\\
 // the same the other way round: "d6-DMSO"
 const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
 export const SOLVENT_FORMULAS = ['CDCl3', 'CD2Cl2', 'CD3OD', 'CD3CN', 'C6D6', 'D2O', 'CD3SOCD3'];
-// a nucleus only before "NMR" or a decoupling brace, so integrations ("2H") are left alone
-const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
 const RANGE_CHAIN = /\d[\d.]*(?:-\d[\d.]*)+/g;
 
 /** Units written after a number with a space (ACS: "1.2 mmol", "8.0 Hz", "25 °C"). */
@@ -143,9 +143,42 @@ export function formulaMatches(text: string, leave: ReadonlySet<string> = new Se
   return out;
 }
 
+/**
+ * The formulas in chemistry written at an arrow or on its own (K2CO3, 80-90 °C, H2), rather than in a
+ * paragraph: a word that is only H2, O2 or N2 is the gas, and a number before a formula (2 H2O, 2H2O,
+ * CuSO4·5H2O) counts it. One group counted in brackets, (COCl)2, and the d6 of DMSO-d6 are formulas too.
+ */
+export function drawnFormulas(text: string): Found[] {
+  const t = text.replace(/(^|[\s(·⋅•])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
+  const gases = [...t.matchAll(/(^|[\s(,/])([HDNOF]2)(?![^\s),;/])/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  // (a formula of its own: "(2)" and "(R)2" are none, and the 2 of (SO4)2- may be its charge)
+  const counted = [...t.matchAll(/(^|[\s,/·(["“).:\-–])(\((?:[A-Z][a-z]?\d*){2,}\)\d+)(?![A-Za-z0-9(]|[+\-−–](?![A-Za-z0-9]))/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  const labels = [...t.matchAll(DEUTERATED), ...t.matchAll(DEUTERATED_PREFIX)].flatMap((m) => {
+    const d = /d\d+/.exec(m[0]);
+    return d ? [{ start: m.index! + d.index, end: m.index! + d.index + d[0].length, text: d[0] }] : [];
+  });
+  const apart = (all: Found[]) => (g: Found) => !all.some((f) => f.start < g.end && g.start < f.end);
+  // (the longer of two at one place: (COCl)2 rather than its COCl, (NH4)2[PtCl6] rather than its (NH4)2)
+  const words = formulaMatches(t), groups = counted.filter((g) => !words.some((f) => f.start <= g.start && f.end >= g.end));
+  const found = [...groups, ...words.filter(apart(groups))];
+  return [...found, ...[...gases, ...labels].filter(apart(found))].sort((a, b) => a.start - b.start);
+}
+
 /** Is this word on its own a formula whose digits should be subscripts? */
 export function isFormula(word: string): boolean {
   return formulaMatches(word).some((m) => m.start === 0 && m.end === word.length);
+}
+
+/**
+ * Whether one part of a core@shell word (Fe3O4@SiO2, Au@CeO2) is a formula, or ends in one
+ * (γ-Fe2O3), closing brackets and punctuation after it apart; `elements`: or element symbols with
+ * no number (Au, CdS).
+ */
+export function formulaPart(part: string, elements = false): boolean {
+  const rest = (end: number): boolean => /^[.,;:!?)\]}"'”’»]*$/.test(part.slice(end));
+  if (formulaMatches(part).some((m) => rest(m.end))) return true;
+  const m = elements ? /^[([{]*((?:[A-Z][a-z]?)+)/.exec(part) : null;
+  return !!m && rest(m[0].length) && m[1].match(/[A-Z][a-z]?/g)!.every((el) => ELEMENTS.includes(el));
 }
 
 /**
@@ -362,15 +395,17 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     const digits = formulaDigits(upto, end, leave);
     const before = new Set(formulaMatches(upto.slice(0, wordStart), leave).map((m) => m.start));
     for (const m of formulaMatches(upto, leave)) {
+      // (a core and its shell are one word, Fe3O4@SiO2: the core goes with it, but not the name in an e-mail address)
+      if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
     for (const i of digits) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   }
-  // a nucleus in this word ("13C{1H}"), or just before an "NMR" typed now ("1H NMR")
+  // a nucleus in this word ("13C{1H}"), just before an "NMR" typed now ("1H NMR", "1H–NMR"), or before or in the braces typed now ("13C {1H}", "{1H, 19F}")
   if (rules?.nucleus !== false) {
     for (const m of text.slice(0, end + 1).matchAll(NUCLEUS)) {
       const nucEnd = m.index! + m[0].length;
-      if (nucEnd > end || !(m.index! >= wordStart || /^\s*NMR$/.test(text.slice(nucEnd, end)))) continue;
+      if (nucEnd > end || !(m.index! >= wordStart || AFTER_NUCLEUS.test(text.slice(nucEnd, end)))) continue;
       for (let i = m.index!; i < m.index! + m[1].length; i++) if (look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sup' });
     }
   }

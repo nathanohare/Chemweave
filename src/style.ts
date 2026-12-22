@@ -144,11 +144,34 @@ export function bondWidths(ds: DocStyle, b: { s?: number; boldWidth?: number; ha
   };
 }
 
+/** Half of how wide a bond is drawn at the end by this atom: a bold or hashed bond's, or a wedge's wide end (at its second atom); a plain line's otherwise. */
+export function bondEndHalf(ds: DocStyle, b: { a2: number; display?: string } & Parameters<typeof bondWidths>[1], atom: number): number {
+  const w = bondWidths(ds, b), line = w.lineWidth / 2;
+  switch (b.display) {
+    case 'bold': case 'hash': return Math.max(line, w.boldWidth / 2);
+    case 'wedge': case 'hashWedge': case 'hollowWedge': case 'wavyWedge': return atom === b.a2 ? Math.max(line, 0.75 * w.boldWidth) : line;
+    default: return line;
+  }
+}
+
 /** A bond's own widths (bondWidths) made f times as big, as an update, when it has any (scaling a structure). */
 export function scaleOwnWidths(b: { boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number }, f: number): { boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number } {
   const out: { boldWidth?: number; hashSpacing?: number; marginWidth?: number; bondLength?: number } = {};
   for (const k of ['boldWidth', 'hashSpacing', 'marginWidth', 'bondLength'] as const) if (b[k] !== undefined) out[k] = b[k]! * f;
   return out;
+}
+
+/** A stereo label's or atom number's own place and size (Atom.stereoLabel, Bond.stereoLabel, Atom.numberLabel). */
+type OwnPlace = { dx: number; dy: number; size: number };
+
+/**
+ * An atom's or bond's R/S or E/Z label and an atom's number placed by hand or by a file, made f
+ * times as big, their distance from the atom too, as an update when it has any (scaling a
+ * structure). One the program places goes by the structure's size already.
+ */
+export function scaleOwnLabels<S extends OwnPlace, N extends OwnPlace = OwnPlace>(x: { stereoLabel?: S; numberLabel?: N }, f: number): { stereoLabel?: S; numberLabel?: N } {
+  const big = <T extends OwnPlace>(l: T): T => ({ ...l, dx: l.dx * f, dy: l.dy * f, size: l.size * f });
+  return { ...(x.stereoLabel ? { stereoLabel: big(x.stereoLabel) } : {}), ...(x.numberLabel ? { numberLabel: big(x.numberLabel) } : {}) };
 }
 
 /** The gap bonds keep from an atom's label, in points. */

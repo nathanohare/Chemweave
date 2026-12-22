@@ -8,19 +8,19 @@
 // where the structure was. Ring systems that can't be made of regular polygons (bridged
 // rings such as norbornane) keep their drawn shape, resized.
 
-import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
+import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG, inPolygon } from '../geom';
 import { Doc, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
 import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
 import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
-import { flatStandIn, puckeredSixRing, shapedRingIn, wavyFromShape } from './ring-views';
+import { depthCentres, flatStandIn, puckeredSixRing, shapedRingIn, sheetView, wavyFromShape } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, notCovalent, turnedDisplay, turnedHDot } from './stereo';
-import { bondLength, lonePairBent } from './chemgeom';
-import { SYMBOLS } from './elements';
-import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
+import { axisInDepth, axisTurns, drawnAxes } from './axis-keep';
+import { bondLength, labelElement, lonePairBent } from './chemgeom';
+import { atomsOnBonds, countCrossings, CROSSING, segmentsCross, untangleSystem } from './untangle';
 
 export interface CleanAtom {
   x: number;
@@ -36,22 +36,25 @@ export interface CleanAtom {
 export type CleanBond = [number, number, number];
 
 /** New positions for the atoms (same order), with bonds `L` long. */
-export function cleanUp(atoms: CleanAtom[], bonds: CleanBond[], L: number, seeds: Vec[][] = []): Vec[] {
-  return cleanUpVariants(atoms, bonds, L, seeds)[0] ?? [];
+export function cleanUp(atoms: CleanAtom[], bonds: CleanBond[], L: number, seeds: Vec[][] = [], axes: [number, number][] = []): Vec[] {
+  return cleanUpVariants(atoms, bonds, L, seeds, axes)[0] ?? [];
 }
 
 /**
  * Ways of cleaning up the atoms (same order each), best first. A tidy structure has one; a
  * tangled cage can have a few different layouts. `seeds` are other starting shapes for the
  * same atoms (the chemistry engine's own layouts) to try when a ring system needs untangling.
+ * `axes` are the bonds of chiral axes (a biaryl's) a wedge shows: neither side is turned or
+ * mirrored about one to make room, which would draw the other atropisomer.
  */
-export function cleanUpVariants(atoms: CleanAtom[], bonds: CleanBond[], L: number, seeds: Vec[][] = []): Vec[][] {
+export function cleanUpVariants(atoms: CleanAtom[], bonds: CleanBond[], L: number, seeds: Vec[][] = [], axes: [number, number][] = []): Vec[][] {
   const n = atoms.length;
   if (n === 0) return [[]];
   const orig = atoms.map((a) => ({ x: a.x, y: a.y }));
   if (n === 1) return [orig];
   const g = new Graph(n, bonds);
   g.bent = atoms.map((a) => !!a.bent);
+  g.axes = new Set(axes.map(([a, b]) => key(a, b)));
   const keep = atoms.map((a) => !!a.keepOrder);
   const labelled = atoms.map((a) => !!a.labelled);
   const per = g.components().map((comp) => ({ comp, ways: layoutComponent(g, orig, keep, labelled, comp, L, seeds.filter((s) => s.length === n)) }));
@@ -68,7 +71,11 @@ export function cleanUpVariants(atoms: CleanAtom[], bonds: CleanBond[], L: numbe
   return out;
 }
 
-/** New places for the atoms of some structures in a drawing (only the atoms that move). */
+/**
+ * New places for the atoms of some structures in a drawing (only the atoms that move). The places
+ * alone: a layout may also need wedges turned over (CleanUpWay's displays and hDots), so a command uses
+ * cleanUpWays or cleanUpOptions; this is for tests of where atoms go.
+ */
 export function cleanUpMoves(doc: Doc, structures: Iterable<Set<number>>): [number, Vec][] {
   const moves: [number, Vec][] = [];
   for (const f of structures) moves.push(...(cleanUpWays(doc, f)[0]?.moves ?? []));
@@ -107,16 +114,19 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   }
   // (an H-Dot or H-Dash shows its atom's configuration too)
   for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
-  // (an atom with two double bonds and a lone pair left over is bent, as VSEPR has it: the S of SO2
-  // and the Se of SeO2, while the C of CO2 and an allene's middle carbon stay straight; #797, from #195)
+  // (an atom with two double bonds and electrons left over is bent, as VSEPR has it: the S of SO2,
+  // the Se of SeO2 and a neutral P, which has room for a third bond, while the C of CO2 and an
+  // allene's middle carbon stay straight; #797, from #195)
   const bent = (id: number) => {
     const a = doc.atoms.get(id)!;
     // (a label that is just the element's symbol, a styled S or one read from a file, is still the
-    // element; a group label, Ph or CO2Me, is not one atom)
-    if (a.label && a.label.trim() !== SYMBOLS[a.z]) return false;
+    // element, and so is one with a mass number or a charge typed in, ³⁴S or S+, read with that
+    // charge; a group label, Ph or CO2Me, is not one atom; coordinators #1174)
+    const el = labelElement(a);
+    if (!el) return false;
     const orders = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!.order);
     if (orders.length !== 2 || orders[0] !== 2 || orders[1] !== 2) return false;
-    return lonePairBent(a.z, a.charge ?? 0);
+    return lonePairBent(el.z, el.charge);
   };
   const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label, bent: bent(id) }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)
@@ -125,16 +135,23 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   const ways: CleanUpWay[] = [];
   let held = false;
   const hold = haptoHold(doc, ids, index, bonds, L);
-  for (const out of cleanUpVariants(atoms, bonds, L, starts)) {
+  const axes = drawnAxes(doc, ids);
+  const axisBonds = axes.map((x): [number, number] => [index.get(x.ends[0])!, index.get(x.ends[1])!]);
+  for (const out of cleanUpVariants(atoms, bonds, L, starts, axisBonds)) {
     hold(out);
     const hDots: [number, 'dot' | 'dash'][] = [];
     const kept = keepStereo(doc, ids, atoms, out, hDots, given);
     // a layout that turns a double bond in a large ring (8 atoms or more, as in (E)-cyclooctene)
     // the other way round can't be put right by moving atoms: it is not offered
     if (!kept) { held = true; continue; }
+    // (a chiral axis the layout still drew the other way round: its wedges are turned over)
+    const looks = new Map(kept);
+    const turns = axisTurns(doc, ids, axes, (id) => out[index.get(id)!], looks);
+    if (!turns) { held = true; continue; }
+    for (const [id, d] of turns) looks.set(id, d);
     const moves: [number, Vec][] = [];
     out.forEach((p, i) => { if (dist(p, atoms[i]) > 1e-3) moves.push([ids[i], p]); });
-    ways.push({ moves, displays: kept, ...(hDots.length ? { hDots } : {}) });
+    ways.push({ moves, displays: [...looks], ...(hDots.length ? { hDots } : {}) });
   }
   // none keeps the molecule: the structure stays as drawn
   return ways.length ? ways : [{ moves: [], displays: [], ...(held ? { held } : {}) }];
@@ -312,7 +329,7 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
     copy.bulk(() => {
       for (const id of f) {
         const a = doc.atoms.get(id)!, m = stand.moves.get(id);
-        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined });
+        copy.addAtom(0, 0, a.z, { ...structuredClone(a), x: m?.x ?? a.x, y: m?.y ?? a.y, depth: undefined, ...(stand.unread?.has(id) ? { hDot: undefined } : {}) });
       }
       for (const b of bondsWithin(doc, f)) {
         const n = stand.bonds.get(b.id);
@@ -344,13 +361,16 @@ export function cleanUpOptions(doc: Doc, f: Set<number>, seeds: Map<number, Vec>
   for (const id of f) { const z = doc.atoms.get(id)!.depth; if (z !== undefined) depth.set(id, shaped ? undefined : z); }
   const hDot0 = new Map<number, 'dot' | 'dash'>();
   for (const id of f) { const h = doc.atoms.get(id)!.hDot; if (h) hDot0.set(id, h); }
+  // (the depths of a structure turned in 3-D go with where its atoms were: one with a chiral axis they no longer
+  // read as drawn is flat, or the next turn, which reads the axis from them, draws the other atropisomer)
+  const flat = depth.size && !shaped && drawnAxes(doc, f).some((x) => x.ranked) && !depthCentres(doc, new Set(f)).size;
   const opts: CleanUpOption[] = ways.map((w, i) => {
     const hDot = new Map([...hDot0, ...(w.hDots ?? [])]);
     const pos = new Map(base);
     for (const [id, p] of w.moves) pos.set(id, p);
     const displays = new Map(bonds.map((b) => [b.id, shaped && wavyFromShape(b) ? 'solid' as BondDisplay : b.display]));
     for (const [id, d] of w.displays) displays.set(id, d);
-    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth } : {}), ...(hDot.size ? { hDot } : {}) };
+    return { pos, displays, stereo, label: i === 0 ? 'Best fit' : `Layout ${i + 1}`, ...(w.held ? { held: true } : {}), ...(depth.size ? { depth: flat && !axisInDepth(doc, f, pos, displays) ? new Map([...depth.keys()].map((id) => [id, undefined])) : depth } : {}), ...(hDot.size ? { hDot } : {}) };
   });
   const best = opts[0];
   for (const { deg, mirror, label } of CLEAN_UP_TURNS) opts.push(turnOption(best, deg, mirror, label));
@@ -444,7 +464,7 @@ function optionLook(doc: Doc, o: CleanUpOption, cache: LookCache): { kind: strin
     // Match the atom labels drawn by the renderer, including isotopic carbons.
     const drawn = a && !a.attach && !a.multi && (!!a.label || a.z !== 6 || !!a.showCarbon || !!a.isotope);
     const kind = a ? 'a' + JSON.stringify([a.z, a.label ?? '', a.charge ?? 0, a.isotope ?? 0, a.radical ?? '', !!a.showCarbon, o.hDot?.get(id) ?? a.hDot ?? '',
-      a.color ?? '', a.highlight ? [a.highlight, fullStyle(a.hl), a.s ?? 1] : null, a.attach ?? '', hasAttachDiamond(a) ? a.attachNum : '',
+      a.color ?? '', a.highlight ? [a.highlight, fullStyle(a.hl), a.s ?? 1] : null, a.attach ?? '', hasAttachDiamond(a) ? a.attachNum ?? '' : '',
       a.showNumber ? a.atomNumber ?? '' : '', a.mapNo ?? 0, a.enhStereo ?? null,
       drawn ? [a.just, a.stacked ?? '', !!a.centred, labelBold(st, a), (a.font?.trim() || st.labelFont.trim() || 'Arial').toLowerCase(),
         a.label ? a.labelMarks ?? '' : '', a.s ?? 1, a.supDigits ?? null, !!a.stackedLoose] : 0,
@@ -655,6 +675,9 @@ export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[],
       after[a] = add(p0, sub(mul(u, 2 * t), d));
     }
   }
+  // Direct callers can supply a turned drawing without going through cleanUpOptions.
+  // Its wedges and H-Dots describe its own plane even when the page view has collapsed.
+  before = sheetView(doc, ids, before) ?? before;
   // stereocentres: the handedness the wedges give, before and after
   const out: [number, BondDisplay][] = [];
   for (const id of ids) {
@@ -740,6 +763,8 @@ class Graph {
   nbr: number[][];
   /** Atoms with two double bonds and a lone pair, drawn bent (CleanAtom.bent). */
   bent: boolean[] = [];
+  /** The bonds of chiral axes a wedge shows (key). */
+  axes = new Set<string>();
   private orders = new Map<string, number>();
   constructor(public n: number, bonds: CleanBond[]) {
     this.nbr = Array.from({ length: n }, () => []);
@@ -857,6 +882,12 @@ function ringsOf(g: Graph, sys: Set<number>, ringBonds: Set<string>): number[][]
   const edges: string[] = [];
   for (const a of sys) for (const b of g.nbr[a]) if (a < b && sys.has(b) && ringBonds.has(key(a, b))) edges.push(key(a, b));
   const need = edges.length - sys.size + 1;
+  // One independent cycle: every ring edge leads back round the same ring.
+  if (need === 1 && edges.length) {
+    const [a, b] = edges[edges.length - 1].split('-').map(Number);
+    const only = smallestRing(g, sys, ringBonds, a, b);
+    return only ? [only] : null;
+  }
   const cands = new Map<string, number[]>();
   for (const e of edges) {
     const [a, b] = e.split('-').map(Number);
@@ -1469,7 +1500,8 @@ function untangle(g: Graph, pos: Map<number, Vec>, keep: boolean[], labelled: bo
             return [(p: Vec) => { const d = sub(p, pf); return add(pf, { x: d.x * c - d.y * sn, y: d.x * sn + d.y * c }); }, L * 0.1];
           });
           // mirroring a branch turns its stereocentres over and, for a double bond, swaps cis/trans
-          if (g.order(from, to) !== 2 && !side.some((a) => keep[a])) {
+          // (and about a chiral axis it draws the other atropisomer; a small turn does not)
+          if (g.order(from, to) !== 2 && !g.axes.has(key(from, to)) && !side.some((a) => keep[a])) {
             const axis = sub(pos.get(to)!, pf);
             const length = Math.hypot(axis.x, axis.y);
             if (length > 0 && Number.isFinite(length)) {

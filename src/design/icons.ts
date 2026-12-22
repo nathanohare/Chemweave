@@ -111,6 +111,21 @@ export function iconGroups(): string[] {
 export const iconInfo = (id: string): IconInfo | undefined => loaded?.byId.get(id)?.info;
 
 /**
+ * Whether a tag in brackets in front of an item, "[flask]", names an icon: one of the set's, once that is loaded. Until
+ * then a name written as icons' are, not a formula, an abbreviation or an isotope: [THF], [CO2], [Pd], [PdCl2], [18F].
+ */
+export function namesIcon(tag: string): boolean {
+  if (!/^[A-Za-z0-9-]+$/.test(tag) || /^[A-Z].?$|[a-z][A-Z]/.test(tag)) return false;
+  return loaded ? loaded.byId.has(ICON_PREFIX + tag.toLowerCase()) : !/[A-Z].*[A-Z]|[A-Z].*\d|\d.*[A-Z]/.test(tag);
+}
+
+/** The icon tag in front of a text ("[flask] Synthesis"): its name, and how long it is with the spaces after it. */
+export function leadingIcon(text: string): { name: string; length: number } | null {
+  const m = /^\[([A-Za-z0-9-]+)\]\s*/.exec(text);
+  return m && namesIcon(m[1]) ? { name: m[1].toLowerCase(), length: m[0].length } : null;
+}
+
+/**
  * Icons matching every word of `query` (as a word's start, so "test" finds "test tube" but not
  * "latest"), in `group` when given. Those whose name starts with the query come first.
  */

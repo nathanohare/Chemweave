@@ -170,7 +170,7 @@ describe('Reverse Path Direction', () => {
     let label = '';
     const fake = { current: () => [0, 1, 2], anims: () => [a, b, fade], setAnims: (x: Anim[], l: string) => { got = x; label = l; } };
     (AnimationUI.prototype as unknown as { reversePaths(): void }).reversePaths.call(fake);
-    expect(label).toBe('Reverse path direction');
+    expect(label).toBe('Reverse Path Direction');
     // each ends where it started: back by its own length, along its own direction
     const end = (x: Anim) => pathPoints(x.path!).at(-1)!;
     expect(end(got[0])).toMatchObject({ x: -100, y: 0 });

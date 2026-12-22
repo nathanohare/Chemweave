@@ -10,7 +10,9 @@
 //   ([Fe(CN)6]4- → [Fe(CN)₆]⁴⁻, [Co(NH3)6]3+, [M+10H]10+);
 // - two or more digits after an element or a ")": the last one is the charge and the rest the
 //   count before it (SO42- → SO₄²⁻, PO43-, Cr2O72-, S2O82-, Hg22+, B12H122-, Fe(CN)63-);
-//   if that last digit is 0 it is all count and nothing is raised (C60-); if it is 1 it is left
+//   if that last digit is 0 it is all count and nothing is raised (C60-); two digits starting with 1
+//   are all count too, a count of 1 never being written (C22H28NaO12+ has 12 O and a charge of 1,
+//   B12H12-); if the last digit is 1 it is left
 //   and said why, a charge of 1 having no digit (C12H22O11+ is a count of 11) though NO31- may be
 //   typed for nitrate, NO₃⁻, with a charge digit of 1; carbon alone with two
 //   digits can't be told either (C78+ is the fullerene cation C₇₈⁺; C22- is acetylide C₂²⁻, which
@@ -29,9 +31,13 @@
 
 import type { FixEdit } from './chemtext';
 import { elementNumber } from '../chem/elements';
+import { FORMULA_GROUP_NAMES, formulaSymbols } from '../chem/r-numbers';
 
 /** The non-metals (and metalloids that form anions), whose lone-digit ions are ambiguous. */
-const NON_METALS = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
+export const NON_METALS: ReadonlySet<string> = new Set(['H', 'D', 'T', 'He', 'B', 'C', 'N', 'O', 'F', 'Ne', 'Si', 'P', 'S', 'Cl', 'Ar', 'As', 'Se', 'Br', 'Kr', 'Te', 'I', 'Xe', 'At', 'Rn']);
+
+/** The most ions left as typed that the message names. */
+const MOST_NAMED = 5;
 
 /** Why the last run left an ion as it was ('' when it left none): for the status bar. */
 export const chargeNote = { text: '' };
@@ -59,9 +65,8 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       let s = at;
       while (s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1])) s--;
       const formula = text.slice(s, at);
-      if (!/^(?:[A-Z][a-z]?|\d|[()[\]])+$/.test(formula)) continue;
-      const symbols = formula.match(/[A-Z][a-z]?/g) ?? [];
-      if (!symbols.length || symbols.some((x) => elementNumber(x) === undefined && !/^(Me|Et|Pr|Bu|Ph|Ac|Bn|Bz|Ts|Ms|Tf|Cp|Py)$/.test(x))) continue;
+      const symbols = formulaSymbols(formula);
+      if (!symbols?.length || symbols.some((x) => elementNumber(x) === undefined && x !== 'Py' && !FORMULA_GROUP_NAMES.includes(x))) continue;
       if (digits.length >= 2) {
         // carbon clusters/fullerenes (C78+, C84+) and C/H/D/T organic ions (C12H25+, C6H13+)
         // commonly have multi-digit counts; only acetylide C22- is raised automatically
@@ -73,18 +78,23 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
         // C12H22O11+ is a count of 11 and a charge of 1; but NO31- may be typed meaning a charge of
         // 1-, so it is left as typed and said, not raised)
         if (digits.endsWith('1')) { unsure.push(formula + digits + m[2]); continue; }
-        n = 1;
+        // (12 to 19: the 1 can't be a count on its own, so both digits are the count and the charge is 1)
+        n = digits.length === 2 && digits[0] === '1' ? 0 : 1;
       }
       // (a metal and one O with a lone digit and a + sign: an oxo cation, VO²⁺ or VO₂⁺, TiO²⁺ or TiO₂⁺)
       else if (m[2] === '+' && symbols.length === 2 && formula === symbols.join('') && symbols[1] === 'O' && !NON_METALS.has(symbols[0])) { unsure.push(formula + digits + m[2]); continue; }
       else if (prev === ')' || symbols.length > 1 || formula !== symbols[0]) n = 0;
-      else if (NON_METALS.has(formula)) { unsure.push(formula + digits + m[2]); continue; }
+      // (nor a group alone, Boc2+ or Ph2+: no ion of one group has a charge of two, so the digit may count them)
+      else if (NON_METALS.has(formula) || elementNumber(formula) === undefined) { unsure.push(formula + digits + m[2]); continue; }
       else n = 1;
     } else continue;
     if (n === 0 || /^0+$/.test(digits.slice(digits.length - n)) || digits[digits.length - n] === '0') continue;
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
   }
-  if (unsure.length) chargeNote.text = `Left ${unsure.join(', ')} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.`;
+  // (each ion once, and only the first few by name: a paper's formulas can be hundreds)
+  const kinds = [...new Set(unsure)];
+  const named = kinds.length > MOST_NAMED ? `${kinds.slice(0, MOST_NAMED).join(', ')} and ${kinds.length - MOST_NAMED} more` : kinds.join(', ');
+  if (unsure.length) chargeNote.text = `Left ${named} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.`;
   return out;
 }

@@ -52,8 +52,8 @@ describe('decision: Haworth flips keep the bold edge, cis and trans decalin temp
   it('names the bicyclic decalin and hydrindane cis, with trans ones beside them', () => {
     expect(templateById('bicyclo440')!.name).toMatch(/^cis-/);
     expect(templateById('bicyclo430')!.name).toMatch(/^cis-/);
-    expect(templateById('bicyclo440-trans')!.name).toMatch(/^trans-.*trans-decalin/);
-    expect(templateById('bicyclo430-trans')!.name).toMatch(/^trans-.*trans-hydrindane/);
+    expect(templateById('bicyclo440-trans')!.name).toMatch(/^trans-Decalin/);
+    expect(templateById('bicyclo430-trans')!.name).toMatch(/^trans-Hydrindane/);
   });
   it('reads a flipped meso compound as the same molecule, so no enantiomer note', async () => {
     const m = RDKit.get_mol('[C@@H]([C@@H](C(=O)O)O)(C(=O)O)O');

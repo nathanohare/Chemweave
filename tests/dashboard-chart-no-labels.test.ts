@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { newTable } from '../src/sheet/table-styles';
 import { chartOfColumns, chartPickMask, newDashboard, pickCanFilter, resolveSource, type ChartTile, type Dashboard } from '../src/sheet/dashboard';
+import { rowsLeftOut } from '../src/sheet/chart';
 import { DashboardView, NO_LABELS_MESSAGE, type DashHost } from '../src/ui/dashboard-view';
 
 function workbook(): Workbook {
@@ -37,7 +38,7 @@ describe('a pick on a chart with no label column', () => {
     expect(pickCanFilter(labelled, [{ level: 0, value: 'dppf' }])).toBe(true);
     const d: Dashboard = { ...newDashboard(), tiles: [{ ...labelled, pick: [{ level: 0, value: 'dppf' }] }] };
     // dppf is row 2 of the four: the other three are left out
-    expect([...chartPickMask(wb, d).get(wb.sheets[0]) ?? []].sort()).toEqual([1, 3, 4]);
+    expect([...rowsLeftOut(chartPickMask(wb, d), wb.sheets[0]) ?? []].sort()).toEqual([1, 3, 4]);
   });
 
   it('takes the labels of a later series when the first has none', () => {
@@ -47,7 +48,7 @@ describe('a pick on a chart with no label column', () => {
     expect(pickCanFilter(mixed, [{ level: 0, value: 'XPhos' }])).toBe(true);
     const d: Dashboard = { ...newDashboard(), tiles: [{ ...mixed, pick: [{ level: 0, value: 'XPhos' }] }] };
     // XPhos is row 3 of the four
-    expect([...chartPickMask(wb, d).get(wb.sheets[0]) ?? []].sort()).toEqual([1, 2, 4]);
+    expect([...rowsLeftOut(chartPickMask(wb, d), wb.sheets[0]) ?? []].sort()).toEqual([1, 2, 4]);
   });
 });
 

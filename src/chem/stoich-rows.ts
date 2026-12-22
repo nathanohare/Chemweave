@@ -1,7 +1,8 @@
 // The rows of a reaction step's Stoichiometry Table (Insert ▸ Schemes ▸ Stoichiometry Table),
 // from the step's members: each species on a row of its own. Reagents written together over or
 // under the arrow ("NaBH4 (1.5 equiv), MeOH, 0 °C") are a row each, with the equivalents or
-// molarity written beside them; the temperature, time and atmosphere are gathered as Conditions
+// molarity written beside them; the temperature, time and atmosphere, and the yield or ee of the
+// arrow's Results line, are gathered as Conditions
 // (one line under the table, not a row of it).
 // Separate molecules drawn as one starting material or product are a row each (a salt's ions
 // stay together). Text set to Plain is listed but not read as a compound. The formulas and
@@ -9,8 +10,8 @@
 
 import type { Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chemText, readSpecies, type StepMember } from './species';
-import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
+import { chemText, readSpecies, withoutPhase, type StepMember } from './species';
+import { isCondition, isStepResult, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { hasWildcard } from './formula';
 
@@ -36,10 +37,15 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // (as chemistry reads text boxes: a 4 set as subscript and 2− raised make SO₄²⁻, not SO42−)
     const name = w.cap ? chemText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') {
+      // (the arrow's Results line, "85%, 96% ee", names no reagent: kept as text with the conditions,
+      // as stepMembers says)
+      if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
       for (const piece of reagentPieces(name)) {
-        if (isCondition(piece.name)) { conditions.push(piece.name); continue; }
+        // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
+        const bare = withoutPhase(piece.name);
+        if (isCondition(bare) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readSpecies(piece.name);
+        const sp = w.cap?.chem === false ? null : readSpecies(bare);
         if (!sp) { rows.push(row); continue; }
         read(row, toMolfile(doc, [], piece.name, { species: [{ graph: sp.graph, x: 0, y: 0 }] }));
       }

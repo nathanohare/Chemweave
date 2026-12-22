@@ -3,8 +3,14 @@ name: Checks
 # Runs on every pull request. Not on pushes to main: everything reaches main through a pull
 # request (feature -> staging -> main), and that pull request's checks already ran on the merged
 # code. The Desktop app and Web version workflows still build each merge into main.
+# A draft pull request runs none of this: its jobs are skipped (no machine is taken) until it is
+# marked ready for review, which starts the real run (ready_for_review). A run by hand
+# (workflow_dispatch) still runs it on a draft's branch. Why (2026-12-21): about 300 runs of draft
+# pull requests filled the queue and held up every merge; builders run `npm run precheck` before
+# each push anyway. See tests/ci-workflows.test.ts, "draft pull requests".
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 # the token only reads the code and the pull request's file list (nothing here writes)
@@ -29,6 +35,7 @@ jobs:
   # sweep in the build job on the pull request into main, and in full by hand: docs/developers.md).
   tests:
     name: tests (${{ matrix.part }}/4)
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -74,9 +81,12 @@ jobs:
   # rulesets keep working unchanged. They run even when a part failed or was cancelled (always()),
   # because a required check that is skipped counts as passed.
   tests-required:
-    name: tests (${{ matrix.half }}/2)
+    # (on a draft both are skipped under another name, so the required checks stay missing, not
+    # passed: a skipped check counts as passed, and a draft marked ready with auto-merge on could
+    # otherwise merge before its real run starts)
+    name: ${{ github.event.pull_request.draft && 'tests (draft, runs when marked ready)' || format('tests ({0}/2)', matrix.half) }}
     needs: tests
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
@@ -100,6 +110,8 @@ jobs:
   # job's time, so pull requests into staging skip them (maintainer, 2026-11-29); they still run
   # before anything reaches main. The job keeps its name: "build" is a required check on staging.
   build:
+    name: ${{ github.event.pull_request.draft && 'build (draft, runs when marked ready)' || 'build' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -126,7 +138,9 @@ jobs:
       # (not on the staging-to-main pull request: each piece was checked when it came into staging)
       - if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
         run: node scripts/duplicate-check.mjs HEAD^1
-      - run: npx vite build
+      # with the memory limit every machine's build has (package.json), so a build that outgrows it
+      # fails here and not first on the Mac, whose own limit is half of this machine's
+      - run: npm run build:web
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)
       - run: node scripts/check-old-webkit.mjs
       # the command line's packages, as each release makes them (desktop.yml), so a change that
@@ -153,7 +167,7 @@ jobs:
     name: test sources (R8)
     # (not on the staging-to-main pull request: its tests' lines were each checked when they came into
     # staging; a hotfix straight into main from any other branch is still checked)
-    if: github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && !(github.base_ref == 'main' && github.head_ref == 'staging')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -172,8 +186,8 @@ jobs:
   # so a throwaway "x <x@x>" or a computer's user@<name>.local put a stranger on the Contributors list.
   # Also on the staging-to-main pull request, which can carry merge commits made on staging.
   commit-identities:
-    name: commit identities
-    if: github.event_name == 'pull_request'
+    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft) && 'commit identities (runs on a ready pull request)' || 'commit identities' }}
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -189,7 +203,7 @@ jobs:
   # out), src/settings.ts or a layout file. The whole smoke test runs only on the
   # pull request into main, so #1091's Touch Mode break showed 88 pull requests later. About 10 min (a tab of each kind at every size).
   essentials:
-    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref != 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -215,7 +229,7 @@ jobs:
       - if: steps.changed.outputs.layout == 'true'
         run: npm ci
       - if: steps.changed.outputs.layout == 'true'
-        run: npx vite build
+        run: npm run build:web
       - if: steps.changed.outputs.layout == 'true'
         run: npx playwright install --with-deps --only-shell chromium
       - if: steps.changed.outputs.layout == 'true'
@@ -228,7 +242,7 @@ jobs:
   # Start-up and redraw are timed by the speed-startup job below, on a machine of its own, side by
   # side with this one; each compares both versions on its own machine.
   speed:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -278,7 +292,7 @@ jobs:
   # (the speed job above times bench/core.bench.ts); skipped as that one is
   speed-startup:
     name: 'speed: start-up and redraw'
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -314,7 +328,7 @@ jobs:
       # start-up: both versions built and served, then started in turns in a real browser
       # (scripts/startup-gate.mjs fails when this pull request's app takes 25% and 100 ms longer to be up)
       - if: steps.changed.outputs.code == 'true'
-        run: (cd head && npx vite build > /dev/null) && (cd base && npx vite build > /dev/null)
+        run: (cd head && npm run build:web > /dev/null) && (cd base && npx vite build > /dev/null)
       - if: steps.changed.outputs.code == 'true'
         run: cd head && npx playwright install --with-deps --only-shell chromium
       - if: steps.changed.outputs.code == 'true'

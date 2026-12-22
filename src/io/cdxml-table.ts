@@ -8,8 +8,10 @@
 // ChemDraw has no heading rows, column alignment or joined cells, so those go in a tag on the
 // table, and its title and footnotes are captions grouped with it, each tagged with its part.
 
-import type { Justify, TableCell, TableData } from '../model';
+import type { Justify, TableCell, TableData, TextRun } from '../model';
+import { lastStart } from '../text/paragraphs';
 import { coveringCell, rowSpanOf } from '../table';
+import { runMarks, textPrint, withMarks } from './cdxml-more';
 import { kids } from './xml';
 import { safeColor } from '../render/css-string';
 
@@ -33,11 +35,22 @@ export interface TableTag {
   rowSpans?: [number, number, number][];
   /** Cells shaded: row, column and colour. */
   fills?: [number, number, string][];
+  /** Cells with no fill where the table style gives one: row and column. */
+  noFills?: [number, number][];
   /** The table style (PowerPoint's, used on drawings too) and which parts it picks out. */
   style?: string;
+  /** The style's color, when not Office's own (TableData.styleColor). */
+  styleColor?: string;
   look?: TableData['look'];
   /** The width of its lines, when not the drawing's (TableData.lineW). */
   lineW?: number;
+  /** The table's own line color (Shape.color), over its style's. */
+  color?: string;
+  /**
+   * The highlights and languages of its text (runMarks): each cell (row, column) or the title or
+   * notes, the print of its text, used only while the text is still the same, and its marks.
+   */
+  marks?: ['title' | 'notes' | [number, number], string, unknown[]][];
 }
 
 export interface Borders { left: number; top: number; bottom: number; right: number }
@@ -220,13 +233,41 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
     const fill = typeof f === 'string' ? safeColor(f) : null;
     if (rows[r]?.[c] && fill) rows[r][c] = { ...rows[r][c], fill };
   }
+  for (const [r, c] of Array.isArray(tag.noFills) ? tag.noFills : []) {
+    if (rows[r]?.[c]) rows[r][c] = { ...rows[r][c], noFill: true };
+  }
   if (typeof tag.style === 'string' && tag.style) out.style = tag.style;
+  if (tag.styleColor) out.styleColor = tag.styleColor;
   if (tag.look && typeof tag.look === 'object') {
     const look: NonNullable<TableData['look']> = {};
     for (const [k, v] of Object.entries(tag.look)) if (typeof v === 'boolean') (look as Record<string, boolean>)[k] = v;
     if (Object.keys(look).length) out.look = look;
   }
   out.rows = rows;
+  return out;
+}
+
+const seen = (runs: readonly TextRun[]) => textPrint(runs.map((r) => r.text).join('').replace(/\r\n?/g, '\n'));
+
+/** A table's highlights and languages, for its tag. */
+export function tableMarks(t: TableData): TableTag['marks'] {
+  const of = (key: NonNullable<TableTag['marks']>[number][0], runs: readonly TextRun[] | undefined): NonNullable<TableTag['marks']> => {
+    const m = runs ? runMarks(runs) : [];
+    return m.length ? [[key, seen(runs!), m]] : [];
+  };
+  const all = [...of('title', t.title), ...of('notes', t.notes), ...t.rows.flatMap((row, r) => row.flatMap((cell, c) => of([r, c], cell.runs)))];
+  return all.length ? all : undefined;
+}
+
+/** The table with its text's highlights and languages put back, on text that is still what they were on. */
+export function withTableMarks(t: TableData, marks: TableTag['marks']): TableData {
+  const out: TableData = { ...t, rows: t.rows.map((row) => [...row]) };
+  for (const [key, print, list] of marks ?? []) {
+    const put = (runs: TextRun[] | undefined) => (runs?.length && seen(runs) === print ? withMarks(runs, list) : runs);
+    if (key === 'title') out.title = put(out.title);
+    else if (key === 'notes') out.notes = put(out.notes);
+    else { const [r, c] = key, cell = out.rows[r]?.[c]; if (cell) out.rows[r][c] = { ...cell, runs: put(cell.runs) ?? [] }; }
+  }
   return out;
 }
 
@@ -260,10 +301,17 @@ function soundTag(v: TableTag): TableTag {
   if (figs) out.figs = figs as [number, number, number, number][];
   const fills = list('fills', (e) => at(e) && typeof e[2] === 'string' && e[2].length > 0 && e[2].length <= 64);
   if (fills) out.fills = fills as [number, number, string][];
+  const noFills = list('noFills', at);
+  if (noFills) out.noFills = noFills as [number, number][];
   if (Array.isArray(o.align) && o.align.every((a) => typeof a === 'string' && JUSTIFY.includes(a))) out.align = o.align as Justify[];
+  const marks = list('marks', (e) => (e[0] === 'title' || e[0] === 'notes' || (Array.isArray(e[0]) && at(e[0]))) && typeof e[1] === 'string' && Array.isArray(e[2]));
+  if (marks) out.marks = marks as NonNullable<TableTag['marks']>;
   if (size(o.size, 1000)) out.size = o.size;
   if (size(o.lineW, 20)) out.lineW = o.lineW;
+  const color = typeof o.color === 'string' ? safeColor(o.color) : null;
+  if (color) out.color = color;
   if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
+  if (typeof o.styleColor === 'string' && /^#[0-9a-f]{6}$/i.test(o.styleColor)) out.styleColor = o.styleColor;
   if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {
     // (only the look's own names, read with hasOwn: never a name the file chose put on an object)
     const look: NonNullable<TableData['look']> = {};
@@ -318,15 +366,9 @@ export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] 
   // (cells that don't make a grid, each in a row and column of its own, would make one of every
   // row and column pair: millions from a few thousand cells; such a table isn't read)
   if (xs.length * ys.length > MAX_TABLE_SLOTS) return null;
-  // (the last start at or before v)
-  const find = (list: number[], v: number) => {
-    let lo = 0, hi = list.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (list[mid] <= v) lo = mid; else hi = mid - 1; }
-    return lo;
-  };
   const rows: (ReadCell | null)[][] = ys.map(() => xs.map(() => null));
   for (const c of cells) {
-    const r = find(ys, c.y1), k = find(xs, c.x1);
+    const r = lastStart(ys, c.y1), k = lastStart(xs, c.x1);
     if (!rows[r][k]) rows[r][k] = c;
   }
   const cols = xs.map((x, k) => {

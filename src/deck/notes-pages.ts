@@ -5,6 +5,7 @@
 
 import type { Master, NotesHF, SlideSize } from './deck';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
+import { widePieces } from '../text/layout';
 
 /** Notes Master: the page's way up, how much of it the slide's picture takes, and the notes' type. */
 export interface NotesPageSetup { landscape?: boolean; slide?: number; font?: string; size?: number }
@@ -128,7 +129,7 @@ export function notesLines(text: string, box: Box, size: number, measure: (s: st
   const lead = size * 1.25;
   let y = box.y + size;
   for (const para of text.split('\n')) {
-    const words = para.split(/(\s+)/);
+    const words = para.split(/(\s+)/).flatMap(widePieces);
     let line = '';
     const push = () => { if (y <= box.y + box.h) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
     if (!para.trim()) { push(); continue; }
@@ -243,7 +244,8 @@ export function readMasterHF(root: Element | null | undefined): NotesHF | null {
     const text = Array.from(sp.getElementsByTagNameNS('*', 't')).map((t) => t.textContent ?? '').join('');
     return { text, field };
   };
-  const on = (a: string) => hfEl?.getAttribute(a) !== '0';
+  // (xsd:boolean is written either way, 0 or false)
+  const on = (a: string) => !/^(0|false)$/.test(hfEl?.getAttribute(a) ?? '');
   const dt = textOf('dt');
   const header = textOf('hdr').text, footer = textOf('ftr').text;
   const fld = all('fld').find((f) => /^datetime\d+$/.test(f.getAttribute('type') ?? ''));

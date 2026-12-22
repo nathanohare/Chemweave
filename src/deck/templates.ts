@@ -7,7 +7,7 @@
 // slide numbers and the drawing style of structures stay as they are, and every value can be
 // changed afterwards in Format > Slides > Slide Master.
 
-import { DECORS, type Master, type Decor } from './deck';
+import { DECORS, type LayoutDef, type Master, type Decor } from './deck';
 
 export interface SlideTemplate {
   id: string;
@@ -143,6 +143,7 @@ export function templateName(name: string | undefined, custom?: boolean, mine?: 
 export function applyTemplate(m: Master, t: SlideTemplate): Master {
   return {
     ...m,
+    ...(m.layouts ? { layouts: m.layouts.map(withoutReadLook) } : {}),
     background: t.background, titleFont: t.titleFont, bodyFont: t.bodyFont,
     titleColor: t.titleColor, textColor: t.textColor, footerColor: t.footerColor,
     accent: t.accent, accent2: t.accent2, decor: t.decor,
@@ -156,6 +157,19 @@ export function applyTemplate(m: Master, t: SlideTemplate): Master {
     // and its look takes the place of a PowerPoint template's artwork and theme
     art: undefined,
   };
+}
+
+/** A layout without the fonts, colors and bold its PowerPoint file gave it, which a template's take the place of (ones set here stay). */
+function withoutReadLook(l: LayoutDef): LayoutDef {
+  if (!l.fmt || !l.fmtRead) return l;
+  const fmt: NonNullable<LayoutDef['fmt']> = {};
+  for (const ph of ['title', 'subtitle', 'body'] as const) {
+    const f = { ...l.fmt[ph] };
+    for (const k of ['font', 'color', 'bold'] as const) if (f[k] === l.fmtRead[ph]?.[k]) delete f[k];
+    if (Object.keys(f).length) fmt[ph] = f;
+  }
+  const { fmt: _was, ...rest } = l;
+  return Object.keys(fmt).length ? { ...rest, fmt } : rest;
 }
 
 /** A theme of your own from a deck's look (New Theme from This Deck), named `name`. */

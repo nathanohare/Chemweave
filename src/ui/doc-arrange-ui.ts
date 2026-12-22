@@ -10,6 +10,7 @@ import {
 } from '../document/arrange';
 import { ask } from './ask';
 import { FloatBox } from './float-box';
+import { addInfo } from './info-tip';
 import { popupMenu } from './sheet-view';
 
 export interface DocArrangeHost {
@@ -164,10 +165,16 @@ export class DocArrangeUI {
     if (!this.pane) {
       this.pane = new FloatBox('Selection', () => {});
       this.pane.el.classList.add('doc-sel-pane');
+      addInfo(this.pane.el.querySelector('.fb-title'), 'The figures that float on the pages, front first. Structures, pictures and text boxes show here once their Wrap Text is other than In Line with Text.');
       this.pane.el.querySelector<HTMLElement>('.fb-pin')?.style.setProperty('display', 'none');
     }
     this.pane.show(shown(near));
     this.refresh();
+  }
+
+  /** Another kind of tab is showing: the pane's figures aren't in it. */
+  closePane(): void {
+    this.pane?.close();
   }
 
   get paneOpen(): boolean {
@@ -211,7 +218,7 @@ export class DocArrangeUI {
     if (!order.length) {
       const none = document.createElement('p');
       none.className = 'sel-none';
-      none.textContent = 'No figures float on the pages. Structures, pictures and text boxes show here once their Wrap Text is other than In Line with Text.';
+      none.textContent = 'No floating figures.';
       list.append(none);
     }
     const picked = this.host.picked();

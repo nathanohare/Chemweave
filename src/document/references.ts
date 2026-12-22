@@ -11,7 +11,8 @@
 
 import type { TextRun } from '../model';
 import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
-import type { RefLink } from './live-cites';
+import type { CiteLive, RefLink } from './live-cites';
+import { mathSymbol } from './math';
 import { after } from '../regex-behind';
 import { charOfNumber } from '../text/char-number';
 import { withoutBom } from '../text/bom';
@@ -62,7 +63,8 @@ export class ReferenceError extends Error {}
 
 /** A new id no reference in `taken` has. */
 export function newRefId(taken: Iterable<string> = []): string {
-  const used = new Set(taken);
+  // (a set asked with is not copied: many ids may be asked for in turn)
+  const used = taken instanceof Set ? taken as Set<string> : new Set(taken);
   for (;;) {
     const id = 'r-' + Math.floor(Math.random() * 0x1000000).toString(16).padStart(6, '0');
     if (!used.has(id)) return id;
@@ -122,6 +124,14 @@ export function splitDois(text: string): string[] {
   return out;
 }
 
+/** What stands for the authors a list leaves out, as its last author. */
+const ET_AL = 'et al.';
+/** The authors named, and whether the list ends with "et al." for the rest. */
+export function namedAuthors(authors: string[]): { named: string[]; more: boolean } {
+  const more = authors.length > 1 && /^et al\.?$/i.test(authors[authors.length - 1].trim());
+  return { named: more ? authors.slice(0, -1) : authors, more };
+}
+
 /** A person's family name ("Fulmer" from "Fulmer, Gregory R."). */
 export function surname(author: string): string {
   const a = author.trim();
@@ -132,10 +142,11 @@ export function surname(author: string): string {
 
 /** "Fulmer 2010", "Fulmer & Miller 2010" or "Smith et al. 2020": how a reference is named in lists. */
 export function shortLabel(r: Reference): string {
-  const names = r.authors.map(surname).filter(Boolean);
+  const { named, more } = namedAuthors(r.authors);
+  const names = named.map(surname).filter(Boolean);
   const who = !names.length ? (r.title || 'Untitled').slice(0, 30)
-    : names.length === 1 ? names[0]
-      : names.length === 2 ? `${names[0]} & ${names[1]}`
+    : names.length === 1 && !more ? names[0]
+      : names.length === 2 && !more ? `${names[0]} & ${names[1]}`
         : `${names[0]} et al.`;
   return `${who} ${r.year}`.trim();
 }
@@ -152,29 +163,96 @@ export function describe(r: Reference): string {
 const titleKey = (r: Pick<Reference, 'title'>) => r.title.trim().toLowerCase();
 const doiKey = (r: Pick<Reference, 'doi'>) => normaliseDoi(r.doi).toLowerCase();
 
-/** A reference already in the list that is the same one: the same DOI, or without a DOI the same title and year. */
+/** One way to read an author's name: the last word of the family name, and the given names' initials. */
+interface NameRead { last: string; initials: string }
+
+const plainName = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** "J.", "JA", "J.-P.": initials, not a name (though a short family name in capitals looks the same: "LI"). */
+const isInitials = (w: string) => /^(?:\p{Lu}[.-]*){1,3}$/u.test(w);
+const isSuffix = (w: string) => /^(?:jr|sr|ii|iii|iv)\.?$/i.test(w);
+const initialsOf = (words: string[]): string => plainName(words.flatMap((w) => (isInitials(w) ? w.match(/\p{Lu}/gu) ?? [] : w.split(/[.-]+/).map((p) => Array.from(p)[0] ?? ''))).join(''));
+
+/**
+ * A reference's first author's name, to compare ("Doe, Jane", "Jane Doe" and "Doe J" alike), without
+ * accents or case: each way it can be read ("Jane DOE" is a family name in capitals, or one with
+ * initials). None when it has no author.
+ */
+function firstAuthor(r: Pick<Reference, 'authors'>): NameRead[] {
+  const a = (r.authors[0] ?? '').trim();
+  const wordsOf = (s: string) => s.split(/\s+/).filter(Boolean);
+  const read = (family: string[], given: string[]): NameRead[] => (family.length ? [{ last: plainName(family[family.length - 1]), initials: initialsOf(given) }] : []);
+  if (a.includes(',')) return read(wordsOf(surname(a)), wordsOf(a.slice(a.indexOf(',') + 1).replaceAll(',', ' ')).filter((w) => !isSuffix(w)));
+  const all = wordsOf(a), kept = all.filter((w, i) => i === 0 || !isSuffix(w));
+  // (a name written "Doe J" or "van Berg J. A." ends in its initials)
+  let n = kept.length;
+  while (n > 1 && isInitials(kept[n - 1])) n--;
+  const out = read(kept.slice(0, n), n < kept.length ? kept.slice(n) : kept.slice(0, -1));
+  const end = kept[kept.length - 1] ?? '';
+  if (n < kept.length && /^\p{Lu}{2,3}$/u.test(end)) out.push(...read([end], kept.slice(0, -1)));
+  return out;
+}
+
+/** Whether two first authors, each as read by `firstAuthor`, are different people: another family name, or initials that disagree ("J." and "Jane A." agree). No author says nothing. */
+function otherPerson(a: NameRead[], b: NameRead[]): boolean {
+  const agree = (x: string, y: string) => x.startsWith(y) || y.startsWith(x);
+  return !!a.length && !!b.length && !a.some((x) => b.some((y) => x.last === y.last && agree(x.initials, y.initials)));
+}
+
+/** Whether two references are in different places: another volume or first page (one not given says nothing; "12" is the start of "12\u201319"). */
+function otherPlace(a: Reference, b: Reference): boolean {
+  const first = (r: Reference) => (r.pages.trim().toLowerCase().replace(/^pp?\.?\s*(?=\d)/, '').split(/[-\u2013\u2014,\s]/)[0]);
+  const differ = (x: string, y: string) => !!x && !!y && x !== y;
+  return differ(a.volume.trim().toLowerCase(), b.volume.trim().toLowerCase()) || differ(first(a), first(b));
+}
+
+/**
+ * A list's references by DOI and by title and year, to find quickly the one that is the same work as
+ * another. The first of them, by the rules `findDuplicate` gives.
+ */
+class RefIndex {
+  private readonly dois = new Map<string, Reference>();
+  private readonly titles = new Map<string, { r: Reference; author: NameRead[] }[]>();
+  constructor(refs: Reference[] = []) { refs.forEach((r) => this.add(r)); }
+  private key(r: Reference): string { return `${titleKey(r)}\u0000${r.year}`; }
+  add(r: Reference): void {
+    const d = doiKey(r);
+    if (d && !this.dois.has(d)) this.dois.set(d, r);
+    if (!r.title.trim()) return;
+    const k = this.key(r), list = this.titles.get(k), one = { r, author: firstAuthor(r) };
+    if (list) list.push(one); else this.titles.set(k, [one]);
+  }
+  /** The one with the same DOI. */
+  byDoi(r: Reference): Reference | null { return this.dois.get(doiKey(r)) ?? null; }
+  find(r: Reference): Reference | null {
+    if (doiKey(r)) return this.byDoi(r);
+    if (!r.title.trim()) return null;
+    const author = firstAuthor(r);
+    return this.titles.get(this.key(r))?.find((x) => !otherPerson(x.author, author) && !otherPlace(x.r, r))?.r ?? null;
+  }
+}
+
+/**
+ * A reference already in the list that is the same one: the same DOI, or without a DOI the same title and
+ * year, unless their first authors, volumes or first pages differ (two people's "Introduction" of one
+ * year are two works, and so are one person's in two places). To ask about many, see `duplicateFinder`.
+ */
 export function findDuplicate(refs: Reference[], r: Reference): Reference | null {
   const doi = doiKey(r);
-  for (const x of refs) {
-    if (doi && doiKey(x) === doi) return x;
-    if (!doi && r.title.trim() && titleKey(x) === titleKey(r) && x.year === r.year) return x;
-  }
-  return null;
+  if (doi) return refs.find((x) => doiKey(x) === doi) ?? null;
+  const title = titleKey(r);
+  return title ? new RefIndex(refs.filter((x) => x.year === r.year && titleKey(x) === title)).find(r) : null;
 }
 
 /** `findDuplicate` against one list, made quicker for asking about many references: true when a reference is already in `refs`. */
 export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
-  const dois = new Set<string>();
-  const titles = new Set<string>();
-  for (const x of refs) {
-    const d = doiKey(x);
-    if (d) dois.add(d);
-    titles.add(`${titleKey(x)}\u0000${x.year}`);
-  }
-  return (r) => {
-    const d = doiKey(r);
-    return d ? dois.has(d) : !!r.title.trim() && titles.has(`${titleKey(r)}\u0000${r.year}`);
-  };
+  const index = new RefIndex(refs);
+  return (r) => !!index.find(r);
+}
+
+/** Each reference's id mapped to that of the first in the list that is the same work (its own when none is). */
+export function sameWorks(refs: Reference[]): Map<string, string> {
+  const index = new RefIndex(refs);
+  return new Map(refs.map((r) => [r.id, index.find(r)?.id ?? r.id]));
 }
 
 /**
@@ -182,26 +260,125 @@ export function duplicateFinder(refs: Reference[]): (r: Reference) => boolean {
  * `found` (by the rules of findDuplicate), each with an id not used yet.
  */
 export function newReferences(existing: Reference[], found: Reference[]): Reference[] {
-  const dois = new Set<string>();
-  const titles = new Set<string>();
-  const ids = new Set<string>();
-  const remember = (r: Reference) => {
-    const d = doiKey(r);
-    if (d) dois.add(d);
-    if (r.title.trim()) titles.add(`${titleKey(r)}\u0000${r.year}`);
-    ids.add(r.id);
-  };
-  existing.forEach(remember);
+  const index = new RefIndex(existing);
+  const ids = new Set(existing.map((r) => r.id));
   const out: Reference[] = [];
   for (const raw of found) {
     const r = cleanRef(raw);
-    const d = doiKey(r);
-    if (d ? dois.has(d) : !!r.title.trim() && titles.has(`${titleKey(r)}\u0000${r.year}`)) continue;
+    if (index.find(r)) continue;
     if (ids.has(r.id)) r.id = newRefId(ids);
-    remember(r);
+    index.add(r);
+    ids.add(r.id);
     out.push(r);
   }
   return out;
+}
+
+/** How alike two titles are, 0 to 1: the share of their letter pairs they have in common (a typing mistake changes few). */
+function titleLikeness(a: string, b: string): number {
+  const pairs = (s: string) => {
+    const x = s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    return Array.from({ length: Math.max(0, x.length - 1) }, (_, i) => x.slice(i, i + 2));
+  };
+  const p = pairs(a), q = pairs(b);
+  if (!p.length || !q.length) return 0;
+  const left = new Map<string, number>();
+  for (const x of p) left.set(x, (left.get(x) ?? 0) + 1);
+  let both = 0;
+  for (const x of q) { const n = left.get(x) ?? 0; if (n) { both++; left.set(x, n - 1); } }
+  return (2 * both) / (p.length + q.length);
+}
+
+/**
+ * Whether two references kept under one id are one work. Two documents can use one id for different
+ * works, and joining those loses one, which is worse than listing one twice: so never with different DOIs,
+ * first authors or no title. The same title is enough otherwise (from another document, the same year and place too).
+ * In two versions of one document (`versions`) the title may have been corrected: then it must be
+ * much alike, with the same first author, year and pages and nothing else that says otherwise.
+ */
+function sameUnderId(a: Reference, b: Reference, versions: boolean): boolean {
+  const differ = (x: string, y: string) => !!x.trim() && !!y.trim() && x.trim().toLowerCase() !== y.trim().toLowerCase();
+  const x = firstAuthor(a), y = firstAuthor(b);
+  if (!a.title.trim() || !b.title.trim() || differ(doiKey(a), doiKey(b)) || otherPerson(x, y)) return false;
+  if (titleKey(a) === titleKey(b)) return versions || (!differ(a.year, b.year) && !otherPlace(a, b));
+  const page = (r: Reference) => r.pages.replace(/\s+/g, '').replace(/[-\u2013\u2014]+/g, '-').toLowerCase();
+  const digits = (r: Reference) => (r.title.match(/\d+/g) ?? []).join(' ');
+  return versions && a.type === b.type && !!x.length && !!y.length
+    && !!a.year.trim() && a.year.trim() === b.year.trim() && !!page(a) && page(a) === page(b)
+    && !differ(a.journal, b.journal) && !differ(a.volume, b.volume)
+    && digits(a) === digits(b) && titleLikeness(a.title, b.title) >= 0.5;
+}
+
+/**
+ * Two lists of references as one: `base`, then those only `other` has (with a new id when theirs is
+ * taken). Matched by their details, never by id alone (the same DOI, `sameUnderId`, then findDuplicate). `versions`:
+ * the lists are two versions of one document. Gives `other`'s ids mapped to the result's.
+ */
+export function joinReferences(base: Reference[], other: Reference[], versions = false): { refs: Reference[]; map: Map<string, string> } {
+  const refs = [...base];
+  const map = new Map<string, string>();
+  const byId = new Map(base.map((r) => [r.id, r]));
+  const ids = new Set(byId.keys());
+  const index = new RefIndex(base);
+  for (const r of other) {
+    // (one with its DOI before the one with its id, whose DOI may be missing; of those with its DOI,
+    // the one with its id: a list with one work twice keeps each citation's own)
+    const kept = byId.get(r.id), doi = doiKey(r);
+    const same = kept && (doi && doiKey(kept) === doi || !index.byDoi(r) && sameUnderId(kept, r, versions)) ? kept : index.find(r);
+    if (same) { map.set(r.id, same.id); continue; }
+    const ref = ids.has(r.id) ? { ...r, id: newRefId(ids) } : r;
+    refs.push(ref);
+    byId.set(ref.id, ref);
+    ids.add(ref.id);
+    index.add(ref);
+    map.set(r.id, ref.id);
+  }
+  return { refs, map };
+}
+
+/** What a reference manager said of each item a citation cites (its page, prefix…), kept by reference id, by the ids `map` gives (of two that are one work now, the first's). */
+export function itemsById(live: Pick<CiteLive, 'items'>, map: Map<string, string>): Pick<CiteLive, 'items'> {
+  return live.items ? { items: Object.fromEntries(Object.entries(live.items).reverse().map(([k, v]) => [map.get(k) ?? k, v])) } : {};
+}
+
+/** Citations and bibliographies (`objects`) naming their references by the ids `map` gives. */
+export function withRefIds<O extends Citing['objects']>(objects: O, map: Map<string, string>): O {
+  if (![...map].some(([a, b]) => a !== b)) return objects;
+  const id = (x: string) => map.get(x) ?? x;
+  const ids = (s: string) => s.split(' ').map(id).join(' ');
+  const out = { ...objects } as Citing['objects'];
+  for (const [k, o] of Object.entries(objects)) {
+    if (!o.refs && !o.live) continue;
+    out[Number(k)] = {
+      ...o,
+      // (two entries for one work here are one now: cited once)
+      ...(o.refs ? { refs: [...new Set(o.refs.map(id))] } : {}),
+      ...(o.live ? { live: { ...o.live, ...(o.live.for !== undefined ? { for: ids(o.live.for) } : {}), ...(o.live.all !== undefined ? { all: ids(o.live.all) } : {}), ...itemsById(o.live, map) } } : {}),
+    };
+  }
+  return out as O;
+}
+
+/**
+ * What was copied in another document, its citations naming the references as this one (whose list
+ * is `here`) has them: the same paper by its details, not whatever paper has the same id here. One
+ * this document lacks keeps its id, or gets a new one when that is taken, and so does one cited
+ * there but no longer in that document's list.
+ */
+export function refsAsHere<C extends { objects: Citing['objects']; references?: Reference[] }>(own: C, here: Reference[] | undefined): C {
+  const list = here ?? [];
+  const { map, refs } = joinReferences(list, own.references ?? []);
+  const taken = new Set([...refs.map((r) => r.id), ...map.keys()]);
+  for (const o of Object.values(own.objects)) for (const id of o.refs ?? []) {
+    if (map.has(id) || !list.some((r) => r.id === id)) continue;
+    const free = newRefId(taken);
+    taken.add(free);
+    map.set(id, free);
+  }
+  // (each once, when that document's list has one work twice)
+  const brought = new Map<string, Reference>();
+  for (const r of own.references ?? []) { const id = map.get(r.id) ?? r.id; if (!brought.has(id)) brought.set(id, { ...r, id }); }
+  return { ...own, objects: withRefIds(own.objects, map), ...(own.references ? { references: [...brought.values()] } : {}) };
 }
 
 // ---------------------------------------------------------------- Crossref
@@ -209,6 +386,66 @@ export function newReferences(existing: Reference[], found: Reference[]): Refere
 type Json = Record<string, unknown>;
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+
+/** HTML's names for the signs titles have (the letters are in namedChar). */
+const NAMED: Record<string, string> = {
+  nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', shy: '', ndash: '–', mdash: '—', minus: '−', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', laquo: '«', raquo: '»',
+  prime: '′', Prime: '″', hellip: '…', middot: '·', bull: '•', deg: '°', plusmn: '±', times: '×', larr: '←', rarr: '→', harr: '↔', le: '≤', ge: '≥', ne: '≠', asymp: '≈',
+  sim: '∼', infin: '∞', radic: '√', part: '∂', reg: '®', copy: '©', trade: '™', micro: 'µ', sup1: '¹', sup2: '²', sup3: '³', frac12: '½', frac14: '¼', frac34: '¾',
+  szlig: 'ß', aelig: 'æ', AElig: 'Æ', oelig: 'œ', OElig: 'Œ', oslash: 'ø', Oslash: 'Ø', aring: 'å', Aring: 'Å', eth: 'ð', ETH: 'Ð', thorn: 'þ', THORN: 'Þ',
+};
+const GREEK = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega'.split(' ');
+const ENTITY_ACCENTS: Record<string, string> = { grave: '\u0300', acute: '\u0301', circ: '\u0302', tilde: '\u0303', uml: '\u0308', caron: '\u030c', cedil: '\u0327' };
+
+/** The character HTML names so ("ndash", "alpha", "Delta", "eacute"), or null for no such name known here. */
+function namedChar(name: string): string | null {
+  if (Object.hasOwn(NAMED, name)) return NAMED[name];
+  const g = GREEK.indexOf(name[0].toLowerCase() + name.slice(1));
+  if (g >= 0) return String.fromCharCode((name[0] < 'a' ? 0x391 : 0x3b1) + g);
+  const m = /^([A-Za-z])(grave|acute|circ|tilde|uml|caron|cedil)$/.exec(name);
+  return m ? (m[1] + ENTITY_ACCENTS[m[2]]).normalize('NFC') : null;
+}
+
+/** The tags a title is marked up with (HTML's looks and links, MathML's, and any with a prefix, as MathML's mml:mi), and no other text between < and >. */
+const TITLE_TAG = /<\/?(?:i|b|u|a(?=\s)|p|em|strong|italic|bold|sub|sup|inf|sc|scp|span|small|big|font|tt|strike|del|ins|br|div|math|m(?:row|i|n|o|text|space|style|sub|sup|subsup|over|under|underover|frac|sqrt|root)|[a-z]+:[a-z]+)(?:\s+[\w:-]+\s*=[^<>]*|\s*)\/?>|<\/a>/gi;
+
+const SUPER: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '⁰¹²³⁴⁵⁶⁷⁸⁹'[i]])), '+': '⁺', '-': '⁻', '−': '⁻', '–': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ' };
+
+/**
+ * A superscript as plain text, so an exponent or a charge doesn't run into the number before it:
+ * 10⁶, SO4²⁻, ¹³C. Letters and signs with no raised form stay on the line (4th, ΔG‡), after a ^ (`caret`) where there are digits too.
+ */
+function superText(s: string, caret = '^'): string {
+  const t = s.trim();
+  if (!/[a-hj-mo-z]/i.test(t.replace(/[ni]/g, ''))) return t.replace(/[-0-9+−–=()ni]/g, (c) => SUPER[c]);
+  return /\d/.test(t) ? caret + t : t;
+}
+
+/** The superscripts of a title's tags as plain text (superText): HTML's sup, and the last part of MathML's msup and msubsup. The other tags stay. */
+function raiseTags(text: string): string {
+  const bare = (x: string) => x.replace(/<[^<>]*>/g, '');
+  return text
+    .replace(/<(?:[a-z]+:)?sup(?:\s[^<>]*)?>((?:(?!<\/?(?:[a-z]+:)?sup\b)[\s\S])*)<\/(?:[a-z]+:)?sup\s*>/gi, (_m, x: string) => superText(bare(x)))
+    .replace(/<(?:[a-z]+:)?m(?:sub)?sup(?:\s[^<>]*)?>((?:(?!<\/?(?:[a-z]+:)?m(?:sub)?sup\b)[\s\S])*)<\/(?:[a-z]+:)?m(?:sub)?sup\s*>/gi, (_m, x: string) => {
+      // (where its last part starts)
+      let depth = 0, last = 0;
+      for (const t of x.matchAll(/<(\/?)[^<>]*?(\/?)>/g)) {
+        if (t[1]) depth--;
+        else { if (!depth) last = t.index; if (!t[2]) depth++; }
+      }
+      return bare(x.slice(0, last)) + superText(bare(x.slice(last)));
+    });
+}
+
+/**
+ * A title as Zotero, PubMed, EndNote or a RIS or BibTeX file has it, as plain text: "CO<sub>2</sub>" → "CO2", "10<sup>6</sup>" → "10⁶", also with its
+ * tags written as entities (&lt;sub&gt;). What only looks like a tag stays: "rings with n<5 and m>3".
+ */
+export function plainTitle(text: string): string {
+  // (the entities first, one at a time; the x on each side keeps one that is a space)
+  const decoded = text.replace(/&#?\w+;/g, (e) => namedChar(e.slice(1, -1)) ?? stripTags(`x${e}x`).slice(1, -1));
+  return raiseTags(decoded).replace(TITLE_TAG, (t) => (/^<\/?(?:br|p|div)\b/i.test(t) ? ' ' : '')).replace(/\s+/g, ' ').trim();
+}
 
 /** Text without the HTML tags and entities Crossref titles can carry (<i>, <sub>, &amp;). */
 function stripTags(text: string): string {
@@ -225,7 +462,8 @@ function stripTags(text: string): string {
 
 /**
  * A reference from Crossref's record of a DOI (the "message" of /works/<doi>). The journal is
- * its abbreviation (short-container-title) when Crossref has one, else its full name.
+ * its abbreviation (short-container-title) when Crossref has one, else its full name; an article
+ * with no pages has its article number in their place.
  */
 export function fromCrossref(m: Json): Reference {
   const ctype = str(m.type);
@@ -241,10 +479,10 @@ export function fromCrossref(m: Json): Reference {
   const full = arr(m['container-title']).map(str).filter(Boolean);
   return cleanRef({
     type, authors,
-    title: stripTags(str(arr(m.title)[0])),
+    title: stripTags(raiseTags(str(arr(m.title)[0]))),
     journal: stripTags(short[0] ?? full[0] ?? ''),
     year: first ? str(first) : '',
-    volume: str(m.volume), issue: str(m.issue), pages: str(m.page),
+    volume: str(m.volume), issue: str(m.issue), pages: str(m.page) || str(m['article-number']),
     doi: str(m.DOI),
     publisher: type === 'book' || type === 'chapter' ? str(m.publisher) : '',
   });
@@ -287,11 +525,33 @@ const LATEX_ACCENTS: Record<string, string> = {
   "'": '́', '`': '̀', '^': '̂', '"': '̈', '~': '̃', c: '̧', v: '̌', '=': '̄',
   '.': '̇', u: '̆', H: '̋', k: '̨', r: '̊',
 };
+/** Named characters that aren't math symbols (those are math.ts's). */
+const LATEX_NAMED: Record<string, string> = {
+  textdegree: '°', degree: '°', textless: '<', textgreater: '>', textasciitilde: '~', textunderscore: '_', textbackslash: '\\', textquoteright: '’', textquoteleft: '‘',
+  textquotedblright: '”', textquotedblleft: '“', textregistered: '®', texttrademark: '™', textellipsis: '…', dots: '…',
+};
+/** Letters as they are in print where the math ones are others. */
+const PRINTED: Record<string, string> = { ϵ: 'ε', ϕ: 'φ' };
+/** The character a LaTeX command stands for ("alpha", "textalpha", "upbeta", "times"), or undefined. */
+function latexChar(name: string): string | undefined {
+  if (Object.hasOwn(LATEX_NAMED, name)) return LATEX_NAMED[name];
+  const s = mathSymbol(name) ?? mathSymbol(name.replace(/^(?:text|up)/, ''));
+  return s && (PRINTED[s] ?? s);
+}
+/** Characters LaTeX has with a backslash before them, kept out of the way (as private-use characters) while the rest is read. */
+const LATEX_ESCAPED = '%_#$&{}';
 const LATEX_LETTERS: Record<string, string> = { o: 'ø', O: 'Ø', ss: 'ß', ae: 'æ', AE: 'Æ', l: 'ł', L: 'Ł', aa: 'å', AA: 'Å', i: 'ı' };
 
-/** BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $_2$ → 2, other commands and braces dropped. */
+/** A superscript in LaTeX math: ^ with a group in braces (one more pair may be in it), a command or one character. */
+const SUPERSCRIPT = /\^\s*(?:\{((?:[^{}]|\{[^{}]*\})*)\}|(\\[A-Za-z]+|[^\s\\{}]))/g;
+
+/**
+ * BibTeX's LaTeX as plain text: {\"o} → ö, {\ss} → ß, -- → –, $\alpha$ → α, \% → %, subscripts
+ * on the line ($_2$ → 2) and superscripts raised ($^{13}$C → ¹³C, $10^6$ → 10⁶), other commands, math signs and braces dropped.
+ */
 export function delatex(text: string): string {
   let t = text.replace(/\\textendash\b\s?|--/g, '–').replace(/\\textemdash\b\s?/g, '—');
+  t = t.replace(/\\~\{\}/g, '~').replace(/\\\\/g, ' ').replace(/\\([%_#$&{}])/g, (_m, c: string) => String.fromCharCode(0xe000 + LATEX_ESCAPED.indexOf(c))).replace(/\\[()]/g, '$');
   const accent = (_m: string, mark: string, a?: string, b?: string) => {
     const letter = (a ?? b ?? '') === '\\i' ? 'i' : (a ?? b ?? '');
     return (letter + (LATEX_ACCENTS[mark] ?? '')).normalize('NFC');
@@ -301,8 +561,22 @@ export function delatex(text: string): string {
   t = t.replace(/\\(['`^"~=.])\s*(?:\{\s*(\\i|[A-Za-z])\s*\}|(\\i|[A-Za-z]))/g, accent);
   t = t.replace(/\\([uvcHkr])(?:\s*\{\s*(\\i|[A-Za-z])\s*\}|\s+(\\i|[A-Za-z]))/g, accent);
   t = t.replace(/\{?\\(ss|ae|AE|aa|AA|o|O|l|L)\}?(?![A-Za-z])/g, (_m, k: string) => LATEX_LETTERS[k]);
-  t = t.replace(/\\&/g, '&').replace(/\$_\{?(\d+)\}?\$/g, '$1').replace(/\\[a-zA-Z]+\s*/g, '');
-  return t.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+  // math, between two $ signs: they and the signs of its scripts go, and a space only ends a command's name (a lone $ is a dollar sign)
+  // (two prices, $5 and $10, are no math: the second sign has a space before it and a digit after)
+  const raised = (_m: string, group?: string, one?: string) => superText((group ?? one ?? '').replace(/\\([A-Za-z]+)\s*/g, (_c, k: string) => latexChar(k) ?? '').replace(/[{}^_]/g, ''), '\ue007');
+  const math = (all: string, m: string, at: number, whole: string) => (/\s$/.test(m) && /^\d/.test(whole.slice(at + all.length, at + all.length + 1)) ? all : m.replace(/\^\s*(?:\{\s*)?\\circ(?![A-Za-z])\s*\}?/g, '°').replace(SUPERSCRIPT, raised).replace(/[\^_]/g, '')
+    .replace(/\\([A-Za-z]+)\s*/g, (cmd, k: string) => latexChar(k) ?? cmd));
+  t = t.replace(/\$\$?([^$]*)\$\$?/g, math).replace(/\\textsuperscript\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, raised);
+  t = t.replace(/\\([A-Za-z]+)(\s*)/g, (_m, k: string, space: string) => { const c = latexChar(k); return c === undefined ? '' : c + space; });
+  // small spaces, and marks that only say where a word may break
+  t = t.replace(/\\[,;: ]/g, ' ').replace(/\\[-/!]/g, '');
+  return t.replace(/[{}]/g, '').replace(/[\ue000-\ue006]/g, (c) => LATEX_ESCAPED[c.charCodeAt(0) - 0xe000]).replace(/\ue007/g, '^').replace(/\s+/g, ' ').trim();
+}
+
+/** A DOI or web address from BibTeX: as it is, but for the characters LaTeX has to escape ({\_}, \%, $<$, \url{…}). */
+function delatexAddress(text: string): string {
+  const t = text.replace(/\\url(?![A-Za-z])/g, '').replace(/\\~\{\}|\$\\sim\$/g, '~').replace(/\$([<>])\$/g, '$1');
+  return t.replace(/\\(text[a-z]+)(?:\{\})?/g, (m, k: string) => (Object.hasOwn(LATEX_NAMED, k) ? LATEX_NAMED[k] : m)).replace(/\\([%_#$&~{}])|[{}]/g, (_m, c?: string) => c ?? '').trim();
 }
 
 /** The fields of one BibTeX entry's body ("key, author = {…}, year = 2010"), names in lower case. */
@@ -343,6 +617,39 @@ function bibtexFields(body: string): Record<string, string> {
   return fields;
 }
 
+/**
+ * The names in a BibTeX author field: parted at each "and" outside braces ({Bell and Howell} is one
+ * name), as "Last, First". A name wholly in braces is a group's, kept as it is but for its commas
+ * (a comma here parts a person's family name from the given one), and "others" at the end is et al.
+ */
+function bibtexNames(field: string): string[] {
+  const names: string[] = [];
+  const and = /\sand(?=\s)/y;
+  // (`shut`: where the brace group the name starts with ends)
+  let depth = 0, from = 0, shut = -1;
+  const end = (to: number, last = false) => {
+    const all = field.slice(from, to), n = all.trim();
+    if (!n) return;
+    const whole = n[0] === '{' && shut === from + all.trimEnd().length - 1;
+    // (a family name of several words is in braces: Johannes {van der Waals})
+    const family = /\s(\{[^\\{}][^{}]*\})$/.exec(n);
+    if (last && names.length && n === 'others') names.push(ET_AL);
+    else if (whole) names.push(delatex(n).replace(/\s*,\s*/g, ' ').trim());
+    else if (family && !n.includes(',')) names.push(`${delatex(family[1])}, ${delatex(n.slice(0, family.index))}`);
+    else names.push(flipName(delatex(n)));
+  };
+  for (let i = 0; i < field.length; i++) {
+    if (field[i] === '{') depth++;
+    else if (field[i] === '}' && depth) { if (!--depth && shut < from) shut = i; }
+    else if (!depth) {
+      and.lastIndex = i;
+      if (and.test(field)) { end(i); from = i + 4; i += 3; }
+    }
+  }
+  end(field.length, true);
+  return names;
+}
+
 /** "Gregory R. Fulmer" → "Fulmer, Gregory R." (a name with a comma, or of one word, is kept). */
 function flipName(name: string): string {
   const n = name.trim();
@@ -366,12 +673,12 @@ export function parseBibtex(text: string): Reference[] {
     start.lastIndex = i;
     const e = bibtexFields(body);
     const type = ({ article: 'article', book: 'book', inbook: 'chapter', incollection: 'chapter', phdthesis: 'thesis', mastersthesis: 'thesis', thesis: 'thesis', online: 'web', misc: 'misc' } as Record<string, RefType>)[kind] ?? 'misc';
-    const authors = (e.author ?? '').split(/\s+and\s+/).filter((a) => a.trim()).map((a) => flipName(delatex(a)));
+    const authors = bibtexNames(e.author ?? '');
     refs.push(cleanRef({
-      type, authors, title: delatex(e.title ?? ''),
-      journal: delatex(e.journal || e.journaltitle || e.booktitle || ''),
-      year: e.year || (e.date ?? '').slice(0, 4),
-      volume: e.volume ?? '', issue: e.number ?? '', pages: delatex(e.pages ?? ''), doi: e.doi ?? '', url: e.url ?? '',
+      type, authors, title: plainTitle(delatex(e.title ?? '')),
+      journal: plainTitle(delatex(e.journal || e.journaltitle || e.booktitle || '')),
+      year: delatex(e.year || (e.date ?? '').slice(0, 4)),
+      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? ''), url: delatexAddress(e.url ?? ''),
       publisher: delatex(e.publisher || e.school || e.institution || ''), note: delatex(e.note ?? ''),
     }));
   }
@@ -384,10 +691,11 @@ interface RisEntry { tags: Record<string, string>; AU: string[] }
 function risRef({ tags: e, AU }: RisEntry): Reference {
   const type = ({ JOUR: 'article', JFULL: 'article', EJOUR: 'article', BOOK: 'book', CHAP: 'chapter', THES: 'thesis', ELEC: 'web' } as Record<string, RefType>)[e.TY] ?? 'misc';
   // (an end page alone is the page: no dash with nothing before it)
-  const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || '';
+  // (C7 is an article's number, where it has no pages)
+  const pages = e.SP && e.EP ? `${e.SP}–${e.EP}` : e.SP || e.EP || (type === 'article' ? e.C7 : '') || '';
   return cleanRef({
-    type, authors: AU, title: e.TI || e.T1 || '',
-    journal: e.J2 || e.JO || e.JA || e.T2 || e.JF || '',
+    type, authors: AU, title: plainTitle(e.TI || e.T1 || ''),
+    journal: plainTitle(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
     year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
     doi: e.DO ?? '', url: e.UR ?? '', publisher: e.PB ?? '', note: e.N1 ?? '',
   });
@@ -440,7 +748,7 @@ export interface ShownByManager {
 /** What the text has that counts for citations: its runs, its fields and its references. */
 export interface Citing {
   runs: TextRun[];
-  objects: Record<number, { kind: string; refs?: string[]; live?: ShownByManager }>;
+  objects: Record<number, { kind: string; refs?: string[]; live?: ShownByManager & Pick<CiteLive, 'items'> }>;
   references?: Reference[];
   citeStyle?: CiteStyle;
   /** The style's details changed for this document. */
@@ -451,13 +759,16 @@ export interface Citing {
 export const formatOf = (t: Pick<Citing, 'citeStyle' | 'citeOptions'>): CiteFormat => citeFormat(t.citeStyle, t.citeOptions);
 const asFormat = (style: CiteStyle | CiteFormat | undefined): CiteFormat => (typeof style === 'object' ? style : citeFormat(style ?? DEFAULT_STYLE));
 
-/** The ids of the fields in the text, in order, with those in a table's cells after the table and those in a footnote after its number. */
-export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>): number[] {
+/**
+ * The ids of the fields in the text, in order, with those in a table's cells after the table and those in a footnote after its number.
+ * `gone`: what the markup view leaves out (deleted text in No Markup), left out here with all it holds.
+ */
+export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>, gone?: (r: TextRun) => boolean): number[] {
   const out: number[] = [];
   const seen = new Set<number>();
   const walk = (runs: TextRun[]): void => {
     for (const r of runs) {
-      if (r.obj === undefined) continue;
+      if (r.obj === undefined || gone?.(r)) continue;
       for (let i = 0; i < r.text.length; i++) out.push(r.obj);
       if (seen.has(r.obj)) continue;
       seen.add(r.obj);
@@ -474,12 +785,15 @@ export function fieldOrder(t: Pick<Citing, 'runs' | 'objects'>): number[] {
 /**
  * The number each cited reference gets: 1 for the first cited, and so on in order of first
  * citation (within one citation, in the order its references were chosen). References that
- * are not cited, and citations of references that were deleted, get none.
+ * are not cited, and citations of references that were deleted, get none. Nor do those cited
+ * only in text the markup view leaves out (`gone`), except while a reference manager's own text
+ * is shown in that view: it counted every citation, so its numbers and the list must both.
  */
-export function citationNumbers(t: Citing): Map<string, number> {
+export function citationNumbers(t: Citing, gone?: (r: TextRun) => boolean): Map<string, number> {
   const known = new Set((t.references ?? []).map((r) => r.id));
   const out = new Map<string, number>();
-  for (const id of fieldOrder(t)) {
+  const managed = !!gone && fieldOrder(t, gone).some((id) => { const o = t.objects[id]; return o?.kind === 'cite' && !!o.refs?.length && o.live?.text !== undefined && o.live.all === undefined && o.live.for === o.refs.join(' '); });
+  for (const id of fieldOrder(t, managed ? undefined : gone)) {
     const o = t.objects[id];
     if (o?.kind !== 'cite') continue;
     for (const r of o.refs ?? []) if (known.has(r) && !out.has(r)) out.set(r, out.size + 1);
@@ -590,14 +904,16 @@ export function withCitesRaised<T extends Raisable>(t: T, sup: boolean): T {
 /** A citation Zotero is putting in (its text set, no references yet). */
 const managerPlaceholder = (o: { refs?: string[]; live?: ShownByManager }): boolean => !o.refs?.length && o.live?.text !== undefined && o.live.for === '';
 
-/** What every citation in the text shows, by its field's id. */
-export function citationTexts(t: Citing): Map<number, string> {
-  const numbers = citationNumbers(t);
+/** What every citation in the text shows, by its field's id (none for one the markup view leaves out, `gone`). */
+export function citationTexts(t: Citing, gone?: (r: TextRun) => boolean): Map<number, string> {
+  const numbers = citationNumbers(t, gone);
+  const inView = gone && new Set(fieldOrder(t, gone));
+  const left = inView && new Set(fieldOrder(t).filter((id) => !inView.has(id)));
   const all = [...numbers.keys()].join(' ');
   const f = formatOf(t);
   const out = new Map<number, string>();
   for (const [k, o] of Object.entries(t.objects)) {
-    if (o.kind !== 'cite') continue;
+    if (o.kind !== 'cite' || left?.has(Number(k))) continue;
     const refs = o.refs ?? [];
     // what Zotero (or a manager whose text was kept on open) showed, while the citation cites what it did then
     if (o.live?.text !== undefined && o.live.for === refs.join(' ') && (o.live.all === undefined || o.live.all === all)) { out.set(Number(k), o.live.text); continue; }
@@ -644,6 +960,24 @@ export function shownTextFor<O extends Citing['objects']>(objects: O, copied: Re
   return forgetShownText({ runs: [], objects, references: copied ?? [] }, here ?? []).objects as O;
 }
 
+/**
+ * The text with everything a reference manager last showed (every citation's text, the
+ * bibliography's entries) forgotten, for a change of citation style: that text is in the old
+ * one. The fields' codes are kept, and so is a citation still being put in.
+ */
+export function forgetAllShownText<T extends Citing>(t: T): T {
+  let objects: Citing['objects'] | undefined;
+  for (const [k, o] of Object.entries(t.objects)) {
+    const l = o.live;
+    if (!l || (o.kind === 'cite' ? l.text === undefined || managerPlaceholder(o) : o.kind !== 'bib' || !l.entries)) continue;
+    const { text: _t, entries: _e, all: _a, ...rest } = l;
+    void _t; void _e; void _a;
+    objects ??= { ...t.objects };
+    objects[Number(k)] = { ...o, live: rest };
+  }
+  return objects ? { ...t, objects } : t;
+}
+
 /** Citations (by field id) that cite a reference no longer in the list. */
 export function brokenCitations(t: Citing): number[] {
   const known = new Set((t.references ?? []).map((r) => r.id));
@@ -663,7 +997,7 @@ export function citationWarning(t: Citing): string | null {
 // ---------------------------------------------------------------- the bibliography
 
 /** A piece of a bibliography entry in one look (a manager's entries kept from Word may also be underlined, raised, lowered or linked). */
-export interface Piece { text: string; italic?: boolean; bold?: boolean; underline?: boolean; sup?: boolean; sub?: boolean; link?: string }
+export interface Piece { text: string; italic?: boolean; bold?: boolean; underline?: boolean; smallCaps?: boolean; sup?: boolean; sub?: boolean; link?: string }
 
 export interface BibEntry {
   n: number;
@@ -687,9 +1021,9 @@ export function bibLabel(n: number, style?: CiteStyle | CiteFormat): string {
  * bibliography (or a manager's bibliography kept as Word had it) is up to date (the same
  * references cited, in the same order), its own entries.
  */
-export function bibliography(t: Citing): BibEntry[] {
+export function bibliography(t: Citing, gone?: (r: TextRun) => boolean): BibEntry[] {
   const style = formatOf(t);
-  const numbers = citationNumbers(t);
+  const numbers = citationNumbers(t, gone);
   const byId = new Map((t.references ?? []).map((r) => [r.id, r]));
   const cited = [...numbers.keys()];
   const zotero = Object.values(t.objects).find((o) => o.kind === 'bib' && o.live?.entries && o.live.for === cited.join(' '))?.live?.entries;
@@ -706,10 +1040,15 @@ export const piecesText = (ps: Piece[]): string => ps.map((p) => p.text).join(''
 
 interface Name { family: string; given: string; suffix: string; literal: boolean }
 
-/** "Fulmer, Gregory R." → family Fulmer, given Gregory R.; "Smith, Jr., John" → suffix Jr.; a name without a comma is a group's, printed as it is. */
-function parseName(a: string): Name {
+/** What comes after a name, not part of it. */
+const NAME_SUFFIX = /^(?:Jr|Sr|II|III|IV|2nd|3rd|\dth)\.?$/i;
+
+/** "Fulmer, Gregory R." → family Fulmer, given Gregory R.; "Smith, Jr., John" or "Smith, John, Jr." → suffix Jr.; a name without a comma is a group's, printed as it is. */
+export function nameParts(a: string): Name {
   const parts = a.split(',').map((s) => s.trim());
   if (parts.length < 2) return { family: a.trim(), given: '', suffix: '', literal: true };
+  // (family, given, suffix: how EndNote, RIS files and Zotero's given names have it)
+  if (parts.length === 3 && NAME_SUFFIX.test(parts[2]) && !NAME_SUFFIX.test(parts[1])) return { family: parts[0], suffix: parts[2], given: parts[1], literal: false };
   if (parts.length >= 3) return { family: parts[0], suffix: parts[1], given: parts.slice(2).join(' '), literal: false };
   return { family: parts[0], given: parts[1], suffix: '', literal: false };
 }
@@ -731,7 +1070,7 @@ export function initials(given: string): string {
 
 /** "Fulmer, G. R." or "G. R. Fulmer", with initials as the style writes them. */
 function nameAs(a: string, f: CiteFormat): string {
-  const n = parseName(a);
+  const n = nameParts(a);
   if (n.literal) return n.family;
   let ini = initials(n.given);
   if (f.initials === 'G.R.') ini = ini.replace(/\.\s+(?=\p{Lu})/gu, '.');
@@ -743,10 +1082,12 @@ function nameAs(a: string, f: CiteFormat): string {
 /** The authors as the style lists them: separated by "; " or ", ", "and" or "&" before the last, or the first few and "et al.". */
 export function authorList(authors: string[], style?: CiteStyle | CiteFormat): string {
   const f = asFormat(style);
-  const names = authors.map((a) => nameAs(a, f));
+  const { named, more } = namedAuthors(authors);
+  const names = named.map((a) => nameAs(a, f));
   if (!names.length) return '';
-  if (f.etAlOver > 0 && names.length > f.etAlOver) {
-    const shown = names.slice(0, Math.max(1, Math.min(f.etAlShow, f.etAlOver)));
+  const over = f.etAlOver > 0 && names.length > f.etAlOver;
+  if (over || more) {
+    const shown = over ? names.slice(0, Math.max(1, Math.min(f.etAlShow, f.etAlOver))) : names;
     return shown.join(f.authorSep) + (f.authorSep === '; ' ? '; ' : shown.length > 1 ? ', ' : ' ') + 'et al.';
   }
   if (names.length === 1 || f.lastAuthor === 'none') return names.join(f.authorSep);
@@ -754,6 +1095,8 @@ export function authorList(authors: string[], style?: CiteStyle | CiteFormat): s
 }
 
 const noStop = (s: string) => s.trim().replace(/[.\s]+$/, '');
+/** A title and what parts it from the next: no full stop after its own question or exclamation mark ("What Is Aromaticity? J. Chem. Educ."). */
+const titled = (title: string, sep: string) => title + (/[?!]["'”’]?$/.test(title) ? sep.replace('.', '') : sep);
 
 /** Pieces joined, the text made to end with one full stop. */
 function finish(ps: Piece[]): Piece[] {
@@ -802,21 +1145,21 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
       put(pubText);
       break;
     case 'chapter':
-      if (f.title && title) put(title + sep);
+      if (f.title && title) put(titled(title, sep));
       if (r.journal) { put(dot ? 'In ' : 'in '); put(noStop(r.journal), { italic: true }); }
       put(pubText);
       if (r.pages) put(dot ? `; pp ${r.pages}` : `, pp. ${r.pages}`);
       break;
     case 'thesis':
-      if (f.title && title) put(title + sep);
+      if (f.title && title) put(titled(title, sep));
       put([f.thesisWord, r.publisher, f.thesisYearBrackets ? '' : r.year].filter(Boolean).join(', ') + (f.thesisYearBrackets && r.year ? ` (${r.year})` : ''));
       break;
     case 'web':
-      if (title) put(title);
-      if (r.url) put(`${title ? sep : ''}${r.url}`);
+      if (title) put(r.url ? titled(title, sep) : title);
+      if (r.url) put(r.url);
       break;
     default: {
-      if (f.title && title) put(f.titleQuotes ? `“${title}${f.afterTitle.trim()}” ` : title + f.afterTitle);
+      if (f.title && title) put(f.titleQuotes ? `“${titled(title, f.afterTitle.trim())}” ` : titled(title, f.afterTitle));
       if (r.journal) put(r.journal.trim(), f.journalItalic ? { italic: true } : {});
       else if (!f.title && title) put(title);
       const head = !!(r.journal || title);

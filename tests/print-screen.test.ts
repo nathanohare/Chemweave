@@ -2,6 +2,7 @@
 // File ▸ Print's screen: what it previews is what it prints; the pages of comments and the outline;
 // and the print settings a presentation keeps (p:prnPr in presProps.xml).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { strFromU8, unzipSync } from 'fflate';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
@@ -30,6 +31,48 @@ function source(more: Partial<PrintSource> = {}): PrintSource {
 
 describe('the Print screen', () => {
   beforeEach(() => localStorage.clear());
+
+  // (jsdom lays nothing out: without a set row, the screen grew as tall as the page at Fit Width, so
+  // the page was cut off with no way to scroll to the rest, and Fit Page then fitted that height)
+  it('keeps the preview to the height of the window, so a taller page scrolls', () => {
+    const css = readFileSync('src/app.css', 'utf8');
+    const open = [...css.matchAll(/dialog\.print-screen\[open\] \{([^}]*)\}/g)].map((m) => m[1]);
+    expect(open.length).toBeGreaterThan(0);
+    for (const decls of open) expect(decls).toMatch(/grid-template-rows: minmax\(0, 1fr\)/);
+  });
+
+  it('fits the page inside the scroll bar, and starts each page at its top', async () => {
+    const s = openPrintScreen(source(), { print: vi.fn(), flash: vi.fn() });
+    const stage = s.el.querySelector<HTMLElement>('.ps-stage')!;
+    // (the preview is 1000 px wide, 17 of them the scroll bar)
+    stage.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 600);
+    Object.defineProperties(stage, { clientWidth: { value: 983 }, clientHeight: { value: 600 } });
+    const top = vi.fn();
+    stage.scrollTo = top as typeof stage.scrollTo;
+    await wait();
+    const zoom = [...s.el.querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'width'))!;
+    top.mockClear();
+    zoom.value = 'width';
+    zoom.dispatchEvent(new Event('change'));
+    await wait();
+    // (24 px of room on each side)
+    expect(parseFloat(s.el.querySelector<HTMLElement>('.ps-frame')!.style.width)).toBeCloseTo(983 - 48, 3);
+    expect(top).not.toHaveBeenCalled();
+    s.el.querySelector<HTMLElement>('[title="Next Page"], [aria-label="Next Page"]')!.click();
+    await wait();
+    expect(top).toHaveBeenCalledWith(0, 0);
+    // page 2 of the odd pages is page 3: another page in the same place
+    for (let i = 0; i < 2; i++) { s.el.querySelector<HTMLElement>('[title="Previous Page"], [aria-label="Previous Page"]')!.click(); await wait(); }
+    top.mockClear();
+    choose(s, 'Color', 'gray');
+    await wait();
+    expect(top).not.toHaveBeenCalled();
+    choose(s, 'Odd/Even', 'odd');
+    await wait();
+    expect(s.el.querySelector<HTMLInputElement>('.ps-page-no')!.value).toBe('2');
+    expect(top).toHaveBeenCalledWith(0, 0);
+    s.close?.();
+  });
 
   it('opens on the current page and prints just what it previews', async () => {
     const print = vi.fn(), src = source();

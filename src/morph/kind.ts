@@ -3,7 +3,7 @@
 // group it stands for. Such a label is stored as one atom (often a carbon), so by element alone a
 // phenyl would pair with a Boc group or with any carbon of the skeleton, and an ¹⁸O with a plain O.
 
-import { ELEMENT_WITH_H, isMetalAtom, type Atom, type Doc } from '../model';
+import { ELEMENT_WITH_H, isMetalAtom, joinValence, type Atom, type Doc } from '../model';
 import { tokenize, atomLabelGraph, labelGraphWithMass, isGenericLabel, isCarbonylLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 
@@ -65,9 +65,9 @@ const elKey = (z: number, iso: number) => (iso ? `${z}^${iso}` : String(z));
 const KINDS = new Map<string, AtomKind>();
 
 /**
- * What an atom is, for pairing (see AtomKind). `degree` is how many bonds it has in its drawing: a
- * label is read for that many bonds, as Expand Label reads it (CO with two bonds is a C=O, with
- * three a C–OH).
+ * What an atom is, for pairing (see AtomKind). `degree` is the valence its bonds in its drawing give it
+ * (joinValence): a label is read for that, as Expand Label reads it (CO with two single bonds or one
+ * double is a C=O, with three a C–OH).
  */
 export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1, toMetal = false): AtomKind {
   // (a carbonyl ligand on a metal, written OC when it sits left of the metal, is bonded through its
@@ -192,7 +192,8 @@ export function kindIn(doc: Doc, a: Atom): AtomKind {
     const b = doc.bonds.get(bid);
     return !!b && isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
   });
-  return kindOf(a, doc.degree(a.id), toMetal);
+  const valence = (doc.adj.get(a.id) ?? []).reduce((n, bid) => { const b = doc.bonds.get(bid); return b ? n + joinValence(b) : n; }, 0);
+  return kindOf(a, valence, toMetal);
 }
 
 /** The pairing key alone (see AtomKind.key). */

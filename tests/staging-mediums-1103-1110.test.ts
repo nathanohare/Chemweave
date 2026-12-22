@@ -278,7 +278,7 @@ describe('Outside review of the fixes ▸ a hidden figure with nothing picked', 
 
 describe('Outside review of the fixes ▸ a Newman projection group charged inside its label', () => {
   it('keeps the group, with its charge, as SMILES the label stands for', async () => {
-    const m = await import('../src/chem/newman') as { chargedGroupSmiles?: (mol: unknown, a: number, from: number) => string | undefined; groupLabel: (mol: unknown, a: number, from: number) => string };
+    const m = await import('../src/chem/newman') as { groupSmiles?: (mol: unknown, a: number, from: number) => string | undefined; groupLabel: (mol: unknown, a: number, from: number) => string };
     const { atomLabelGraph } = await import('../src/chem/labels');
     // N-methylethylammonium, CH3CH2NH2+CH3: an N with four bonds is N+ (IUPAC 2013 Recommendations,
     // P-73.1.1, ammonium cations); H atoms drawn
@@ -286,17 +286,17 @@ describe('Outside review of the fixes ▸ a Newman projection group charged insi
     const bonds = [[0, 1], [1, 2], [2, 3], [1, 4], [1, 5], [2, 6], [2, 7], [3, 8], [3, 9], [3, 10]].map(([a, b]) => ({ a, b, order: 1 }));
     const mol = { atoms, bonds };
     expect(m.groupLabel(mol, 1, 0)).toBe('CH2NH2+CH3');
-    expect(typeof m.chargedGroupSmiles).toBe('function');
-    const g = atomLabelGraph({ label: m.groupLabel(mol, 1, 0), group: m.chargedGroupSmiles!(mol, 1, 0) })!;
+    expect(typeof m.groupSmiles).toBe('function');
+    const g = atomLabelGraph({ label: m.groupLabel(mol, 1, 0), group: m.groupSmiles!(mol, 1, 0) })!;
     expect(g.atoms.map((x) => [x.z, x.charge ?? 0])).toEqual([[6, 0], [7, 1], [6, 0]]);
     // (a charge of two: [NH3+2])
     const two = { atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 2 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [[0, 1], [1, 2], [1, 3], [1, 4]].map(([a, b]) => ({ a, b, order: 1 })) };
-    expect(atomLabelGraph({ group: m.chargedGroupSmiles!(two, 1, 0) })!.atoms.map((x) => x.charge ?? 0)).toEqual([2]);
+    expect(atomLabelGraph({ group: m.groupSmiles!(two, 1, 0) })!.atoms.map((x) => x.charge ?? 0)).toEqual([2]);
     // (a branched one: the trimethylammonium group, NMe3+, N with four bonds, as above)
     const tma = { atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 1 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }], bonds: [[0, 1], [1, 2], [1, 3], [1, 4]].map(([a, b]) => ({ a, b, order: 1 })) };
-    expect(atomLabelGraph({ group: m.chargedGroupSmiles!(tma, 1, 0) })!.atoms.map((x) => [x.z, x.charge ?? 0])).toEqual([[7, 1], [6, 0], [6, 0], [6, 0]]);
+    expect(atomLabelGraph({ group: m.groupSmiles!(tma, 1, 0) })!.atoms.map((x) => [x.z, x.charge ?? 0])).toEqual([[7, 1], [6, 0], [6, 0], [6, 0]]);
     // (an uncharged group needs none)
-    expect(m.chargedGroupSmiles!({ atoms: atoms.map((a) => ({ ...a, charge: 0 })), bonds }, 1, 0)).toBeUndefined();
+    expect(m.groupSmiles!({ atoms: atoms.map((a) => ({ ...a, charge: 0 })), bonds }, 1, 0)).toBeUndefined();
   });
 });
 

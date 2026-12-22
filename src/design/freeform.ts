@@ -3,9 +3,10 @@
 // its Bézier points (design/geo.ts: `path:` closed, `pen:` open), so it moves and stretches with
 // its box, and a closed one goes to ChemDraw as its own closed curve.
 
-import { type Vec, type Rect, add, sub, mul, dist } from '../geom';
+import { type Vec, type Rect, add, sub, mul, dist, turnAbout } from '../geom';
 import type { Shape } from '../model';
 import { throughPoints } from '../arrow-path';
+import { shapeMid, shapeTurn } from '../objects';
 import { freeformId, freeformPoints } from './geo';
 
 /** The points a freeform's Bézier points pass through (its corners or joins): every third one, without a closed one's repeat of its start. */
@@ -81,5 +82,10 @@ export function reshapeFreeform(s: Shape, change: { closed?: boolean; smooth?: b
   // the same points with the same curve when only Closed changes on a straight one
   const pts = smooth ? smoothThrough(anchors, closed) : straightThrough(anchors, closed);
   const next = freeformShape(pts, closed, s);
-  return { x1: next.x1, y1: next.y1, x2: next.x2, y2: next.y2, geo: next.geo, ...(closed ? {} : { filled: false }) };
+  // it is flipped and turned about its box's middle, which has moved: the box is shifted so the points
+  // stay where they were on the page (the old middle, as the new box alone would show it, goes back to itself)
+  const was = shapeMid(s), now = shapeMid(next);
+  const shown = turnAbout({ x: s.flipH ? 2 * now.x - was.x : was.x, y: s.flipV ? 2 * now.y - was.y : was.y }, now, shapeTurn(s));
+  const by = sub(was, shown);
+  return { x1: next.x1 + by.x, y1: next.y1 + by.y, x2: next.x2 + by.x, y2: next.y2 + by.y, geo: next.geo, ...(closed ? {} : { filled: false }) };
 }

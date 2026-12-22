@@ -165,11 +165,12 @@ describe('F845 and F846: the keyframes of a scheme built step by step', () => {
 describe('F846: the later keyframes', () => {
   it('keep their title, tint and spotlight too, each at its place in the route', () => {
     const piece = (kind: StepPiece['kind'], step: number, x2: number): StepPiece => ({ kind, step, sel: { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }, from: 'left', box: { x1: x2 - 100, y1: 0, x2, y2: 50 } });
-    const keys = [{ id: 1, x: 0, y: 0, zoom: 1, title: 'One' }, { id: 2, x: 900, y: 0, zoom: 1, title: 'Two', tint: '#ddeeff', spot: { x1: 1, y1: 2, x2: 30, y2: 40 } }];
+    // (the spotlight on the second step's own arrow: one left outside the keyframe's new window goes, coordinators #1502)
+    const keys = [{ id: 1, x: 0, y: 0, zoom: 1, title: 'One' }, { id: 2, x: 900, y: 0, zoom: 1, title: 'Two', tint: '#ddeeff', spot: { x1: 601, y1: 2, x2: 630, y2: 40 } }];
     const pieces = [piece('first', 0, 100), piece('arrow', 1, 300), piece('product', 1, 500), piece('arrow', 2, 700), piece('product', 2, 900)];
     const { canvas } = stepAnims(new Doc(), pieces, { effect: 'wipe', product: 'after', first: false, camera: true }, [], { data: { keys }, size });
     expect(canvas!.keys.map((k) => k.id)).toEqual([1, 2]);
-    expect(canvas!.keys[1]).toMatchObject({ title: 'Two', tint: '#ddeeff', spot: { x1: 1, y1: 2, x2: 30, y2: 40 } });
+    expect(canvas!.keys[1]).toMatchObject({ title: 'Two', tint: '#ddeeff', spot: { x1: 601, y1: 2, x2: 630, y2: 40 } });
     expect(canvas!.keys[1].x).toBeGreaterThan(canvas!.keys[0].x);
   });
 });

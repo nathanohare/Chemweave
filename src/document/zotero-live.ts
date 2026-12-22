@@ -27,7 +27,7 @@ import type { TextRun } from '../model';
 import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
 import { bibliography, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
-import { placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
+import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
 
 /** Zotero's commands, as its Word plugin's toolbar has them. */
 export type ZoteroCommand = 'addEditCitation' | 'addEditBibliography' | 'refresh' | 'setDocPrefs' | 'removeCodes';
@@ -52,6 +52,8 @@ export interface ZoteroHost {
   picked(): number | null;
   /** Whether a citation can go where the caret is. */
   canInsert(): boolean;
+  /** Whether typing is in a table's cell, which can't hold a footnote. */
+  inCell?(): boolean;
   /** Put a new object at the caret, in the citation's look (raised when `sup`, as a footnote's number is); its id. */
   insert(o: DocObject, sup?: boolean): number;
   /** Give a bibliography a paragraph of its own. */
@@ -100,36 +102,45 @@ export function htmlSuper(html: string): boolean {
   return els.length === 1 && (els[0] as Element).tagName?.toLowerCase() === 'sup';
 }
 
-/** Pieces of an element's text, in italic or bold as its HTML has them. */
+const LOOKS = ['italic', 'bold', 'underline', 'smallCaps'] as const;
+/** The looks a piece of Zotero's bibliography can have besides its place on the line. */
+interface HtmlLook { italic?: true; bold?: true; underline?: true; smallCaps?: true }
+
+/** Pieces of an element's text, in italic, bold, underline or small capitals as its HTML has them. */
 function htmlPieces(el: Node): Piece[] {
   const out: Piece[] = [];
   // (subscripts and superscripts too: the charge and counts of a formula in a title, as SO<sub>4</sub><sup>2-</sup>)
-  const walk = (n: Node, italic: boolean, bold: boolean, raise: 'sub' | 'sup' | '' = ''): void => {
+  const walk = (n: Node, look: HtmlLook, raise: 'sub' | 'sup' | '' = ''): void => {
     if (n.nodeType === 3) {
       const text = (n.textContent ?? '').replace(/\s+/g, ' ');
       if (!text) return;
       const last = out[out.length - 1];
       const lastRaise = last?.sup ? 'sup' : last?.sub ? 'sub' : '';
-      if (last && !!last.italic === italic && !!last.bold === bold && lastRaise === raise) last.text += text;
-      else out.push({ text, ...(italic ? { italic } : {}), ...(bold ? { bold } : {}), ...(raise ? { [raise]: true } : {}) });
+      if (last && LOOKS.every((k) => !!last[k] === !!look[k]) && lastRaise === raise) last.text += text;
+      else out.push({ text, ...look, ...(raise ? { [raise]: true } : {}) });
       return;
     }
     if (n.nodeType !== 1) return;
     const e = n as HTMLElement;
     const tag = e.tagName.toLowerCase();
     const style = (e.getAttribute('style') ?? '').toLowerCase();
-    let i = italic, b = bold;
-    if (tag === 'i' || tag === 'em' || /font-style:\s*italic/.test(style)) i = true;
-    if (/font-style:\s*normal/.test(style)) i = false;
-    if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/.test(style)) b = true;
-    if (/font-weight:\s*normal/.test(style)) b = false;
+    const l = { ...look };
+    if (tag === 'i' || tag === 'em' || /font-style:\s*italic/.test(style)) l.italic = true;
+    if (/font-style:\s*normal/.test(style)) delete l.italic;
+    if (tag === 'b' || tag === 'strong' || /font-weight:\s*(bold|[6-9]00)/.test(style)) l.bold = true;
+    if (/font-weight:\s*normal/.test(style)) delete l.bold;
+    // (CSL's text-decoration="underline" and font-variant="small-caps", as Zotero writes them)
+    if (tag === 'u' || /text-decoration(?:-line)?:[^;]*\bunderline/.test(style)) l.underline = true;
+    if (/text-decoration(?:-line)?:\s*none/.test(style)) delete l.underline;
+    if (/font-variant(?:-caps)?:[^;]*\bsmall-caps/.test(style)) l.smallCaps = true;
+    if (/font-variant(?:-caps)?:\s*normal/.test(style)) delete l.smallCaps;
     let r = raise;
     if (tag === 'sup' || /vertical-align:\s*super/.test(style)) r = 'sup';
     else if (tag === 'sub' || /vertical-align:\s*sub/.test(style)) r = 'sub';
     else if (/vertical-align:\s*baseline/.test(style)) r = '';
-    for (const c of Array.from(e.childNodes)) walk(c, i, b, r);
+    for (const c of Array.from(e.childNodes)) walk(c, l, r);
   };
-  walk(el, false, false);
+  walk(el, {});
   if (out.length) {
     out[0].text = out[0].text.replace(/^\s+/, '');
     out[out.length - 1].text = out[out.length - 1].text.trimEnd();
@@ -224,13 +235,15 @@ function noteHolding(t: DocText, id: number): number | undefined {
   return undefined;
 }
 
-/** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order). */
+/** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order; one with a mark of its own isn't counted, and has the number of the one before). */
 function noteNumbers(t: DocText): Map<number, number> {
   const out = new Map<number, number>();
   let foot = 0, end = 0;
   for (const id of fieldOrder(t)) {
     const o = t.objects[id];
-    if (o?.kind === 'note' && !out.has(id)) out.set(id, o.end ? ++end : ++foot);
+    if (o?.kind !== 'note' || out.has(id)) continue;
+    if (o.mark) out.set(id, Math.max(1, o.end ? end : foot));
+    else out.set(id, o.end ? ++end : ++foot);
   }
   return out;
 }
@@ -325,7 +338,15 @@ export function citationFromCode(code: string, list: Reference[]): { list: Refer
     const rid = placeRef(refs, it.ref);
     // what Zotero says of the item now (a title corrected in Zotero shows here)
     const at = refs.findIndex((r) => r.id === rid);
-    if (at >= 0 && refs[at].live?.app === 'zotero' && it.ref.live?.item) refs[at] = { ...it.ref, id: rid, ...(refs[at].typed !== undefined ? { typed: refs[at].typed } : {}) };
+    const had = refs[at];
+    // (an item with none of a reference's details says nothing new of it)
+    if (had?.live?.app === 'zotero' && it.ref.live?.item && hasDetails(it.ref)) {
+      refs[at] = { ...it.ref, id: rid, ...(had.typed !== undefined ? { typed: had.typed } : {}) };
+      // (nor is one that doesn't say what it is another kind of reference)
+      if (!it.ref.live.item.type) refs[at].type = had.type;
+      // (an item with no title says only part of what it is: it fills in what it has, and empties nothing)
+      if (!it.ref.title && had.title) for (const [k, v] of Object.entries(had)) if (k !== 'live' && !it.ref[k as Exclude<keyof Reference, 'live'>]?.length) Object.assign(refs[at], { [k]: v });
+    }
     if (!ids.includes(rid)) ids.push(rid);
     if (Object.keys(it.extra).length) items[rid] = it.extra;
   }
@@ -383,6 +404,7 @@ class DocStore implements ZoteroStore {
     const cite: DocObject = { kind: 'cite', refs: [], live: { app: 'zotero', code: 'TEMP', text: PLACEHOLDER, for: '' } };
     if (note > 0) {
       // a note style: the citation in a new footnote (or endnote) at the caret
+      if (this.host.inCell?.()) throw new Error('This citation style puts citations in footnotes or endnotes, which go in the document\'s text: click in the text first (not in a table cell).');
       const t = this.t;
       const id = nextObjectId(t);
       this.host.change({ ...t, objects: { ...t.objects, [id]: cite } });
@@ -527,7 +549,7 @@ class DocStore implements ZoteroStore {
       for (const p of e.pieces) {
         runs.push({
           ...look, italic: p.italic || undefined, bold: p.bold || undefined, text: p.text,
-          ...(p.underline ? { underline: true } : {}), ...(p.sup ? { sup: true } : {}), ...(p.sub ? { sub: true } : {}), ...(p.link ? { link: p.link } : {}),
+          ...(p.underline ? { underline: true } : {}), ...(p.smallCaps ? { smallCaps: true } : {}), ...(p.sup ? { sup: true } : {}), ...(p.sub ? { sub: true } : {}), ...(p.link ? { link: p.link } : {}),
         });
       }
     });

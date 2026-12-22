@@ -41,7 +41,7 @@ import { zipEntryBytes } from '../io/ooxml';
 import { wellFormed } from '../links';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
-import { safeFilename } from './ids';
+import { fitStem, safeFilename } from './ids';
 import { baseName } from '../io/path-name';
 import { saveQuestionOpen } from '../io/save-question';
 import type { SiFolder } from './folder';
@@ -65,7 +65,7 @@ export function snapshotDocxName(title: string): string {
   // (a long title is cut at a word: Word can't open a file whose whole path is over 259 characters)
   if (t.length > TITLE_MOST) { t = t.slice(0, TITLE_MOST + 1); t = t.slice(0, t.lastIndexOf(' ') > TITLE_MOST / 2 ? t.lastIndexOf(' ') : TITLE_MOST).trim(); }
   const clean = t ? safeFilename(t) : '';
-  return clean && clean !== 'file' ? clean + SNAPSHOT_TAIL : SNAPSHOT_FALLBACK;
+  return clean && clean !== 'file' ? fitStem(clean, SNAPSHOT_TAIL) + SNAPSHOT_TAIL : SNAPSHOT_FALLBACK;
 }
 
 /** Whether a path in a project folder is a Word snapshot (one at the folder's top). */
@@ -105,7 +105,9 @@ export function snapshotNameOf(p: SiProject): string {
       const name = snapshotDocxName(stem);
       if (exact && name === stem + SNAPSHOT_TAIL) return name;
       const front = name.endsWith(SNAPSHOT_TAIL) ? name.slice(0, -SNAPSHOT_TAIL.length) : 'SI';
-      return `${front} ${nameMark(exact ? stem : base)}${SNAPSHOT_TAIL}`;
+      // (cut again to hold the mark, which makes the name longer)
+      const tail = ` ${nameMark(exact ? stem : base)}${SNAPSHOT_TAIL}`;
+      return fitStem(front, tail) + tail;
     }
   }
   return snapshotDocxName(p.title);
@@ -298,7 +300,7 @@ export class SnapshotKeeper {
   /**
    * Where projects closed without their changes left a snapshot that may be behind what was saved
    * (saved changes were waiting for the timer): their snapshot is made again once they are next
-   * opened, from what was saved, as the project then reads it.
+   * opened, from what was saved, as the project then reads it. By folder and snapshot name: project files can share a folder.
    */
   private dueOnOpen = new Set<string>();
 
@@ -345,7 +347,7 @@ export class SnapshotKeeper {
     const s = this.state(p);
     if (p.readOnly) return;
     const where = snapshotFolder(p).where;
-    const due = this.dueOnOpen.delete(where);
+    const due = this.dueOnOpen.delete(`${where}\n${snapshotNameOf(p)}`);
     const there = await snapshotFolder(p).exists(snapshotNameOf(p)).catch(() => true);
     if ((!there || due) && s.gen === s.done) { s.gen++; this.arm(p, s); }
   }
@@ -490,7 +492,7 @@ export class SnapshotKeeper {
       if (!keep) {
         s.discard = true;
         if (s.running) await s.running.catch(() => {});
-        if (s.gen !== s.done && !p.readOnly) this.dueOnOpen.add(snapshotFolder(p).where);
+        if (s.gen !== s.done && !p.readOnly) this.dueOnOpen.add(`${snapshotFolder(p).where}\n${snapshotNameOf(p)}`);
         return 'up-to-date';
       }
       let out: SnapshotOutcome = s.gen !== s.done || s.waiting || s.running ? await this.snapshot(p, 'close') : 'up-to-date';

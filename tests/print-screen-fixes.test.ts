@@ -199,4 +199,14 @@ describe('printing a spreadsheet', () => {
     // (sizes taken for a sheet stay that sheet's)
     expect(other.col(0)).not.toBe(v.sizesNow().col(0));
   });
+  it('measures text that runs on over the cells beside it in its own sheet, however late its pages are made', () => {
+    stubBrowser();
+    const { mode, wb } = rig(['One', 'Two']);
+    const deps = (mode as unknown as { view: { asSheet<T>(i: number, fn: () => T): T }; printDeps(): { textWidth(r: number, c: number): number } });
+    vi.spyOn(mode.view, 'runningWidth').mockImplementation(() => wb.active);
+    const one = deps.printDeps(), two = deps.view.asSheet(1, () => deps.printDeps());
+    expect([one.textWidth(0, 0), two.textWidth(0, 0)]).toEqual([0, 1]);
+    wb.active = 1;
+    expect([one.textWidth(0, 0), two.textWidth(0, 0)]).toEqual([0, 1]);
+  });
 });

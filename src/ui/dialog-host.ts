@@ -17,7 +17,12 @@ export function showDialog(d: HTMLDialogElement): void {
   if (h?.isConnected) {
     d.classList.add('embedded');
     h.replaceChildren(d);
-    if (!d.open) d.show();
+    // (a page takes no focus as it opens: the keys stay in Find a setting, on the page's name or on
+    // Apply. Opened by its attribute, as show() would focus the page's first box and scroll it into
+    // view: the page starts at its top)
+    if (!d.open) d.setAttribute('open', '');
+    // (the keys were on something of the page before, now gone: they go to the Settings window)
+    if (!document.activeElement || document.activeElement === document.body) h.closest('dialog')?.focus({ preventScroll: true });
     return;
   }
   if (d.classList.contains('embedded')) {

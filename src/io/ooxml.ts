@@ -3,6 +3,7 @@
 
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { cfbPeek, isCfb } from './cfb';
+import { odfMimetype } from './odf-mime';
 import { withoutDoctype, nestedDeeperThan, partNestingLimit, partTooDeep, PartRefused } from './xml';
 import { cxStereoGroups, stereoAtoms } from '../chem/namer';
 
@@ -42,6 +43,7 @@ export const NS = {
   p: 'http://schemas.openxmlformats.org/presentationml/2006/main',
   rels: 'http://schemas.openxmlformats.org/package/2006/relationships',
   ct: 'http://schemas.openxmlformats.org/package/2006/content-types',
+  inkml: 'http://www.w3.org/2003/InkML',
 };
 
 /** Relationship types. */
@@ -327,17 +329,21 @@ const BIFF_LOOK = 64 * 1024;
  */
 export function odfWithPassword(bytes: Uint8Array): boolean {
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return false;
-  const head = new TextDecoder('latin1').decode(bytes.subarray(30, 120));
-  if (!head.startsWith('mimetypeapplication/vnd.oasis.opendocument.')) return false;
+  // (the first entry's media type, found past its name and any extra field; a file whose `mimetype` is not its first
+  // entry, as a zip program may rewrite it, has it looked up by name below)
+  const first = odfMimetype(bytes);
+  if (first !== null && !first.startsWith('application/vnd.oasis.opendocument.')) return false;
   try {
-    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked; and only the first one listed,
-    // as a damaged zip can list the same name many times)
-    let seen = false;
+    // (a manifest is a few kilobytes: one stated as more than 4 MB is not unpacked, nor a `mimetype` of more than 1 KB;
+    // and only the first one listed of each, as a damaged zip can list the same name many times)
+    const seen = new Set<string>();
     const files = unzipSync(bytes, { filter: (f) => {
-      if (seen || f.name !== 'META-INF/manifest.xml') return false;
-      seen = true;
-      return zipEntryBytes(f) < 4 * 1024 * 1024;
+      const wanted = f.name === 'META-INF/manifest.xml' ? 4 * 1024 * 1024 : f.name === 'mimetype' && first === null ? 1024 : 0;
+      if (!wanted || seen.has(f.name)) return false;
+      seen.add(f.name);
+      return zipEntryBytes(f) < wanted;
     } });
+    if (first === null && !(files.mimetype && strFromU8(files.mimetype).startsWith('application/vnd.oasis.opendocument.'))) return false;
     const m = files['META-INF/manifest.xml'];
     return !!m && strFromU8(m).includes('encryption-data');
   } catch { return false; /* a damaged zip: its own reader says so */ }
@@ -610,6 +616,9 @@ export function kids(el: Element | null | undefined, name?: string): Element[] {
   for (let c = el.firstElementChild; c; c = c.nextElementSibling) if (!name || c.localName === name) out.push(c);
   return out;
 }
+
+/** A formula's or reference's text in a file, without a leading = (Excel writes none; some other programs do: ECMA-376 part 1, 18.3.1.40). */
+export const bareFormula = (text: string | null | undefined): string => (text ?? '').replace(/^\s*=/, '');
 
 /** The first child element with a local name, following a path of names. */
 export function kid(el: Element | null | undefined, ...path: string[]): Element | null {

@@ -1,4 +1,4 @@
-Fixed: Print Selection in a document keeps its footnotes, and page numbers and cross-references read as they do in the whole document. With Print Markup off, a cross-reference no longer includes deleted text.
+Fixed: Print Selection in a document keeps its footnotes, and page numbers and cross-references read as they do in the whole document.
 Fixed: Printing the outline leaves out titles and text hidden in the Selection Pane.
 Fixed: Print Current Page prints the page the cursor is on in Draft, Web Layout and Outline, and a blank page of a drawing when that is the one in view.
 Fixed: Changing a setting while a printout is being prepared no longer changes that printout.

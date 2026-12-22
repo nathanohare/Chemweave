@@ -3,12 +3,13 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect, boundSweep } from './geom';
+import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint, paintedBox } from './objects';
+import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
 import type { TorsionData } from './design/torsion';
@@ -17,10 +18,11 @@ import type { CdObject } from './io/chemdraw-objects';
 import type { DiagramData } from './design/diagrams';
 import type { SmartData } from './chem/smart-scheme';
 import type { ChartBox } from './sheet/chart-box';
-import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
+import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, metalBondRoom, negativeChargeSite, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
-import { layoutText, PPT_SINGLE } from './text/layout';
+import { labelCharge } from './label-charge';
+import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
 
@@ -151,10 +153,11 @@ export interface Atom {
   /**
    * A ChemDraw label's own inner fragment (what the label stands for, as ChemDraw expands it), kept
    * as the file had it so a copy back to ChemDraw keeps it while the label is unchanged: the label
-   * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, and where the
-   * atom was then (the fragment moves with it).
+   * it belongs to, the node's NodeType (and GenericNickname), the fragment's XML, where the
+   * atom was then (the fragment moves with it), and the atom's isotope and radical then (one
+   * changed here since is changed in the fragment too).
    */
-  cdxInner?: { label: string; type: string; nick?: string; xml: string; x?: number; y?: number };
+  cdxInner?: { label: string; type: string; nick?: string; xml: string; charge?: number; x?: number; y?: number; isotope?: number; radical?: Atom['radical'] };
   /**
    * Alt text for the whole structure this atom is in (Alt Text…), for people who can't see it:
    * kept on one of its atoms (see accessibility.ts). Saved as the description of the structure's
@@ -314,6 +317,36 @@ function ringCarbonLabel(g: MiniGraph | null, drawn: number): boolean {
 }
 
 /**
+ * The charge on a ring's carbon itself, plain or labeled: its own, one typed in its label (CH−, CMe−),
+ * or one given to the whole label that no other atom of it takes: C, CMe or CNH2 with a −, whose
+ * hydrogens are written, not CCO2 with one, whose carboxylate takes it (negativeChargeSite). 0 for
+ * any atom but carbon, for a contracted group, and for a carbon with no p orbital free for the ring
+ * (CH2, CMe2).
+ */
+export function ringCarbonCharge(a: Atom): number {
+  if (a.z !== 6) return 0;
+  if (!a.label) return a.charge;
+  const g = a.group ? null : atomLabelGraph(a, 3), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.z !== 6) return 0;
+  if (g.bonds.reduce((n, b) => n + (b.a === 0 || b.b === 0 ? b.order : 0), head.hCount ?? 0) > 1) return 0;
+  if (!a.charge || labelCharge(a.label)) return head.charge;
+  // (its ring bonds, one of them double: the writer's count)
+  const used = g.atoms.map((_, i) => (i ? 0 : 3));
+  for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+  // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
+  const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+}
+
+/**
+ * Whether the charge given to a labeled atom is its ring carbon's, a cyclopentadienide's, however the
+ * ring is drawn (a circle or double bonds), for the molfile writer, a group's SMILES and Expand Label.
+ */
+export function labelChargeOnRing(doc: Doc, a: Atom): boolean {
+  return !!a.label && a.charge < 0 && doc.inOddAromaticRing(a.id) && ringCarbonCharge(a) === a.charge;
+}
+
+/**
  * Which ring N (or P) atoms drawn between two aromatic (1½) bonds carry an H, for the aromatic
  * ring system holding `start` (its atoms joined by counted 1½ bonds between non-metals): true for
  * each such N with one (pyrrole's, indole's N1), false for one without (pyridine's, imidazole's
@@ -414,6 +447,16 @@ export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (E
   };
 }
 
+/** On copies of bonds (`ids`: each bond of `from` to its copy), the bonds a file said each one crosses are their own copies. */
+export function copyCrossing(doc: Doc, from: Iterable<Bond>, ids: ReadonlyMap<number, number>): void {
+  for (const b of from) {
+    const to = ids.get(b.id);
+    if (to === undefined || !b.crossing) continue;
+    const crossing = b.crossing.map((x) => ids.get(x)).filter((x): x is number => x !== undefined);
+    doc.updateBond(to, { crossing: crossing.length ? crossing : undefined });
+  }
+}
+
 /** An enhanced stereo label as drawn: abs, &1, or1. */
 export function enhancedText(e: EnhancedStereo): string {
   return e.type === 'abs' ? 'abs' : e.type === 'and' ? `&${e.group ?? 1}` : `or${e.group ?? 1}`;
@@ -461,17 +504,26 @@ export interface StereoInfo {
   undecided?(kind: 'a' | 'b', id: number): boolean;
   /** True while what the rules work out is what they first worked out for it: its structure hasn't changed since. */
   asFirst?(kind: 'a' | 'b', id: number): boolean;
+  /** What the rules first worked out for a label from ChemDraw's file that has been asked about (asFirst); undefined when nothing was. */
+  firstOf?(kind: 'a' | 'b', id: number): string | null | undefined;
   /** Changes whenever a label does. */
   readonly version?: number;
+  /** False while labels shown are still being worked out (chem/off-screen-stereo.ts). */
+  readonly settled?: boolean;
 }
 
 /**
  * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
  * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
- * live, and are swapped for another tab's when one comes to the front). Null for null.
+ * live, and are swapped for another tab's when one comes to the front). Null for null, and while
+ * the labels are still being worked out: the copy then has its own worked out. Not with `passing`,
+ * for a copy drawn at once and let go (a moving part, a frame of a turn): it is given what is known
+ * and never asks the engine itself, and whoever draws it does so again once more is known.
  */
-export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>, passing = false): StereoInfo | null {
   if (!info) return null;
+  // (nothing asked of the engine for it: nothing to keep)
+  if (!passing && (info.settled === false || (info.settled && !info.version))) return null;
   type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
   const keep = (kind: 'a' | 'b', id: number): Kept => ({
     label: kind === 'a' ? info.atom(id) : info.bond(id),
@@ -489,6 +541,25 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
     ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
     version: info.version ?? 0,
   };
+}
+
+/**
+ * Give `out`, a copy of part of a drawing with the same ids, the labels of the drawing as they are now.
+ * Where they are still being worked out the copy has its own worked out (frozenStereo), and is told what the
+ * rules first said of the labels from ChemDraw's file: one whose structure was edited since is not the file's any more.
+ */
+export function carryStereo(out: Doc, info: StereoInfo | null): void {
+  out.stereo = frozenStereo(info, out.atoms.keys(), out.bonds.keys());
+  if (out.ownsStereo || !info?.firstOf) return;
+  const first = new Map<string, string | null>();
+  const add = (kind: 'a' | 'b', x: { id: number; stereoLabel?: StereoLabel }) => {
+    if (!x.stereoLabel?.fromFile || x.stereoLabel.manual) return;
+    const l = info.firstOf!(kind, x.id);
+    if (l !== undefined) first.set(kind + x.id, l);
+  };
+  for (const a of out.atoms.values()) add('a', a);
+  for (const b of out.bonds.values()) add('b', b);
+  if (first.size) out.firstLabels = first;
 }
 
 export interface Bond {
@@ -702,6 +773,37 @@ export function captionBase(style: { captionFont: string }): TextBase | undefine
   const f = style.captionFont?.trim();
   return f && !/^arial$/i.test(f) ? { font: f } : undefined;
 }
+
+/** How wide text is, for putting it in the middle or at the bottom of its box: the app gives its own fonts' widths (measureText); Arial's otherwise. */
+let boxMeasure: Measure = (t, s, _f, st) => arialWidth(t, s, st.includes('bold'));
+export const setBoxMeasure = (m: Measure): void => { boxMeasure = m; };
+
+/** How far below its box's top a caption's first baseline goes (see InBox): the text laid out as slides lay it out, `base` its placeholder's look. */
+export function inBoxDy(c: Omit<Caption, 'id'>, at: BoxText, base: TextBase | undefined, size: number): number {
+  // (with no text, where its first line will be)
+  const text = c.runs.some((r) => r.text) ? c.runs : [{ text: 'X' }];
+  const lay = layoutText({ ...c, runs: applyBase(text, base), single: PPT_SINGLE }, base?.size ?? size, boxMeasure);
+  const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : base?.size ?? size;
+  const spare = (c.boxH ?? 0) - at.t - at.b - (lay.box.y2 - lay.box.y1);
+  return at.t + (at.anchor === 'ctr' ? spare / 2 : at.anchor === 'b' ? spare : 0) + PPT_ASCENT * first;
+}
+
+/** What a change to a caption must hold for its text to be put in its box again. */
+const IN_BOX_KEYS = ['runs', 'paras', 'wrap', 'boxH', 'fit', 'cols', 'colGap', 'lineHeight', 'lineSpacing', 'inBox'] as const;
+
+/** A caption with its text put where it goes in its box (InBox), the box where it is. */
+export function putInBox<C extends Omit<Caption, 'id'>>(c: C, base: TextBase | undefined, size: number): C {
+  if (!c.inBox || c.boxH === undefined) return c;
+  const dy = inBoxDy(c, c.inBox, base, size);
+  const by = dy - c.inBox.dy;
+  if (Math.abs(by) < 1e-6) return c;
+  // (turned text: along the box's own side, as it turns about its start)
+  const a = ((c.rot ?? 0) * Math.PI) / 180;
+  return { ...c, x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: { ...c.inBox, dy } };
+}
+
+/** A box's margins made bigger or smaller with it. */
+export const scaleInBox = (b: InBox, k: number): InBox => ({ ...b, l: b.l * k, t: b.t * k, r: b.r * k, b: b.b * k, dy: b.dy * k });
 
 export function applyBase(runs: TextRun[], base: TextBase | undefined): TextRun[] {
   if (!base) return runs;
@@ -969,7 +1071,19 @@ export interface Caption {
    * text) while the box's width, height, fit, direction and turn are unchanged here.
    */
   pbox?: string;
+  /** Slides: where the text sits in its box of height boxH, as PowerPoint puts it there; left out, the text starts at the box's top left corner. */
+  inBox?: InBox;
 }
+
+/** A PowerPoint text box's margins, in points, and which way its text is lined up in it, up and down (Top when left out). */
+export interface BoxText { l: number; t: number; r: number; b: number; anchor?: 'ctr' | 'b' }
+
+/**
+ * Text in a PowerPoint box: `x` and `wrap` of the caption are inside the left and right margins, and
+ * its first baseline is `dy` below the box's top. Text in the middle or at the bottom of its box is
+ * put there again whenever it, or its box, changes (Doc.updateCaption); the box stays where it is.
+ */
+export interface InBox extends BoxText { dy: number }
 
 /**
  * The shape of a highlight: discs and round-ended bands (round), or straight bands with sharp
@@ -1743,8 +1857,12 @@ export interface TableCell {
   rowSpan?: number;
   /** The cell's background colour (Word's shading; on slides, over the table style's own). */
   fill?: string;
+  /** Slides and drawings: the cell shows no fill where its table style gives one (PowerPoint's Shading ▸ No Fill). */
+  noFill?: true;
   /** Documents: where the text sits up and down in a cell taller than it (top when left out). */
   valign?: 'center' | 'bottom';
+  /** Documents: the way its text runs in Word (w:textDirection), kept for Word; shown across here. */
+  textDir?: 'tbRl' | 'btLr' | 'lrTbV' | 'tbRlV' | 'tbLrV';
   /** Drawings: room kept at the top of the cell for a structure dropped into it (its width and height, in points). */
   fig?: { w: number; h: number };
   /** Documents: the cell's own borders (Word's cell borders), over the table style's. */
@@ -1820,6 +1938,8 @@ export interface TableData {
    * see deck/table-styles.ts); in documents Word's, by its style id (document/table-styles.ts).
    */
   style?: string;
+  /** Slides and drawings: the color of a PowerPoint `style`, #rrggbb, where its deck's theme gives it another than Office's own. */
+  styleColor?: string;
   /** Which parts the style picks out (PowerPoint's and Word's Table Style Options). */
   look?: TableLook;
   /** Documents: the margins of every cell (Word's default cell margins), when not the standard ones. */
@@ -1940,8 +2060,16 @@ const GUIDES_ENTRY = 2;
 type DocGuides = import('./editor/guides').CanvasGuides | null;
 /** The undo entry ('y' kind) that holds the ChemDraw objects kept with the drawing (Doc.kept). */
 const KEPT_ENTRY = 3;
-type KeptObject = { xml: string; refs: Record<string, string> };
-const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+type KeptObject = { xml: string; refs: Record<string, string>; ole?: number };
+const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ ...x, refs: { ...x.refs } }));
+
+/** The kept ChemDraw objects in data from a file or the clipboard: text and names as text, anything else left out. */
+export function soundKept(raw: unknown): KeptObject[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((k): k is KeptObject => !!k && typeof k === 'object' && typeof k.xml === 'string'
+    && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'))
+    .map((k) => ({ xml: k.xml, refs: { ...k.refs }, ...(Number.isSafeInteger(k.ole) ? { ole: k.ole } : {}) }));
+}
 /** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
 const keptKeyCache = new WeakMap<KeptObject, string>();
 /** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
@@ -2000,7 +2128,7 @@ export const keptElementId = (xml: string): string | null => /^\s*<[\w:]+[^>]*?\
 export interface AtomWatch { ids: Set<number>; all: boolean }
 
 /** Everything in a drawing, as plain lists (see Doc.contents). */
-export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
+export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[]; kept?: KeptObject[] }
 
 /** What a torsional energy chart was called before it was a chart. */
 const OLD_TORSION_NAME = 'Torsional energy diagram';
@@ -2014,8 +2142,17 @@ export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
   for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
 }
 
+/** Frame.speciesAtoms with each atom's new number (`to`); one with none is 0, so the others keep their places in the list. */
+export const mapSpeciesAtoms = (species: number[][], to: (id: number) => number | undefined): number[][] =>
+  species.map((ids) => (Array.isArray(ids) ? ids.map((id) => (id ? to(id) ?? 0 : 0)) : []));
+
 export interface Frame {
   atoms: number[];
+  /**
+   * An energy diagram's drawn species, in drawing order: the atom made for each atom of the species' stored
+   * structure, in that structure's order, 0 for one no longer there. The next redraw finds the species by it.
+   */
+  speciesAtoms?: number[][];
   captions: number[];
   arrows: number[];
   shapes: number[];
@@ -2040,6 +2177,9 @@ const CELL = 12; // spatial grid cell size in points
  * (Doc.bondsNear, Doc.longBonds): a search round a point looks only this far for a bond's atoms.
  */
 export const LONG_BOND = 200;
+
+/** Whether a range of grid cells can be gone through one by one: past 2^53 a cell's number plus one is the same number (a file's huge coordinate), so it never ends. */
+const cellsCount = (...cells: number[]): boolean => cells.every((c) => Math.abs(c) < 2 ** 50);
 
 function cellKey(cx: number, cy: number): number {
   return cx * 100003 + cy; // cx, cy stay well inside ±1e5 for any real drawing
@@ -2068,17 +2208,29 @@ export class Doc {
    * ChemDraw objects this program doesn't show but keeps for writing back (plain bracketed groups,
    * chemical properties): each one's XML, and which of the drawing's things ("a12", "s5") the
    * ids in it named, so a writer can point them at those things again. A structure (fragment) is
-   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts).
+   * named by its atoms as "frag:a12,a13" (src/io/kept-refs.ts). One that names nothing, read in a
+   * ChemDraw object from PowerPoint, says which object it goes with (`ole`, that object's OleMark id).
    */
-  kept: { xml: string; refs: Record<string, string> }[] = [];
-  /** Live R/S and E/Z labels from the chemistry engine (not saved, not undone). */
-  stereo: StereoInfo | null = null;
+  kept: KeptObject[] = [];
+  /**
+   * R/S and E/Z labels from the chemistry engine (not saved, not undone): the window's drawing has
+   * live ones, a copy the ones it was made with, and any other drawing (a slide not showing, a
+   * document's figure, a cell's structure) those `offScreenStereo` gives, set where there is an engine.
+   */
+  get stereo(): StereoInfo | null { return this.ownStereo ?? Doc.offScreenStereo?.(this) ?? null; }
+  set stereo(info: StereoInfo | null) { this.ownStereo = info; }
+  private ownStereo: StereoInfo | null = null;
+  /** It has labels of its own, not the ones `offScreenStereo` gives. */
+  get ownsStereo(): boolean { return !!this.ownStereo; }
+  /** For a copy whose labels are still to be worked out: what the rules first said of its labels from ChemDraw's file, by 'a' or 'b' and the id (carryStereo). */
+  firstLabels: ReadonlyMap<string, string | null> | null = null;
+  static offScreenStereo: ((doc: Doc) => StereoInfo) | null = null;
   /** Formatting of placeholder text by kind (from a slide master); null outside slides. */
   textStyles: Partial<Record<Placeholder, TextBase>> | null = null;
   /** Called each time an undoable change is recorded (a slide deck keeps one history across its slides). */
   onCommit: (() => void) | null = null;
   /** Called when amend() adds to the last step instead of making a new one. */
-  onAmend: (() => void) | null = null;
+  onAmend: ((keptRedo: boolean) => void) | null = null;
   /** Called when the newest step is taken back as if never made (dropStep), for a listener counting steps. */
   onDrop: (() => void) | null = null;
   /**
@@ -2105,6 +2257,8 @@ export class Doc {
    * different drawing.
    */
   restores = 0;
+  /** `version` with `restores`: what a memo of something worked out from the drawing is kept by, never the same for two different drawings here. */
+  get stamp(): string { return `${this.version}/${this.restores}`; }
   /** Changes joined to the last undo step (amend), for Developer ▸ Command Log. */
   amends = 0;
   /** Atoms and bonds changed since the renderer last looked (it caches layout per atom and bond). */
@@ -2149,6 +2303,16 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The text of each caption the last step changed, before it and after it (a slide's animations of single paragraphs follow it). */
+  lastTexts(): Map<number, { was: TextRun[]; now: TextRun[] }> {
+    const out = new Map<number, { was: TextRun[]; now: TextRun[] }>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    for (const [key, was] of step?.before ?? []) {
+      const now = key[0] === 'c' ? step.after.get(key) : null;
+      if (was && now) out.set(Number(key.slice(1)), { was: (was as Caption).runs, now: (now as Caption).runs });
+    }
+    return out;
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
@@ -2271,8 +2435,10 @@ export class Doc {
    * Changes worked out after the last step finished (a caption's masses, from the chemistry
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
+   * `derived`: text worked out from the drawing (a caption's masses), never a change of the
+   * person's: what was undone can still be redone, and with no step to join it makes none.
    */
-  amend(label: string, fn: () => void, onto?: object): void {
+  amend(label: string, fn: () => void, onto?: object, derived = false): void {
     if (this.tx) { fn(); return; }
     // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
     // coordinators #932, from #916)
@@ -2290,19 +2456,25 @@ export class Doc {
     }
     if (!tx.before.size) return;
     // a change made after an undo: what was undone can't be redone over it any more (as commit does)
-    this.redoStack.length = 0;
-    if (!last) {
+    if (derived) {
+      // (the next step to redo that changes the same things starts from them as they are now, so
+      // undoing it again brings back this text, not the one before it)
+      for (const key of tx.before.keys()) {
+        for (let i = this.redoStack.length - 1; i >= 0; i--) if (this.redoStack[i].before.has(key)) { this.redoStack[i].before.set(key, this.snapshot(key)); break; }
+      }
+    } else this.redoStack.length = 0;
+    if (!last && !derived) {
       for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
       this.undoStack.push(tx);
       this.onCommit?.();
     } else {
-      for (const [key, was] of tx.before) {
+      if (last) for (const [key, was] of tx.before) {
         if (!last.before.has(key)) last.before.set(key, was);
         last.after.set(key, this.snapshot(key));
       }
       // no new step: a listener counting steps (Slides' undo across slides) must not count one
       this.amends++;
-      this.onAmend?.();
+      this.onAmend?.(derived);
     }
   }
 
@@ -2339,6 +2511,10 @@ export class Doc {
   get inStep(): boolean { return !!this.tx; }
   canUndo(): boolean { return this.undoStack.length > 0; }
   canRedo(): boolean { return this.redoStack.length > 0; }
+  /** Does a step that can be redone change any of these things (keys such as "a12")? */
+  redoHolds(keys: readonly string[]): boolean {
+    return this.redoStack.some((e) => keys.some((k) => e.before.has(k) || e.after.has(k)));
+  }
   /** The name of the step Undo (or Redo) would take back, such as "Add Ring" ('' with none). */
   get undoLabel(): string { return this.undoStack[this.undoStack.length - 1]?.label ?? ''; }
   get redoLabel(): string { return this.redoStack[this.redoStack.length - 1]?.label ?? ''; }
@@ -2503,7 +2679,7 @@ export class Doc {
     } else {
       // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out):
       // all it paints, as the renderer finds what to draw in a tile (paintedBox)
-      const b = paintedBox(e as Shape);
+      const b = paintedBox(e as Shape, this.style.lineWidth);
       this.dirtyRects.push({ x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: b.y2 + 4 });
     }
   }
@@ -2668,6 +2844,10 @@ export class Doc {
     const c0x = Math.floor((p.x - r) / CELL), c1x = Math.floor((p.x + r) / CELL);
     const c0y = Math.floor((p.y - r) / CELL), c1y = Math.floor((p.y + r) / CELL);
     const r2 = r * r;
+    if (!cellsCount(c0x, c1x, c0y, c1y)) {
+      for (const a of this.atoms.values()) if ((a.x - p.x) ** 2 + (a.y - p.y) ** 2 <= r2) out.push(a);
+      return out;
+    }
     for (let cx = c0x; cx <= c1x; cx++) {
       for (let cy = c0y; cy <= c1y; cy++) {
         const l = this.grid.get(cellKey(cx, cy));
@@ -2687,7 +2867,7 @@ export class Doc {
     const out: Atom[] = [];
     const c0x = Math.floor(r.x1 / CELL), c1x = Math.floor(r.x2 / CELL);
     const c0y = Math.floor(r.y1 / CELL), c1y = Math.floor(r.y2 / CELL);
-    if ((c1x - c0x + 1) * (c1y - c0y + 1) > this.grid.size * 2) {
+    if ((c1x - c0x + 1) * (c1y - c0y + 1) > this.grid.size * 2 || !cellsCount(c0x, c1x, c0y, c1y)) {
       for (const a of this.atoms.values()) if (a.x >= r.x1 && a.x <= r.x2 && a.y >= r.y1 && a.y <= r.y2) out.push(a);
       return out;
     }
@@ -2845,8 +3025,8 @@ export class Doc {
    * changes the bond's E or Z, as the picture shows. Depths kept from a turn, or from a chair or
    * boat beside it, would still say the old one where the molfile reads E or Z from depths (the
    * bond seen nearly edge-on, or beside a chair or boat: keepDepthDoubles), so the moved neighbour's
-   * depth is set to the nearest that reads the other way round in 3-D too (a later turn keeps it),
-   * or dropped (the picture then decides) where none does. Review of #795.
+   * depth is set to agree with the picture in 3-D too, or dropped with its 3-D position when
+   * no depth within reach agrees. Review of #795.
    */
   private recheckDepthDoubles(doubles: { bond: number; four: number[]; was: [number, number, number][] }[], moved: Set<number>): void {
     // cis (1) or trans (−1) as the picture shows it: the two neighbours on one side of the bond's line or not
@@ -2861,6 +3041,10 @@ export class Doc {
       const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
       const p0 = picture(was), p1 = picture(now);
       if (!p0 || !p1 || p0 === p1) continue;
+      // (nearly in line with the bond, as all are seen edge-on, the picture shows no side: a nudge there changes nothing)
+      const off = (n: number) => Math.abs((now[1][0] - now[0][0]) * (now[n][1] - now[0][1]) - (now[1][1] - now[0][1]) * (now[n][0] - now[0][0])) / (Math.hypot(now[1][0] - now[0][0], now[1][1] - now[0][1]) || 1);
+      const [o1, o2] = [off(2), off(3)].sort((a, b) => a - b).map((d) => d / (this.style.bondLength || 14.4));
+      if (o2 < 0.1 || (o1 < 0.05 && o2 < 0.25)) continue;
       // (E or Z as the picture now shows it)
       const want = p1;
       // the neighbour to set: one that moved (or the first)
@@ -2868,17 +3052,24 @@ export class Doc {
       const L = Math.hypot(was[1][0] - was[0][0], was[1][1] - was[0][1], was[1][2] - was[0][2]) || 1;
       // (the depth nearest the one that puts it in the plane of the bond and the other end's
       // neighbour, so a flat alkene stays flat and a later turn's picture shows what its depths
-      // say; within two bonds of where it was)
+      // say; prefer a change within two bonds of where it was)
       const [e, f, o] = k === 2 ? [now[0], now[1], now[3]] : [now[1], now[0], now[2]];
       const ax = [f[0] - e[0], f[1] - e[1], f[2] - e[2]], ov = [o[0] - e[0], o[1] - e[1], o[2] - e[2]];
       const nrm = [ax[1] * ov[2] - ax[2] * ov[1], ax[2] * ov[0] - ax[0] * ov[2], ax[0] * ov[1] - ax[1] * ov[0]];
       const z0 = now[k][2];
-      const flat = Math.abs(nrm[2]) > 0.05 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
+      const flat = Math.abs(nrm[2]) > 1e-9 * Math.hypot(...nrm) ? e[2] - (nrm[0] * (now[k][0] - e[0]) + nrm[1] * (now[k][1] - e[1])) / nrm[2] : z0;
       const zs = [flat, z0];
       for (let j = 1; j <= 40; j++) zs.push(z0 + j * L / 20, z0 - j * L / 20);
       const near = zs.filter((z) => Math.abs(z - z0) <= 2 * L).sort((p, q) => Math.abs(p - flat) - Math.abs(q - flat));
+      // A foreshortened bond can need a larger change to reach its plane. Nearly edge-on,
+      // the intersection can be arbitrarily far away, so bound this last try as well.
+      if (Number.isFinite(flat) && Math.abs(flat - z0) <= 8 * L && !near.includes(flat)) near.push(flat);
       const best = near.find((z) => read(now.map((v, i) => (i === k ? [v[0], v[1], z] as [number, number, number] : v))) === want);
-      if (best !== now[k][2]) this.updateAtom(four[k], { depth: best });
+      if (best === undefined) this.updateAtom(four[k], { depth: undefined, xyz: undefined });
+      else if (best !== z0) {
+        const a = at[k]!;
+        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
+      }
     }
   }
 
@@ -2963,7 +3154,20 @@ export class Doc {
     const c = this.captions.get(id);
     if (!c) return;
     this.touch('c', id);
-    this.rawSet('c', id, { ...c, ...patch, id });
+    const next: Caption = { ...c, ...patch, id };
+    this.rawSet('c', id, next.inBox && IN_BOX_KEYS.some((k) => k in patch) ? this.inItsBox(next) : next);
+  }
+
+  private inItsBox(c: Caption): Caption {
+    return putInBox(c, c.ph ? this.textStyles?.[c.ph] : undefined, this.style.captionSize);
+  }
+
+  /** The slide's text styles changed (the slide master's): text in the middle or at the bottom of its box is put there again. Not an undo step of its own. */
+  settleText(): void {
+    for (const c of [...this.captions.values()]) {
+      const next = c.ph ? this.inItsBox(c) : c;
+      if (next !== c) this.rawSet('c', c.id, next);
+    }
   }
 
   removeCaption(id: number): void {
@@ -2984,7 +3188,9 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
+    // (a new curve is no longer the arc of an ellipse the last one was, unless it comes with its own)
+    const reshaped = 'bez' in patch && patch.bez !== a.bez && !('ellipse' in patch) && a.ellipse;
+    this.rawSet('r', id, arcInBounds({ ...a, ...patch, ...(reshaped ? { ellipse: undefined } : {}), id }));
   }
 
   removeArrow(id: number): void {
@@ -3005,7 +3211,7 @@ export class Doc {
     const s = this.shapes.get(id);
     if (!s) return;
     this.touch('s', id);
-    this.rawSet('s', id, { ...s, ...patch, id });
+    this.rawSet('s', id, { ...s, ...inkPatch(s, patch), id });
     this.followGlue(id);
   }
 
@@ -3089,12 +3295,14 @@ export class Doc {
     return {
       atoms: [...this.atoms.values()].map(clone), bonds: [...this.bonds.values()].map(clone), captions: [...this.captions.values()].map(clone),
       arrows: [...this.arrows.values()].map(clone), shapes: [...this.shapes.values()].map(clone),
+      ...(this.kept.length ? { kept: copyKept(this.kept) } : {}),
     };
   }
 
   /** Put back what `contents` copied, outside the undo history (the slide deck's own history does this). */
   restoreContents(c: Contents): void {
     this.bulk(() => {
+      this.kept = soundKept(c.kept);
       for (const id of [...this.bonds.keys()]) this.rawSet('b', id, null);
       for (const id of [...this.atoms.keys()]) this.rawSet('a', id, null);
       for (const k of ['c', 'r', 's'] as const) for (const id of [...this.mapOf(k).keys()]) this.rawSet(k, id, null);
@@ -3170,8 +3378,9 @@ export class Doc {
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
     // 2-thienyl anion's (its S brings the lone pair), keeps a double bond. A single 1.5 bond still counts in full.
-    if (a && !a.label && (aromaticCarbonIon(a.z, a.charge, aromatic) && this.inOddAromaticRing(atomId)
-      || aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
+    // (a carbon labeled with its H or a group counts as the plain one does)
+    if (a && (aromatic >= 2 && aromaticCarbonIon(a.z, ringCarbonCharge(a), aromatic) && this.inOddAromaticRing(atomId)
+      || !a.label && aromatic === 2 && !a.charge && AROMATIC_CHALCOGENS.has(a.z))) own -= aromatic / 2;
     // so does a ring N between two aromatic bonds that has an H in a Kekulé structure of its ring
     // system (pyrrole's, indole's), not one that has a double bond (pyridine's, imidazole's N3)
     else if (a && aromatic === 2 && own === 3 && !toMetal && !rad && !a.label && !a.charge && (a.z === 7 || a.z === 15) && this.hasRingNH(atomId)) own -= 1;
@@ -3428,7 +3637,8 @@ export class Doc {
 
   /**
    * The room a caption takes, as bounds() counts it: its text measured (every line of it), at
-   * least the stored width when it has one.
+   * least the stored width when it has one (a file's; text made bigger since runs past it). Turned
+   * text: the box round it as it is turned.
    */
   captionExtent(c: Caption): Rect {
     // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
@@ -3441,7 +3651,8 @@ export class Doc {
     }
     const b = memo.box;
     const bottom = Math.max(c.y + 4, c.y + b.y2, c.fit && c.boxH ? c.y + b.y1 + c.boxH : -Infinity);
-    return { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + (c.width === undefined ? b.x2 : c.width), y2: bottom };
+    const box = { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + Math.max(b.x2, c.width ?? -Infinity), y2: bottom };
+    return c.rot ? boxOf(turnedCorners(box, c, c.rot)) : box;
   }
 
   private measureBounds(): Rect | null {
@@ -3451,7 +3662,7 @@ export class Doc {
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
-    for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
+    for (const s of this.shapes.values()) { const b = paintedBox(s, this.style.lineWidth); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;
     return { x1, y1, x2, y2 };
   }

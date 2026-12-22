@@ -7,7 +7,7 @@
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
-import { continuesLine, fitParas, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
+import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
@@ -28,8 +28,12 @@ export const EMPTY_TOC = 'Table of contents: no headings yet. Give paragraphs th
 /** Is there anything to see in this text? Not when it is only spaces and format characters (zero width spaces and joiners, a word joiner, a soft hyphen, direction marks). */
 const anythingShown = (s: string): boolean => s.replace(/[\p{Cf}\s]/gu, '') !== '';
 
-/** The headings down to `levels` (1 to 3) deep, in order, as plain text. */
-export function tocEntries(t: DocText, levels = 3): TocEntry[] {
+/** What the fields in a line of the contents show: figures, and the marks of its notes and raised citations (which would read as part of the words), are left out, and a hidden caption number is nothing. */
+const fieldsShown = (t: DocText, r: TextRun, shown: Map<number, string>): string =>
+  (t.objects[r.obj!]?.kind === 'note' || (r.sup && t.objects[r.obj!]?.kind === 'cite') ? '' : (shown.get(r.obj!) ?? '').split(SEQ_HIDDEN_TEXT).join('').repeat(r.text.length));
+
+/** The headings down to `levels` (1 to 3) deep, in order, as plain text. `shown`: what each field shows, worked out here when a heading has one and it isn't given. */
+export function tocEntries(t: DocText, levels = 3, shown?: Map<number, string>): TocEntry[] {
   const runs = splitParagraphs(t.runs);
   const paras = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
   const out: TocEntry[] = [];
@@ -41,9 +45,10 @@ export function tocEntries(t: DocText, levels = 3): TocEntry[] {
     head[p] = p > 0 && continuesLine(paras[p - 1], ps) ? head[p - 1] : p;
     const level = styleOf(t, ps).outline;
     if (!level || level > levels) return;
-    // figures and fields in a heading are left out, and so is text marked deleted (the heading as
-    // it will read, as Word's update has it); a line break is a space
-    const text = (runs[p] ?? []).filter((r) => r.obj === undefined && parseRev(r.rev)?.kind !== 'del').map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
+    // fields in a heading (a compound's number) show what they show in the text; figures, note
+    // marks and raised citations are left out, and so is text marked deleted (the heading as it will read, as Word's
+    // update has it); a line break is a space
+    const text = (runs[p] ?? []).filter((r) => parseRev(r.rev)?.kind !== 'del').map((r) => (r.obj === undefined ? r.text : fieldsShown(t, r, shown ??= fieldTexts(t)))).join('').replace(/\s+/g, ' ').trim();
     if (!anythingShown(text)) return;
     const last = out[out.length - 1];
     if (head[p] !== p && last?.para === head[p]) { last.text = `${last.text} ${text}`; return; }
@@ -168,7 +173,10 @@ export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
 export function tofEntries(t: DocText, name: string, shown: Map<number, string> = fieldTexts(t)): TocEntry[] {
   const runs = splitParagraphs(t.runs);
   const out: TocEntry[] = [];
-  runs.forEach((pr, p) => {
+  // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
+  lineGroups(fitParas(t.paras, runs.length)).forEach((lines) => {
+    const p = lines[0];
+    let pr = lines.length === 1 ? runs[p] : lines.flatMap((k, i): TextRun[] => (i ? [{ text: ' ' }, ...runs[k]] : runs[k]));
     // (text marked deleted left out, as for the contents: the caption as it will read)
     pr = pr.filter((r) => parseRev(r.rev)?.kind !== 'del');
     const seq = pr.find((r) => {

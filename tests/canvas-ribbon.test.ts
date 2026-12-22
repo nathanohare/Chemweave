@@ -26,7 +26,7 @@ describe('Canvas ribbon', () => {
   });
 
   it('has no tabs that come and go with the selection, and no Arrange tab (its groups moved to Home and View)', () => {
-    expect(CANVAS_TABS.map((t) => t.id)).toEqual(['home', 'insert', 'chemistry', 'view']);
+    expect(CANVAS_TABS.map((t) => t.id)).toEqual(['home', 'insert', 'draw', 'chemistry', 'view']);
     // a tab there is no more (saved, or asked for by name) opens Home
     expect(canvasTabFor('arrange')).toBe('home');
     expect(canvasTabFor(undefined)).toBe('home');
@@ -37,6 +37,7 @@ describe('Canvas ribbon', () => {
     const tab = (id: string) => CANVAS_TABS.find((t) => t.id === id)!.groups.map((g) => g.name);
     expect(tab('home')).toEqual(['Clipboard', 'Font', 'Paragraph', 'Format Favorites', 'Clean Up', 'Arrange']);
     expect(tab('insert')).toEqual(['Structures', 'Schemes', 'Diagrams', 'Mechanism', 'Lab']);
+    expect(tab('draw')).toEqual(['Drawing Tools', 'Ink', 'Stylus']);
     expect(tab('chemistry')).toEqual(['Structure', 'Reaction', 'NMR', 'Look Up']);
     expect(tab('view')).toEqual(['Zoom', 'Show', '3-D']);
     const flies = (id: string) => CANVAS_TABS.find((t) => t.id === id)!.groups.flatMap((g) => g.items.filter(isFlyout)).map((f) => f.label);
@@ -66,7 +67,7 @@ describe('Canvas ribbon', () => {
     const mech = CANVAS_TABS[1].groups.find((g) => g.name === 'Mechanism')!;
     expect(buttonsOf(mech).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['animate-reaction', 'check-arrows', 'draw-from-arrows', 'homolysis-arrows', 'ts-brackets', 'orbital', 'model-3d']);
     // Predict NMR's list: the two nuclei, Show on Drawing and the spectrum window; nothing else of NMR on the ribbon
-    const nmr = CANVAS_TABS[2].groups.find((g) => g.name === 'NMR')!;
+    const nmr = CANVAS_TABS.find((t) => t.id === 'chemistry')!.groups.find((g) => g.name === 'NMR')!;
     expect(buttonsOf(nmr).map((x) => ('cmd' in x ? x.cmd : ''))).toEqual(['nmr-1h', 'nmr-13c', 'nmr-marks', 'nmr-window']);
   });
 
@@ -75,7 +76,7 @@ describe('Canvas ribbon', () => {
       const cmds = t.groups.flatMap(buttonsOf).flatMap((it) => ('cmd' in it ? [`${it.cmd} ${it.arg ?? ''}`] : []));
       expect(cmds.filter((x, i) => cmds.indexOf(x) !== i), t.id).toEqual([]);
     }
-    expect(CANVAS_TABS[2].groups.find((g) => g.name === 'Look Up')!.items.some((it) => 'cmd' in it && it.cmd === 'lab-calculator')).toBe(true);
+    expect(CANVAS_TABS.find((t) => t.id === 'chemistry')!.groups.find((g) => g.name === 'Look Up')!.items.some((it) => 'cmd' in it && it.cmd === 'lab-calculator')).toBe(true);
   });
 
   it('keeps every command it no longer shows in a top menu (and so in Search and the keymap)', () => {
