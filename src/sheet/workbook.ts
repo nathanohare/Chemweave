@@ -32,7 +32,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
-import { formatValue } from './numfmt';
+import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
@@ -661,6 +661,16 @@ export class Sheet {
     if (c?.input) return c.input;
     const def = this.defAt(row, col);
     return def ? shiftFormula(def.formula, row - def.firstRow, 0) : undefined;
+  }
+
+  /**
+   * What a cell is edited as (the formula bar, the box in the cell, Find and Replace): its own
+   * input, but a number shown as a date, as an Excel file holds one, is the date, as in Excel.
+   */
+  editInput(row: number, col: number): string | undefined {
+    const input = this.effectiveInput(row, col);
+    if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
+    return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
@@ -1933,6 +1943,14 @@ export class Sheet {
   clear(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents', keepLines = false, skip?: (row: number) => boolean): void {
     if (what === 'all' || what === 'notes') for (const k of [...this.notes.keys()]) if (inRange(r, rowOf(k), colOf(k)) && !skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
     if (what === 'notes') return;
+    // (a property column that goes: what it works out in the rows left as they are becomes the cells' own)
+    const kept: { row: number; col: number; input: string }[] = [];
+    if (skip && what !== 'formats') for (const [col, d] of this.colDefs) if (col >= r.c1 && col <= r.c2) {
+      for (let row = Math.max(d.firstRow, r.r1), last = Math.min(this.lastDataRow, r.r2); row <= last; row++) {
+        const input = skip(row) && this.defAt(row, col) ? this.effectiveInput(row, col) : undefined;
+        if (input) kept.push({ row, col, input });
+      }
+    }
     // (the cells left as they are keep the look their column or block gives them, which goes)
     if (skip && what !== 'contents') for (const k of this.keysIn(r)) {
       const row = rowOf(k), col = colOf(k), c = this.cells.get(k)!;
@@ -1957,7 +1975,13 @@ export class Sheet {
     if (what !== 'contents' && !keepLines) this.layPlain(r, skip);
     // clearing a property column's header and cells together takes the property column away
     if (what !== 'formats') {
-      for (const [col, d] of [...this.colDefs]) if (col >= r.c1 && col <= r.c2 && r.r1 <= d.firstRow - 1 && r.r2 >= this.lastDataRow) this.setColDef(col, undefined);
+      for (const [col, d] of [...this.colDefs]) if (col >= r.c1 && col <= r.c2 && r.r1 <= Math.max(0, d.firstRow - 1) && r.r2 >= this.lastDataRow) {
+        this.setColDef(col, undefined);
+        for (const k of kept) if (k.col === col) {
+          const c = this.cell(k.row, col);
+          this.setCell(k.row, col, { ...c, input: k.input, ...(d.style ? { style: mergeStyle(d.style, this.baseStyle(k.row, col)) } : {}) });
+        }
+      }
     }
   }
 
@@ -2667,7 +2691,9 @@ export class Sheet {
         const i = axis === 'row' ? p.at.row : p.at.col;
         const n = corner(i);
         const last = p.last ? moveRange(p.last) ?? undefined : undefined;
-        return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last };
+        const size = (r: Range | undefined) => (r ? [r.r2 - r.r1, r.c2 - r.c1].join() : '');
+        const cut = p.file && size(last) !== size(p.last) ? { cut: true } : {};
+        return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last, ...cut };
       });
       if (ps.some((p, i) => p !== this.pivots[i])) this.setPivots(ps);
     }
@@ -3581,6 +3607,11 @@ export class Workbook {
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
     if (gone.size && this.queries.some((q) => q.table && gone.has(q.table.toLowerCase()))) {
       this.setQueries(this.queries.map((q) => (q.table && gone.has(q.table.toLowerCase()) ? { ...q, table: null } : q)));
+    }
+    // a PivotTable of one of its tables has no records any more, nor when a new table is given that name
+    if (gone.size) for (const o of this.sheets) {
+      const ps = o.pivots.map((p) => (gone.has(p.source.trim().replace(/^=/, '').trim().toLowerCase()) ? { ...p, source: '#REF!' } : p));
+      if (ps.some((p, i) => p !== o.pivots[i])) o.setPivots(ps);
     }
     return true;
   }
@@ -5255,6 +5286,11 @@ export function countOn(text: string, steps: number): string {
     return letter[1] + String.fromCharCode(base + i);
   }
   return text;
+}
+
+/** The merged blocks clear of every table: Excel allows no merged cells in a table, and calls a file with some damaged. */
+export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): Range[] {
+  return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
 }
 
 /** The selection grown to take in whole merged blocks it touches. */

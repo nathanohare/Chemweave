@@ -179,20 +179,30 @@ export function cxSmilesLeftOut(extras: string): string[] {
  */
 const CX_KNOWN = /^(?:a|&\d+|o\d+|r|\^\d|C|H|wU|wD|w|c|t|ctu|m|Sg|SgD|SgH|LN|LO|f|RG|atomProp)$/;
 
+/** A SMILES from an AI model without the spaces it may have round the dots of a salt ("[NH4+] .[Cl-]"): the engine reads one only up to its first space. */
+export function closedSmiles(text: string): string {
+  const t = text.trim(), at = t.indexOf('|'), smiles = at < 0 ? t : t.slice(0, at);
+  return smiles.replace(/\s*\.\s+|\s+\./g, '.') + (at < 0 ? '' : t.slice(at));
+}
+/** What stands after a SMILES's first space, which the engine doesn't read ('' for nothing, or a CXSMILES's |…|). */
+export const afterSmiles = (text: string): string => /^\S+\s+([^|\s][\s\S]*)$/.exec(text.trim())?.[1] ?? '';
+
 /**
  * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
  * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
  * pasting one does. An SD file's text put where one structure goes has its first record drawn: the
- * others are said here too, so each of those paths says them.
+ * others are said here too, so each of those paths says them. `before`: said before it is drawn (the
+ * Assistant's card), as what will be left out.
  */
-export function cxLeftOutNote(text: string): string {
+export function cxLeftOutNote(text: string, before = false): string {
   if (text.includes('$$$$')) {
     const n = sdRecords(text.replace(/\r\n?/g, '\n')).filter((r) => r.includes('M  END')).length;
-    return n > 1 ? `Only the first of ${n.toLocaleString('en-US')} structures was used.` : '';
+    return n > 1 ? `Only the first of ${n.toLocaleString('en-US')} structures ${before ? 'will be' : 'was'} used.` : '';
   }
   const cx = cxSmiles(text.trim());
   const out = cx ? cxSmilesLeftOut(cx.extras) : [];
   const one = out.length === 1 && out[0].startsWith('field ');
+  if (before) return out.length ? `Its CXSMILES ${out.join(', ')} will be left out, as a drawing cannot show ${one ? 'it' : 'them'}.` : '';
   return out.length ? `Its CXSMILES ${out.join(', ')} ${one ? 'was' : 'were'} left out, as a drawing cannot show ${one ? 'it' : 'them'}, so check that the structure drawn is the one meant.` : '';
 }
 

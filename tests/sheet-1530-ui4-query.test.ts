@@ -140,6 +140,17 @@ describe('another part of the file with other headings', () => {
     expect(e.heads()).toEqual(['Run', 'Mass']);
   });
 
+  it('and when it is changed again after that, in the list first drawn too', async () => {
+    const bytes = await xlsx({ Yields: PD, Runs: RUNS, More: [['Solvent'], ['THF']] });
+    const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, bytes, stepsFor(PD), await bookOf(bytes));
+    e.wb.chem = { structure: () => null, prop: () => null } as never;
+    for (const [item, heads] of [['sheet:Runs', ['Run', 'Mass']], ['sheet:More', ['Solvent']], ['sheet:Yields', ['Catalyst', 'Yield']]] as const) {
+      e.choose('Item', item);
+      await until(() => !e.error());
+      expect(e.heads()).toEqual(heads);
+    }
+  });
+
   it('steps added by hand stay', async () => {
     const bytes = await xlsx({ Yields: PD, More: [['Catalyst', 'Yield'], ['Cu', '50']] });
     const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, bytes, [...stepsFor(PD), { op: 'removeColumns', cols: ['Yield'] }], await bookOf(bytes));

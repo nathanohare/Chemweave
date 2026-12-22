@@ -49,6 +49,8 @@ export class NotesPageView {
   rebuild(): void {
     const d = this.hooks.deck();
     if (!this.shown || !d) return;
+    // (a note going from its box onto its slide: the pages stay, or the box or picture being clicked would go from under the pointer)
+    if (this.saving) { this.sync(); return; }
     const focused = this.el.querySelector<HTMLTextAreaElement>('textarea:focus');
     if (focused) return; // (typing: the page being typed in stays as it is)
     const scroll = this.el.scrollTop;
@@ -115,7 +117,8 @@ export class NotesPageView {
         const k = d.slides.indexOf(s);
         if (ta.value !== box.seen && ta.value !== s.notes && k >= 0) {
           const looks = current() && run.text === ta.value ? run.looks : spliceLooks(s.notes, ta.value, notesCharLooks(s.notes, s.notesLook));
-          d.setNotes(ta.value, k, notesLookOf(ta.value, looks));
+          this.saving = true;
+          try { d.setNotes(ta.value, k, notesLookOf(ta.value, looks)); } finally { this.saving = false; }
           restart();
         }
         box.seen = ta.value;
@@ -155,6 +158,9 @@ export class NotesPageView {
 
   /** Each notes box's slide, and the note it last showed or wrote. */
   private boxes = new WeakMap<HTMLTextAreaElement, { slide: Deck['slides'][number]; seen: string }>();
+
+  /** A note typed here is going onto its slide. */
+  private saving = false;
 
   /** Which building of the pages is current (the pictures of an older one stop being painted when a newer begins). */
   private round = 0;

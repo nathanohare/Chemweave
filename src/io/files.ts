@@ -76,6 +76,13 @@ export interface FileHandle {
   name: string;
   getFile(): Promise<File>;
   createWritable(): Promise<{ write(data: string | Uint8Array): Promise<void>; close(): Promise<void> }>;
+  isSameEntry?(other: FileHandle): Promise<boolean>;
+}
+
+/** Whether two of the browser's file handles are for one file (false where it can't tell). */
+export async function sameFile(a: FileHandle, b: FileHandle): Promise<boolean> {
+  if (a === b) return true;
+  try { return (await a.isSameEntry?.(b)) === true; } catch { return false; }
 }
 interface PickerOptions {
   multiple?: boolean;
@@ -310,13 +317,16 @@ export async function saveFileDialog(suggestedName: string, type: FileType | Fil
   return { name: suggestedName, ref: { kind: 'none' } };
 }
 
-/** Write text or bytes to a file chosen earlier (or download it when the browser cannot write files). */
-export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType): Promise<void> {
+/**
+ * Write text or bytes to a file chosen earlier (or download it when the browser cannot write files).
+ * `own`: the app named the file itself (in a folder chosen, or one of its own), so it is written in its own place.
+ */
+export async function writeFile(ref: FileRef, name: string, data: string | Uint8Array, type: FileType, o: { own?: boolean } = {}): Promise<void> {
   // (text goes to the desktop app as JSON, which can't carry half a surrogate pair)
   if (typeof data === 'string') data = wellFormed(data);
   if (ref.kind === 'path') {
-    if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data });
-    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path) } });
+    if (typeof data === 'string') await invoke('write_text_file', { path: ref.path, contents: data, chosen: !o.own });
+    else await invoke('write_binary_file', data, { headers: { path: encodeURIComponent(ref.path), ...(o.own ? {} : { chosen: '1' }) } });
   } else if (ref.kind === 'embedded') {
     if (!embeddedWriter) throw new Error('drawings in other programs can only be edited in the Windows app');
     await embeddedWriter(ref, typeof data === 'string' ? data : new TextDecoder().decode(data));

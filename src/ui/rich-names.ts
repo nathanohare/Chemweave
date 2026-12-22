@@ -12,14 +12,19 @@ export const NAME_BAR_HTML = '<button type="button" class="mo-fmt" data-look="bo
 /** A name as the drawing keeps it: its text (with _{ } and ^{ } where needed) and its pieces when they hold more. */
 export type RichName = { label: string; rich?: LabelPart[] };
 
-/** What a field holds, with spaces at its ends trimmed, as a name. */
-export function nameFromField(f: RichField): RichName {
-  const parts = f.parts().map((p) => ({ ...p }));
+/** Pieces of a name with the spaces at its ends trimmed, as a name. */
+export function nameFromParts(pieces: readonly LabelPart[]): RichName {
+  const parts = pieces.map((p) => ({ ...p }));
   // (a piece at an end that is only spaces, as a bold space, goes, and the piece beside it is trimmed in turn)
   while (parts.length && !parts[0].text.trim()) parts.shift();
   while (parts.length && !parts[parts.length - 1].text.trim()) parts.pop();
   if (parts.length) { parts[0].text = parts[0].text.trimStart(); parts[parts.length - 1].text = parts[parts.length - 1].text.trimEnd(); }
   return labelFromParts(parts.filter((p) => p.text));
+}
+
+/** What a field holds, with spaces at its ends trimmed, as a name. */
+export function nameFromField(f: RichField): RichName {
+  return nameFromParts(f.parts() as LabelPart[]);
 }
 
 export interface NameFields {

@@ -4,6 +4,8 @@
 // from the calendar; this follows it. Also reading dates and times typed as text, the way Excel
 // in the US reads them.
 
+import { utcAt } from '../utc-date';
+
 /** Day, month (1–12) and year of a day number, and the time of day in seconds. */
 export interface DateParts { y: number; m: number; d: number; secs: number; weekday: number }
 
@@ -41,6 +43,21 @@ export function dateSerial(y: number, m: number, d: number): number | null {
   const n = first + d - 1;
   if (n < 0 || n > 2958465) return null;
   return n;
+}
+
+/**
+ * A date (and time) as ISO 8601 writes it ("2024-01-05T13:30:00"), as Excel files hold one, as a day
+ * number counted from 1900 (ECMA-376 Part 1, 18.17.4). Without a time zone it is the date and time as
+ * written (a day number has none); with one (Z, +08:00) it is taken as that moment in UTC. NaN for text
+ * that isn't a date, a time without one (T13:30:00) too: Excel writes that on 30 December 1899, which is day 0.
+ */
+export function isoSerial(v: string): number {
+  const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
+  const ms = m ? utcAt(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + (Number(m[4] ?? 0) * 60 + Number(m[5] ?? 0)) * 60000 + Number(m[6] ?? 0) * 1000 : Date.parse(v);
+  // (rounded once, so a date with a time is the same number as the one its cell holds)
+  const n = (ms - EPOCH) / DAY_MS;
+  // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
+  return n >= 1 && n < 61 ? n - 1 : n;
 }
 
 /** Days in a month of a year (Excel's February 1900 has 29). */

@@ -16,6 +16,7 @@ import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box'
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
   boundedChartFromRange, INSERT_CHART_CELLS, chartData, labelTexts, readRef, refText, unionParts, isXY, hasLevels, showsLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
+  doughnutHole, holeSize, DOUGHNUT_HOLE,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -30,6 +31,8 @@ export interface ChartHost {
   /** One undoable change to the sheet showing. */
   edit(label: string, fn: (s: Sheet) => void): void;
   flash(msg: string, ms?: number): void;
+  /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
+  openPanel?(): void;
 }
 
 type MenuItem = [string, () => void, boolean?] | null;
@@ -272,8 +275,8 @@ export class SheetCharts {
       // (Excel's Font for the title: Bold and Italic on the whole title, F8b)
       { name: 'titleBold', label: 'Chart title: Bold', value: String(titleIs(c, 'bold')), type: 'checkbox' },
       { name: 'titleItalic', label: 'Chart title: Italic', value: String(titleIs(c, 'italic')), type: 'checkbox' },
-      { name: 'x', label: c.kind === 'bar' ? 'Value axis (across)' : 'Horizontal axis', value: c.x.title ?? '' },
-      { name: 'y', label: c.kind === 'bar' ? 'Category axis (down)' : 'Vertical axis', value: c.y.title ?? '' },
+      { name: 'x', label: c.kind === 'bar' ? 'Horizontal (Value) Axis' : 'Horizontal axis', value: c.x.title ?? '' },
+      { name: 'y', label: c.kind === 'bar' ? 'Vertical (Category) Axis' : 'Vertical axis', value: c.y.title ?? '' },
       ...(c.kind === 'combo' ? [{ name: 'y2', label: 'Second vertical axis (right)', value: c.y2?.title ?? '' }] : []),
     ], { ok: 'Apply', note: 'k_{obs} writes a subscript and s^{-1} a superscript; one character needs no braces (H_2O). Leave a box empty for no title.' });
     if (!got) return;
@@ -505,6 +508,7 @@ export class SheetCharts {
   }
 
   focusPanel(): void {
+    this.host.openPanel?.();
     document.querySelector<HTMLElement>('#cell-body input, #cell-body select')?.focus();
   }
 
@@ -525,6 +529,11 @@ export class SheetCharts {
       out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => withStacking(x, v, !!x.percent), 'Stacked'))));
       // (each category's stack as shares of its whole, as Excel's 100% stacked charts)
       out.push(row('100% Stacked', check(!!c.stacked && !!c.percent, (v) => this.patch((x) => withStacking(x, v || !!x.stacked, v), '100% Stacked'))));
+    }
+    if (c.kind === 'pie') {
+      const hole = doughnutHole(c), setHole = (v: number | undefined) => this.patch((x) => clean({ ...x, hole: v }), 'Doughnut');
+      out.push(row('Doughnut', check(hole !== undefined, (v) => setHole(v ? DOUGHNUT_HOLE : undefined))));
+      if (hole !== undefined) out.push(row('Doughnut Hole Size', numberBox(hole, (v) => setHole(holeSize(v ?? DOUGHNUT_HOLE)), String(DOUGHNUT_HOLE), '%', 1)));
     }
     if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
     if (c.kind === 'histogram') {
@@ -591,8 +600,8 @@ export class SheetCharts {
           out.push(row('Multi-level Category Labels', check(!c.oneLevel, (v) => this.patch((x) => clean({ ...x, oneLevel: v ? undefined : true }), 'Multi-level Category Labels'))));
         }
       };
-      if (c.kind !== 'radar') axis('x', c.kind === 'bar' ? 'Value axis (across)' : 'Horizontal axis');
-      axis('y', c.kind === 'bar' ? 'Category axis (down)' : c.kind === 'radar' ? 'Values (along the spokes)' : 'Vertical axis');
+      if (c.kind !== 'radar') axis('x', c.kind === 'bar' ? 'Horizontal (Value) Axis' : 'Horizontal axis');
+      axis('y', c.kind === 'bar' ? 'Vertical (Category) Axis' : c.kind === 'radar' ? 'Values (along the spokes)' : 'Vertical axis');
       if (c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i))) axis('y2', 'Second vertical axis (right)');
     }
 
@@ -631,9 +640,15 @@ export class SheetCharts {
           numberBox(s.lineWidth, (v) => this.patchSeries(i, { lineWidth: v !== undefined ? Math.max(0, v) : undefined }, 'Line Width'), '2', 'px', 0)));
       }
       const remove = () => row('', button('Remove Series', () => this.patch((x) => ({ ...x, series: x.series.filter((_, j) => j !== i) }), 'Remove Series')));
-      if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data Labels')),
+      if (c.kind === 'pie') {
+        // (Excel's Format Data Labels ▸ Label Contains: with neither, no labels)
+        const has = { value: !!s.labels && !!s.pieLabels, pct: !!s.labels && s.pieLabels !== 'value' };
+        const hold = (q: Partial<typeof has>) => { const h = { ...has, ...q }; this.patchSeries(i, { labels: h.value || h.pct || undefined, pieLabels: !h.value ? undefined : h.pct ? 'both' : 'value' }, 'Data Labels'); };
+        out.push(row('Label Contains', check(has.value, (v) => hold({ value: v }), 'Value'), check(has.pct, (v) => hold({ pct: v }), 'Percentage')));
+      } else if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data Labels')),
         c.kind === 'scatter' ? check(!!s.labelX, (v) => this.patchSeries(i, { labelX: v || undefined, ...(v ? { labels: true } : {}) }, 'Data Labels'), 'Show x (m/z)') : null));
-      if (!FITTED.has(c.kind)) { if (c.series.length > 1 && c.kind !== 'pie') out.push(remove()); return; }
+      if (s.labels && c.kind !== 'box' && c.kind !== 'histogram') out.push(row('Label Number Format', text(s.labelFmt ?? '', (v) => this.patchSeries(i, { labelFmt: v || undefined }, 'Data Labels'), 'Linked to Source')));
+      if (!FITTED.has(c.kind)) { if (c.series.length > 1 && (c.kind !== 'pie' || doughnutHole(c) !== undefined)) out.push(remove()); return; }
       // error bars
       const e = s.errors;
       if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? withDir({ kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 }, e) : undefined }, 'Error Bars'))));
@@ -728,7 +743,9 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
  * the other axis (bars made columns, or columns bars). The titles, limits and gridlines go with the values and the categories (turnedAxes).
  */
-export function withKind(c: Chart, k: ChartKind): Chart {
+export function withKind(was: Chart, k: ChartKind): Chart {
+  // (Pie is a pie, and a doughnut's hole is no setting of the others)
+  const { hole: _hole, ...c } = was;
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)
     const pct = !!c.stacked && !!c.percent;

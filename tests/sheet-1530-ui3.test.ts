@@ -157,7 +157,7 @@ describe('a save while a box over the grid is typed in', () => {
     const o = open();
     textBox(o);
     let saved: string | undefined;
-    const keys = fieldKeyHandler({ lookup: (ctx) => (ctx === 'command' ? 'command save' : null), slides: () => false, flush: () => {}, run: () => { o.mode.commitTyping(); saved = o.s.objects[0].text; } });
+    const keys = fieldKeyHandler({ lookup: (ctx) => (ctx === 'command' ? 'command save' : null), mode: () => 'sheet', flush: () => {}, run: () => { o.mode.commitTyping(); saved = o.s.objects[0].text; } });
     window.addEventListener('keydown', keys, true);
     try {
       const box = document.querySelector<HTMLTextAreaElement>('.sh-object-text')!;

@@ -20,6 +20,7 @@ import { readDateTime } from '../sheet/dates';
 import { WildcardTooLong } from '../sheet/fn-criteria';
 import { windowOpened } from './window-open';
 import { pickedCells } from './picked-cells';
+import { keepAboveFoot } from './float-box';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -162,6 +163,8 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
+    // (closed, not only taken away, so nothing goes on looking after it)
+    this.findWindow?.close();
     this.findWindow?.remove();
     const o = this.lastFind;
     const d = el('dialog', 'ask sd-find');
@@ -254,6 +257,7 @@ export class SheetData {
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open
     d.show();
+    keepAboveFoot(d);
     windowOpened(d);
     what.focus();
     what.select();

@@ -4,9 +4,10 @@
 
 import type { Atom, Caption, Doc } from '../model';
 import type { Rect } from '../geom';
-import { figureHeld } from '../editor/frames';
+import { drawnAtomIds, figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
-import { ionCharge } from './species';
+import { expandNumbered, repeatGroups } from './polymer';
+import { ionCharge, signedCharge } from './species';
 
 export interface CounterionPartner { atoms: number[]; caption?: number }
 
@@ -110,3 +111,117 @@ export function counterionPartner(doc: Doc, id: number, charge: number, box: (ca
   }
   return best ? { atoms: best.atoms, ...(best.caption !== undefined ? { caption: best.caption } : {}) } : null;
 }
+
+/** A charged structure of a drawing: its charge as the kept molfile writes it, its atoms, and the group it is in. */
+interface ChargedPart { q: number; atoms: Atom[]; grp?: number }
+
+/**
+ * The structures among the atoms `ids` that have a charge, each numbered repeat group counted as many times
+ * as its number says ([CH2–NMe2⁺]3 is +3), as every whole-drawing file writes it. A zwitterion has none.
+ */
+export function chargedParts(doc: Doc, ids: Iterable<number>): ChargedPart[] {
+  const given = [...ids];
+  const groups = repeatGroups(doc);
+  const x = groups.length ? expandNumbered(doc, given, groups) : null;
+  const d = x?.doc ?? doc;
+  const out: ChargedPart[] = [], seen = new Set<number>();
+  for (const id of x?.ids ?? given) {
+    if (seen.has(id)) continue;
+    const part: ChargedPart = { q: 0, atoms: [] };
+    for (const k of d.fragmentOf(id)) {
+      seen.add(k);
+      const a = d.atoms.get(k)!;
+      part.atoms.push(a);
+      part.q += ionCharge(a);
+      part.grp ??= a.grp;
+    }
+    if (part.q) out.push(part);
+  }
+  return out;
+}
+
+/** Text boxes times atoms and text boxes compared by unbalancedIons, at most (under a tenth of a second). */
+const MAX_PAIRS = 4e6;
+
+/**
+ * The typed ions that leave a salt with a charge, each with the charge left: Mg²⁺ drawn with one Cl⁻
+ * typed beside it is +1. The Warnings panel says so and nothing is changed; a saved file holds the same ions, as
+ * they are drawn (drawingSpecies in chem-formats.ts; the maintainer's choice). A salt is what one group holds
+ * (Format ▸ Group), or the structures and loose ions of opposite charge within 2.5 bond lengths of each other
+ * (a loose ion with none that near goes with the nearest loose one). One warning for each salt, on its first text box. None when
+ * the whole drawing is balanced, when structures drawn elsewhere make up the charge (two pyridiniums sharing one
+ * SO₄²⁻), when no structure has a charge, or when there are so many ions that comparing them would hold up the
+ * window (MAX_PAIRS). What is hidden, a hidden figure's included, isn't in a saved file and isn't counted. `box` and `chargeOf` as for counterionPartner.
+ */
+export function unbalancedIons(doc: Doc, box: (caption: number) => Rect, chargeOf: (caption: number) => number | null): Map<number, number> {
+  const out = new Map<number, number>();
+  const hidden = figureHeld(doc).hidden.captions;
+  const ions = [...doc.captions.values()].flatMap((c) => { const q = isHidden(c) || hidden.has(c.id) ? 0 : chargeOf(c.id) ?? 0; return q ? [{ c, q, b: box(c.id) }] : []; });
+  if (!ions.length || !doc.atoms.size) return out;
+  const parts = chargedParts(doc, drawnAtomIds(doc)).filter((p) => !p.atoms.some((a) => isHidden(a)));
+  const total = (l: readonly { q: number }[]) => l.reduce((t, x) => t + x.q, 0);
+  if (!parts.length || !(total(parts) + total(ions))) return out;
+  // (each group is one piece, and one that is balanced by itself is done)
+  type Piece = { q: number; atoms: Atom[]; boxes: Rect[]; first?: number; grouped: boolean };
+  const byGroup = new Map<number, Piece>(), pieces: Piece[] = [];
+  const pieceOf = (grp: number | undefined): Piece => {
+    let p = grp === undefined ? undefined : byGroup.get(grp);
+    if (!p) { p = { q: 0, atoms: [], boxes: [], grouped: grp !== undefined }; pieces.push(p); if (grp !== undefined) byGroup.set(grp, p); }
+    return p;
+  };
+  for (const x of parts) { const p = pieceOf(x.grp); p.q += x.q; for (const a of x.atoms) p.atoms.push(a); }
+  for (const x of ions) { const p = pieceOf(x.c.grp); p.q += x.q; p.boxes.push(x.b); p.first ??= x.c.id; }
+  const left = pieces.filter((p) => p.q);
+  const boxes = left.reduce((n, p) => n + p.boxes.length, 0), places = left.reduce((n, p) => n + p.boxes.length + p.atoms.length, 0);
+  if (boxes * places > MAX_PAIRS) return out;
+  const gap = (b: Rect, x1: number, y1: number, x2: number, y2: number) => Math.hypot(Math.max(b.x1 - x2, 0, x1 - b.x2), Math.max(b.y1 - y2, 0, y1 - b.y2));
+  const apart = (p: Piece, o: Piece): number => {
+    let d = Infinity;
+    for (const b of p.boxes) {
+      for (const a of o.atoms) d = Math.min(d, gap(b, a.x, a.y, a.x, a.y));
+      for (const c of o.boxes) d = Math.min(d, gap(b, c.x1, c.y1, c.x2, c.y2));
+    }
+    return d;
+  };
+  const up = new Map<Piece, Piece>();
+  const root = (p: Piece): Piece => {
+    let r = p;
+    while (up.has(r)) r = up.get(r)!;
+    // (each piece on the way then points straight at it: a long row of ions is otherwise walked whole for every pair)
+    for (let k = p; k !== r;) { const next = up.get(k)!; up.set(k, r); k = next; }
+    return r;
+  };
+  const join = (p: Piece, o: Piece): void => { const a = root(p), b = root(o); if (a !== b) up.set(b, a); };
+  const reach = doc.style.bondLength * 2.5;
+  for (const p of left) {
+    if (!p.boxes.length) continue;
+    let near: { d: number; o: Piece } | null = null, within = false;
+    for (const o of left) {
+      // (a group is one salt: not joined to another group, nor to an ion out of reach)
+      if (o.q * p.q >= 0 || (p.grouped && o.grouped)) continue;
+      const d = apart(p, o);
+      if (d <= reach) { join(p, o); within = true; }
+      if (!p.grouped && !o.grouped && (!near || d < near.d)) near = { d, o };
+    }
+    if (near && !within && near.d > reach) join(p, near.o);
+  }
+  const salts = new Map<Piece, { q: number; first?: number }>();
+  for (const p of left) {
+    const r = root(p), s = salts.get(r);
+    if (s) { s.q += p.q; s.first ??= p.first; } else salts.set(r, { q: p.q, first: p.first });
+  }
+  // (structures with no ion typed by them, for a salt whose charge they make up exactly)
+  const bare = [...salts.values()].filter((s) => s.first === undefined && s.q);
+  for (const s of salts.values()) {
+    if (!s.q || s.first === undefined) continue;
+    const used: typeof bare = [];
+    let q = s.q;
+    for (const b of bare) if (q && b.q * q < 0 && Math.abs(b.q) <= Math.abs(q)) { used.push(b); q += b.q; }
+    if (!q) for (const b of used) bare.splice(bare.indexOf(b), 1);
+    else out.set(s.first, s.q);
+  }
+  return out;
+}
+
+/** What the Warnings panel says for a salt left with a charge (unbalancedIons). */
+export const unbalancedText = (q: number): string => `This salt's charges add up to ${signedCharge(q)}, so a counterion is missing or a charge is wrong.`;

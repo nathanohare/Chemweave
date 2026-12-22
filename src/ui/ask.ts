@@ -1,7 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
-import { bindNumericStep, keepInRange } from './num-range';
+import { bindNumericStep, keepInRange, setAutoNumber } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 export interface Field {
@@ -27,6 +27,8 @@ export interface Field {
   step?: number;
   /** Fields that follow each other with the same group share one row under that name, each with its own small label (Left, Center, Right). */
   group?: string;
+  /** What a blank number box stands for when its placeholder is a word ("Automatic"): its first step goes from here. */
+  auto?: number;
   /** Visually indent a dependent sub-option under the setting above it. */
   indent?: boolean;
   /** Optional rich HTML example badge shown beside the control (e.g. `PdCl2 → <b>PdCl<sub>2</sub></b>`). */
@@ -171,6 +173,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
         inp.value = f.value;
         if (f.placeholder) inp.placeholder = f.placeholder;
+        if (f.auto !== undefined) setAutoNumber(inp, f.auto);
         if (f.suggestions) {
           const dl = document.createElement('datalist');
           dl.id = `ask-list-${f.name}-${Math.random().toString(36).slice(2, 8)}`;

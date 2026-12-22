@@ -2,8 +2,7 @@
 // Select over a page or a sheet's cells. The drawing area has its own (editor.ts); both make the
 // same lines of ink (design/ink.ts) with the same pens. Everything here is in points.
 
-import type { Rect, Vec } from '../geom';
-import { insidePolygon } from '../chem/label-align';
+import { inPolygon, type Rect, type Vec } from '../geom';
 import { lineNear, thinLine, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { alongStroke } from '../design/ink-snap';
 import { inkClipHtml, inkFromClip } from '../design/ink-clip';
@@ -24,6 +23,8 @@ export interface InkPens {
   stop(): void;
   /** The ink selected, or the look of it, changed: the Draw tab shows it. */
   changed(): void;
+  /** The menu for a right-click on the ink selected. */
+  menu?(clientX: number, clientY: number): void;
   /** Ink copied, for a copy with no event of its own (a menu or a button). */
   write(html: string): Promise<void>;
   /** The clipboard's HTML, for a paste with no event of its own. */
@@ -110,7 +111,15 @@ export class PageInk {
     on('pointerover', (e) => { if (e.pointerType !== 'mouse') this.touchAction(e.pointerType); return false; });
     on('dblclick', () => this.tool() !== null);
     // (a stylus writing doesn't open the menu by being held still)
-    on('contextmenu', () => this.press !== null);
+    on('contextmenu', (e) => {
+      if (this.press !== null) return true;
+      if (!this.pens.menu || !this.host.ready() || !this.inBox(e, 4 / this.host.scale())) return false;
+      // (the menu is about the pane clicked: Delete there is of its ink, not of what is selected in the other)
+      this.host.begin(e.clientX, e.clientY, 'lasso');
+      this.pens.changed();
+      this.pens.menu(e.clientX, e.clientY);
+      return true;
+    });
     on('keydown', (e) => this.key(e));
     on('copy', (e) => this.copy(e, false));
     on('cut', (e) => this.copy(e, true));
@@ -132,6 +141,20 @@ export class PageInk {
     if (this.pens.tool() !== 'lasso') this.clear();
     this.touchAction('');
     if (this.pens.tool() === null) this.host.el.style.cursor = '';
+  }
+
+  /** The handwriting selected (highlighter lines are marks, not writing). */
+  handwriting(): PageLine[] {
+    return this.host.page() === this.on && this.host.ready() ? this.host.lines().filter((l) => this.selected.has(l.id) && this.host.lookOf(l.id)?.pen !== 'highlighter') : [];
+  }
+
+  /** These lines selected (again). */
+  pick(ids: Iterable<number>): void {
+    this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+    this.on = this.host.page();
+    this.pens.changed();
+    this.paint();
   }
 
   /** Nothing selected any more. */
@@ -196,9 +219,7 @@ export class PageInk {
       if (pane !== null) this.rub(this.press, p);
     } else if (tool === 'lasso') {
       if (pane === null) return true;
-      const box = this.box();
-      const m = 4 / this.host.scale();
-      if (box && p.x >= box.x1 - m && p.x <= box.x2 + m && p.y >= box.y1 - m && p.y <= box.y2 + m) this.press = { id, kind: 'move', from: p, dx: 0, dy: 0 };
+      if (this.inBox(e, 4 / this.host.scale())) this.press = { id, kind: 'move', from: p, dx: 0, dy: 0 };
       else { this.clear(); this.press = { id, kind: 'loop', pts: [p], seen: [at] }; }
     } else this.press = { id, kind: 'draw', pen: tool, pts: [p], seen: [at] };
     this.paint();
@@ -269,7 +290,7 @@ export class PageInk {
     const near = 5 / this.host.scale();
     const small = loop.every((p) => Math.hypot(p.x - loop[0].x, p.y - loop[0].y) < near);
     for (const l of this.host.lines()) {
-      const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => insidePolygon(p, loop)).length * 2 > l.pts.length;
+      const got = small ? lineNear(l.pts, l.width, loop[0], near) : l.pts.filter((p) => inPolygon(p, loop)).length * 2 > l.pts.length;
       if (got) this.selected.add(l.id);
     }
     this.on = this.host.page();
@@ -369,21 +390,21 @@ export class PageInk {
     // (copied from somewhere not in view: to the middle of what is)
     if (box.x2 + dx < a.x || box.x1 + dx > b.x || box.y2 + dy < a.y || box.y1 + dy > b.y) { dx = (a.x + b.x - box.x1 - box.x2) / 2; dy = (a.y + b.y - box.y1 - box.y2) / 2; }
     const ids = this.host.add(strokes.map((s) => ({ ...s, pts: s.pts.map((p) => ({ x: p.x + dx, y: p.y + dy })) })), true);
-    if (this.pens.tool() === 'lasso') {
-      this.selected.clear();
-      for (const id of ids) this.selected.add(id);
-      this.on = this.host.page();
-      this.pens.changed();
-    }
-    this.paint();
+    if (this.pens.tool() === 'lasso') this.pick(ids);
+    else this.paint();
     return true;
   }
 
   private cursor(tool: PageInkTool, e: PointerEvent): string {
     if (tool === 'eraser') return inkCursor(null);
     if (tool !== 'lasso') { const l = this.pens.look(tool); return inkCursor({ color: l.color, size: l.width * this.host.scale() }); }
-    const b = this.box(), p = this.host.toPage(e.clientX, e.clientY);
-    return b && p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2 ? 'move' : 'crosshair';
+    return this.inBox(e, 0) ? 'move' : 'crosshair';
+  }
+
+  /** Whether the pointer is in the box round the ink selected, or `m` from it. */
+  private inBox(e: MouseEvent, m: number): boolean {
+    const b = this.box(), p = b && this.host.toPage(e.clientX, e.clientY);
+    return !!b && !!p && p.x >= b.x1 - m && p.x <= b.x2 + m && p.y >= b.y1 - m && p.y <= b.y2 + m;
   }
 
   /** The box round the ink selected. */

@@ -66,6 +66,11 @@ export interface MolExport {
    * (repeatsToWrite); said with the save. Outside review of #1285.
    */
   repeatsDropped?: number;
+  /**
+   * With drawingMolfileToKeep: the net charge left where ions typed as text don't balance the
+   * structures. They are written once each, as drawn, and this is said with the save.
+   */
+  chargeLeft?: number;
 }
 
 export interface MolfileOptions {

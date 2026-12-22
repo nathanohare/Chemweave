@@ -22,6 +22,8 @@ export interface DashUiHost {
   readonly view: SheetView;
   readonly charts: SheetCharts;
   flash(msg: string, ms?: number): void;
+  /** Open the side panel when it is folded away (SheetModeHost.openPanel). */
+  openPanel?(): void;
 }
 
 type MenuItem = [string, () => void, boolean?] | null;
@@ -341,6 +343,7 @@ export class DashboardUi {
   }
 
   focusPanel(): void {
+    this.host.openPanel?.();
     document.querySelector<HTMLElement>('#cell-body input, #cell-body select, #cell-body textarea')?.focus();
   }
 

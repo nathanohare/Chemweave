@@ -183,7 +183,7 @@ export function searchedText(s: Sheet, r: number, c: number, lookIn: FindOptions
     return [n.text, ...(n.replies ?? []).map((x) => x.text)].join('\n');
   }
   const cell = s.cell(r, c);
-  const input = s.effectiveInput(r, c);
+  const input = s.editInput(r, c);
   const v = s.values.get(keyOf(r, c));
   if (!input && !cell?.structure && (v === undefined || v === null)) return null;
   if (lookIn === 'formulas' && input) return typedPart(input);
@@ -225,11 +225,11 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   const cell = s.cell(r, c);
   if (!cell?.input || cell.structure) return false;
   // (text marked with a leading ' is matched without it, and stays text)
-  const typed = typedPart(cell.input);
+  const was = s.editInput(r, c)!, typed = typedPart(was);
   if (!m.test(typed)) return false;
   const next = m.replace(typed, by);
   if (next === typed) return false;
-  s.setInput(r, c, next && typed !== cell.input ? `'${next}` : next);
+  s.setInput(r, c, next && typed !== was ? `'${next}` : next);
   return true;
 }
 
@@ -509,6 +509,9 @@ function joinLined(blocks: Range[], from: 'r1' | 'c1', to: 'r2' | 'c2', lo: 'r1'
 
 // ---------------------------------------------------------------- the Series window
 
+/** 9999-12-31, the last date there is. */
+const LAST_DATE = 2958465;
+
 export interface SeriesOptions {
   /** Series in rows (along each row) or columns (down each column). */
   by: 'rows' | 'cols';
@@ -634,7 +637,7 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
       if (!Number.isFinite(v)) break;
       if (o.stop !== undefined && (up ? v > o.stop + 1e-12 : v < o.stop - 1e-12)) break;
       // (nor one that can get no nearer: steps too small to show, halving down to 0, dates past the last there is)
-      if (openEnded && i > 0 && (o.type === 'date' ? (up ? v < last : v > last) : v === last)) break;
+      if (openEnded && i > 0 && (o.type === 'date' ? (up ? v < last : v > last) || (v === last && Math.abs(o.step) >= 1) || v >= LAST_DATE + 1 || v < 0 : v === last)) break;
       last = v;
       const [r, c] = at(i);
       if (r >= MAX_ROWS || c >= MAX_COLS) break;
@@ -890,7 +893,7 @@ export function coveredMerges(s: Sheet, target: Range, holds: (i: number, j: num
 }
 
 /** What a paste that leaves a merged cell as it is says. */
-export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge & Center, Unmerge Cells), or use Paste.`;
+export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge), or use Paste.`;
 
 /** What a cell holds after an operation with a pasted input: a number, or a formula joining the two. */
 function combineInputs(s: Sheet, r: number, c: number, pasted: string | undefined, op: Exclude<PasteOp, 'none'>): string | null {

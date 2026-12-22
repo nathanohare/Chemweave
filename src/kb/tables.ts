@@ -45,6 +45,13 @@ export interface KbSource {
   url?: string;
 }
 
+/** Whether an entry of the imported tables' file is a table this version can show and search. */
+export function isKbTable(t: unknown): t is KbTable {
+  const isObject = (x: unknown): boolean => !!x && typeof x === 'object';
+  const v = t as KbTable;
+  return isObject(t) && typeof v.id === 'string' && Array.isArray(v.columns) && v.columns.every(isObject) && Array.isArray(v.rows) && v.rows.every(isObject);
+}
+
 export interface KbTable {
   id: string;
   title: string;

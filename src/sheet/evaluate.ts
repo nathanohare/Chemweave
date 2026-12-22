@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, meanOf, pairs, pastHeld, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
@@ -325,32 +325,21 @@ const text1 = (f: (s: string) => Value): Fn => (args) => {
 
 const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
-/** Pairs of numbers from two blocks the same size (known y's, known x's), skipping pairs where either isn't a number, as Excel does. */
-function pairs(ya: Arg, xa: Arg): { xs: number[]; ys: number[] } | CellError {
-  // (by each range's full size, not the part of it in use, #382)
-  const out = { xs: [] as number[], ys: [] as number[] };
-  let bad: CellError | null = null;
-  const same = pairedValues(ya, xa, (y, x) => {
-    if (isError(y) || isError(x)) { bad = (isError(y) ? y : x) as CellError; return false; }
-    if (typeof y === 'number' && typeof x === 'number') { out.ys.push(y); out.xs.push(x); }
-    return true;
-  });
-  if (!same) return ERR.na('The two ranges are different sizes');
-  return bad ?? out;
-}
-
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
-const lineStat = (f: (p: { xs: number[]; ys: number[]; slope: number; intercept: number; sxx: number; syy: number; sxy: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
+const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
   const p = pairs(args[yArg], args[xArg]);
   if (isError(p)) return p;
-  const n = p.xs.length;
+  const { xs: ys, ys: xs, ns, n } = p;
   if (n < 2) return ERR.div0('Needs at least two pairs of numbers');
-  const mx = p.xs.reduce((s, x) => s + x, 0) / n, my = p.ys.reduce((s, y) => s + y, 0) / n;
+  const mx = meanOf(xs, ns), my = meanOf(ys, ns);
   let sxx = 0, syy = 0, sxy = 0;
-  for (let i = 0; i < n; i++) { sxx += (p.xs[i] - mx) ** 2; syy += (p.ys[i] - my) ** 2; sxy += (p.xs[i] - mx) * (p.ys[i] - my); }
+  for (let i = 0; i < ns.length; i++) {
+    const k = ns[i], x = xs[i] - mx, y = ys[i] - my;
+    sxx += k * x ** 2; syy += k * y ** 2; sxy += k * x * y;
+  }
   if (sxx === 0) return ERR.div0('The x values are all the same');
   const slope = sxy / sxx;
-  return f({ ...p, slope, intercept: my - slope * mx, sxx, syy, sxy });
+  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy });
 };
 
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
@@ -360,7 +349,7 @@ function allOrAny(args: Arg[], any: boolean): Value {
     // an empty slot, AND(TRUE,), is FALSE: no Microsoft page covers an empty argument to AND or OR,
     // so this follows the engine's existing rule for empty slots, an omitted argument read as 0 or
     // FALSE (as optBool reads one). A written "" is not TRUE or FALSE (#VALUE!), as toBool says.
-    const vals = omitted(args, i) ? [false] : isBlock(a) ? a.block.flat().filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a];
+    const vals = omitted(args, i) ? [false] : isBlock(a) ? [...a.block.flat(), ...pastHeld(a).map((p) => at(a, p.i, p.j))].filter((x) => typeof x === 'boolean' || typeof x === 'number' || isError(x)) : [a];
     for (const v of vals) {
       const b = toBool(v);
       if (isError(b)) return b;
@@ -377,7 +366,7 @@ const FUNCTIONS: Record<string, FnDef> = {
   INTERCEPT: { min: 2, max: 2, fn: lineStat((p) => p.intercept) },
   RSQ: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : (p.sxy * p.sxy) / (p.sxx * p.syy))) },
   CORREL: { min: 2, max: 2, fn: lineStat((p) => (p.syy === 0 ? ERR.div0() : p.sxy / Math.sqrt(p.sxx * p.syy))) },
-  STEYX: { min: 2, max: 2, fn: lineStat((p) => (p.xs.length < 3 ? ERR.div0() : Math.sqrt(Math.max(0, p.syy - (p.sxy * p.sxy) / p.sxx) / (p.xs.length - 2)))) },
+  STEYX: { min: 2, max: 2, fn: lineStat((p) => (p.n < 3 ? ERR.div0() : Math.sqrt(Math.max(0, p.syy - (p.sxy * p.sxy) / p.sxx) / (p.n - 2)))) },
   // FORECAST(x, known y's, known x's): the line's value at x
   FORECAST: {
     min: 3, max: 3,
@@ -388,7 +377,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
-  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
+  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s === 0 ? 0 : s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
   AVERAGE: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s, count) => (count ? s / count : ERR.div0())) },
   MIN: { min: 1, max: 255, fn: tally((a, x) => (x < a ? x : a), Infinity, (a, count) => (count ? a : 0)) },
   MAX: { min: 1, max: 255, fn: tally((a, x) => (x > a ? x : a), -Infinity, (a, count) => (count ? a : 0)) },
@@ -399,7 +388,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args) => {
       let n = 0;
       for (const a of args) {
-        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (typeof v === 'number') n++; }
+        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (typeof v === 'number') n++; for (const p of pastHeld(a)) if (typeof at(a, p.i, p.j) === 'number') n += p.n; }
         else if (typeof a === 'number' || typeof a === 'boolean' || (typeof a === 'string' && !isError(toNumber(a)) && a.trim() !== '')) n++;
       }
       return n;
@@ -411,7 +400,7 @@ const FUNCTIONS: Record<string, FnDef> = {
       let n = 0;
       for (const a of args) {
         // (a formula's "" counts, as in Excel: the cell isn't empty)
-        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (v !== null) n++; }
+        if (isBlock(a)) { for (const row of a.block) for (const v of row) if (v !== null) n++; for (const p of pastHeld(a)) if (at(a, p.i, p.j) !== null) n += p.n; }
         else if (a !== null) n++;
       }
       return n;
@@ -428,6 +417,7 @@ const FUNCTIONS: Record<string, FnDef> = {
         const row = a.block[i];
         for (let j = 0; j < Math.min(a.w, row.length); j++) if (row[j] !== null && row[j] !== '') filled++;
       }
+      for (const { i, j, n } of pastHeld(a)) { const v = at(a, i, j); if (v !== null && v !== '') filled += n; }
       return a.h * a.w - filled;
     },
   },

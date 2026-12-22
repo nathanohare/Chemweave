@@ -39,3 +39,25 @@ describe('printing in the Windows app ▸ pages that are not there', () => {
     });
   }
 });
+
+describe('printing in the Windows app ▸ a comma left out', () => {
+  const print = async (pages: string) => {
+    calls.length = errors.length = 0;
+    Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/130', configurable: true });
+    window.print = vi.fn();
+    answers.push({ printer: 'Office laser', copies: '1', pages });
+    printPages({ pages: Array.from({ length: 12 }, () => '<svg/>'), w: 612, h: 792 });
+    await settle();
+  };
+  it('refuses "1 2" of twelve pages rather than printing page 12', async () => {
+    await print('1 2');
+    expect(calls).not.toContain('print_page');
+    expect(errors.join('\n')).toContain('separated by commas');
+  });
+  it('takes spaces beside a comma or a hyphen', async () => {
+    await print(' 1 - 3 , 5 ');
+    expect(errors).toEqual([]);
+    expect(calls).toContain('print_page');
+    document.getElementById('print-root')?.remove();
+  });
+});

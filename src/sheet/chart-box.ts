@@ -18,6 +18,11 @@ export interface ChartBox {
   /** The data sheet's name, when it is not Sheet1 (a chart from Word or PowerPoint may name another). */
   sheet?: string;
   /**
+   * Off for a chart from someone else's Word or PowerPoint file: formulas in its cells and labels stay
+   * as typed, as in a spreadsheet from another program (Workbook.autoChem). Unset: on.
+   */
+  autoChem?: false;
+  /**
    * The data workbook a Word or PowerPoint chart came with (base64 of its .xlsx), saved back as it
    * was while the chart's data and references are still the ones it was read with (`key`,
    * boxBookKey): its formulas, other sheets and formatting are kept, not remade from the numbers
@@ -75,6 +80,7 @@ export function boxBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
   let got = books.get(b);
   if (!got) {
     const wb = new Workbook([boxSheetName(b)]);
+    if (b.autoChem === false) wb.autoChem = false;
     const sheet = wb.sheet;
     wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
     got = { wb, sheet };

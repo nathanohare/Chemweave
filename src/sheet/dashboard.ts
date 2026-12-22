@@ -444,9 +444,10 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
   return data.map((d, i) => {
     const order: string[] = [];
     const groups = new Map<string, number[]>();
+    const first: number[] = [];
     d.cats.forEach((c, j) => {
       let g = groups.get(c);
-      if (!g) { groups.set(c, (g = [])); order.push(c); }
+      if (!g) { groups.set(c, (g = [])); order.push(c); first.push(j); }
       g.push(d.ys[j]);
     });
     const ys = order.map((c) => {
@@ -455,6 +456,8 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
     });
     // (the outer category levels were the rows' own: the groups have none)
     const out: SeriesData = { ...d, cats: order, ...(d.texts ? { texts: order.map((c) => textOf(i, c)) } : {}), xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined, levels: undefined };
+    // (each group in the format of its first row's cell; a count is a plain number)
+    if (d.fmts) out.fmts = agg === 'count' ? undefined : first.map((j) => d.fmts![j]);
     if (d.plus && (agg === 'average' || agg === 'median')) {
       const sds = order.map((c) => {
         const sd = aggregate('stdev', groups.get(c)!.map((y) => (Number.isFinite(y) ? y : null)));

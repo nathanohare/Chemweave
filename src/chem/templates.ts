@@ -118,6 +118,14 @@ export type TemplateGroup = 'rings' | 'heterocycles' | 'amino' | 'sugars' | 'own
 
 export const TEMPLATES = [...(data as Template[]), ...(conformerData as Template[]), ...(metalData as Template[]), ...(ligandData.templates as Template[])];
 const BY_ID = new Map(TEMPLATES.map((t) => [t.id, t]));
+/** Old ids of templates that were in the list a second time (the bicyclo[4.4.0] and [4.3.0] rings), with the ids they have now. */
+export const OLD_TEMPLATE_IDS: readonly (readonly [string, string])[] = [['bicyclo440', 'cis-decalin'], ['bicyclo440-trans', 'trans-decalin'], ['bicyclo430', 'cis-hydrindane'], ['bicyclo430-trans', 'trans-hydrindane']];
+/** The same as tool names: a toolbox saved with an old one gets the new one. */
+export const RENAMED_TOOLS: ReadonlyMap<string, string> = new Map(OLD_TEMPLATE_IDS.map(([id, now]) => [`tpl-${id}`, `tpl-${now}`]));
+for (const [id, now] of OLD_TEMPLATE_IDS) {
+  const t = BY_ID.get(now);
+  if (t) BY_ID.set(id, t);
+}
 export const templateById = (id: string): Template | undefined => BY_ID.get(id);
 
 /** The person's own templates, in the order they were saved. */
@@ -241,10 +249,11 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
     if (b.display !== 'solid') h.push(b.display);
     hapto.push(h);
   }
-  const degree = (k: number) => tb.filter((b) => b[0] === k || b[1] === k).length;
+  const degrees = atoms.map(() => 0);
+  for (const [a, b] of tb) { degrees[a]++; degrees[b]++; }
   let attach = 0;
   for (let k = 1; k < atoms.length; k++) {
-    if (degree(k) < degree(attach) || (degree(k) === degree(attach) && atoms[k][0] < atoms[attach][0])) attach = k;
+    if (degrees[k] < degrees[attach] || (degrees[k] === degrees[attach] && atoms[k][0] < atoms[attach][0])) attach = k;
   }
   const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
