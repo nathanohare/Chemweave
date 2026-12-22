@@ -60,6 +60,7 @@ describe('what a compound record is of', () => {
     expect(small.length).toBeGreaterThan(20);
     for (const r of small) {
       const mass = [...r.formula!.matchAll(/([A-Z][a-z]?)(\d*)/g)].reduce((s, [, el, n]) => s + W[el] * Number(n || 1), 0);
+      // (no source needed: 0.0051 is the rounding to two decimals)
       expect(Math.abs(r.mw! - mass), `${r.name} ${r.mw} ${mass}`).toBeLessThan(0.0051);
     }
   });
