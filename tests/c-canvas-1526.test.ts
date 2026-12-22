@@ -138,6 +138,22 @@ describe('a pair of repeat brackets drawn as one shape at a fixed page edge', ()
     const from = mainText.indexOf('async function keepPasteInsideTold('), body = mainText.slice(from, mainText.indexOf('\n}\n', from));
     expect(body).not.toContain('selBox()');
   });
+  it('is pasted clear of a structure beside it by both its halves', async () => {
+    const { doc, ed } = editor();
+    let id = 0;
+    // (the reviewer's place for it: its other half is to the left, over propane's middle carbon)
+    doc.edit('There before', () => { chain(doc, [[41, 110], [55.5, 110], [70, 110]]); });
+    const was = await formulas(doc);
+    ed.walls = () => ({ x1: 0, y1: 0, x2: 400, y2: 400 });
+    doc.edit('Paste', () => {
+      id = doc.addShape({ kind: 'bracket', x1: 62, y1: 100, x2: 62, y2: 120, pair: true, bracket: 'square', repeat: '4' } as never).id;
+      ed.sel.shapes = new Set([id]);
+      ed.placeClear();
+    });
+    const b = paintedBox(doc.shapes.get(id)!, doc.style.lineWidth);
+    expect(b.x2 < 41 || b.x1 > 70 || b.y2 < 110 || b.y1 > 110).toBe(true);
+    expect(await formulas(doc)).toEqual(was);
+  });
 });
 
 describe('a paste inside empty repeat brackets near a fixed page edge', () => {
@@ -210,6 +226,17 @@ describe('a plain Flip of alike axes', () => {
     // (and with the wedge to a CH3 on that ring)
     const out = molfile([...at, ['C', 1.4, -2.4]], [...ring(0), ...ring(6), [0, 9, 1], ...ring(12), [1, 18, 1], [18, 19, 1], [19, 13, 1], [4, 20, 1], [20, 21, 1], [21, 16, 1], [5, 22, 1, 1]]);
     expect(await flipMadeOtherMolecule(out, out, async () => 'C')).toBe(true);
+    // (and beside a double bond the engine reads as E: E-but-2-ene in the same selection)
+    expect(await flipMadeOtherMolecule(mol, mol, async () => 'C/C=C/C.C')).toBe(true);
+  });
+  it('makes no other molecule of a [2.2]paracyclophane with a phenyl on each side of one bridge, or of a meso bicycle', async () => {
+    // (no source needed: the plane through both bridges mirrors it onto itself; norbornane-2,3-diol, both OH exo, has a mirror plane too)
+    const at: At[] = [...hex(0), ...hex(4.3), ...hex(0, 5), ['C', 2, 2], ['C', 2, 3.4], ['C', -2.4, 2], ['C', -2.4, 3.4], ...hex(-0.5, 9)];
+    const two = molfile(at, [...ring(0, true), ...ring(6), [0, 9, 1], ...ring(12), [1, 18, 1], [18, 19, 1], [19, 13, 1], [4, 20, 1], [20, 21, 1], [21, 16, 1], ...ring(22), [2, 23, 1]]);
+    expect(await flipMadeOtherMolecule(two, two, async () => 'C')).toBe(false);
+    const diol: At[] = [['C', 0, 0], ['C', 1.2, 0.7], ['C', 1.2, 2.1], ['C', 0, 2.8], ['C', -1.2, 2.1], ['C', -1.2, 0.7], ['C', 0.3, 1.4], ['O', 2.4, 0], ['O', 2.4, 2.8]];
+    const meso = molfile(diol, [[0, 1, 1], [1, 2, 1], [2, 3, 1], [3, 4, 1], [4, 5, 1], [5, 0, 1], [0, 6, 1, 1], [6, 3, 1], [1, 7, 1, 1], [2, 8, 1, 1]]);
+    expect(await flipMadeOtherMolecule(meso, meso, async () => 'O[C@H]1[C@@H](O)[C@@H]2CC[C@H]1C2')).toBe(false);
   });
   it('makes no other molecule of 1-phenylpyrene, whose rings are fused and not bridged', async () => {
     const at: At[] = [], bonds: [number, number, number, number?][] = [], s = 1.4, d = s * Math.sqrt(3);

@@ -7243,9 +7243,13 @@ export class Editor {
   /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
   movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
     const shapes = new Set([...this.sel.shapes, ...brackets]);
-    let box = shapes.size > this.sel.shapes.size ? selectionBox(this.doc, { ...this.sel, shapes }, this.measure()) : this.selBox();
-    // (a pair drawn as one shape reaches to its other half)
-    for (const id of shapes) { const s = this.doc.shapes.get(id); if (s?.kind === 'bracket' && s.pair) { const p = paintedBox(s, this.doc.style.lineWidth); box = box ? unionRect(box, p) : p; } }
+    const box = shapes.size > this.sel.shapes.size ? selectionBox(this.doc, { ...this.sel, shapes }, this.measure()) : this.selBox();
+    return box && this.withPairs(box, shapes);
+  }
+
+  /** A box of things that hold these shapes, out to the other half of each pair of brackets drawn as one shape. */
+  private withPairs(box: Rect, shapes: Iterable<number>): Rect {
+    for (const id of shapes) { const s = this.doc.shapes.get(id); if (s?.kind === 'bracket' && s.pair) box = unionRect(box, paintedBox(s, this.doc.style.lineWidth)); }
     return box;
   }
 
@@ -8640,7 +8644,7 @@ export class Editor {
     const doc = this.doc, m = this.measure();
     if (onto) this.ontoPage(page);
     const mine = withFrameContents(doc, this.sel);
-    const b = selectionBox(doc, mine, m);
+    const own = selectionBox(doc, mine, m), b = own && this.withPairs(own, mine.shapes);
     if (!b) return;
     const others = emptySel();
     for (const id of doc.atoms.keys()) if (!mine.atoms.has(id)) others.atoms.add(id);
@@ -8648,7 +8652,7 @@ export class Editor {
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
     // (a group counts as one thing, so a copy of it is told by its whole box)
-    const boxes = joinGroups(doc, units(doc, others, m)).map((u) => u.box);
+    const boxes = joinGroups(doc, units(doc, others, m)).map((u) => this.withPairs(u.box, u.shapes));
     const gap = doc.style.bondLength;
     let t = this.clearMove(b, boxes, gap, page);
     // (no clear spot near, on a full slide: never exactly over a copy put there before, a step down and to the right of it instead)
@@ -8673,7 +8677,7 @@ export class Editor {
 
   /** Move the selection, put down where the window's middle happens to be, wholly onto one page of the page grid. */
   private ontoPage(page?: { w: number; h: number }): void {
-    const b = !page && this.doc.page && this.walls?.() ? this.selBox() : null;
+    const b = !page && this.doc.page && this.walls?.() ? this.movingBox([]) : null;
     if (!b) return;
     const d = ontoOnePage(this.doc.page!, b);
     if (d.x || d.y) this.moveSelection(d.x, d.y, new Set([...this.doc.atoms.keys()].filter((id) => !this.sel.atoms.has(id))));
@@ -8715,10 +8719,10 @@ export class Editor {
     for (const id of doc.captions.keys()) if (!mine.captions.has(id) && !this.onlyPrompt(id)) others.captions.add(id);
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
-    const b = selectionBox(doc, mine, m);
+    const own = selectionBox(doc, mine, m), b = own && this.withPairs(own, mine.shapes);
     if (!b) return;
     const gap = doc.style.bondLength;
-    const boxes = units(doc, others, m).map((u) => u.box);
+    const boxes = units(doc, others, m).map((u) => this.withPairs(u.box, u.shapes));
     const hit = (o: Rect) => b.x1 < o.x2 && o.x1 < b.x2 && b.y1 < o.y2 && o.y1 < b.y2;
     let go = this.clearMove(b, boxes, gap, page);
     if (!go.x && !go.y && boxes.some(hit)) {
