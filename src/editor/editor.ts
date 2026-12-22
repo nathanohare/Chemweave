@@ -1585,8 +1585,11 @@ export class Editor {
     // a tilt handle of the selection box: a drag tips or swings the structures in perspective
     const tilt = e.button === 0 && !painting && !rotating ? this.tiltAt(p) : null;
     // Shift+drag from an arrow with an arrow tool branches a new arrow off it (not its handles)
-    const branching = e.shiftKey && this.tool.kind === 'arrow';
-    const handle = e.button === 0 && !rotating && !tilt && !branching && !painting ? this.handleAt(p) : null;
+    // (a curved arrow tool's Shift bends in steps on the selected arrow's middle dot and diamonds)
+    const grip = e.button === 0 && !rotating && !tilt && !painting ? this.handleAt(p) : null;
+    const reshapes = this.curvedTool() && grip?.kind === 'arrow' && grip.which !== 'tail' && grip.which !== 'head';
+    const branching = e.shiftKey && this.tool.kind === 'arrow' && !reshapes;
+    const handle = branching ? null : grip;
     const hit = handle || rotating || tilt ? null : this.hitTest(p);
     this.drag = {
       start: p, startScreen: { x: e.clientX - rect.left, y: e.clientY - rect.top }, hit, button: e.button, moved: false,
@@ -1956,7 +1959,7 @@ export class Editor {
             : h.which === 'tail' || h.which === 'head' ? dragArrowHandle(r, h.which, at, e.altKey)
             : dragArrowHandle(d.arrow0!, h.which, at, e.altKey, e.shiftKey);
           // (turned over and back in one drag: the head it had when the drag began)
-          if (h.which[0] !== 'b' && h.which !== 'tail' && h.which !== 'head' && !patch.headStyle && r.headStyle !== d.arrow0!.headStyle) patch = { ...patch, headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle };
+          if (h.which[0] !== 'b' && h.which !== 'tail' && h.which !== 'head' && !patch.headStyle && (r.headStyle !== d.arrow0!.headStyle || r.tailStyle !== d.arrow0!.tailStyle)) patch = { ...patch, headStyle: d.arrow0!.headStyle, tailStyle: d.arrow0!.tailStyle };
           // a half head keeps its barb on the outside of an S's last bend
           if (h.which[0] === 'b' && headBend(r) !== headBend({ ...r, ...patch })) Object.assign(patch, { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) });
           // bent by hand, it keeps that bend from now on (Clean Up Arrow lets it find its own way again)
@@ -9860,10 +9863,10 @@ export class Editor {
     if (o.tilt) { this.r.overlay.style.cursor = o.tilt === 'x' ? 'ns-resize' : 'ew-resize'; return; }
     if (this.overBorder && !o.handle && !o.onRotate) { this.r.overlay.style.cursor = 'move'; return; }
     // a curved arrow tool over a selected S's line: a drag there reshapes it
-    if (!onRotate && !handle && h?.kind === 'arrow' && this.curvedTool() && this.isSelected(h) && bezPoints(this.doc.arrows.get(h.id)!)) { this.r.overlay.style.cursor = BEND; return; }
-    if (!onRotate && handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb')) {
-      const r = this.doc.arrows.get(handle.id)!;
-      this.r.overlay.style.cursor = arcHandleCursor(handle.which, angleOf(sub(r.head, r.tail)) / DEG);
+    if (!onRotate && !handle && h?.kind === 'arrow' && this.curvedTool() && this.isSelected(h) && this.doc.arrows.has(h.id) && bezPoints(this.doc.arrows.get(h.id)!)) { this.r.overlay.style.cursor = BEND; return; }
+    const r = !onRotate && handle?.kind === 'arrow' && (handle.which === 'ea' || handle.which === 'eb') ? this.doc.arrows.get(handle.id) : undefined;
+    if (r && handle) { // (none once the arrow under the pointer is deleted or undone)
+      this.r.overlay.style.cursor = arcHandleCursor(handle.which === 'ea' ? 'ea' : 'eb', angleOf(sub(r.head, r.tail)) / DEG);
       return;
     }
     this.r.overlay.style.cursor = onRotate ? ROTATE : handle ? (handle.kind === 'caption' ? turnedHandleCursor(handle.which, this.doc.captions.get(handle.id)?.rot ?? 0) : handleCursor(handle.which)) : pointerFor({
@@ -10290,7 +10293,7 @@ export class Editor {
       variable: t.kind === 'bond' && !!t.variable,
       drag: d && !d.moved && drag !== 'draw' && drag !== 'pan' ? 'none' : drag,
       over: over === 'atom' || over === 'bond' || over === 'arrow' || over === 'shape' || over === 'caption' ? over : null,
-      handle: h && (h.kind === 'arrow' || h.kind === 'shape') ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,
+      handle: h && (h.kind === 'arrow' || h.kind === 'shape') ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line', straight: h.kind === 'arrow' && !!d?.arrow0 && !d.arrow0.sweep } : undefined,
       fixedAngles: this.options.fixedAngles,
       fixedLength: this.options.fixedLength,
       snapping: this.smartGuides || !!this.moveSnap || this.guidesSnap(),
