@@ -24,6 +24,7 @@ import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
+import { meet } from './print-ink';
 
 /** Grey space round the pages, in pixels. */
 const PAD_X = 24;
@@ -1322,7 +1323,7 @@ function inCell(t: DocText, lay: DocLayout, page: number, h: { id: number; r: nu
   const { cell, x, y, cut } = at;
   return selectionRectsNear(cell, h.start, h.end)
     .map((r) => ({ x1: x + r.x1, x2: x + r.x2, y1: y + r.y1, y2: y + r.y2 }))
-    .map((r) => (cut ? { x1: Math.max(r.x1, cut.x1), x2: Math.min(r.x2, cut.x2), y1: Math.max(r.y1, cut.y1), y2: Math.min(r.y2, cut.y2) } : r))
+    .map((r) => meet(r, cut ?? null))
     .filter((r) => r.x2 > r.x1 && r.y2 > r.y1);
 }
 

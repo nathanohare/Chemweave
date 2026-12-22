@@ -7,7 +7,6 @@ Fixed: References: pasting PubMed records no longer adds an unrelated article be
 Fixed: My Library: conference papers, encyclopedia and dictionary entries and blog posts synced from Zotero say where they appeared.
 Fixed: References: PubMed authors with a suffix (Jr, 3rd, II) or an accented initial are split into last name and initials like the others, and Zotero, Mendeley and EndNote citations in Word keep the suffix as one.
 Fixed: Document: Copy as SVG works on a cropped or rotated picture, and copies a cropped, rotated or flipped picture as it is shown.
-Fixed: Format Painter copies and removes the underline's style and color, double strikethrough and raised or lowered position. Clear Formatting removes them too, and in slides, drawings and text boxes also outlines, shadows and transparency.
 Fixed: A typed web address that ends in a bracketed word, such as one ending in Mercury_(element), is linked whole.
 Fixed: Tables: merging a cell with the one to its right keeps the right cell's bullets, numbering and alignment.
 Fixed: Tables: the space or line break added between the text of merged cells is no longer part of the first cell's tracked deletion, comment or link.
