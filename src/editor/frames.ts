@@ -163,6 +163,7 @@ export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || 
  * The text, arrows and drawn structures of figures (isFigureFrame) that go with a hidden or locked figure: they have
  * no Hide or Lock of their own, so a figure hidden in the Layers panel or the Selection Pane hides
  * them too, and a locked one lets clicks pass through them. `locked` holds the hidden ones as well.
+ * An arrow hidden on its own (Arrow.hidden) is among the arrows of both.
  * Worked out from the frames each time, so a figure drawn again keeps them hidden or locked.
  */
 export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
@@ -222,6 +223,8 @@ function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
       if (atoms) for (const id of atoms) to.atoms.add(id);
     }
   }
+  // (an arrow hidden on its own isn't drawn, picked or read either)
+  for (const r of doc.arrows.values()) if (r.hidden) { hidden.arrows.add(r.id); locked.arrows.add(r.id); }
   return hidden.captions.size + hidden.arrows.size + hidden.atoms.size + locked.captions.size + locked.arrows.size + locked.atoms.size ? { hidden, locked } : NONE_HELD;
 }
 
