@@ -85,6 +85,7 @@ describe('the answer read', () => {
     ]);
   });
   it('keeps a double bond\'s backslash, doubled or not', () => {
+    // no source needed: the text of the answer itself, read back unchanged
     for (const s of ['C/C=C\\C', 'C/C=C\\\\C']) expect((readInkAnswer(`{"items":[{"type":"structure","marks":[1,2,3],"smiles":"${s}"}]}`, marks)![0] as { smiles: string }).smiles).toBe('C/C=C\\C');
   });
   it('that was cut off keeps the items that are whole', () => {
@@ -168,6 +169,7 @@ describe('what was read, drawn', () => {
     const things = [await structure('OC(=O)c1ccccc1O', box(20, 40)), arrow('Ac2O', 'H2SO4', 70, 60), await structure('CC(=O)Oc1ccccc1C(=O)O', box(140, 40)), words('90%', box(150, 90, 20, 8))];
     const sel = doc.edit('Convert', () => drawThings(doc, things));
     expect([sel.captions.size, sel.arrows.size, sel.atoms.size]).toEqual([3, 1, doc.atoms.size]);
+    // aspirin PubChem CID 2244, salicylic acid PubChem CID 338
     expect(await smilesOf(doc)).toEqual(['CC(=O)Oc1ccccc1C(=O)O', 'O=C(O)c1ccccc1O']);
     const [a] = doc.arrows.values(), xs = [...doc.atoms.values()].map((q) => q.x);
     // (one structure wholly before the arrow, the other after it)
@@ -247,6 +249,7 @@ describe('the window', () => {
     button(/^Replace/).click();
     await done;
     const [things, ink] = convert.mock.calls[0];
+    // no source needed: the SMILES of the stand-in answer above, handed on unchanged
     expect([things.map((t) => (t.item as { smiles: string }).smiles), ink]).toEqual([['c1ccccc1'], [lines[0].id]]);
     expect(document.querySelector('.ink-review')).toBeNull();
   });
