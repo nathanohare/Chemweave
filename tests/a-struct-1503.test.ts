@@ -95,9 +95,9 @@ describe('issue 1503: labels read as the group they name', () => {
       doc.edit('Draw', () => { id = doc.addAtom(0, 0, 7, { label: 'N2', charge }).id; orders.forEach((o, i) => doc.addBond(doc.addAtom(i ? 20 : -20, 0).id, id, o)); });
       return { doc, id };
     };
-    // (no source needed: diazomethane, 1,1-dimethylhydrazine and methanediazonium, written out by hand)
+    // (no source needed: diazomethane, azomethane and methanediazonium, written out by hand)
     expect(structure(n2([2]).doc)).toBe(canonical('C=[N+]=[N-]'));
-    expect(structure(n2([1, 1]).doc)).toBe(canonical('CN(C)N'));
+    expect(structure(n2([1, 1]).doc)).toBe(canonical('CN=NC'));
     for (const [orders, charge, smiles] of [[[1], 1, 'C[N+]#N'], [[2], 0, 'C=[N+]=[N-]']] as const) {
       const { doc, id } = n2([...orders], charge);
       const mol = RDKit.get_mol(expandSmiles(doc, id, oneBondSmiles(doc, doc.atoms.get(id)!)!));
