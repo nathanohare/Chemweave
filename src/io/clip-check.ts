@@ -15,7 +15,7 @@ import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, 
 import { fileOrderShown } from '../model';
 import { emptyTable } from '../table';
 import { MAX_OBJECT_ID } from './xml';
-import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
+import { ENERGY_DEFAULTS, ENERGY_PRESETS, soundEnergyValue, soundEnergyZeros } from '../design/energy';
 import { newPlate } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -129,8 +129,8 @@ const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'),
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
-const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
-const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' } satisfies Partial<Record<keyof TableData, Spec>>;
+const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
+const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' } satisfies Partial<Record<keyof TableData, Spec>>;
 const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<keyof PictureLook, Spec>;
 // (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
 const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;
@@ -187,9 +187,8 @@ function energySpec(): Spec {
   const path = (s.paths as Spec[])[0] as { [k: string]: Spec };
   const point = (path.points as Spec[])[0] as { [k: string]: Spec };
   // (a species' energy is a value, not a place: absolute energies in kJ/mol run past a million)
-  // (within 10^15 either way, so the difference of two is still a number the diagram can be scaled by)
-  const value: Check = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e15;
-  return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(value), eh: value, ehs: { G: value, H: value, E: value } }] }] };
+  const value: Check = soundEnergyValue, energies: Spec = { G: value, H: value, E: value };
+  return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, zero: energies, points: [{ ...point, g: orNull(value), eh: value, ehs: energies }] }] };
 }
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
@@ -202,7 +201,7 @@ const shape = {
   picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
-  hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie'), { chart: { series: [{ xLevels: '' }] } }), math, frame,
+  hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie'), { chart: { hole: 0, series: [{ xLevels: '', pieLabels: '', labelFmt: '', sourceFmt: '' }] }, autoChem: true }), math, frame,
   editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
   embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
   energy: energySpec(),
@@ -292,14 +291,16 @@ export function soundContents(c: unknown): Contents | null {
     const v = c[k];
     if (v === undefined) { got[k] = []; continue; }
     if (!Array.isArray(v)) return null;
+    // (what an energy diagram's pathways are measured from is made sound or left out, not a reason to refuse the copy)
+    const list = k === 'shapes' ? v.map((o: unknown) => (obj(o) && obj(o.energy) ? { ...o, energy: soundEnergyZeros(o.energy) } : o)) : v;
     const seen = new Set<unknown>();
-    for (const o of v) {
+    for (const o of list) {
       // (each object once: two with one id would be one object pasted twice)
       if (!obj(o) || !needs(o, need) || seen.has(o.id) || !fits(o, spec, k, 0) || !inner(o, k)) return null;
       seen.add(o.id);
     }
     // (a pin that holds nothing is left off, as the app reads it: no pin)
-    got[k] = (v as Obj[]).map((o) => {
+    got[k] = (list as Obj[]).map((o) => {
       if (o.pin === undefined || !noPin(o.pin)) return o;
       const { pin: _, ...rest } = o;
       return rest;

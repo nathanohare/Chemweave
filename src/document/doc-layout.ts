@@ -338,18 +338,21 @@ function stackFloats(objects: PlacedObject[], t: DocText): void {
 /**
  * Ink placed from its page's edges and anchored in a later line of a paragraph that began on an earlier
  * page: on the page that line is on, where it was drawn (other figures go with the paragraph's first line).
+ * A drawing over or under the text that is placed past its page's edges is on the page that far on, as ink is.
  */
 function placeInk(objects: PlacedObject[], t: DocText, lines: LaidLine[], pages: PageBox[]): void {
-  const at = objects.some((o) => o.wrap && isInk(t.objects[o.id])) ? objectOffsets(t.runs) : null;
+  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && t.objects[o.id]?.kind === 'drawing';
+  const at = objects.some((o) => o.wrap && (isInk(t.objects[o.id]) || over(o))) ? objectOffsets(t.runs) : null;
   if (!at) return;
   objects.forEach((o, i) => {
     const d = t.objects[o.id], c = at.get(o.id);
     const f = floatOf(d);
-    if (!o.wrap || !isInk(d) || f?.yFrom !== 'page' || c === undefined) return;
+    const ink = isInk(d);
+    if (!o.wrap || !(ink || over(o)) || f?.yFrom !== 'page' || c === undefined) return;
     let l = o.line;
-    while (l + 1 < lines.length && lines[l].end <= c && lines[l + 1].start <= c) l++;
+    while (ink && l + 1 < lines.length && lines[l].end <= c && lines[l + 1].start <= c) l++;
     let page = o.page;
-    while (page + 1 < pages.length && l >= pages[page].end) page++;
+    while (ink && page + 1 < pages.length && l >= pages[page].end) page++;
     // (over a page with no text to anchor it in, such as one a table fills: so many page heights from its anchor's)
     let y = f.y;
     while (y >= pages[page].h && page + 1 < pages.length) y -= pages[page++].h; // bounded: once a page

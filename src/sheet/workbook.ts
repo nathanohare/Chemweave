@@ -29,7 +29,7 @@ import { headingUnit } from './template-units';
 const UNIT_START = /^\s*[+\-−]?\.?\d/;
 import { type TextRun, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
-import { formatValue } from './numfmt';
+import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
 import { TableDef, tableCellLook } from './table-styles';
@@ -621,6 +621,16 @@ export class Sheet {
     if (c?.input) return c.input;
     const def = this.defAt(row, col);
     return def ? shiftFormula(def.formula, row - def.firstRow, 0) : undefined;
+  }
+
+  /**
+   * What a cell is edited as (the formula bar, the box in the cell, Find and Replace): its own
+   * input, but a number shown as a date, as an Excel file holds one, is the date, as in Excel.
+   */
+  editInput(row: number, col: number): string | undefined {
+    const input = this.effectiveInput(row, col);
+    if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
+    return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
@@ -2293,7 +2303,9 @@ export class Sheet {
         const i = axis === 'row' ? p.at.row : p.at.col;
         const n = corner(i);
         const last = p.last ? moveRange(p.last) ?? undefined : undefined;
-        return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last };
+        const size = (r: Range | undefined) => (r ? [r.r2 - r.r1, r.c2 - r.c1].join() : '');
+        const cut = p.file && size(last) !== size(p.last) ? { cut: true } : {};
+        return n === i && last === p.last ? p : { ...p, at: axis === 'row' ? { ...p.at, row: n } : { ...p.at, col: n }, last, ...cut };
       });
       if (ps.some((p, i) => p !== this.pivots[i])) this.setPivots(ps);
     }
@@ -3179,6 +3191,11 @@ export class Workbook {
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
     if (gone.size && this.queries.some((q) => q.table && gone.has(q.table.toLowerCase()))) {
       this.setQueries(this.queries.map((q) => (q.table && gone.has(q.table.toLowerCase()) ? { ...q, table: null } : q)));
+    }
+    // a PivotTable of one of its tables has no records any more, nor when a new table is given that name
+    if (gone.size) for (const o of this.sheets) {
+      const ps = o.pivots.map((p) => (gone.has(p.source.trim().replace(/^=/, '').trim().toLowerCase()) ? { ...p, source: '#REF!' } : p));
+      if (ps.some((p, i) => p !== o.pivots[i])) o.setPivots(ps);
     }
     return true;
   }
@@ -4676,6 +4693,11 @@ export function countOn(text: string, steps: number): string {
     return letter[1] + String.fromCharCode(base + i);
   }
   return text;
+}
+
+/** The merged blocks clear of every table: Excel allows no merged cells in a table, and calls a file with some damaged. */
+export function mergesOffTables(merges: Range[], tables: readonly TableDef[]): Range[] {
+  return tables.length ? merges.filter((m) => !tables.some((t) => rangesOverlap(m, t.range))) : merges;
 }
 
 /** The selection grown to take in whole merged blocks it touches. */
