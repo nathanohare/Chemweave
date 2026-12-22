@@ -2,7 +2,7 @@ Fixed: Diagrams: a slow structure lookup in the Diagram or Energy Diagram window
 Fixed: References: Fill in from Crossref keeps what you type in a box while the lookup is running. If you change the DOI meanwhile, nothing is filled in and a message says so.
 Fixed: Check Figure for Journal: Fix, Select and Export for Journal use the drawing as it is now, not as it was when it was last checked. If the problem is no longer where it was found, or the figure can't be checked, Fix changes nothing and says so.
 Fixed: Selection Pane: dropping a dragged row after another slide has come up, or after the order was changed from the keyboard during the drag, no longer reorders anything.
-Fixed: Find Structure in Files: a result you pick while the search is still running stays picked when it ends.
+Fixed: Find Structure in Files: a result you select while the search is still running stays selected when it ends.
 Fixed: Spreadsheet: text typed in the structure column of a row with no structure, such as "pending", is written to an SD file as a data item. It used to be left out. A note alone in its row, after an empty row, is still left out.
 Fixed: Customize Ribbon: up to 60 commands added to one of the ribbon's built-in groups are kept at the next start; past 30 they were lost. When a group is full, a command dragged to it stays where it was, and a message says so.
 Fixed: Compound Library: importing an SD file no longer gives a compound its own long ID as its name when the ID is also the record's title.

@@ -6,9 +6,9 @@ Fixed: Library: a save made while another computer keeps writing the same librar
 Fixed: Library: Sync with Zotero brings the same changes again next time when the library with them couldn't be kept, because a newer Chemweave's library took its place just after the save.
 Fixed: Library: a Library Location that couldn't be changed, or couldn't be kept for the next start, is no longer taken as done: the choice is kept only after the library has moved, and a choice that can't be kept is said.
 Fixed: Desktop app: when an update fails after a damaged list of tabs was set aside, the next start says where the list is, also if the note about it couldn't be written at the time.
-Fixed: Customize the Ribbon: the ▾ on a copy of a button in a group of your own opens its options instead of running the command.
-Fixed: Customize the Ribbon: the menus of Smart Scheme, Shape Fill, Section, Zotero, Check Figure for Journal and Check Accessibility open under the button's copy in a group of your own when it was the one pressed.
-Fixed: Spreadsheet: menus such as Insert Cells and Delete Cells open under a button's copy in a group of your own when the ribbon's own button is on a tab that isn't showing.
+Fixed: Customize the Ribbon: the ▾ on a copy of a button in a custom group opens its options instead of running the command.
+Fixed: Customize the Ribbon: the menus of Smart Scheme, Shape Fill, Section, Zotero, Check Figure for Journal and Check Accessibility open under the button's copy in a custom group when it was the one pressed.
+Fixed: Spreadsheet: menus such as Insert Cells and Delete Cells open under a button's copy in a custom group when the ribbon's own button is on a tab that isn't showing.
 Fixed: Customize the Ribbon: copies of the Align and Distribute buttons show the layout preview on hover, and right-clicking a copy offers to add its command to the Quick Access Toolbar; a copy's tip changes with the way chosen in its menu, as the button's own does.
 Fixed: Canvas: Delete and Backspace pressed in a pop-up over the page, such as Shape Styles, Insert ▸ Shapes or a color palette, no longer delete what is selected in the drawing.
 Fixed: Canvas: Delete no longer reaches the drawing from a ribbon list opened with every button in it grayed out.
