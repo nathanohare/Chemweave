@@ -264,7 +264,9 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         const mr = rows.filter((x) => x >= m.r1 && x <= m.r2), mc = cols.filter((x) => x >= m.c1 && x <= m.c2);
         if (mr[0] !== r || mc[0] !== c) continue;
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
-        const cell = m.r1 === r && m.c1 === c ? deps.cellHtml(s, r, c) : { attrs: '', body: '' };
+        // (its contents print once, at the first of its cells that shows: a hidden first row or column doesn't take them away)
+        const top = range(m.r1, m.r2).find((x) => sizes.rowH(x) > 0), left = range(m.c1, m.c2).find((x) => sizes.colW(x) > 0);
+        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1) : { attrs: '', body: '' };
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
         continue;
       }
