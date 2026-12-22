@@ -410,3 +410,87 @@ describe('spelling in the cells of a table', () => {
     expect([pane().word, s.f.box?.cell]).toEqual(['teh', { r: 1, c: 0 }]);
   }, 60000);
 });
+
+describe('a column\'s border dragged with the mouse', () => {
+  /** A place on the right edge of a column, in a row. */
+  const edge = (f: DocFile, r: number, c: number, id = 1): [number, number] => { const tb = f.layout().tables.get(id)!; return [tb.rows[r].x + tb.xs[c + 1], tb.rows[r].y + tb.hs[r] / 2]; };
+  const cursor = (s: Shown, x: number, y: number) => { mouse(s.v, 'pointermove', x, y); return s.v.scroller.style.cursor; };
+  const by = (s: Shown, at: [number, number], dx: number) => drag(s.v, at, [at[0] + dx, at[1]]);
+  const start = (cols = [100, 100, 100], rows: (string | TableCell)[][] = [['a', 'b', 'c'], ['d', 'e', 'f']]) => open(doc(grid(rows, cols)));
+
+  it('shows the resize pointer on a border, and changes the two columns beside it in one step of Undo', async () => {
+    const s = await start();
+    into(s, 1, 0);
+    const [x, y] = edge(s.f, 0, 0);
+    expect([cursor(s, x, y), cursor(s, x + 3, y), cursor(s, x - 3, y)]).toEqual(['col-resize', 'col-resize', 'col-resize']);
+    expect(cursor(s, x + 20, y)).not.toBe('col-resize');
+    by(s, [x, y], 30);
+    expect(table(s.f).cols).toEqual([130, 70, 100]);
+    // (typing stays where it was)
+    expect([s.f.box?.cell, s.f.box?.ed.focus]).toEqual([{ r: 1, c: 0 }, 1]);
+    undo(s);
+    expect(table(s.f).cols).toEqual([100, 100, 100]);
+    redo(s);
+    expect(table(s.f).cols).toEqual([130, 70, 100]);
+  }, 60000);
+
+  it('changes only the last column with the table\'s right edge, no further than the text\'s', async () => {
+    const s = await start();
+    by(s, edge(s.f, 0, 2), -40);
+    expect(table(s.f).cols).toEqual([100, 100, 60]);
+    by(s, edge(s.f, 0, 2), 900);
+    // (468 pt between a US Letter page's 1 inch margins)
+    expect(table(s.f).cols).toEqual([100, 100, 268]);
+  }, 60000);
+
+  it('leaves each column at least a letter or two wide', async () => {
+    const s = await start();
+    by(s, edge(s.f, 0, 0), -300);
+    expect(table(s.f).cols).toEqual([18, 182, 100]);
+    by(s, edge(s.f, 0, 0), 500);
+    expect(table(s.f).cols).toEqual([182, 18, 100]);
+  }, 60000);
+
+  it('follows the pointer on a centered table', async () => {
+    const s = await start();
+    s.f.ed.update({ ...s.f.t, paras: [{}, { align: 'center' }, {}] } as DocText);
+    const at = edge(s.f, 0, 2);
+    by(s, at, 20);
+    expect(table(s.f).cols).toEqual([100, 100, 140]);
+    expect(edge(s.f, 0, 2)[0]).toBeCloseTo(at[0] + 20, 6);
+  }, 60000);
+
+  it('is not found inside a merged cell, but in the rows above and below it', async () => {
+    const s = await start([100, 100, 100], [[cellOf('wide', { span: 2 }), '', 'c'], ['d', 'e', 'f']]);
+    expect(cursor(s, ...edge(s.f, 0, 0))).not.toBe('col-resize');
+    expect(cursor(s, ...edge(s.f, 0, 1))).toBe('col-resize');
+    by(s, edge(s.f, 1, 0), 10);
+    expect(table(s.f).cols).toEqual([110, 90, 100]);
+    expect(table(s.f).rows[0][0].span).toBe(2);
+  }, 60000);
+
+  it('is dropped by Escape, and by a pointer the system takes over', async () => {
+    const s = await start();
+    const [x, y] = edge(s.f, 0, 0);
+    for (const stop of [() => press(s.ta, 'Escape'), () => mouse(s.v, 'pointercancel', x + 30, y)]) {
+      const was = s.f.t;
+      mouse(s.v, 'pointerdown', x, y);
+      mouse(s.v, 'pointermove', x + 30, y);
+      expect(s.v.overlay().columnEdge).toEqual({ id: 1, x: x + 30 });
+      stop();
+      expect(s.v.overlay().columnEdge).toBeUndefined();
+      mouse(s.v, 'pointerup', x + 30, y);
+      expect(s.f.t).toBe(was);
+    }
+  }, 60000);
+
+  it('pressed and let go without moving, is a click in the cell', async () => {
+    const s = await start();
+    const [x, y] = edge(s.f, 1, 0);
+    click(s.v, x - 1, y);
+    expect(s.f.box?.cell).toEqual({ r: 1, c: 0 });
+    expect(table(s.f).cols).toEqual([100, 100, 100]);
+    mouse(s.v, 'pointermove', x - 40, y);
+    expect(s.f.box?.ed.collapsed).toBe(true);
+  }, 60000);
+});

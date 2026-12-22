@@ -110,6 +110,7 @@ import { setParaSpacing, setStyleSet, setTheme, setThemeColors, setThemeFonts, P
 import { groupOf, turnOf, unaligned, withFloats } from '../document/arrange';
 import { PLACE_MARGIN, type InPlace } from './in-place';
 import { FigureOffer } from './doc-figure-offer';
+import { columnEdgeAt, columnReach, withEdgeMoved, type ColumnEdge } from './doc-columns';
 import { DocProofingUI } from './doc-proofing-ui';
 import { DEFAULT_ZONE } from '../text/hyphenate';
 import { HF_KEYS, HF_PRESETS, hfKeyFor, hfPresetPicture, insertInZone, kindOf, plainHf, plainLook, zonesAsBody, type HfPreset } from '../document/hf-bodies';
@@ -401,6 +402,7 @@ export class DocumentMode {
     | { kind: 'move'; id: number; from: { x: number; y: number }; float: Float; moved: boolean; others: [number, Float][] }
     | { kind: 'inline'; id: number; from: { x: number; y: number }; to: number | null }
     | { kind: 'paint'; drag: PaintDrag }
+    | { kind: 'column'; edge: ColumnEdge; press: PointerEvent; from: number; /** How far it is dragged (points), and how far it can go. */ dx: number; reach: [number, number]; /** Points each point of the drag changes the column by (a centered table grows on both sides). */ by: number; moved: boolean }
     | { kind: 'figure'; geo?: string; from: { x: number; y: number }; to: { x: number; y: number } }
     | { kind: 'shape'; id: number; w0: number; h0: number; from: { x: number; y: number }; /** A step of Undo made for this drag already (the moves after it join it). */ stepped?: boolean }
     | { kind: 'offer' }
@@ -1534,6 +1536,14 @@ export class DocumentMode {
   }
 
   private overlayNow(f: DocFile): Overlay {
+    const d = this.dragging;
+    // (a column's border shows where it would go, on top of the rest)
+    const ov = this.overlayOf(f);
+    if (d?.kind === 'column' && d.moved) ov.columnEdge = { id: d.edge.id, x: d.edge.x + d.dx };
+    return ov;
+  }
+
+  private overlayOf(f: DocFile): Overlay {
     if (f.box?.hf) {
       // typing into a header or footer: its caret and selection, the page's text faded
       const ed = f.box.ed;
@@ -2273,6 +2283,7 @@ export class DocumentMode {
     this.closeMenu();
     if (e.key === 'Escape' && this.figureOffer.previewing) { e.preventDefault(); this.figureOffer.leave(); return; }
     if (e.key === 'Escape' && this.placeNext) { e.preventDefault(); this.placeNext = null; this.view.scroller.style.cursor = ''; return; }
+    if (e.key === 'Escape' && this.dragging?.kind === 'column') { e.preventDefault(); this.dragging = null; this.redraw(); return; }
     if (e.key === 'Escape' && this.tables.painting) { e.preventDefault(); this.tables.setPainting(false); return; }
     if (e.key === 'Escape' && this.cellRange) { e.preventDefault(); this.cellRange = null; this.redraw(); return; }
     if (this.cellRange && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && !(e.ctrlKey || e.metaKey)) { this.cellRange = null; this.redraw(); }
@@ -3396,6 +3407,7 @@ export class DocumentMode {
       if (d?.kind === 'offer') this.figureOffer.up();
       if (d?.kind === 'figure') { this.view.sketch = null; if (d.geo) this.placeShape(d.geo, rectOf(d.from, d.to)); else this.insertFigure(rectOf(d.from, d.to)); }
       if (d?.kind === 'inline') this.dropInline(d.id, d.to);
+      if (d?.kind === 'column') { if (d.moved) this.dropColumn(d.edge, d.dx * d.by); else { this.pointerDown(d.press, true); this.dragging = null; } }
       if ((d?.kind === 'text' || d?.kind === 'box') && this.painter && this.file && !this.reading) this.painter(this.ed);
     }));
     // (a pointer the system takes over, a palm or a gesture: the drag ends where it is, with no drop)
@@ -3406,7 +3418,7 @@ export class DocumentMode {
       try { s.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
       if (d.kind === 'offer') this.figureOffer.up();
       if (d.kind === 'figure') { this.view.sketch = null; this.view.redraw(); }
-      if (d.kind === 'inline') this.redraw();
+      if (d.kind === 'inline' || d.kind === 'column') this.redraw();
     });
     // (what is double-clicked is on the screen: nothing it does scrolls the window)
     s.addEventListener('dblclick', (e) => this.stayPut(() => {
@@ -3550,7 +3562,8 @@ export class DocumentMode {
     return p.x - o.x < m || o.x + o.w - p.x < m || p.y - o.y < m || o.y + o.h - p.y < m;
   }
 
-  private pointerDown(e: PointerEvent): void {
+  /** (`click`: a column border pressed and let go without moving it: the click it would have been, in the cell.) */
+  private pointerDown(e: PointerEvent, click = false): void {
     const f = this.file;
     // (not Control-click on a Mac, that system's right-click: its menu, not a caret or a selection drag)
     if (!f || !dragPress(e)) return;
@@ -3690,6 +3703,16 @@ export class DocumentMode {
       this.dragging = { kind: 'box' };
       s.setPointerCapture(e.pointerId);
     };
+    // a column's border: dragged, it changes the columns beside it
+    const edge = click || e.shiftKey ? null : this.columnEdge(e, p);
+    const edged = edge ? f.t.objects[edge.id] : undefined;
+    if (edge && edged?.kind === 'table') {
+      const last = edge.c + 1 >= edged.table.cols.length, by = last && this.centered(f, edge.id) ? 2 : 1;
+      const [a, b] = columnReach(edged.table, edge.c, this.tableRoom(f, edge.id));
+      this.dragging = { kind: 'column', edge, press: e, from: p.x, dx: 0, reach: [a / by, b / by], by, moved: false };
+      s.setPointerCapture(e.pointerId);
+      return;
+    }
     const cell = e.shiftKey ? null : this.cellAt(p);
     this.cellRange = null;
     this.cellAnchor = cell;
@@ -3793,6 +3816,7 @@ export class DocumentMode {
       if ((link || siField !== null) && (this.reading || (isMac ? e.metaKey : e.ctrlKey))) { this.view.scroller.style.cursor = 'pointer'; return; }
       if (this.tables.painting && this.cellAt(p)) { this.view.scroller.style.cursor = 'crosshair'; return; }
       if (this.painter && !this.reading) { this.view.scroller.style.cursor = BRUSH; return; }
+      if (!corner && !across && this.columnEdge(e, p)) { this.view.scroller.style.cursor = 'col-resize'; return; }
       this.view.scroller.style.cursor = across && across.left !== across.top ? 'nesw-resize' : corner || across ? 'nwse-resize'
         // off the page (the grey round it) the plain arrow, as there is no text there to type into;
         // the I-beam is the outlined one, which shows on any page color, shading or picture too
@@ -3866,6 +3890,14 @@ export class DocumentMode {
       return;
     }
     if (d.kind === 'paint') { this.paintAt(p, d.drag); return; }
+    if (d.kind === 'column') {
+      const dx = p.x - d.from;
+      if (!d.moved && Math.abs(dx) * this.view.zoom < 3) return;
+      d.moved = true;
+      d.dx = Math.max(d.reach[0], Math.min(d.reach[1], dx));
+      this.redraw();
+      return;
+    }
     if (d.kind === 'box') {
       if (this.clicks.n !== 1 || !f.box) return;
       // dragged out of the cell into others of its table: those cells are chosen together
@@ -3889,6 +3921,35 @@ export class DocumentMode {
     if (e.clientY < r.top + 10) this.view.scroller.scrollTop -= 20;
     else if (e.clientY > r.bottom - 10) this.view.scroller.scrollTop += 20;
     f.ed.setCaret(placeAt(f.layout().text, p.x, p.y), true);
+  }
+
+  /** The border between a table's columns under the pointer, to drag (a finger needn't be as near as the mouse): not while painting, reading, or over a figure in front of the text. */
+  private columnEdge(e: PointerEvent, p: { x: number; y: number }): ColumnEdge | null {
+    const f = this.file;
+    if (!f || this.reading || this.painter || this.tables.painting || f.box?.hf) return null;
+    const edge = columnEdgeAt(f.layout(), f.t.objects, p, (e.pointerType === 'touch' ? 10 : 4) / this.view.zoom);
+    if (!edge) return null;
+    const over = this.objectAt(e.clientX, e.clientY);
+    return over !== null && floatOf(f.t.objects[over]) ? null : edge;
+  }
+
+  /** Whether a table in the text is centered between the margins (its right edge moved, both sides move). */
+  private centered(f: DocFile, id: number): boolean {
+    const at = objectOffsets(f.t.runs).get(id);
+    const ps = at === undefined ? undefined : f.t.paras[paraAt(f.ed.text, at)] ?? {};
+    return !!ps && (ps.align ?? styleOf(f.t, ps).align) === 'center';
+  }
+
+  /** A column's border dragged and let go: the columns beside it changed, in one step of Undo, with typing left where it was. */
+  private dropColumn(edge: ColumnEdge, dx: number): void {
+    const f = this.file;
+    const o = f?.t.objects[edge.id];
+    if (!f || o?.kind !== 'table' || edge.c >= o.table.cols.length) return;
+    const cols = withEdgeMoved(o.table.cols, edge.c, dx);
+    const spot = this.cellSpot();
+    if (cols.every((w, i) => w === o.table.cols[i])) { this.redraw(); return; }
+    this.setTable(edge.id, { ...o.table, cols }, 'Column Width');
+    if (spot?.id === edge.id) f.box?.ed.select(spot.start, spot.end); else this.backToCell(spot);
   }
 
   /** Border Painter: the edge of the cell under a point nearest it gets the pen's line (each edge once a drag; the drag one step of Undo). */
