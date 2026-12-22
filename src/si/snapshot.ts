@@ -7,7 +7,7 @@
 // stored as they are, which is much faster.
 
 import { zipSync, type Zippable } from 'fflate';
-import { slugify } from './ids';
+import { fitStem, slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
 import { besideFolderOf, isSnapshotDocx } from './snapshot-docx';
 import { MemoryFolder, isAppFile, ownInSpecial, sharedSpecialFolder, type SiFolder } from './folder';
@@ -155,7 +155,7 @@ export async function saveSnapshot(p: SiProject, label = '', now = new Date()): 
   const zip = zipSync(tree, { mtime: now });
   const beside = besideFolderOf(p);
   const into = beside ?? p.folder;
-  const dir = beside ? `${(p.file ?? '').replace(/\\/g, '/').split('/').pop()?.replace(/\.[^.]*$/, '') || top} Snapshots` : SNAPSHOTS_DIR;
+  const dir = beside ? `${fitStem((p.file ?? '').replace(/\\/g, '/').split('/').pop()?.replace(/\.[^.]*$/, '') || top, ' Snapshots')} Snapshots` : SNAPSHOTS_DIR;
   let dest = join(dir, `${name}.zip`);
   for (let n = 2; await into.exists(dest); n++) dest = join(dir, `${name} (${n}).zip`);
   await into.writeBytes(dest, zip);
