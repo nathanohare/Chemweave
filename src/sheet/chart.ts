@@ -556,6 +556,8 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
 
 /** The most cells of a chart looked at for formulas in its labels: more labels than could be read. */
 const MAX_LOOKS = 5000;
+/** The longest text looked at for one: a label is drawn cut short long before this many characters. */
+const MAX_LOOK_CHARS = 1000;
 
 /** Puts how the cells of a reference show their text in `into`, where something in it is lowered or raised; at most `most` cells. Gives how many it looked at. */
 function labelLooks(wb: Workbook, text: string | undefined, home: Sheet, into: Map<string, Piece[]>, most: number): number {
@@ -569,7 +571,7 @@ function labelLooks(wb: Workbook, text: string | undefined, home: Sheet, into: M
       for (let col = r.c1; col <= c2; col++) {
         if (seen++ >= most) return most;
         const v = s.values.get(keyOf(row, col));
-        if (typeof v !== 'string' || into.has(v)) continue;
+        if (typeof v !== 'string' || v.length > MAX_LOOK_CHARS || into.has(v)) continue;
         const runs = runsOf(s.cells.get(keyOf(row, col)));
         const own = runs?.some((x) => x.pos && x.pos !== 'base') ? runs.map((x): Piece => ({ text: x.text, pos: x.pos ?? 'base' })) : null;
         const look = own ?? (showsChem(s.styleAt(row, col)?.chem, v, wb.autoChem, runs) ? chemPieces(v) : null);
