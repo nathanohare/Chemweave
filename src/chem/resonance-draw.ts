@@ -5,14 +5,17 @@
 import type { Arrow, Doc, Shape } from '../model';
 import { Doc as Drawing } from '../model';
 import type { Rect, Vec } from '../geom';
+import { angleOf, DEG, fromAngle, normAngle, passParam, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { boxOf as boxOfPoints, bracketsAround, padRect, unionRect } from '../objects';
+import { chargesByAtoms } from './charge-signs';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { hLabel } from './hydrogen-count';
-import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin, symbolSpot } from './mechanism';
+import { isAtomSymbol, pairBox, pushArrow, pushPins, SMALL_HEAD, symbolAtom, symbolPin } from './mechanism';
 import { boxOf } from './push-electrons';
 import { plainMeasure } from './reaction';
 import { arrowsBetween, chargeOf, drawLewis, structureCopy, type Contributor, type Flow, type Lewis, type Resonance } from './resonance';
+import { carbonCharge } from '../render/carbon-charge';
 import { prefsOf, spacing } from './scheme-layout';
 
 type MeasureOf = (doc: Doc) => Measure;
@@ -53,8 +56,35 @@ export function flowsTo(r: Resonance, a: Lewis, b: Lewis): Flow[] | null {
 export function contributorDrawing(r: Resonance, c: Lewis, next?: Lewis | null, measure: MeasureOf = plainMeasure): Doc {
   const d = drawLewis(r, c);
   const flows = next ? flowsTo(r, c, next) : null;
-  if (flows) d.bulk(() => addFlows(d, flows, measure));
+  d.bulk(() => {
+    if (flows) addFlows(d, flows, measure);
+    chargesByAtoms(d, measure(d), r.frame.sites.filter((x) => d.atoms.get(x.id)?.charge).map((x) => x.id));
+  });
   return d;
+}
+
+/** Write δ+, δ− or δ• beside an atom: the nearest place clear of its bonds, the labels and the signs already there, in its most open direction. */
+function deltaBy(d: Doc, m: Measure, id: number, text: string): void {
+  const a = d.atoms.get(id)!, L = d.style.bondLength;
+  const c = d.addCaption({ x: a.x, y: a.y, runs: [{ text: 'δ' }, { text, sup: true }], justify: 'left' });
+  const b = m.captionBox(c), w = (b.x2 - b.x1) / 2, h = (b.y2 - b.y1) / 2, cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
+  const near = d.atomsNear(a, 3 * L), boxes = near.flatMap((o) => m.atomBoxes(o));
+  for (const o of d.captions.values()) if (o.id !== c.id) boxes.push(m.captionBox(o));
+  // (a double bond's second line is beside it)
+  const lines = [...new Set(near.flatMap((o) => d.adj.get(o.id) ?? []))].map((x) => { const o = d.bonds.get(x)!; return { p: d.atoms.get(o.a1)!, q: d.atoms.get(o.a2)!, room: o.order > 1 ? 0.2 * L : 0.06 * L }; });
+  const bonds = d.neighbors(id).map((n) => angleOf(sub(n, a)));
+  let best = { x: a.x, y: a.y - L }, least = Infinity;
+  for (let k = 0; k < 24; k++) for (const r of [0.35, 0.45, 0.55, 0.65, 0.75, 0.9, 1.05]) {
+    const u = fromAngle(k * 15 * DEG), at = { x: a.x + u.x * (r * L + 0.5 * w), y: a.y + u.y * (r * L + 0.3 * h) };
+    const box = { x1: at.x - w, y1: at.y - h, x2: at.x + w, y2: at.y + h };
+    const open = Math.min(Math.PI, ...bonds.map((t) => { const g = normAngle(t - k * 15 * DEG); return Math.min(g, 2 * Math.PI - g); }));
+    let bad = r + 0.5 * Math.max(0, 1 - open / (110 * DEG)) + (u.y > 0.1 ? 0.15 : 0);
+    for (const o of boxes) if (Math.min(o.x2, box.x2) - Math.max(o.x1, box.x1) > -0.03 * L && Math.min(o.y2, box.y2) - Math.max(o.y1, box.y1) > -0.03 * L) bad += 3;
+    // (the text box has room above and below its letters)
+    for (const l of lines) if (passParam(l.p, l.q, { x1: box.x1 - l.room, y1: box.y1 + 0.2 * h - l.room, x2: box.x2 + l.room, y2: box.y2 - 0.2 * h + l.room }) > 0) bad += 2;
+    if (bad < least - 1e-9) { least = bad; best = at; }
+  }
+  d.updateCaption(c.id, { x: c.x + best.x - cx, y: c.y + best.y - cy });
 }
 
 /**
@@ -79,7 +109,8 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       const q = of.map((s) => chargeOf(f, s, i)), odd = of.map((s) => s.nb[i] % 2);
       const a = d.atoms.get(x.id)!;
       const same = q.every((c) => c === q[0]), stays = odd.every((c) => c === odd[0]);
-      const mean = q.reduce((t, c) => t + c, 0);
+      // (the better structures count for more: carbon monoxide's carbon is δ−)
+      const mean = q.reduce((t, c, k) => t + c * ((of[k] as Partial<Contributor>).grade === 'minor' ? 1 : 3), 0);
       // (a charge every structure has stays a full one)
       if (!same) { if (mean) signs.push({ id: x.id, text: mean > 0 ? '+' : '−' }); }
       if (!stays) signs.push({ id: x.id, text: '•' });
@@ -91,13 +122,7 @@ export function hybridDrawing(r: Resonance, of: readonly Lewis[], measure: Measu
       const now = d.atoms.get(x.id)!;
       if (x.hydrogens !== null && now.z !== 6 && hasImplicitH(now.z) && implicitHydrogens(now.z, d.valenceSum(x.id), now.charge) !== x.hydrogens) d.updateAtom(x.id, { label: hLabel(now.z, x.hydrogens), fileLabel: false });
     });
-    const m = measure(d), size = 0.62 * d.style.bondLength;
-    for (const s of signs) {
-      const { at } = symbolSpot(d, m, s.id, [], size);
-      const c = d.addCaption({ x: at.x, y: at.y, runs: [{ text: 'δ' }, { text: s.text, sup: true }], justify: 'left' });
-      const b = m.captionBox(c);
-      d.updateCaption(c.id, { x: c.x + at.x - (b.x1 + b.x2) / 2, y: c.y + at.y - (b.y1 + b.y2) / 2 });
-    }
+    for (const s of signs) deltaBy(d, measure(d), s.id, s.text);
   });
   return d;
 }
@@ -134,6 +159,8 @@ export function pour(into: Doc, from: Doc): { atoms: Map<number, number>; bonds:
 export function extent(d: Doc, m: Measure): Rect {
   let box = boxOf(d, d.atoms.keys(), d.arrows.keys()) ?? d.bounds()!;
   for (const a of d.atoms.values()) for (const b of m.atomBoxes(a)) box = unionRect(box, b);
+  // (a carbon with no label has its charge beside it)
+  for (const a of d.atoms.values()) if (a.charge && !a.hideCharge && a.z === 6 && !a.label) { const { at, size, text } = carbonCharge(d, a), h = 0.36 * size; box = unionRect(box, { x1: at.x - h * text.length, y1: at.y - h, x2: at.x + h * text.length, y2: at.y + h }); }
   for (const c of d.captions.values()) box = unionRect(box, m.captionBox(c));
   for (const s of d.shapes.values()) box = unionRect(box, padRect(boxOfPoints([{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]), 0.7));
   return box;

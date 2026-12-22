@@ -264,6 +264,8 @@ const apart = (f: Frame, s: Lewis): number => f.sites.reduce((t, _x, i) => t + M
 function sensible(f: Frame, s: Lewis, least: number): boolean {
   const total = apart(f, s);
   if (total > least + 2) return false;
+  // (nor an oxygen with both a plus charge and an unpaired electron, NO2's)
+  if (f.sites.some((x, i) => x.z === 8 && s.nb[i] % 2 && chargeOf(f, s, i) > 0 && !(f.drawn.nb[i] % 2))) return false;
   if (total === least) return true;
   const short = f.sites.some((x, i) => x.z !== 5 && deficient(f, s, i) && !deficient(f, f.drawn, i));
   if (short && shortOf(f, s) > shortOf(f, f.drawn) + 1) return false;
@@ -402,8 +404,12 @@ function whyMinor(f: Frame, s: Lewis, best: Lewis): string {
     case 1: return 'It has more charge separation than the major structure.';
     case 2: {
       const n = at(s, -1), m = at(best, -1), p = at(s, 1), r = at(best, 1);
-      if (n.length && elementsAt(f, n) !== elementsAt(f, m)) return `The negative charge is on ${elementsAt(f, n)}, which is less electronegative than ${elementsAt(f, m)}.`;
-      return `The positive charge is on ${elementsAt(f, p)}, which is more electronegative than ${elementsAt(f, r)}.`;
+      // (a charge both have, a nitro group's, says nothing of the difference)
+      const only = (x: number[], y: number[]) => { const l = y.map((i) => f.sites[i].z); return x.filter((i) => { const k = l.indexOf(f.sites[i].z); if (k >= 0) l.splice(k, 1); return k < 0; }); };
+      const a = only(n, m), b = only(m, n), c = only(p, r), d = only(r, p);
+      if (a.length && b.length) return `The negative charge is on ${elementsAt(f, a)}, which is less electronegative than ${elementsAt(f, b)}.`;
+      if (c.length && d.length) return `The positive charge is on ${elementsAt(f, c)}, which is more electronegative than ${elementsAt(f, d)}.`;
+      return 'Its charges are on less suitable atoms than in the major structure.';
     }
     case 3: return 'The unpaired electron is on a more electronegative atom.';
     case 4: return 'Fewer six-membered rings have three double bonds.';
@@ -549,10 +555,10 @@ function choose(f: Frame, found: Lewis[], notes: string[]): Lewis[] {
 function twinKey(f: Frame, s: Lewis): string {
   const parts: string[] = [];
   f.sites.forEach((x, i) => {
-    const ends = new Map<number, number[]>();
-    for (const n of x.nbrs) if (f.sites[n.to].nbrs.length === 1) ends.set(f.sites[n.to].z, [...ends.get(f.sites[n.to].z) ?? [], s.nb[n.to]]);
-    if (x.nbrs.length > 1) parts.push(`${i}:${s.nb[i]}/${[...ends].map(([z, l]) => `${z}=${l.sort().join(',')}`).join(';')}`);
-    else if (!x.nbrs.length || f.sites[x.nbrs[0].to].nbrs.length === 1) parts.push(`${i}:${s.nb[i]}`);
+    const ends = new Map<number, string[]>();
+    for (const n of x.nbrs) if (f.sites[n.to].nbrs.length === 1) ends.set(f.sites[n.to].z, [...ends.get(f.sites[n.to].z) ?? [], `${s.nb[n.to]},${chargeOf(f, s, n.to)}`]);
+    if (x.nbrs.length > 1) parts.push(`${i}:${s.nb[i]},${chargeOf(f, s, i)}/${[...ends].map(([z, l]) => `${z}=${l.sort().join('|')}`).join(';')}`);
+    else if (!x.nbrs.length || f.sites[x.nbrs[0].to].nbrs.length === 1) parts.push(`${i}:${s.nb[i]},${chargeOf(f, s, i)}`);
   });
   return parts.join(' ');
 }
@@ -571,7 +577,7 @@ function gradeAll(f: Frame, base: Doc, found: Lewis[], notes: string[]): Contrib
   const graded = scored.map(({ s }): Contributor => {
     if (plain.length && scored.length === 1) return { ...s, grade: 'either', why: 'Phosphorus or sulfur is drawn with more than an octet, as many books do.' };
     if (!best.includes(s)) return { ...s, grade: 'minor', why: whyMinor(f, s, best[0]) };
-    return { ...s, grade: alike ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
+    return { ...s, grade: alike && !others.length ? 'equivalent' : 'major', why: alike ? `It is one of ${best.length} equivalent${others.length ? ' major' : ''} structures, which contribute equally.` : others.length ? whyMajor(f, s, others) : `It is about as good as the other major structure${best.length > 2 ? 's' : ''}.` };
   });
   graded.push(...plain.map((s): Contributor => ({ ...s, grade: 'either', why: 'Every atom keeps an octet. Calculations favor this structure over one with an expanded octet.' })));
   const drawnKey = keyOf(f.drawn);
