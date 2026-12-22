@@ -515,10 +515,15 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // (and on the same charge and spin state: a neutral molecule's never go with its radical cation's
   // energy; and, when the energy is not a composite job's own, the last one that isn't a composite
   // job, whose own (0 K) based values give no thermal correction, if there is one)
-  const fits = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
+  // (and at the energy's geometry: frequencies run before a job that moves the atoms, up to the energy's own, are of another one)
+  const lastMove = parts.map((p, i) => i <= eIdx && !!p.movesGeometry).lastIndexOf(true);
+  const onState = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
+  const fits = onState.map((f, i) => f && i >= lastMove);
   const lastFit = fits.lastIndexOf(true);
   const plainFit = fits.map((f, i) => f && !isComposite(parts[i])).lastIndexOf(true);
   const tAt = lastFit >= 0 && lastFit !== eAt && isComposite(parts[lastFit]) && plainFit >= 0 ? plainFit : lastFit;
+  // (frequencies at another geometry only: left out, and said so)
+  const movedLeft = tAt < 0 ? onState.lastIndexOf(true) : -1;
   // (frequencies on another charge or spin state only: left out, and said so)
   const stateLeft = tAt < 0 ? parts.map((p, i) => i !== eAt && thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && !sameState(p, e)).lastIndexOf(true) : -1;
   // (an excited-state energy with only a ground state's frequencies: those are left out, and said so)
@@ -593,8 +598,9 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const stateNote = stateLeft >= 0 ? [`The enthalpy and free energy of job ${no(stateLeft)} are on another charge or spin state (${stateText(parts[stateLeft])}) than the energy of job ${no(eIdx)} (${stateText(e)}), so they are not used.`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
+  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at the geometry before job ${no(lastMove)} moved the atoms, so they are not used with the energy of job ${no(eIdx)}: the free energy needs a frequency job at the final geometry.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
-  const notes = [out.note, ...later, ...unused, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
+  const notes = [out.note, ...later, ...unused, ...movedNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
   return out;
 }
@@ -844,7 +850,10 @@ function gaussianGeometry(text: string): QmAtom[] {
 
 // ---------------------------------------------------------------- ORCA
 
-const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|iora|x2c|dkh|dkh1|dkh2|[\w-]+\/c)$/i;
+/** The words of an ORCA keyword line that name no method or basis set: the run types, SCF kinds, accuracy and output words of the ORCA 6.0
+ *  manual, "General Structure of the Input File" (https://www.faccts.de/docs/orca/6.0/manual/contents/structure.html), and the kinds of
+ *  nudged elastic band (https://orca-manual.mpi-muelheim.mpg.de/contents/structurereactivity/neb.html). */
+const ORCA_JOB = /^(opt|optts|freq|numfreq|anfreq|tightscf|verytightscf|extremescf|loosescf|normalscf|tightopt|verytightopt|looseopt|rijcosx|ri|rijk|ri-jk|nori|defgrid\d|grid\d|finalgrid\d|nofinalgrid|def2\/j|def2\/jk|autoaux|slowconv|veryslowconv|kdiis|soscf|nososcf|nopop|miniprint|smallprint|normalprint|largeprint|printbasis|pal\d+|uks|rks|uhf|rhf|sp|engrad|irc|scants|xyzfile|keepdens|moread|noautostart|frozencore|nofrozencore|tightpno|normalpno|loosepno|zora|iora|x2c|dkh|dkh1|dkh2|[\w-]+\/c|rohf|roks|copt|zopt|goat|(?:(?:fast|flat|tight|loose|zoom)-)?neb(?:-(?:ts|ci|idpp|mmfts))?|usesym|nousesym|usesymmetry|energy|numgrad|numnacme|md|cim|paf|mass2016)$/i;
 
 /** An auxiliary basis set (def2/J, def2/JK, cc-pVTZ/JK, jun-cc-pVTZ/C, SARC/J, cc-pVDZ-F12-CABS, cc-pVTZ-F12-MP2Fit, cc-pVDZ-F12-OptRI): never the
  *  orbital basis (ORCA 6.1 manual, "Basis Sets", https://www.faccts.de/docs/orca/6.1/manual/contents/essentialelements/basisset.html;
@@ -898,6 +907,7 @@ function readOrca(text: string, name: string): QmResult {
   const levels: OrcaLevel[] = [];
   for (const job of inputs) {
     const own = orcaLevel(job), prev = levels[levels.length - 1];
+    if (!levels.some((x) => x.method) && plainHartreeFock(job, own)) own.method = 'HF';
     const whole = ownBasisMethod(own.method);
     const newMethod = (p: OrcaLevel): OrcaLevel => ({ ...own, basis: own.basis || (whole ? '' : p.basis), disp: own.disp || (whole || !takesDispersion(own.method) ? '' : p.disp), solv: own.solv || p.solv });
     const now = own.method ? (prev ? newMethod(prev) : own) : own.basis || own.disp || own.solv
@@ -987,7 +997,7 @@ function orcaExcited(r: QmResult, text: string, own: OrcaExcitedBlock | null, bl
  *  States, MECPs, Conical Intersections", https://www.faccts.de/docs/orca/6.1/manual/), or a Scan in a %geom block. */
 function orcaMoves(input: string[]): boolean {
   // (the keyword line without its "!" and any "#" comment, split at spaces and commas: "!Opt", "! SP # on the opt geometry")
-  return input.some((l) => (/^\s*!/.test(l) && orcaWords(orcaComments(l.replace(/^\s*!/, ''))).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|neb|neb-ts|neb-ci|fast-neb-ts|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
+  return input.some((l) => (/^\s*!/.test(l) && orcaWords(orcaComments(l.replace(/^\s*!/, ''))).some((w) => /^(?:opt|optts|looseopt|tightopt|verytightopt|copt|zopt|goat|(?:(?:fast|flat|tight|loose|zoom)-)?neb(?:-(?:ts|ci|idpp|mmfts))?|irc|scants)$/i.test(w))) || /^\s*scan\b/i.test(l));
 }
 
 /** An ORCA job's charge and multiplicity, from its input's coordinates line (* xyz 0 1), if it has one. */
@@ -1012,11 +1022,24 @@ function readOrcaJob(text: string, name: string, theory: string): QmResult {
 
 /** The input file's lines (as echoed in the output) → the level of theory. */
 export function orcaTheory(input: string[]): string {
-  return levelText(orcaLevel(input));
+  const own = orcaLevel(input);
+  return levelText(plainHartreeFock(input, own) ? { ...own, method: 'HF' } : own);
 }
 
 /** An ORCA level of theory in parts: the method, its dispersion correction, the basis set and the solvent. */
 interface OrcaLevel { method: string; disp: string; basis: string; solv: string }
+
+/**
+ * Whether an ORCA input is a Hartree-Fock job that names no method: "! RHF def2-TZVP", a kind of SCF (closed-shell, UHF, ROHF) and a basis
+ * set, with no functional or other method in a block. Only for a job with no method before it: a $new_job keeps every setting it doesn't
+ * change, so "! RHF cc-pVTZ" after a B3LYP job is still B3LYP (ORCA 6.0 manual, "General Structure of the Input File", as at ORCA_JOB).
+ */
+function plainHartreeFock(input: string[], own: OrcaLevel): boolean {
+  if (own.method || !own.basis) return false;
+  const code = input.map(orcaComments);
+  return code.some((l) => /^\s*!/.test(l) && orcaWords(l.replace(/^\s*!/, '')).some((w) => /^(?:r|u|ro)hf$/i.test(w)))
+    && !code.some((l) => /^\s*%(?:casscf|mrci|ci|mdci|mp2|xtb|autoci)\b/i.test(l) || /(?:^|\s)(?:functional|exchange|correlation|method)\s+[A-Za-z]/i.test(l));
+}
 
 /**
  * Whether a method brings its own basis set: a composite one (r²SCAN-3c, B97-3c, HF-3c) or a

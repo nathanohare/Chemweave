@@ -396,7 +396,7 @@ export function formulaParts(text: string, before = '', after = ''): Part[] {
     } else raised = false;
   }
   // R groups' numbers go up by Settings ▸ Drawing (CO₂R¹), not down as counts
-  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole)) pos[i] = 'sup';
+  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole, true)) pos[i] = 'sup';
   const out: Part[] = [];
   for (let i = before.length; i < before.length + text.length; i++) {
     const last = out[out.length - 1];

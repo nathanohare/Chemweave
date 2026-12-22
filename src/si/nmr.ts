@@ -17,7 +17,8 @@
 import { markFloat } from './pyjson';
 import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
-import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
+import { decimalCommas } from '../chem/nmr/decimal-comma';
+import { bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences, carbonCountAt, labelNumberAt, temperatureTwice } from '../chem/nmr/frequency';
 import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
@@ -319,9 +320,12 @@ export const solventAssumption = (text: string): string | null => headerSolvent(
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {
   // (every way a minus is typed, "–62.1" with an en dash too, as in Check NMR Data)
-  text = plainMinus(text);
+  // (and an italic 𝛿 from a PDF as δ)
+  text = plainMinus(plainDelta(text));
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
+  // (decimal commas, "170,5, 128,4", as points, as in Check NMR Data)
+  text = decimalCommas(text);
   // (nor a literature comparison's before the list, "cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5", as in Check NMR Data)
   text = withoutLiteratureList(text);
   // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")

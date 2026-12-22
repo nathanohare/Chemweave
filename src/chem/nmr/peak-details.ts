@@ -1,9 +1,9 @@
 /** Multiplicities as written in any case: s, d, dd, ddt, quint, sept, m … */
 const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
 /** Octets, nonets and compound multiplicities with a p, sext, sept, oct or non part (dsept, dp, dquint,
- *  quintd, as the predicted table writes them): lower case only, so a label in a peak's brackets, such
+ *  quintd, as the predicted table writes them) and h, a sextet ("hextet"), alone or with a d (dh, hd; not "ph", a phenyl): lower case only, so a label in a peak's brackets, such
  *  as "Oct", "Non", "Pd" or "Pt", is not read as one. */
-const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p)\s*)?(oct|non|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
+const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p)\s*)?(oct|non|h|d{1,2}h|hd{1,2}|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
 
 /** A multiplicity spelled out: "septet", "broad singlet", "doublet of doublets", "doublet-of-doublets",
  *  "doublet of multiplets", "double doublet", "septuplet" (each part's word, singular or plural). */
@@ -45,9 +45,9 @@ function abbreviated(s: string): RegExpExecArray | null {
   return out;
 }
 
-/** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" is sext. */
+/** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" and "h" are sext. */
 export function multParts(w: string): string[] {
-  const same: Record<string, string> = { quint: 'p', quin: 'p', pent: 'p', hept: 'sept', sex: 'sext' };
+  const same: Record<string, string> = { quint: 'p', quin: 'p', pent: 'p', hept: 'sept', sex: 'sext', h: 'sext' };
   return (w.toLowerCase().match(/sext|sept|oct|non|quint|quin|pent|hept|sex|[a-z]/g) ?? []).map((x) => same[x] ?? x);
 }
 
@@ -142,6 +142,8 @@ export function plainSpaces(text: string): string {
 
 /** A shift's name, with the nucleus it is of or none, at the end of a text: "δ", "δF", "δ19F", "δ_{P}". */
 const DELTA_AT_END = /[δ𝛿]\s?_?\{?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}(?:[A-Z][a-z]?)?\}?$/u;
+/** The deltas a PDF or a word processor writes for a shift's name, the math bold and italic ones (𝛅 𝛿 𝜹 𝝳 𝞭) and ẟ, as a plain δ, so one glued to its shift ("𝛿7.26") is read. */
+export const plainDelta = (text: string): string => text.replace(/[\u{1D6C5}\u{1D6FF}\u{1D739}\u{1D773}\u{1D7AD}\u1E9F]/gu, 'δ');
 /** The unit of a number before it, "7.40 ppm" (only its last characters are looked at). */
 const NUMBER_WITH_UNIT = /\d\s{0,3}(?:ppm|[kMG]?Hz|°C)$/i;
 
@@ -210,8 +212,10 @@ export function peakCount(details: string, unit: 'H' | 'C'): number | null {
     .replace(/J[ \t\u00a0]{0,3}_?\{?(?:\d{1,3}(?!Hz)[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}(?:\d{1,3})?|[A-Z][a-z]?[ \t\u00a0]{0,3}[,;][ \t\u00a0]{0,3}\d{1,3})[A-Z][a-z]?(?![a-z])\}?(?=[ \t\u00a0]{0,3}(?:[=:≈~]|\d))/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
-  // (a count written as a product, "128.5 (2 × C)")
-  const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count) : /(?:^|[^\w.])(\d+)\s*[×x]\s*C\b/.exec(count);
+  // (a count written as a product, "128.5 (2 × C)", also with the carbon's hydrogens, "129.0 (2 × CH)", "21.0 (2 × CH3)", and such
+  // a carbon counted with no sign, "21.0 (2CH3)", as a whole part of the brackets: not the number of "C-2 CH")
+  const times = unit === 'H' ? /(?:^|[^\w.])(\d+)\s*[×x]\s*H\b/.exec(count)
+    : /(?:^|[^\w.])(\d+)\s*[×x]\s*C(?:H[23]?|q)?\b/.exec(count) ?? /(?:^|[,;])\s{0,3}(\d{1,2})\s{0,3}C(?:H[23]?|q)\s{0,3}(?=[,;]|$)/.exec(count);
   return times ? Number(times[1]) : null;
 }
 

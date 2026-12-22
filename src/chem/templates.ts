@@ -278,7 +278,8 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   for (let k = 1; k < atoms.length; k++) {
     if (degrees[k] < degrees[attach] || (degrees[k] === degrees[attach] && atoms[k][0] < atoms[attach][0])) attach = k;
   }
-  const ringBond = bonds.find((b) => doc.ringThroughBond(b.id) !== null);
+  // (a ring of the atoms saved, not one of the drawing they are only a part of)
+  const ringBond = bonds.find((b) => doc.ringThroughBond(b.id, undefined, (e) => index.has(e.a1) && index.has(e.a2)) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
   if (hapto.length) out.hapto = hapto;
   if (variable.length) out.variable = variable;

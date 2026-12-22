@@ -16,11 +16,11 @@ function crosses(a: Vec, b: Vec, c: Vec, d: Vec): boolean {
   return d1 * d2 < 0 && d3 * d4 < 0;
 }
 
-/** The bonds a line from p to q crosses (dative bonds, which hold two whole molecules together, left out). */
+/** The bonds a line from p to q crosses (dative, ionic and hydrogen bonds, which hold two whole molecules together, left out). */
 export function crossedBonds(doc: Doc, p: Vec, q: Vec): number[] {
   const out: number[] = [];
   for (const b of doc.bonds.values()) {
-    if (b.display === 'dative') continue;
+    if (outsideValence(b)) continue;
     const a1 = doc.atoms.get(b.a1), a2 = doc.atoms.get(b.a2);
     if (a1 && a2 && crosses(p, q, a1, a2)) out.push(b.id);
   }

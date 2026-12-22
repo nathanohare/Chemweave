@@ -131,7 +131,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
     if (amounts) {
       let read = false;
       for (const bit of amounts[1].split(/[,;]/)) {
-        const eq = /^\s*(\d*\.?\d+)\s*(?:equiv|eq)\.?\s*$/i.exec(bit);
+        const eq = /^\s*(\d*\.?\d+)\s*(?:equiv(?:alents?)?|eq)\.?\s*$/i.exec(bit);
         const pc = /^\s*(\d*\.?\d+)\s*mol\s*%\s*$/i.exec(bit);
         const molar = /^\s*(\d*\.?\d+)\s*M\b/.exec(bit);
         if (eq) { piece.equiv = Number(eq[1]); read = true; }

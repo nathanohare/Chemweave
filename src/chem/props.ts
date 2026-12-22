@@ -89,21 +89,40 @@ export function querySmarts(smiles: string): string {
     h === undefined || sym === 'H' ? all : `[${iso}${sym}${chir}${rest}]`);
 }
 
-/**
- * Substructure search, as a drawn query is usually meant: the query's atoms, bonds, charges and
- * rings must all be there, and anything may be attached to them. The query is written as SMILES
- * and read back as SMARTS, so its implicit hydrogens become open places.
- */
-export function substructureMatches(RDKit: any, query: string, mols: string[]): { results: (boolean | null)[]; error?: string } {
+/** Which hydrogens of a query remove_hs_in_place takes out: the plain ones on another atom, a wedged one and one that shows a C=N's
+ *  geometry too; not deuterium, H2, a proton, a hydride or a hydrogen between two atoms, nor one on an atom of any element. */
+const QUERY_HS = JSON.stringify({
+  removeWithWedgedBond: true, removeDefiningBondStereo: true, removeNonimplicit: true, removeIsotopes: false, removeOnlyHNeighbors: false,
+  removeDegreeZero: false, removeHydrides: false, removeHigherDegrees: false, removeDummyNeighbors: false,
+});
+
+/** The pattern a substructure search looks for, made from the query (the caller deletes it), or what went wrong. */
+function queryPattern(RDKit: any, query: string): { q: any } | { error: string } {
   const qm = RDKit.get_mol(query);
-  if (!qm || !qm.is_valid()) { qm?.delete?.(); return { results: mols.map(() => null), error: 'Could not read the structure searched for.' }; }
+  if (!qm || !qm.is_valid()) { qm?.delete?.(); return { error: 'Could not read the structure searched for.' }; }
+  // (a hydrogen drawn on a wedge would stay an atom of the pattern, which a structure without that hydrogen drawn never has)
+  try { qm.remove_hs_in_place(QUERY_HS); } catch { /* searched for as drawn */ }
   const smarts = querySmarts(qm.get_smiles());
   qm.delete();
   const q = RDKit.get_qmol(smarts);
-  if (!q || !q.is_valid()) { q?.delete?.(); return { results: mols.map(() => null), error: 'Could not search for this structure.' }; }
+  if (!q || !q.is_valid()) { q?.delete?.(); return { error: 'Could not search for this structure.' }; }
+  return { q };
+}
+
+/**
+ * Substructure search, as a drawn query is usually meant: the query's atoms, bonds, charges and
+ * rings must all be there, and anything may be attached to them. The query is written as SMILES
+ * and read back as SMARTS, so its implicit hydrogens, and the plain ones drawn on it, become open
+ * places. `beat` is called before each structure, so a long search isn't taken for a hang.
+ */
+export function substructureMatches(RDKit: any, query: string, mols: string[], beat: () => void = () => {}): { results: (boolean | null)[]; error?: string } {
+  const p = queryPattern(RDKit, query);
+  if ('error' in p) return { results: mols.map(() => null), error: p.error };
+  const q = p.q;
   try {
     return {
       results: mols.map((input) => {
+        beat();
         let mol: any = null;
         try {
           mol = RDKit.get_mol(input);
@@ -133,10 +152,11 @@ export interface StructureLibrary {
   size: number;
 }
 
-export function structureLibrary(RDKit: any, mols: string[]): StructureLibrary {
+export function structureLibrary(RDKit: any, mols: string[], beat: () => void = () => {}): StructureLibrary {
   const lib = new RDKit.SubstructLibrary();
   const at: number[] = [];
   mols.forEach((s, i) => {
+    beat();
     // a SMILES that can't be read is left out (-1, or an exception for some), so never found
     try { const k = lib.add_smiles(s); if (k >= 0) at[k] = i; } catch { /* left out */ }
   });
@@ -145,12 +165,9 @@ export function structureLibrary(RDKit: any, mols: string[]): StructureLibrary {
 
 /** The indexes (in the caller's list) of the library's structures containing the query, as substructureMatches reads it. */
 export function libraryMatches(RDKit: any, L: StructureLibrary, query: string): { results: number[]; error?: string } {
-  const qm = RDKit.get_mol(query);
-  if (!qm || !qm.is_valid()) { qm?.delete?.(); return { results: [], error: 'Could not read the structure searched for.' }; }
-  const smarts = querySmarts(qm.get_smiles());
-  qm.delete();
-  const q = RDKit.get_qmol(smarts);
-  if (!q || !q.is_valid()) { q?.delete?.(); return { results: [], error: 'Could not search for this structure.' }; }
+  const p = queryPattern(RDKit, query);
+  if ('error' in p) return { results: [], error: p.error };
+  const q = p.q;
   try {
     const hits = JSON.parse(L.lib.get_matches(q, false, 1, L.at.length + 1)) as number[];
     // (get_matches stops after the number of results asked for: more than the set holds)

@@ -129,7 +129,7 @@ export function sproutGroup(doc: Doc, id: number, kind: SproutKind, ok?: (atomId
       return grow(base.id, 2).id;
     }
     case 'dimethyl': {
-      const base = deg >= 3 ? grow(id) : a;
+      const base = busy ? grow(id) : a;
       const [d1, d2] = sproutPair(doc, base.id);
       bond(base, add(base, mul(d1, L)));
       return bond(base, add(base, mul(d2, L))).id;

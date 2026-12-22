@@ -108,9 +108,10 @@ export const rNumberPrefs = {
  * The places in `text` of the digits that number an R group: the 1 of R1, OR1, CO2R1, N(R1)R2.
  * Digits after an R that follows an atom able to carry that many R groups count them instead
  * (NR2, PR3, SiR3, CHR2: the number stays a subscript); OR2 is R² (oxygen has room for one).
- * An R at the end of a word that isn't atoms is left alone.
+ * An R at the end of a word that isn't atoms is left alone. In text on its own (`formula`: a caption, a line over an arrow), not a label
+ * on a bond, a whole molecule's groups are a count too: BR3, AlR3, SiR4.
  */
-export function rNumberDigits(text: string): number[] {
+export function rNumberDigits(text: string, formula = false): number[] {
   const out: number[] = [];
   for (const m of text.matchAll(/R(\d+)(?![\d.])/g)) {
     const at = m.index!;
@@ -174,7 +175,10 @@ export function rNumberDigits(text: string): number[] {
       const ionRoom = ion ? ion.room - hs - groupsAfter - lead - (/[\d)\]]/.test(prior) ? 1 : 0) : 0;
       const charged = !!ion && (alone ? (ion.sign > 0 ? positive : NEGATIVE.test(sign))
         : ion.sign < 0 && !/[\d)\]]/.test(prior) && !lead && ALKALI.has(before[0]) && before.slice(1).every((a) => a === 'H') && Number(m[1]) === ionRoom - (before.length - 1));
-      const free = charged ? ionRoom : room - hs - groupsAfter - (full && alone ? lead : 0) + (full && positive ? 1 : 0);
+      // (a word that starts with the atom and is a whole molecule: one more group than on a bond; SR2 and OR2 stay R²)
+      const molecule = formula && alone && !lead && heavy !== undefined && !full && !(heavy in ION_ROOM && ION_ROOM[heavy].sign > 0)
+        && (!prior || /[\s,;:/([{]/.test(prior)) && !/^[A-Za-z([]/.test(rest) ? 1 : 0;
+      const free = charged ? ionRoom : molecule + room - hs - groupsAfter - (full && alone ? lead : 0) + (full && positive ? 1 : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;

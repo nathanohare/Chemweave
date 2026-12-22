@@ -197,7 +197,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'substructure') {
     if (deep(m.query)) return { type: 'substructure', id: m.id, results: m.mols.map(() => null), error: TOO_DEEP };
     // (the query is written as SMILES; the molecules searched are only read)
-    return { type: 'substructure', id: m.id, ...substructureMatches(RDKit, m.query, m.mols) };
+    return { type: 'substructure', id: m.id, ...substructureMatches(RDKit, m.query, m.mols, beat) };
   } else if (m.type === 'substructureIn') {
     if (m.mols) {
       // (the old set is taken off the list, then let go: should letting it go or making the new one
@@ -205,7 +205,7 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
       const old = libraries.get(m.name);
       libraries.delete(m.name);
       old?.lib.delete?.();
-      libraries.set(m.name, structureLibrary(RDKit, m.mols.map((x) => (deep(x) ? '' : x))));
+      libraries.set(m.name, structureLibrary(RDKit, m.mols.map((x) => (deep(x) ? '' : x)), beat));
     }
     const L = libraries.get(m.name);
     if (L && deep(m.query)) return { type: 'substructureIn', id: m.id, results: [], error: TOO_DEEP };
