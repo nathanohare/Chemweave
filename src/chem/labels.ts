@@ -2005,11 +2005,8 @@ class LabelBuilder {
       // (PF6 − and SbF6 −: a negative charge lets a heavier P or Si make six bonds)
       const max = hypervalentAnionMax(a.z, q) ?? maxValence(a.z, q);
       let used = this.used(i);
-      // (a neutral ligand's lone pair given to a metal of the label takes none of its valence: the N of PdCl2(NCMe)2)
-      if (max !== undefined && used > max && !isMetal(a.z)) {
-        const toMetal = this.g.bonds.filter((b) => (b.a === i && isMetal(this.g.atoms[b.b].z)) || (b.b === i && isMetal(this.g.atoms[b.a].z))).map((b) => b.order);
-        if (toMetal.length === 1 && toMetal[0] === 1 && LONE_PAIRS.has(a.z) && !q && used - 1 === max) used--;
-      }
+      // (the lone pair of a neutral ligand in brackets on the label's metal takes none of its valence: the N of PdCl2(NCMe)2)
+      if (this.ligands.has(i) && !q && a.z === 7 && used - 1 === max) used--;
       if (max !== undefined && used > max) out.push({ atom: i, z: a.z, used, max, h: a.hCount ?? 0 });
     });
     return out;
@@ -2061,6 +2058,8 @@ class LabelBuilder {
     return true;
   }
 
+  /** The atoms by which whole molecules in brackets are on the label's metal, giving it a lone pair (group). */
+  private ligands = new Set<number>();
   /** The hypervalent I a label's ligands go on (PhICl2), or −1. */
   private hyper = -1;
   /** The aryl atom a PhICl2-type label bonds to the structure by, when it has one bond (or 0). */
@@ -2293,6 +2292,7 @@ class LabelBuilder {
       // (each copy of a repeated group, (CH2)3, makes its tokens stand for no one atom)
       for (const [at, i] of sub.pos) this.mark(at, i < 0 ? -1 : i + off);
       if (this.backbone >= 0) this.bond(this.backbone, off + join);
+      if (onMetal) this.ligands.add(off + join);
       if (chain) this.backbone = off + end;
     }
     this.setCharge(this.backbone, it.charge);
@@ -2891,7 +2891,8 @@ function deuteriumsFirst(items: Item[]): Item[] | 'unread' | null {
   const v = lowestValence(elementNumber(el.tok.text) ?? 0);
   if (v === undefined || v < 2) return null;
   const full = el.tok.count * (v - 2) + 2;
-  const read = d.tok.count === full || d.tok.count === full - 1 ? swapFirst(items) : null;
+  // (one short only with a charge, which stands where the last would: D5C2 alone is left unread)
+  const read = d.tok.count === full || (d.tok.count === full - 1 && (d.tok.charge || el.tok.charge)) ? swapFirst(items) : null;
   if (!read) return 'unread';
   const b = new LabelBuilder(0);
   b.seq(read);
@@ -2954,18 +2955,6 @@ function leadingGroupsFirst(items: Item[]): Item[] | null {
   return [atom, ...front, ...items.slice(k + 1)];
 }
 
-/** The elements whose lone pair a metal of the same label takes, for overValent. */
-const LONE_PAIRS: ReadonlySet<number> = new Set([7, 8]);
-/** Whether C6H4, C6H3 or C6H2 is written in a label, or in a group of it (hydrogens or deuteriums). */
-function hasOpenRing(items: Item[]): boolean {
-  return items.some((it, i) => {
-    if (isBond(it)) return false;
-    if ('group' in it) return hasOpenRing(it.group);
-    const h = items[i + 1];
-    return it.tok.kind === 'el' && it.tok.text === 'C' && it.tok.count === 6 && !it.tok.charge
-      && !!h && 'tok' in h && h.tok.kind === 'el' && (h.tok.text === 'H' || h.tok.text === 'D') && h.tok.count >= 2 && h.tok.count <= 4;
-  });
-}
 /** Atoms with a lone pair to give, for leadingGroupsFirst. */
 const DONOR_ATOMS = new Set(['N', 'O', 'P', 'S', 'As', 'Se']);
 
@@ -3124,9 +3113,6 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): LabelR
     } else if (items && ext === 0 && (ds = deuteriumsFirst(items))) items = ds === 'unread' ? null : ds;
     else if (items && ext === 0 && !new LabelBuilder(0).metalSulfate(items)) items = carboxylateAnion(items) ?? hydrogensFirst(items, 0) ?? ateFirst(items) ?? leadingGroupsFirst(items) ?? items;
   }
-  // (C6H4, C6H3 and C6H2 are a benzene ring with two or more groups, whose places the formula doesn't say: C6H4OMe,
-  // O2NC6H4 and Cl2C6H3 are left unread, not read as a chain of six carbons)
-  if (!nick && items && hasOpenRing(items)) items = null;
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];
   if (items) {
