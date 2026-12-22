@@ -9,7 +9,7 @@ import { writeNew, FileExists, extensionNote, convertFile, inputsOf } from './fi
 import { serve } from './mcp';
 import { checkColor, type PngOptions } from './png';
 import { formatNamed } from './tool-args';
-import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, runFigureCommand } from './figure-tools';
+import { FIGURE_COMMANDS, FIGURE_HELP, FIGURE_OPTIONS, notForTerminal, runFigureCommand } from './figure-tools';
 import { plainLine, plainText } from './plain-text';
 import { CLI_PART_NESTING, MAX_PART_NESTING, setPartNesting } from '../io/xml';
 
@@ -141,6 +141,8 @@ async function draw(inputs: string[], o: Opts): Promise<number> {
   if (!o.output) throw new UsageError('Give the file to write with -o.');
   const format = formatFrom(o.to, o.output);
   pngOnly(format, o);
+  const why = o.output === '-' ? notForTerminal(format) : null;
+  if (why) throw new UsageError(why);
   const d = await drawingOfMany(inputs.map((text) => ({ text, kind: kindOf(o) })), 'structures');
   for (const w of d.warnings) log(`Name reader: ${w}`);
   const w = await writeDrawing(d, format, o.png);
@@ -158,11 +160,12 @@ async function info(inputs: string[], o: Opts): Promise<number> {
       // (--smiles and --name say it is not a file, even when a file has that name)
       const typed = o.smiles || o.name;
       if (!typed && await exists(x)) {
-        const { drawings, unread, notes } = await readDrawings(x, new Uint8Array(await readFile(x)));
+        const { drawings, unread, notes, empty } = await readDrawings(x, new Uint8Array(await readFile(x)));
         const left = unreadNote(x, unread);
         if (left) { log(left); problems++; }
         // (what a Word or PowerPoint reader noted about the file's own text is shown, not a failure)
         for (const n of notes ?? []) log(`Note: ${n}`);
+        if (empty?.length) log(`Note: ${x}: ${empty.length === 1 ? `slide ${empty[0] + 1} is` : `slides ${empty.map((i) => i + 1).join(', ')} are`} empty.`);
         for (const d of drawings) results.push({ input: x, ...(await describe(d)), text: captionTexts(d.doc) });
       } else if (!typed && IN_EXTENSIONS.includes(ext)) {
         // (text ending in a file extension Chemweave reads was meant as a file)
@@ -210,6 +213,15 @@ async function info(inputs: string[], o: Opts): Promise<number> {
 
 interface Opts { output?: string; to?: string; outDir?: string; force: boolean; json: boolean; smiles: boolean; name: boolean; png: PngOptions }
 
+/** The options each command of this file takes, beside --max-nesting (the figure commands check their own). */
+const OWN_OPTIONS: Record<string, string[] | undefined> = {
+  convert: ['output', 'to', 'out-dir', 'force', 'dpi', 'background'],
+  draw: ['output', 'to', 'force', 'dpi', 'background', 'smiles', 'name'],
+  info: ['json', 'smiles', 'name'],
+  formats: [],
+  mcp: [],
+};
+
 /** Run the command line with these arguments; the exit code. */
 export async function run(argv: string[]): Promise<number> {
   let parsed;
@@ -242,11 +254,13 @@ export async function run(argv: string[]): Promise<number> {
     png = pngOptions(v.dpi, v.background);
     if (png.background) await checkColor(png.background);
   } catch (e) { log((e as Error).message); return 2; }
-  // (the figure commands' own options are a mistake for draw, convert and info, not ignored)
-  if (command === 'convert' || command === 'draw' || command === 'info') {
-    const stray = Object.keys(FIGURE_OPTIONS).find((k) => v[k as keyof typeof v] !== undefined);
+  // (another command's options are a mistake for these, not ignored)
+  const own = Object.hasOwn(OWN_OPTIONS, command) ? OWN_OPTIONS[command] : undefined;
+  if (own) {
+    const stray = Object.keys(v).find((k) => k !== 'max-nesting' && !own.includes(k) && v[k as keyof typeof v] !== undefined);
     if (stray) { log(`--${stray} is not an option of chemweave ${command}.`); return 2; }
   }
+  if ((command === 'formats' || command === 'mcp') && rest.length) { log(`chemweave ${command} takes no file.`); return 2; }
   const o: Opts = { output: v.output, to: v.to, outDir: v['out-dir'], force: !!v.force, json: !!v.json, smiles: !!v.smiles, name: !!v.name, png };
   try {
     switch (command) {

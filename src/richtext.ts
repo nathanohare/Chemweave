@@ -173,9 +173,24 @@ export function commonStyle(runs: TextRun[], start: number, end: number): RunSty
   return o as RunStyle;
 }
 
+/**
+ * A stretch widened to hold whole any slide citation or field it is partly on: each piece of one
+ * would be filled in again as all of it, so its number would show twice.
+ */
+function wholeFields(runs: readonly TextRun[], start: number, end: number): [number, number] {
+  let at = 0, [a, b] = [start, end];
+  for (const r of runs) {
+    const to = at + r.text.length;
+    if ((r.cite !== undefined || r.field !== undefined) && at < end && to > start) { a = Math.min(a, at); b = Math.max(b, to); }
+    at = to;
+  }
+  return [a, b];
+}
+
 /** Change the style of the text between two offsets. A value of undefined or false removes it. */
 export function applyStyle(runs: TextRun[], start: number, end: number, patch: Partial<RunStyle>): TextRun[] {
   if (end <= start) return normalizeRuns(runs.map((r) => ({ ...r })));
+  [start, end] = wholeFields(runs, start, end);
   const n = plainText(runs).length;
   const mid = sliceRuns(runs, start, end).map((r) => ({ ...cleanStyle({ ...styleOf(r), ...patch }), text: r.text }));
   return normalizeRuns([...sliceRuns(runs, 0, start), ...mid, ...sliceRuns(runs, end, n)]);
@@ -186,7 +201,8 @@ export function applyStyle(runs: TextRun[], start: number, end: number, patch: P
  * runs are cut at every stretch's ends once, so many stretches cost one pass, not one each.
  */
 export function applyStyles(runs: TextRun[], edits: readonly { start: number; end: number; patch: Partial<RunStyle> }[]): TextRun[] {
-  const todo = edits.filter((e) => e.end > e.start);
+  const fields = runs.some((r) => r.cite !== undefined || r.field !== undefined);
+  const todo = edits.filter((e) => e.end > e.start).map((e) => { if (!fields) return e; const [start, end] = wholeFields(runs, e.start, e.end); return { ...e, start, end }; });
   if (!todo.length) return runs;
   const cuts = [...new Set(todo.flatMap((e) => [e.start, e.end]))].sort((x, y) => x - y);
   const segs: TextRun[] = [];
@@ -353,11 +369,16 @@ export function formulaPartsIn(runs: readonly TextRun[] | undefined, r: TextRun)
 const SYMBOL_UPPER = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
 const SYMBOL_LOWER = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
 const SYMBOL_HIGH: Record<number, string> = {
-  0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ', 0xa7: '♣', 0xa8: '♦', 0xa9: '♥', 0xaa: '♠',
+  0xa0: '€', 0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ', 0xa7: '♣', 0xa8: '♦', 0xa9: '♥', 0xaa: '♠',
   0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×',
-  0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xc0: 'ℵ', 0xc4: '⊗',
-  0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√',
-  0xd7: '⋅', 0xd8: '¬', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe0: '◊', 0xe5: '∑', 0xf2: '∫',
+  0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xbf: '↵', 0xc0: 'ℵ', 0xc1: 'ℑ', 0xc2: 'ℜ', 0xc3: '℘', 0xc4: '⊗',
+  0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xc9: '⊃', 0xca: '⊇', 0xcb: '⊄', 0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd2: '®', 0xd3: '©', 0xd4: '™', 0xd5: '∏', 0xd6: '√',
+  0xd7: '⋅', 0xd8: '¬', 0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe0: '◊', 0xe1: '⟨', 0xe5: '∑', 0xf1: '⟩', 0xf2: '∫',
+  // (the pieces tall brackets and integral signs are put together from, and the lines that lengthen an arrow)
+  0xbd: '⏐', 0xbe: '⎯', 0xe6: '⎛', 0xe7: '⎜', 0xe8: '⎝', 0xe9: '⎡', 0xea: '⎢', 0xeb: '⎣', 0xec: '⎧', 0xed: '⎨', 0xee: '⎩', 0xef: '⎪',
+  0xf3: '⌠', 0xf4: '⎮', 0xf5: '⌡', 0xf6: '⎞', 0xf7: '⎟', 0xf8: '⎠', 0xf9: '⎤', 0xfa: '⎥', 0xfb: '⎦', 0xfc: '⎫', 0xfd: '⎬', 0xfe: '⎭',
+  // (the same three signs again, without serifs)
+  0xe2: '®', 0xe3: '©', 0xe4: '™',
   0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0x5c: '∴', 0x5e: '⊥', 0x7e: '∼',
 };
 const FROM_SYMBOL = new Map<string, string>();

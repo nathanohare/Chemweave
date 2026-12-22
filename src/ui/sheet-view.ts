@@ -1425,6 +1425,13 @@ export class SheetView {
     return { x: p.x / this.zoom, y: p.y / this.zoom };
   }
 
+  /** A point on the sheet measured in `pane` (sheetPoint), measured instead in the pane it is seen in: a line drawn from frozen rows or columns out over the others. */
+  pointSeen(p: { x: number; y: number }, pane: { row: number; col: number }): { x: number; y: number } {
+    const b = this.scroller.getBoundingClientRect(), { fr, fc, FX, FY, x0, y0 } = this.frozen();
+    const vx = p.x * this.zoom - FX + (pane.col < fc ? this.HW : x0 - this.scroller.scrollLeft), vy = p.y * this.zoom - FY + (pane.row < fr ? this.HH : y0 - this.scroller.scrollTop);
+    return this.sheetPoint(b.left + vx, b.top + vy);
+  }
+
   /** A point on the sheet (pixels at 100%) in the window. */
   windowPoint(x: number, y: number): { x: number; y: number } {
     const b = this.scroller.getBoundingClientRect(), at = this.chartBox({ at: this.anchorAt(x * this.zoom, y * this.zoom), w: 0, h: 0 });

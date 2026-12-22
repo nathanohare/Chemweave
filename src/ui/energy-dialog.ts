@@ -660,6 +660,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       return nameFromField(f);
     };
 
+    /** Does the field hold this name already? (Set again, it would lose the cursor's place.) */
+    const holds = (f: RichField, label: string, rich?: LabelPart[]): boolean =>
+      JSON.stringify(nameFromField(f)) === JSON.stringify(labelFromParts(labelParts(label, rich)));
+
     bar.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-look]')) b.addEventListener('click', () => { typing()?.toggleLook(b.dataset.look as 'bold' | 'italic' | 'underline'); showState(); changed(); });
     for (const b of bar.querySelectorAll<HTMLButtonElement>('[data-fmt]')) b.addEventListener('click', () => { typing()?.toggle(b.dataset.fmt as 'sub' | 'sup'); showState(); changed(); });
@@ -679,6 +683,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     let lastName: { i: number; j: number } | null = null;
     let lastJ = 0;
     let activeCol = 0;
+    /**
+     * The state and the pathway whose values the boxes above the table show (null after the table is drawn
+     * again). A box being typed in is left alone only while it still shows the same one: text kept from
+     * the state before would be written into the one picked now.
+     */
+    let shownState: { i: number; j: number } | null = null;
+    let shownPath: number | null = null;
     /**
      * The pathway each set of calculation files being read is for, followed while they are read: a pathway
      * taken away before it moves the number along, and the one asked for taken away (or the table filled
@@ -724,6 +735,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     });
     selNameField.el.classList.add('energy-sel-name');
     inspNameSlot.append(selNameField.el);
+
+    /** What is typed in the boxes above the table is finished while its own state and pathway are still the picked ones. */
+    const finishTyped = () => {
+      const box = [selNameField.el, activePathField.el, selEnergyInput, selXInput].find((x) => document.activeElement === x);
+      box?.blur();
+    };
 
     // Active pathway RichField in pathway bar
     const activePathField = nameField('', undefined, 'Active pathway name', 'Route name (optional)', (f) => {
@@ -978,6 +995,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     const draw = () => {
       clampSelection();
+      shownState = null;
+      shownPath = null;
       const head = table.tHead!;
       head.innerHTML = '';
       const tr1 = head.insertRow(), tr2 = head.insertRow();
@@ -1174,7 +1193,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (cur) {
         syncingMirror = true;
         try {
-          if (document.activeElement !== activePathField.el) {
+          if (document.activeElement !== activePathField.el || (shownPath !== lastJ && (shownPath !== null || !holds(activePathField, cur.name, cur.nameRich)))) {
             activePathField.setParts(labelParts(cur.name, cur.nameRich));
           }
         } finally {
@@ -1183,6 +1202,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         activePathColor.value = cur.color || '#000000';
         activePathDash.value = cur.dash ?? joinDash({ style: currentStyle() }, cur);
       }
+      shownPath = lastJ;
       activePathDel.hidden = paths.length <= 1;
     };
 
@@ -1193,20 +1213,25 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       prevStateBtn.disabled = activeCol <= 0;
       nextStateBtn.disabled = activeCol >= rows.length - 1;
       const cell = rows[activeCol]?.[lastJ];
+      const drawn = shownState === null;
+      const other = shownState?.i !== activeCol || shownState.j !== lastJ;
+      shownState = { i: activeCol, j: lastJ };
+      // (after a table drawn again, a box that already holds the right text keeps the cursor's place)
+      const keeps = (box: Element, right: boolean) => document.activeElement === box && (!other || (drawn && right));
       syncingMirror = true;
       try {
-        if (document.activeElement !== selNameField.el) {
+        if (!keeps(selNameField.el, holds(selNameField, cell?.label ?? '', cell?.rich))) {
           selNameField.setParts(labelParts(cell?.label ?? '', cell?.rich));
         }
       } finally {
         syncingMirror = false;
       }
-      if (document.activeElement !== selEnergyInput) {
+      if (!keeps(selEnergyInput, selEnergyInput.value === (cell?.g ?? ''))) {
         selEnergyInput.value = cell?.g ?? '';
       }
       selEnergyInput.dataset.synced = cell?.g ?? '';
       selEnergyInput.title = cell?.eh !== undefined ? `${cell.eh.toFixed(6)} hartree, from the file` : 'Energy of the selected state';
-      if (document.activeElement !== selXInput) {
+      if (!keeps(selXInput, selXInput.value === (xs[activeCol] ?? ''))) {
         selXInput.value = xs[activeCol] ?? '';
       }
       selXInput.dataset.synced = xs[activeCol] ?? '';
@@ -1825,6 +1850,20 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }
     };
 
+    // (the handles are made again each time: the one with the keyboard hands it to the one in its place, or to the
+    // window, or the next Delete would go to the drawing behind it)
+    const drawOverlay = renderOverlay;
+    renderOverlay = () => {
+      const had = svgOverlay.contains(document.activeElement) ? (document.activeElement as Element).closest('[tabindex]') : null;
+      drawOverlay();
+      if (!had) return;
+      const same = ['data-hit-path', 'data-hit-col', 'data-span-kind'].map((a) => (had.hasAttribute(a) ? `[${a}="${had.getAttribute(a)}"]` : '')).join('');
+      if (same) svgOverlay.querySelector<SVGElement>(same)?.focus({ preventScroll: true });
+      keepKeyboard();
+    };
+    /** The keyboard stays with the window, or it would go to the drawing behind it (Delete, Ctrl+Z). */
+    const keepKeyboard = () => { if (!d.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }); } };
+
     const handleStateClick = (hitPath: number, hitCol: number) => {
       read();
       if (spanMode) {
@@ -1864,6 +1903,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
 
     svgOverlay.addEventListener('pointerdown', (e) => {
+      keepKeyboard();
       const spanEl = !spanMode ? (e.target as Element | null)?.closest?.<SVGGElement>('[data-span-kind]') : null;
       const handleEl = (e.target as Element | null)?.closest?.<SVGGElement>('[data-hit-path]');
       const { w: sw, h: sh } = stageSize();
@@ -1927,6 +1967,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (!hit) return;
 
       e.preventDefault();
+      // (a name being typed for this very level goes on: finished, its Ctrl+Z would be gone)
+      const typing = document.activeElement;
+      if (spanMode || hit.path !== lastJ || hit.col !== activeCol || (typing !== selNameField.el && typing !== activePathField.el)) finishTyped();
+      keepKeyboard();
       if (spanMode) {
         handleStateClick(hit.path, hit.col);
         return;
@@ -2248,6 +2292,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const workedIn = (e: Event) => {
       const t = (e.target as Element | null)?.closest?.<HTMLElement>('[data-l], [data-g], [data-s], [data-p], [data-c], [data-d], [data-x]');
       if (!t || !table.contains(t)) return;
+      finishTyped();
       const ds = t.dataset;
       const j = ds.l ?? ds.g ?? ds.s ?? ds.p ?? ds.c ?? ds.d;
       if (j !== undefined) lastJ = Number(j) || 0;
