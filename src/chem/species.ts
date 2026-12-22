@@ -8,7 +8,7 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
-import { atomCharge } from '../label-charge';
+import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
@@ -679,7 +679,12 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
  */
 export function ionCharge(a: Atom): number {
   if (!a.label) return atomCharge(a);
-  if (!a.group) return atomCharge(a) || (labelGraph(a.label)?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
+  if (!a.group) {
+    const g = atomCharge(a) ? null : labelGraph(a.label);
+    const q = g ? netCharge(g) : atomCharge(a);
+    // (a number typed too large to be a charge, O100−, is none, as labelCharge says)
+    return Math.abs(q) > MAX_CHARGE ? 0 : q;
+  }
   return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
 }
 
