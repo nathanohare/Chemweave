@@ -146,7 +146,7 @@ export const CANVAS_TABS: RibbonTab[] = [
           t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond', 'Dihedral rotation scan'),
         ] },
       ] },
-      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('model-3d', '3-D Model…')] },
+      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('resonance-structures', 'Resonance Structures…'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('model-3d', '3-D Model…')] },
       { name: 'Lab', items: [c('tlc-plate', 'TLC Plate', true), c('insert-table', 'Table'), c('rgroup-table', 'R-Group Table…'), c('expand-generic', 'Expand Generic Structure')] },
     ],
   },
