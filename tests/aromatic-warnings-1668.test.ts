@@ -1,9 +1,22 @@
+// @vitest-environment jsdom
 // What the outside recheck of the aromatic warning found: a complete Cp ring with no metal yet, and
 // the bond out of an aromatic ring that some files write as aromatic.
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { TEMPLATES, freePlacement, placeTemplate } from '../src/chem/templates';
 import { StructureChecks } from '../src/chem/warnings';
+import { splitHapto } from '../src/chem/hapto';
+import { toMolfile } from '../src/chem/molfile';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
+
+let RDKit: { get_mol(s: string): { get_descriptors(): string; delete(): void } };
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+function exactMass(doc: Doc): number {
+  const m = RDKit.get_mol(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+  try { return (JSON.parse(m.get_descriptors()) as { exactmw: number }).exactmw; } finally { m.delete(); }
+}
 
 const warnings = (doc: Doc) => { const c = new StructureChecks(doc); c.update(); return [...c.bonds.values()].flat(); };
 /** A ring of n carbons with this order of bonds, and a chain of atoms out of its first one. */
@@ -18,6 +31,20 @@ function ring(n: number, order: number, out: [number, number][] = []) {
   });
   return { doc, ids };
 }
+
+/** A five-ring with one or two benzene rings fused to it (indenyl, fluorenyl), every bond aromatic; `ids` are the five-ring's. */
+function fused(n: number) {
+  const { doc, ids } = ring(5, 1.5);
+  doc.edit('Draw', () => {
+    for (let k = 0; k < n; k++) {
+      const more = [0, 1, 2, 3].map((i) => doc.addAtom(140 + 60 * k + 14 * (i % 2), 100 + 14 * i).id), chain = [ids[1 + 2 * k], ...more, ids[2 + 2 * k]];
+      chain.slice(1).forEach((a, i) => doc.addBond(chain[i], a, 1.5));
+    }
+  });
+  return { doc, ids };
+}
+/** An iron atom on the middle of a ring. Gives its bond. */
+const onMetal = (doc: Doc, ids: number[]) => doc.edit('Draw', () => doc.addBond(doc.addAtom(100, 140, 26).id, doc.addAtom(100, 100, 0, { multi: [...ids] }).id).id);
 
 describe('the warning on aromatic bonds that count as single', () => {
   const cp = TEMPLATES.filter((t) => t.id.startsWith('persp-cp'));
@@ -56,14 +83,49 @@ describe('the warning on aromatic bonds that count as single', () => {
     const kekule = ring(6, 1, [[6, 1.5]]);
     kekule.doc.edit('Draw', () => [...kekule.doc.bonds.values()].slice(0, 6).forEach((b, i) => { if (i % 2) kekule.doc.updateBond(b.id, { order: 2 }); }));
     expect(warnings(kekule.doc)).toEqual([]);
-    for (const lines of [false, true]) {
-      const { doc, ids } = ring(5, 1.5, [[6, 1.5]]);
-      doc.edit('Draw', () => {
-        const fe = doc.addAtom(100, 140, 26).id;
-        if (lines) for (const a of ids) doc.addBond(fe, a);
-        else doc.addBond(fe, doc.addAtom(100, 100, 0, { multi: [...ids] }).id);
-      });
-      expect(warnings(doc)).toEqual([]);
+    const { doc, ids } = ring(5, 1.5, [[6, 1.5]]);
+    onMetal(doc, ids);
+    expect(warnings(doc)).toEqual([]);
+  });
+  it('is on a ring with lines from a metal to its atoms, unless they give each its hydrogens', () => {
+    // [the ring, its atoms, those a metal has a line to, whether it is warned about]
+    const cases: [string, { doc: Doc; ids: number[] }, number[], boolean][] = [
+      ['C5H5, five lines', ring(5, 1.5), [0, 1, 2, 3, 4], false], ['C5H5, three lines', ring(5, 1.5), [0, 1, 2], true], ['C5H5, two lines', ring(5, 1.5), [0, 1], true],
+      ['C5H4CH3', ring(5, 1.5, [[6, 1]]), [0, 1, 2, 3, 4], true], ['indenyl', fused(1), [0, 1, 2, 3, 4], true], ['fluorenyl', fused(2), [0, 1, 2, 3, 4], true],
+    ];
+    for (const [name, { doc, ids }, to, warned] of cases) {
+      const fe = doc.edit('Draw', () => { const m = doc.addAtom(100, 140, 26).id; for (const i of to) doc.addBond(m, ids[i]); return m; });
+      expect([name, warnings(doc)]).toEqual([name, warned ? [expect.stringMatching(/Bond the metal to the middle of the ring/)] : []]);
+      expect(doc.degree(fe)).toBe(to.length);
+    }
+  });
+  it('comes when a fused ligand on the middle of its ring is split into lines, as its formula changes', () => {
+    for (const n of [1, 2]) {
+      const { doc, ids } = fused(n), live = new StructureChecks(doc);
+      const hapto = onMetal(doc, ids);
+      live.update();
+      expect(live.bonds.size).toBe(0);
+      const mass = exactMass(doc);
+      doc.edit('Split Hapto Bond', () => splitHapto(doc, hapto));
+      live.update();
+      expect(exactMass(doc)).not.toBeCloseTo(mass, 1);
+      expect(live.bonds.size).toBe(1);
+      expect([...live.bonds.values()].flat()).toEqual(warnings(doc));
+      doc.undo();
+      live.update();
+      expect(live.bonds.size).toBe(0);
+    }
+    // (a C5H5 keeps its formula, and has none)
+    const { doc, ids } = ring(5, 1.5), hapto = onMetal(doc, ids), mass = exactMass(doc);
+    doc.edit('Split Hapto Bond', () => splitHapto(doc, hapto));
+    expect(exactMass(doc)).toBeCloseTo(mass, 3);
+    expect(warnings(doc)).toEqual([]);
+  });
+  it('is still there when a Cp template is saved as CDXML and opened', () => {
+    for (const t of cp) {
+      const doc = new Doc();
+      doc.edit('Template', () => placeTemplate(doc, t, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
+      expect(warnings(readCdxml(writeCdxml(doc)).doc)).toEqual(warnings(doc));
     }
   });
   it('stays on each aromatic bond of a half-aromatic ring fused to a benzene ring', () => {
