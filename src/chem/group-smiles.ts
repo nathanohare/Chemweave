@@ -55,13 +55,13 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number, why?: { jo
       const inGroup = (b: Bond) => ids.has(b.a1 === id ? b.a2 : b.a1);
       const bridge = id === start || (doc.adj.get(id) ?? []).every((bid) => inGroup(doc.bonds.get(bid)!)) ? diatomicBridge(doc, a, id === start ? inGroup : undefined) : null;
       if (bridge) bridgeEnd.set(id, bridge.second);
-      const asRead = bridge?.graph ?? atomLabelGraph(a, read);
+      const asRead = bridge?.graph ?? atomLabelGraph(a, read, doc.degree(id));
       if (!asRead) return null;
       const lg = a.group || plain ? asRead : givenPairs(asRead, a.label, { files: true, ext: read, sideOn: false }) ?? asRead;
       const base = g.atoms.length;
       // (also one with its group kept from the file, where that group is the label read as written)
       // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
-      const asWritten = readAsWritten(labelGraph(a.label, read), asRead);
+      const asWritten = readAsWritten(labelGraph(a.label, read, doc.degree(id)), asRead);
       if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
@@ -226,6 +226,24 @@ function oneGraphPiece(g: MiniGraph): boolean {
 }
 
 /**
+ * Does a drawn-out atom of the group give its lone pair to a metal in the group by an ordinary line that
+ * the group's SMILES would count as one more bond, giving it a hydrogen (the P of PMe3, the S of SMe2, the
+ * carbene C of an NHC)? Not an N with three bonds of its own (pyridine, NMe3): it has room for no
+ * hydrogen, and its line to the metal is read back as the lone pair it is.
+ */
+function givesMetalPair(doc: Doc, id: number, ids: ReadonlySet<number>): boolean {
+  const a = doc.atoms.get(id)!;
+  if (a.label) return false;
+  const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
+  if (!bonds.some((b) => otherIsMetal(doc, b, id) && ids.has(b.a1 === id ? b.a2 : b.a1))) return false;
+  // (a carbene carbon between two N, one line to the metal and no other bond: as the molfile writer tells it)
+  const off = bonds.filter((b) => !otherIsMetal(doc, b, id));
+  if (a.z === 6 && !a.charge && !a.radical && bonds.length === 3 && off.length === 2 && off.every((b) => b.order === 1 && doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z === 7)) return true;
+  const used = valenceOfBonds(bonds.map((b) => b.order), a.z, a.charge);
+  return implicitHydrogens(a.z, doc.valenceSum(id), a.charge) !== implicitHydrogens(a.z, used, a.charge);
+}
+
+/**
  * The selected atoms as a group: the atom joined to the rest of the drawing (by exactly one bond)
  * and the group's SMILES from there; null with the reason when the selection isn't one group.
  */
@@ -261,6 +279,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
   // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
   for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
+  if ([...set].some((id) => givesMetalPair(doc, id, set))) return { error: 'A ligand in the group gives a metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   const why: { join?: 'later' | 'gives' } = {};
   let g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)

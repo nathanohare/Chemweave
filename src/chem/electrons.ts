@@ -127,7 +127,7 @@ export function expectedCount(c: { group: number; dn: number; l: number; x: numb
 /** Ligand labels whose class is not simply one L or one X: π ligands and chelates written as labels. */
 // (no prototype: a label such as "constructor" or "toString" isn't one of these)
 const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Object.assign(Object.create(null) as Record<string, { l: number; x: number; hapto?: number }>, {
-  Cp: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, Ind: { l: 2, x: 1, hapto: 5 },
+  Cp: { l: 2, x: 1, hapto: 5 }, C5H5: { l: 2, x: 1, hapto: 5 }, 'Cp*': { l: 2, x: 1, hapto: 5 }, Ind: { l: 2, x: 1, hapto: 5 },
   COD: { l: 2, x: 0 }, cod: { l: 2, x: 0 }, NBD: { l: 2, x: 0 }, nbd: { l: 2, x: 0 },
   C6H6: { l: 3, x: 0, hapto: 6 }, 'p-cymene': { l: 3, x: 0, hapto: 6 }, C6Me6: { l: 3, x: 0, hapto: 6 },
   dppm: { l: 2, x: 0 }, dppe: { l: 2, x: 0 }, dppp: { l: 2, x: 0 }, dppb: { l: 2, x: 0 }, dppf: { l: 2, x: 0 },

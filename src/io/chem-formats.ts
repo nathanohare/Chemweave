@@ -966,7 +966,7 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[], bonded = f
   let g: MiniGraph | null = null;
   if (!ext && bonded) return labelGraph(label, 0);
   if (!ext) { const sp = readSpecies(label, { fragments: true }); if (sp && !sp.expected && !sp.graph.atoms.some((a) => a.dummy)) g = sp.graph; }
-  return g ?? labelGraph(label, ext) ?? (ext ? null : labelGraph(label, 1));
+  return g ?? labelGraph(label, ext, outside.length) ?? (ext ? null : labelGraph(label, 1));
 }
 
 /**

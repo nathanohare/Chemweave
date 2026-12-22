@@ -38,6 +38,9 @@ export const GROUP_NAMES: Record<string, string> = {
   OTIPS: 'triisopropylsilyloxy', OTES: 'triethylsilyloxy', OTMS: 'trimethylsilyloxy', OTBDPS: 'tert-butyldiphenylsilyloxy',
   OBn: 'benzyloxy', OPMB: '4-methoxybenzyloxy', OMOM: 'methoxymethoxy', OBz: 'benzoyloxy', OPiv: 'pivaloyloxy',
   OTs: 'tosyloxy', OMs: 'mesyloxy', SPh: 'phenylsulfanyl', SMe: 'methylsulfanyl', NMe2: 'dimethylamino', NHAc: 'acetamido',
+  allyl: 'allyl (prop-2-en-1-yl)', C3H5: 'allyl (prop-2-en-1-yl)', methallyl: '2-methylallyl (2-methylprop-2-en-1-yl)',
+  C2H3: 'vinyl (ethenyl)', C10H7: 'naphthalen-1-yl', C5H5: 'cyclopentadienyl', 'N2+': 'diazonio (a diazonium cation)',
+  'B(pin)': 'pinacolatoboryl', Bcat: 'catecholatoboryl', 'B(cat)': 'catecholatoboryl',
 };
 
 export interface LabelTip {
@@ -70,7 +73,7 @@ export function labelTip(label: string, ext: number[] = [1], group?: string, joi
   const own = !!group && !nameStandsForGroup({ label: text, group });
   // (N2 or O2 between two atoms, a bond on each: labelTipJoins gives one of them its second atom)
   const pair = !own && ext.length === 2 && joins?.length === 2 && joins[0] + joins[1] === 1 && ext[0] === ext[1] ? bridgeOrder(text, ext[0]) : 0;
-  const read = labelGraph(text, Math.round(sum));
+  const read = labelGraph(text, Math.round(sum), ext.length);
   const g = own ? atomLabelGraph({ label: text, group }, 0) : pair && read ? { atoms: read.atoms.map((x) => ({ ...x, hCount: 0 })), bonds: [{ a: 0, b: 1, order: pair }] } : read;
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
