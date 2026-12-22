@@ -767,7 +767,7 @@ const drIn = (text: string): ReturnType<typeof search> => search(DR_LABELLED, te
 export const parseDr = (text: string): Values => readDr(text).value;
 
 /** A dr with how it was measured, and what else the text says ("The minor isomer decomposes"), which no box holds. */
-export function readDr(textIn: string): { value: Values; left: string } {
+function readDr(textIn: string): { value: Values; left: string } {
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   const text = ratioPoints(noLongDigits(oneSpace(textIn)));
   const m = drIn(text);
