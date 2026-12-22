@@ -47,7 +47,7 @@ import { dataUrl, fromDataUrl } from '../render/images';
 import { picturePart } from './picture-parts';
 import { patternClear, patternInk, shadowLook } from '../render/fills';
 import { FADE, tint } from '../colours';
-import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type MediaTiming } from '../deck/animation';
+import { transitionXml, readTransition, timingXml, highlightParts, partHolds, expandParas, targetKey, mainAnims, triggerSeqs, type Transition, type Anim, type AnimTarget, type LinesOf, type MediaTiming } from '../deck/animation';
 import { MEDIA_EXT } from '../deck/media';
 import { effectsXml } from './pptx-effects';
 import { applyColorMods } from './dml-color';
@@ -557,6 +557,17 @@ export function bulletXml(ch: string): string {
  */
 export function paraGroupsOf(c: Caption): number[][] {
   return lineGroups(fitParas(c.paras, splitParagraphs(c.runs).length));
+}
+
+/** A text box's paragraphs as the file has them (a:p), for its animations. */
+export function paraLines(doc: Doc, id: number): ReturnType<LinesOf> {
+  const c = doc.captions.get(id);
+  if (!c) return null;
+  const text = splitParagraphs(c.runs).map((p) => p.some((r) => r.text.trim()));
+  return paraGroupsOf(c).map((g) => {
+    const at = g.filter((k) => text[k]);
+    return { at: at.length ? at : g.slice(0, 1), text: at.length > 0 };
+  });
 }
 
 /** A caption's paragraphs as PowerPoint paragraphs. */
@@ -1438,7 +1449,17 @@ class Writer {
     const showAttrs = `${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}`;
     // the slide's animations (once all its things have their ids)
     let timingMade: string | undefined;
-    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }, (cid, k) => { const c = doc.captions.get(cid); const g = c ? paraGroupsOf(c).findIndex((l) => l.includes(k)) : -1; return g < 0 ? k : g; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0]));
+    // (each text box's paragraphs looked up once, however many effects it has)
+    const placeOf = new Map<number, Map<number, number>>();
+    const placesIn = (cid: number) => {
+      let at = placeOf.get(cid);
+      if (!at) {
+        const c = doc.captions.get(cid);
+        placeOf.set(cid, at = new Map(c ? paraGroupsOf(c).flatMap((l, g) => l.map((k) => [k, g] as const)) : []));
+      }
+      return at;
+    };
+    const timing = () => (timingMade ??= timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }, (cid, k) => placesIn(cid).get(k) ?? k), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0], (cid) => paraLines(doc, cid)));
     // a keyframe's slide: things named the same on each of the canvas's slides, so Morph glides
     // them from one to the next, and a print of what it holds
     let part: Record<string, string> = {};
@@ -2392,7 +2413,9 @@ function cellFill(t: TableData, r: number, c: number): string | undefined {
  * saved is told from what PowerPoint has after a change there (a new style, a fill cleared).
  */
 export function tableLookKey(styleId: string, flags: string[], fills: (string | undefined)[][]): string {
-  return [styleId.toUpperCase(), [...flags].sort().join(','), fills.map((row) => row.map((f) => (f ? hex6(f) : '-')).join(' ')).join('/')].join('|');
+  // (a style by which of ours it is: Medium Style 2 - Accent 2 has two ids, PowerPoint's and the one once written here)
+  const id = styleId.toUpperCase();
+  return [Object.hasOwn(PPT_STYLE_IDS, id) ? PPT_STYLE_IDS[id] : id, [...flags].sort().join(','), fills.map((row) => row.map((f) => (f ? hex6(f) : '-')).join(' ')).join('/')].join('|');
 }
 
 /**

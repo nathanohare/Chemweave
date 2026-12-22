@@ -49,7 +49,7 @@ import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type Kept
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, slideSettingsPrint, type FillContext } from './pptx-background';
-import { TAG, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
+import { TAG, paraLines, PPT_NAME, PPT_ASCENT, MIME_EXT, slideEmuOk, arialMeasure, NS_A14, NS_M, swapBox, tableLookKey, savedTableLook, joinTagPieces, tagLooksCut, bentConnector } from './pptx-write';
 import { mathText, ommlToTex, toOmml } from '../document/math';
 import { shapeMathPicture, shapeMathSize } from '../deck/equation';
 import { GEOS } from '../design/geo';
@@ -1375,7 +1375,7 @@ class Reader {
       // its animations, of the things that were read
       let anims: Anim[] = [];
       if (root && kids(root, 'timing').length) {
-        if (targets) anims = tryRead('animations', () => readTiming(root, (spid) => targets.get(spid) ?? null, warn)) ?? [];
+        if (targets) anims = tryRead('animations', () => readTiming(root, (spid) => targets.get(spid) ?? null, warn, (id) => paraLines(doc, id))) ?? [];
         else lost.push('animations');
       }
       // (the canvas, its keyframe moves and its turns in 3-D, as for a slide read whole)
@@ -1398,7 +1398,9 @@ class Reader {
         ...refs, layout: lay, contents, ...notes, ...shows, ...flags,
         ...(transition && (transition.kind !== 'none' || transition.advanceAfter !== undefined) ? { transition } : {}),
         ...(animsOut.length ? { anims: animsOut } : {}), ...(comments.length ? { comments } : {}), ...(hf ? { hf } : {}),
-        ...(canvas ? { canvas } : {}),
+        // (its own copies of the layout's items in place of the layout's, unless its things failed to be read
+        // before any but placeholders was; the steps after them are begun only once all are)
+        ...(canvas ? { canvas } : {}), ...(tags[TAG.ownItems] === '1' && (this.stepsBegun.size || doc.shapes.size || doc.atoms.size || doc.arrows.size || [...doc.captions.values()].some((c) => !c.ph)) ? { ownItems: true } : {}),
       };
     }
   }
@@ -1537,8 +1539,7 @@ class Reader {
         }
       });
     }
-    let anims = targets ? readTiming(root, (spid) => targets.get(spid) ?? null, warn) : [];
-    this.spidTargets = null;
+    let anims = targets ? readTiming(root, (spid) => targets.get(spid) ?? null, warn, (id) => paraLines(doc, id)) : [];
     const comments = this.comments(path);
     const lay: LayoutId = hasLayout(this.masterOut, id) ? id : 'title-content';
     const { background, hideGraphics, hidden } = { ...this.slideShows(s, layout, lay), ...this.slideFlags(root) };
@@ -1586,6 +1587,8 @@ class Reader {
       for (const u of undo.reverse()) u();
       throw e;
     }
+    // (kept until here: a slide that fails after its animations were read has them read again, slideOrWhatWasRead)
+    this.spidTargets = null;
     return out;
   }
 

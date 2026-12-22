@@ -14,7 +14,7 @@ import { selectionBox } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import {
-  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, slideParts, partOf, partName, targetOf, buildSteps,
+  TRANSITIONS, DIRS, SPEEDS, EFFECTS, SIDES, PATHS, DEFAULT_TRANSITION_DUR, EMPH_DEFAULTS, isEmphasis, newAnim, animName, paraKey, wholeOfParas, slideParts, partOf, partName, targetOf, buildSteps,
   mainAnims, targetKey, presetPath, pathPoints, reversePath, pathThrough, MOVES,
   type Anim, type CameraMove, type AnimTarget, type Effect, type Part, type PathKind, type Transition, type TransitionKind,
 } from '../deck/animation';
@@ -351,7 +351,7 @@ export class AnimationUI {
     const from = chosen[0];
     const anims = from ? this.anims().filter((a) => partOf(parts, a.target) === from) : [];
     if (!from || !anims.length) { this.hooks.flash('Select an object that has animations first, then click Animation Painter.'); return; }
-    this.painter = { anims: anims.map((a) => structuredClone(a)), from, sticky };
+    this.painter = { anims: wholeOfParas(anims).map((a) => structuredClone(a)), from, sticky };
     this.ribbon.querySelector('[data-an="painter"]')?.setAttribute('aria-pressed', 'true');
     window.addEventListener('keydown', this.painterKeys, true);
     this.hooks.flash(sticky ? 'Animation Painter: click each object to give it these animations; Esc when done.' : 'Animation Painter: click an object to give it these animations.');
@@ -638,7 +638,7 @@ export class AnimationUI {
     (this.ribbon.querySelector('[data-an="reverse-path"]') as HTMLButtonElement).disabled = !cur.some((i) => anims[i]?.effect === 'path');
     const seq = this.$<HTMLSelectElement>('#an-seq');
     seq.disabled = !a || a.target.kind !== 'caption';
-    seq.value = a?.byPara ? 'para' : 'one';
+    seq.value = a?.byPara || a?.target.para !== undefined ? 'para' : 'one';
     const trig = this.$<HTMLSelectElement>('#an-trigger');
     const doc = this.hooks.doc();
     const parts = slideParts(doc).filter((p) => p.kind !== 'highlight');
@@ -749,9 +749,26 @@ export class AnimationUI {
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {
-    const cur = this.current();
+    let cur = this.current();
     if (!cur.length) return;
-    const anims = this.anims().map((a, i) => {
+    let all = this.anims();
+    // (By Paragraph and As One Object are of the whole text box: the animations of its single paragraphs become one)
+    if ('byPara' in change) {
+      const ofBox = new Set(cur.map((i) => all[i]).filter((a) => a.target.para !== undefined).map(paraKey));
+      const picked = cur.map((i) => all[i]);
+      const whole = wholeOfParas(all.filter((a) => a.target.para !== undefined && ofBox.has(paraKey(a))));
+      const seen = new Set<string>();
+      all = all.flatMap((a) => {
+        const key = paraKey(a);
+        if (a.target.para === undefined || !ofBox.has(key)) return [a];
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [whole[seen.size - 1]];
+      });
+      cur = all.flatMap((a, i) => (picked.includes(a) || whole.includes(a) ? [i] : []));
+      this.picked = this.picked === null ? null : cur[0] ?? null;
+    }
+    const anims = all.map((a, i) => {
       if (!cur.includes(i)) return a;
       const b: Anim = { ...a, ...change };
       // a keyframe move given its own time no longer takes its time from the distance
@@ -867,7 +884,7 @@ export class AnimationUI {
       icon.innerHTML = EFFECT_ICONS[a.effect].replace(/width="22" height="22"/, 'width="16" height="16"');
       const name = document.createElement('span');
       name.className = 'an-name';
-      name.textContent = cam ? this.moveName(a) : partName(doc, part) + (a.byPara ? ' (by paragraph)' : '');
+      name.textContent = cam ? this.moveName(a) : partName(doc, part, a.target.para) + (a.byPara ? ' (by paragraph)' : '');
       name.title = cam ? `${animName(a)} ${this.moveName(a).replace(/^(Back to keyframe|Keyframe) /, '').replace(/ \(.*/, '')}, ${this.timed(i).dur} s${a.byDistance ? ' (by distance)' : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}. It is tied to its keyframe` : `${animName(a)}${a.trigger ? `, when ${partName(doc, partOf(parts, a.trigger))} is clicked` : ''}${a.effect !== 'appear' ? `, ${a.dur} s` : ''}${a.delay ? `, after a ${a.delay} s delay` : ''}${part ? '' : '. Its object has been deleted: this animation is omitted when saving'}`;
       const del = document.createElement('button');
       del.type = 'button';

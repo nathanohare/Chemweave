@@ -2153,6 +2153,16 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The text of each caption the last step changed, before it and after it (a slide's animations of single paragraphs follow it). */
+  lastTexts(): Map<number, { was: TextRun[]; now: TextRun[] }> {
+    const out = new Map<number, { was: TextRun[]; now: TextRun[] }>();
+    const step = this.undoStack[this.undoStack.length - 1];
+    for (const [key, was] of step?.before ?? []) {
+      const now = key[0] === 'c' ? step.after.get(key) : null;
+      if (was && now) out.set(Number(key.slice(1)), { was: (was as Caption).runs, now: (now as Caption).runs });
+    }
+    return out;
+  }
   /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
   lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
