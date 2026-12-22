@@ -106,8 +106,6 @@ class Run {
     const ids = whole ? [whole] : scheme && page ? [scheme, ...((JSON.parse(dec(before.get(page))).children ?? []) as string[])] : [];
     // (and who deletes a thread, the answers in it that they had before them)
     if (what === 'deletes the comments') for (const w of [...words(dec(other.get(FLAGS))), ...open.filter((c) => c.key.includes(FLAGS)).flatMap((c) => this.saidBy(p, JSON.stringify(c)))]) if (!all.has(w)) this.removed.add(w);
-    // (and who takes out a column, what waited in it in a row that they had taken out)
-    if (/^(columns|a very long row)/.test(what)) for (const v of p.h.state.entries.flatMap((e) => e.changes.flatMap((c) => p.h.state.version(c.key, e.id) ?? []))) { const col = /^(.*@)x\/[^/]+\/([^/]+)$/.exec(v.key); if (col && p.h.state.view(p.who).val(`${col[1]}c/${col[2]}`) === null) for (const w of words(v.value ?? '')) if (!all.has(w)) this.removed.add(w); }
     if (ids.length) for (const w of wordsIn(new Map([...other].filter(([k]) => ids.some((x) => k.includes(x)))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);
@@ -155,6 +153,8 @@ class Run {
     for (const id of c.ids ?? []) for (const [k, b] of [...p.files, ...shared(p)]) if (isText(k) && k.includes(id)) for (const w of words(dec(b))) out.add(w);
     if (c.kind === 'deleted') { const f = shared(p); for (const [k, b] of f) if (k.endsWith('/content.txt') || k.endsWith('/section.json') || k === 'references.json') for (const line of dec(b).split('\n')) if ((c.ids ?? []).some((id) => line.includes(id))) for (const w of words(line)) out.add(w); }
     if (c.kind === 'deleted') for (const s of [p.h.state.items, viewOf(p.h.state, p.who)]) for (const w of words(s.get(c.key)?.value ?? '')) out.add(w);
+    // (and what others changed in it, which is why it waits)
+    if (c.kind === 'deleted') for (const g of p.h.state.groups) if (g.entry.id === c.entry) for (const v of g.touches) for (const w of words(v.value ?? '')) out.add(w);
     // (and what waits in there)
     if (c.kind === 'deleted') for (const o of p.open) if ((c.ids ?? []).some((id) => o.key.includes(id))) for (const w of this.saidBy(p, JSON.stringify(o))) out.add(w);
     // (and the versions it is between)

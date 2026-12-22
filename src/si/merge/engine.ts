@@ -379,10 +379,12 @@ export class State {
       // (what they deleted before is still in it, if someone changed that)
       if (g.kind === 'folder') for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'folder' && hasSeen(g.entry, h.entry) && h.of.some((v) => v.over.some((o) => o.value !== null && g.d.ids.includes(placeOf(o.value).up)))) for (const v of h.touches) if (apart(v.entry, g.entry)) touches.add(v);
       // (and what waits in a row or column of it that they had deleted, about which they were not asked yet)
-      if (g.kind !== 'row' && !g.d.decided) for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'row' && h.entry.who === g.entry.who) {
+      if (!g.d.decided) for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'row' && h.entry.who === g.entry.who) {
         const d = h.of[0], { reg } = d;
-        if (!(g.d.ids.includes(reg.owner) || g.of.some((v) => v.key === reg.item || v.key === `${reg.file}@file`)) || this.versions(d.key).some((v) => v.ord > d.ord && v.ord < g.ord && (v.undo === d || replaces(v, d)) && hasSeen(g.entry, v.entry!))) continue;
-        for (const v of h.touches) if (counts(v) && !h.letGo.has(v.entry!.who)) touches.add(v);
+        // (or a row that crosses a column they had deleted: what waits where the two meet)
+        const crosses = g.kind === 'row' && g.of[0].reg.item === reg.item && g.of[0].reg.type !== reg.type;
+        if (!(crosses || g.d.ids.includes(reg.owner) || g.of.some((v) => v.key === reg.item || v.key === `${reg.file}@file`)) || this.versions(d.key).some((v) => v.ord > d.ord && v.ord < g.ord && (v.undo === d || replaces(v, d)) && hasSeen(g.entry, v.entry!))) continue;
+        for (const v of h.touches) if (counts(v) && !h.letGo.has(v.entry!.who) && (!crosses || (v.reg.type === 'cell' && (g.of[0].reg.type === 'row' ? v.reg.part : v.reg.col) === g.of[0].reg.part))) touches.add(v);
       }
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
       g.first = Math.min(Infinity, ...g.touches.map((v) => v.ord));

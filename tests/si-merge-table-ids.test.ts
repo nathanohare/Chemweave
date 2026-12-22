@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import type { Files } from '../src/si/merge/items';
+import { lostIn } from '../src/si/merge/check';
 import { addEntry } from '../src/si/merge/history';
 import { undoing } from '../src/si/merge/record';
 import { rowsOf } from '../src/si/merge/tables';
@@ -24,6 +25,7 @@ const table = (files: Files): Table => read(files, TEXT, TABLE);
 const textsOf = (files: Files): string[][] => table(files).rows.map((r: any[]) => r.map((c) => c?.text ?? ''));
 const withTable = (...rows: string[][]): Files => new Person('x', fixture()).json(new Person('x', fixture()).path(TEXT, TABLE), (o) => { o.columns = rows[0].map(() => 'left'); o.header_rows = 1; o.rows = cells(...rows); }).files;
 const team = (files: Files, ...who: string[]): Person[] => who.map((w) => new Person(w, files));
+const sync = (s: Person, ...people: Person[]): void => { s.get(...people); for (const p of people) p.get(s); };
 const type = (r: number, c: number, text: string) => (t: Table): void => { squareUp(t); t.rows[r][c].text = text; };
 const orders = <X>(...p: X[]): X[][] => (p.length < 2 ? [p] : p.flatMap((x, i) => orders(...p.filter((_, k) => k !== i)).map((l) => [x, ...l])));
 const undo = (p: Person): void => { const { stuck: _, ...u } = undoing(p.h.state, p.who, p.h.state.entries.filter((e) => e.who === p.who).at(-1)!); addEntry(p.h.state, p.me, u); p.show(); };
@@ -345,6 +347,21 @@ it('a value in a row its maker deleted, which is there for a colleague who typed
     a.get(c); expect(textsOf(a.files)[1]).toEqual(['Toluene', '64', '3 h']);
     s.get(...order.map((i) => [a, b, c][i])); a.get(b);
     for (const p of [s, a]) expect(JSON.stringify([textsOf(p.files), p.open])).toContain('3 h');
+  }
+});
+
+it('a value that waits in a column someone deleted still waits when they delete its row too, and the other way round', () => {
+  const files = withTable(['Substrate', 'Yield', 'Time'], ['Toluene', '', ''], ['Benzene', '', '']);
+  const row = (t: Table): void => { deleteRow(t, 1); }, column = (t: Table): void => { deleteColumn(t, 2); };
+  for (const [first, then] of [[row, column], [column, row]]) {
+    const [a, b, s] = team(files, 'a', 'b', 's');
+    edit(a, type(1, 2, '3 h')); edit(b, first); sync(s, a, b);
+    expect(JSON.stringify(b.open)).toContain('3 h');
+    edit(b, then); sync(s, a, b);
+    for (const p of [s, a, b]) expect(JSON.stringify([textsOf(p.files), p.open])).toContain('3 h');
+    // taken as it was typed, or let go
+    for (const c of b.open) b.decide(c, 'accept');
+    sync(s, a, b); expect([lostIn(s.h.state), JSON.stringify(textsOf(s.files)).includes('3 h')]).toEqual([[], false]);
   }
 });
 
