@@ -10,6 +10,7 @@ import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { ionCharge } from '../chem/species';
 import { fragSpans, fragAtomsIn } from './kept-refs';
 import { repeatBracketsOf } from '../chem/move-structure';
+import { maxOf, minOf } from './min-max';
 
 /** A text that is only a charge, its spaces taken out: +, −, 2−. */
 const CHARGE = /^\d?[+\-\u2212]$/;
@@ -27,7 +28,7 @@ function showLostCharges(d: Doc, ids: Iterable<number>): void {
     for (const a of all) seen.add(a.id);
     // (a part that is neutral as a whole, a nitro group's, has no charge written)
     if (!own.reduce((t, a) => t + ionCharge(a), 0)) continue;
-    const x1 = Math.min(...all.map((a) => a.x)) - 3 * L, x2 = Math.max(...all.map((a) => a.x)) + 3 * L, y1 = Math.min(...all.map((a) => a.y)) - 3 * L, y2 = Math.max(...all.map((a) => a.y)) + 3 * L;
+    const x1 = minOf(all.map((a) => a.x)) - 3 * L, x2 = maxOf(all.map((a) => a.x)) + 3 * L, y1 = minOf(all.map((a) => a.y)) - 3 * L, y2 = maxOf(all.map((a) => a.y)) + 3 * L;
     if (texts.some((c) => c.x > x1 && c.x < x2 && c.y > y1 && c.y < y2)) continue;
     for (const a of own) d.updateAtom(a.id, { hybrid: undefined, hideCharge: undefined });
   }
