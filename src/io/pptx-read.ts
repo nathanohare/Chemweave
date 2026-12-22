@@ -4490,6 +4490,7 @@ const SHOW_JUMP_OF: Record<string, string> = { firstslide: '#first', lastslide: 
 /** A link saved here to a slide that is no longer in the file. */
 const GONE = Symbol('gone');
 /** A design shape's look: taken from PowerPoint when its fill, outline or effects were changed there. */
+// duplicate-ok: what PowerPoint can change; the Format Painter's list also has what only this program has
 const GEO_LOOK_KEYS = ['color', 'filled', 'fill', 'fillColor', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'fade', 'transparency', 'lineWidth', 'lineTransparency', 'bold', 'dashed', 'dotted', 'hashSpacing', 'shadow', 'shadowBetween', 'shadowSize', 'shadowBlur', 'shadowAngle', 'shadowColor', 'shadowOpacity', 'glow', 'softEdge', 'reflection', 'bevel', 'picFill'] as const;
 /** A text box's settings PowerPoint has no place for, kept from our tag when PowerPoint's text is read. */
 const OWN_CAPTION_KEYS = ['piece', 'ole', 'grp', 'grpPath', 'grpName', 'stack', 'attach', 'ignoreWarnings', 'chem', 'results'] as const;
@@ -5116,6 +5117,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
 }
 
 /** A box's, oval's or line's look, as PowerPoint can change it (see ourShape). */
+// duplicate-ok: the part of GEO_LOOK_KEYS a plain box or line has (hashSpacing for its dashes)
 const PLAIN_LOOK_KEYS = ['color', 'filled', 'fillColor', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'dashed', 'dotted', 'bold', 'lineWidth', 'hashSpacing', 'shadow', 'shadowSize', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'transparency', 'lineTransparency'] as const;
 
 /**
