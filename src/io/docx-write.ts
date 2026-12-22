@@ -12,6 +12,8 @@
 // Footnotes and endnotes are Word's own (footnotes.xml and endnotes.xml), and a table of figures
 // is Word's TOC field for a caption label (\c "Figure").
 
+import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
+import { inkGeomXml, inkLnXml } from './ink-xml';
 import { chartPictureNow } from '../render/chart-box-paint';
 import { bookmarksOf, captionRefName } from '../document/bookmarks';
 import { pagesApart, tablesApart } from '../document/split-tables';
@@ -1769,6 +1771,7 @@ class DocxWriter {
 
   /** A text box: Word's text box shape, with its paragraphs inside it (Word fits its height to them). */
   private async textBox(main: string, id: number, o: Extract<DocObject, { kind: 'textbox' }>, rPr: string): Promise<string> {
+    if (isInkObject(o)) return this.ink(id, o, rPr);
     const n = paraCount(rt.plainText(o.runs));
     const paras = fitParas(o.paras, n);
     const runsOf = this.splitParas(o.runs);
@@ -1819,6 +1822,16 @@ class DocxWriter {
       `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>${geom}${fill}${line}${lookRest}</wps:spPr>` +
       `<wps:txbx><w:txbxContent>${ps.join('') || '<w:p/>'}</w:txbxContent></wps:txbx>` +
       `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="${emu(BOX_PAD.x)}" tIns="${emu(BOX_PAD.y)}" rIns="${emu(BOX_PAD.x)}" bIns="${emu(BOX_PAD.y)}" anchor="${o.geo ? 'ctr' : 't'}" anchorCtr="0">${o.geo ? '<a:noAutofit/>' : '<a:spAutoFit/>'}</wps:bodyPr></wps:wsp></a:graphicData></a:graphic>`;
+    return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
+  }
+
+  /** A line of ink: a line of Word's, through its points. */
+  private ink(id: number, o: InkObject, rPr: string): string {
+    const h = o.h ?? 0, cx = emu(o.w), cy = emu(h), line = inkObjectLine(o, { x: 0, y: 0, w: o.w, h });
+    const shape = `<wp:docPr id="${this.docPr++}" name="Ink ${id}"/><wp:cNvGraphicFramePr/>` +
+      `<a:graphic><a:graphicData uri="${WPS_NS}"><wps:wsp><wps:cNvSpPr/>` +
+      `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>${inkGeomXml(line.pts, o.w, h)}<a:noFill/>` +
+      `${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(o.fill ?? '#000000')}">${inside}</a:srgbClr>`)}</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>`;
     return `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>${this.placed(o, cx, cy, shape)}</w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r>`;
   }
 

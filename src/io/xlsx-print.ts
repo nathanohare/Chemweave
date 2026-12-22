@@ -9,6 +9,8 @@ import { applyColorMods, dmlFraction } from './dml-color';
 import { adjustGdFor, avLst, readAdjustGd } from './picture-xml';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
+import { inkGeomXml, inkLnXml, readInkXml } from './ink-xml';
+import { isSheetInk, sheetInkLine } from '../sheet/sheet-ink';
 import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 import { presetColorHex } from '../css-colors';
 import { trimEndNewlines } from '../text/space-runs';
@@ -225,6 +227,10 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
     body = `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
       `<xdr:blipFill><a:blip r:embed="${pic}"/>${crop ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}">${avLst(adjustGdFor(prst, o.clipAdj))}</a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
+  } else if (isSheetInk(o)) {
+    const line = sheetInkLine({ ...o, flipH: undefined, flipV: undefined });
+    body = `<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="${n}" name="Ink ${n}"${descr}/><xdr:cNvSpPr/></xdr:nvSpPr>` +
+      `<xdr:spPr>${xfrm}${inkGeomXml(line.pts, o.w * 0.75, o.h * 0.75)}<a:noFill/>${inkLnXml(line.width, o.clear ?? 0, (inside) => `<a:srgbClr val="${hex6(look.line)}">${inside}</a:srgbClr>`)}</xdr:spPr></xdr:sp>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${PRESET[o.shape!]}"><a:avLst/></a:prstGeom>${ln}</xdr:spPr></xdr:cxnSp>`;
@@ -311,9 +317,8 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       if (!Array.from(el.getElementsByTagName('*')).some((x) => x.localName === 'graphicFrame')) skipped++;
       continue;
     }
-    const cNvPr = el.getElementsByTagName('*');
-    let nv: Element | null = null;
-    for (const x of Array.from(cNvPr)) if (x.localName === 'cNvPr') { nv = x; break; }
+    // (in the object's first element, nvSpPr, nvPicPr or another: ECMA-376 Part 1, 20.5.2; not looked for through every point of a drawn line)
+    const nv = kid(el.firstElementChild, 'cNvPr');
     const name = nv?.getAttribute('name') ?? '';
     if (skip(name, el)) continue;
     if (el.localName === 'grpSp') { skipped++; continue; }
@@ -366,6 +371,14 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
       }
       if (ln && lineCol && lineCol !== 'none') { o.line = lineCol; if (lineW) o.lineW = lineW; }
       objects.push(o);
+      continue;
+    }
+    // ink drawn here, as Excel has it now
+    const ink = readInkXml(name, spPr, at.w * 0.75, at.h * 0.75, (f) => drawingColour(f.firstElementChild, theme));
+    if (ink) {
+      const off = (v: number) => Math.round(v * 100) / 100;
+      delete o.name;
+      objects.push({ ...o, geo: ink.geo, at: { ...o.at, dx: off(at.from.colOff), dy: off(at.from.rowOff) }, w: off(at.w), h: off(at.h), line: ink.look.color, ...(ink.look.transparency ? { clear: ink.look.transparency } : {}) });
       continue;
     }
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? null : 'rect');
