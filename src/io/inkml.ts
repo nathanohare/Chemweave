@@ -26,10 +26,11 @@ const per = (unit: string | null): number => (unit !== null && Object.hasOwn(PER
 export function traceValues(text: string, channels: number, room = MOST_POINTS): number[][] {
   const out: number[][] = [];
   const mode = Array<string>(channels).fill('!'), val = Array<number>(channels).fill(0), by = Array<number>(channels).fill(0), more = Array<number>(channels).fill(0);
-  const token = /\s*([!'"]?)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)|-?#[0-9a-fA-F]+|[*?TF])/y;
+  const token = /([!'"]?)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)|-?#[0-9a-fA-F]+|[*?TF])/y;
   for (let at = 0; at < text.length;) {
     let c = 0;
-    for (; ; c++) {
+    for (; ; c++) { // bounded: each value takes at least one character of the text
+      while (at < text.length && /\s/.test(text[at])) at++;
       token.lastIndex = at;
       const m = token.exec(text);
       if (!m) break;

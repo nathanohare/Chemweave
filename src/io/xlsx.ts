@@ -54,7 +54,7 @@ import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor, sheetKeptInk, inkAnchorXml } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor, sheetKeptInk, inkAnchorXml, cellAlong } from './xlsx-print';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
@@ -2815,14 +2815,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!part) return null;
           const rot = Number(xfrm?.getAttribute('rot') ?? 0) / 60000, on = (name: string) => /^(1|true)$/.test(xfrm?.getAttribute(name) ?? '');
           const ink = contentPartInk(pkg, drawingPath!, part, { w: at.w * 0.75, h: at.h * 0.75, ...(rot ? { rot } : {}), ...(on('flipH') ? { flipH: true } : {}), ...(on('flipV') ? { flipV: true } : {}) });
-          // (a place counted from the anchor's cell: on into the cells after it, or back before it)
-          const cell = (from: number, off: number, size: (i: number) => number, last: number) => {
-            let i = from, d = off;
-            while (d < 0 && i > 0) d += size(--i); // bounded: by the cells before it
-            while (i < last && d >= size(i)) d -= size(i++); // bounded: by the sheet's cells
-            return { i, off: Math.max(0, Math.round(d * 100) / 100) };
-          };
-          return ink && { ink, cell: (x, y) => { const c = cell(at.from.col, x, colPx, MAX_COLS - 1), r = cell(at.from.row, y, rowPx, MAX_ROWS - 1); return { col: c.i, dx: c.off, row: r.i, dy: r.off }; } };
+          return ink && { ink, cell: (x, y) => cellAlong(at.from, x, y, colPx, rowPx) };
         });
         foreignPictures += got.skipped;
         reshapedPictures += got.reshaped;

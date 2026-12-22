@@ -267,6 +267,18 @@ export function sheetKeptInk(objects: SheetObject[], i: number, pos: (o: SheetOb
   });
 }
 
+/** The cell a place counted from another cell is in, and how far into it: on into the cells after that one, or back before it. */
+export function cellAlong(from: { col: number; row: number }, x: number, y: number, colPx: (c: number) => number, rowPx: (r: number) => number): { col: number; dx: number; row: number; dy: number } {
+  const along = (start: number, off: number, size: (i: number) => number, last: number) => {
+    let i = start, d = off;
+    while (d < 0 && i > 0) d += size(--i); // bounded: by the cells before it
+    while (i < last && d >= size(i)) d -= size(i++); // bounded: by the sheet's cells
+    return { i, off: Math.max(0, Math.round(d * 100) / 100) };
+  };
+  const c = along(from.col, x, colPx, MAX_COLS - 1), r = along(from.row, y, rowPx, MAX_ROWS - 1);
+  return { col: c.i, dx: c.off, row: r.i, dy: r.off };
+}
+
 /** An Excel ink object as its file had it, given its lines as anchors of their own (objectAnchorXml), which programs that don't know ink show instead (several as the group with id `group`). */
 export function inkAnchorXml(kept: KeptInk, lines: string[], from: Corner, to: Corner, n: number, group: number, rid: string, placement: SheetObject['placement']): string {
   const { box } = kept.ink;
