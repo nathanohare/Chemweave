@@ -9,7 +9,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { isLonePair, pairsOn, symbolAt } from '../src/chem/mechanism';
+import { isLonePair, pairsOn, pushArrow, symbolAt } from '../src/chem/mechanism';
 import { drawPairs, makeRoomForPair, pairCount, pairDirs, pairsMissing } from '../src/chem/lone-pairs';
 import { chargesByAtoms } from '../src/chem/charge-signs';
 import { atomWarnings } from '../src/chem/warnings';
@@ -266,6 +266,22 @@ describe('the pairs a curved arrow tool offers', () => {
     e.tool('arrow');
     expect(e.ghosts(doc.atoms.get(id)!, true)).toBeNull();
   });
+});
+
+it('an arrow starts from the pair that faces where it goes, not one round to the side (bromide opening a bromonium ion)', () => {
+  const doc = new Doc(), m = plainMeasure(doc);
+  const x = doc.edit('build', () => {
+    const at = (px: number, py: number, z = 6, charge = 0) => doc.addAtom(200 + px * L, 200 - py * L, z, { charge }).id;
+    const ring = [90, 150, 210, 270, 330, 30].map((t) => at(Math.cos(t * DEG), Math.sin(t * DEG)));
+    ring.forEach((a, i) => doc.addBond(a, ring[(i + 1) % 6], 1));
+    const br = at(1.73, 0, 35, 1), nu = at(0.55, -2.4, 35, -1);
+    doc.addBond(ring[4], br, 1); doc.addBond(ring[5], br, 1);
+    drawPairs(doc, m, nu, 3, undefined, 'LonePair');
+    return { nu, c: ring[4] };
+  });
+  const push = pushArrow(doc, m, { kind: 'atom', id: x.nu }, { kind: 'atom', id: x.c }, { addPair: true })!;
+  expect(push.start.kind).toBe('pair');
+  expect(way(doc, x.nu, doc.shapes.get((push.start as { id: number }).id)!)).toBe(270);
 });
 
 describe('Show/Hide Lone Pairs', () => {

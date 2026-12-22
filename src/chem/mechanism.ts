@@ -935,9 +935,15 @@ function arrowStarts(doc: Doc, m: Measure, from: PushEnd, c1: Vec, tail: Vec, le
       return dotWays(norm(sub(pc, doc.atoms.get(owner)!))).map((out) => ({ at: add(pc, mul(out, gap)), out, cost, end }));
     });
   }
+  // (one well round to the side of its atom from where the arrow goes only where one facing there won't do: its arrow
+  // swings out wide, across where the next one goes)
+  const aside = (s: Shape) => {
+    const owner = pairOwner(doc, s), a = owner === null ? null : doc.atoms.get(owner);
+    return a ? 0.5 * Math.max(0, Math.cos(50 * DEG) - dot(norm(sub(shapeCentre(s), a)), norm(sub(c1, a)))) : 0;
+  };
   // (the first is the one `from` names)
   return facing.length < 2 ? [{ at: tail, out: lean, cost: 0 }]
-    : facing.map((s, i) => ({ ...besidePair(doc, s, c1), cost: i ? 0.15 : 0, end: { kind: 'pair', id: s.id } as const }));
+    : facing.map((s, i) => ({ ...besidePair(doc, s, c1), cost: i ? 0.15 + aside(s) : 0, end: { kind: 'pair', id: s.id } as const }));
 }
 
 /**
