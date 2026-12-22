@@ -8,7 +8,7 @@
 
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
-import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, type Align, type Span } from '../si/tables';
+import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -38,6 +38,8 @@ export interface SiTableHost extends SiPictureHost {
   /** The pen while Border Painter is on (a click on a cell's edge gives it the line), else null. */
   painter(): BorderLine | null;
   stopPainting(): void;
+  /** The table's label was typed and saved. */
+  labelChanged?(): void;
   /** A change to the table's file as one named step of Undo. */
   step(label: string, f: () => Promise<void>): Promise<void>;
   /** The caption the table keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
@@ -98,7 +100,7 @@ export class SiTableEditor {
   /** Read the table and show it. */
   async load(): Promise<void> {
     const t = await this.host.project.readTable(this.host.section, this.id);
-    if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (tables/${this.id}.json) is missing or could not be read.`)); return; }
+    if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is missing or could not be read.`)); return; }
     this.t = t;
     squareUp(t);
     this.base = cloneJson(t);
@@ -286,7 +288,7 @@ export class SiTableEditor {
     const lab = el('label', 'si-part');
     this.labelBox.value = String(this.t!.label ?? '');
     this.labelBox.placeholder = this.autoLabel ? `${this.autoLabel} (automatic)` : 'Automatic';
-    this.labelBox.addEventListener('change', () => void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false));
+    this.labelBox.addEventListener('change', () => void this.change(() => { this.t!.label = this.labelBox.value.trim(); }, false).then(() => this.host.labelChanged?.()));
     lab.append('Label', this.labelBox);
     lab.title = 'The table’s label, typed over the automatic one (Table S1, S2…)';
     const row = el('div', 'si-objrow');

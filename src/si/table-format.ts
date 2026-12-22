@@ -215,13 +215,31 @@ export function borderInsideSpan(td: TableData, row: number, k: number): boolean
  * between its two columns, each keeping `min`, the right edge no wider than the text unless the
  * table already is. `xs` are the columns' edges from the table's left (`left`). Two columns
  * already narrower than twice `min` leave the border where it is (never bounds that cross).
+ * A `centered` table grows and shrinks on both sides up to the text's width (rightEdge), so its right edge goes half as far.
  */
-export function borderDragRange(xs: readonly number[], k: number, left: number, textW: number, min = 18): { lo: number; hi: number } {
+export function borderDragRange(xs: readonly number[], k: number, left: number, textW: number, min = 18, centered = false): { lo: number; hi: number } {
   const n = xs.length - 1;
   const at = left + xs[k];
+  if (centered && k === n) {
+    const to = (w: number): number => at + rightEdge(w, textW) - rightEdge(xs[n], textW);
+    return { lo: Math.min(to(xs[n - 1] + min), at), hi: Math.max(to(Math.max(textW, xs[n])), at) };
+  }
   const lo = left + xs[k - 1] + min;
   const hi = k < n ? left + xs[k + 1] - min : Math.max(lo, left + Math.max(textW, xs[n]));
   return { lo: Math.min(lo, at), hi: Math.max(hi, at) };
+}
+
+/** Where the right edge of a centered table `w` wide is, from the left of a text `textW` wide: past the text's width the table
+ *  starts at the text's left (doc-layout.ts), so it grows to the right only. */
+const rightEdge = (w: number, textW: number): number => (w > textW ? w : (textW + w) / 2);
+
+/** How much wider the column left of border `k` gets when the border moves by `moved`: at the right edge of a `centered` table,
+ *  whose left edge moves out as far, twice that, except for what is past the text's width. */
+export function borderWidthChange(moved: number, k: number, xs: readonly number[], textW: number, centered: boolean): number {
+  const n = xs.length - 1;
+  if (!centered || k !== n) return moved;
+  const edge = rightEdge(xs[n], textW) + moved;
+  return (edge > textW ? edge : 2 * edge - textW) - xs[n];
 }
 
 /**

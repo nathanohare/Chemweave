@@ -236,6 +236,7 @@ describe('the section text box’s tags', () => {
     getSelection()!.collapse(copy, 0);
     box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertParagraph' }));
     expect(box.text).toBe('!table{t-1}\n');
+    box.dispose();
     box.el.remove();
   });
 
@@ -251,6 +252,7 @@ describe('the section text box’s tags', () => {
     getSelection()!.collapse(gap, 0);
     box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertParagraph' }));
     expect(box.text).toBe('!table{t-1}\n\nTyped.');
+    box.dispose();
     box.el.remove();
   });
 
@@ -275,6 +277,7 @@ describe('the section text box’s tags', () => {
     const del = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true });
     box.el.dispatchEvent(del);
     expect(del.defaultPrevented).toBe(true);
+    box.dispose();
     box.el.remove();
   });
 });

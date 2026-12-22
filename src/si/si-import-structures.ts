@@ -266,6 +266,8 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
     if (chosen.listed) {
       // (the import's warnings say so; the structure is drawn by hand on the compound's page)
       c.warnings.push(`The ChemDraw drawing ${chosen.label ? `labeled “${chosen.label}”` : 'next to its text'} has an element list (such as [N,O]), which is a query with no formula, so its structure was not taken. Draw it on the compound's page.`);
+      // (its picture is kept, when the drawing shows only it: setStructure stores it as the structure's picture)
+      c.structure_picture = chosen.alone ? chosen.picture : null;
       return;
     }
     let got = countsOf(chosen.facts);
