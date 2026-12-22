@@ -176,8 +176,6 @@ const NOT_FILE_READERS: Record<string, string[]> = {
 
 /** What the harness found the day it began (problems there before); it only shrinks. */
 const KNOWN_PROBLEMS: Record<string, string[]> = {
-  // 400,000 digits in a row: still searching after 5 s
-  parsePeakLists: ['long run of digits: still running'],
   // the formula parser recurses once per bracket: 4,000 deep fills a 1 MB stack
   parseFormula: ['nested 4,000 deep: crashed (RangeError)'],
 };

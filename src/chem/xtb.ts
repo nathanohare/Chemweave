@@ -80,7 +80,11 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   const lowest = lowestMultiplicity(m);
   // (a multiplicity chosen, such as 3 for a triplet carbene or O2, over the model's own: the one it
   // was refined at before, else the lowest)
-  const multiplicity = opts.multiplicity !== undefined && Number.isInteger(opts.multiplicity) && opts.multiplicity >= 1 ? opts.multiplicity : own;
+  // (checked as the typed one is, xtbMultiplicity: one of the wrong parity for the electron count, or
+  // with more unpaired electrons than there are, is never sent to xtb as its --uhf)
+  const asked = opts.multiplicity !== undefined ? xtbMultiplicity(m, String(opts.multiplicity)) : null;
+  if (asked && 'error' in asked) throw new Error(asked.error);
+  const multiplicity = asked ? asked.multiplicity : own;
   const n = Math.max(1, Math.min(opts.count, m.conformers.length));
   const out: Conformer[] = [];
   for (let k = 0; k < n; k++) {
