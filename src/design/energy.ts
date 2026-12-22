@@ -134,17 +134,26 @@ export function soundEnergies(v: unknown): EnergyPoint['ehs'] {
 
 /**
  * An energy diagram's data, as a file, a slide or the clipboard has it, with what its pathways are measured
- * from (EnergyPath.zero) made sound, or left out when it isn't: the diagram is kept and the zero worked out
- * from its numbers. Anything else in it is for the reader's own checks.
+ * from (EnergyPath.zero) and its species' file energies (`eh`, `ehs`) made sound, or left out when they aren't: the
+ * diagram is kept and the zero worked out from its numbers. Anything else in it is for the reader's own checks.
  */
 export function soundEnergyZeros<T>(energy: T): T {
   const paths = (energy as { paths?: unknown } | null | undefined)?.paths;
-  if (!Array.isArray(paths) || !paths.some((p) => p && typeof p === 'object' && 'zero' in p)) return energy;
+  const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  const read = (q: unknown): q is Record<string, unknown> => obj(q) && ('eh' in q || 'ehs' in q);
+  if (!Array.isArray(paths) || !paths.some((p) => obj(p) && ('zero' in p || (Array.isArray(p.points) && p.points.some(read))))) return energy;
   return {
     ...energy,
     paths: paths.map((p: unknown) => {
-      if (!p || typeof p !== 'object' || !('zero' in p)) return p;
+      if (!obj(p)) return p;
       const { zero, ...rest } = p, sound = soundEnergies(zero);
+      if (Array.isArray(p.points)) {
+        rest.points = p.points.map((q: unknown) => {
+          if (!read(q)) return q;
+          const { eh, ehs, ...point } = q, all = soundEnergies(ehs);
+          return { ...point, ...(soundEnergyValue(eh) ? { eh } : {}), ...(all ? { ehs: all } : {}) };
+        });
+      }
       return sound ? { ...rest, zero: sound } : rest;
     }),
   };
@@ -2397,18 +2406,28 @@ function pairBySpot(doc: Doc, xs: number[], from: Vec, piece: Contents['atoms'],
     if (spot) spot.stored.push(a); else spots.set(key, { stored: [a], live: [] });
   }
   for (const x of [...xs].sort((p, q) => p - q)) spots.get(drawnKey(doc.atoms.get(x)!, from))?.live.push(x);
+  const joined = new Map<number, number[]>();
+  for (const b of bonds) for (const [p, q] of [[b.a1, b.a2], [b.a2, b.a1]]) { const l = joined.get(p); if (l) l.push(q); else joined.set(p, [q]); }
   const keys = (ats: ({ x: number; y: number; z: number } | undefined)[], at: Vec) => ats.map((a) => (a ? drawnKey(a, at) : '')).sort().join();
   for (const { stored, live } of spots.values()) {
     if (stored.length < 2) { if (live.length) out.set(live[0], stored[0].id); continue; }
-    const was = stored.map((a) => [keys(bonds.filter((b) => b.a1 === a.id || b.a2 === a.id).map((b) => mine.get(b.a1 === a.id ? b.a2 : b.a1)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
+    const was = stored.map((a) => [keys((joined.get(a.id) ?? []).map((id) => mine.get(id)), corner), keys((a.multi ?? []).map((m) => mine.get(m)), corner)]);
     const now = live.map((x) => [
       keys([...(doc.adj.get(x) ?? [])].flatMap((id) => { const b = doc.bonds.get(id); return b ? [doc.atoms.get(b.a1 === x ? b.a2 : b.a1)] : []; }), from),
       keys((doc.atoms.get(x)!.multi ?? []).map((m) => doc.atoms.get(m)), from),
     ]);
-    const pairs = live.flatMap((x, i) => stored.map((a, k) => ({ x, id: a.id, like: 2 * Number(now[i][0] === was[k][0]) + Number(now[i][1] === was[k][1]) })));
+    // the most alike first (both keys, the bonded atoms, those it stands for, any), in number order: each takes the
+    // first stored atom left that says the same, so many atoms on one spot aren't all compared with each other
     const took = new Set<number>();
-    // (the sort is stable: pairs as alike stay in number order)
-    for (const { x, id } of pairs.sort((p, q) => q.like - p.like)) if (!out.has(x) && !took.has(id)) { out.set(x, id); took.add(id); }
+    for (const say of [(k: string[]) => k.join('|'), (k: string[]) => k[0], (k: string[]) => k[1], () => '']) {
+      const left = new Map<string, number[]>();
+      stored.forEach((a, k) => { if (took.has(a.id)) return; const w = say(was[k]), l = left.get(w); if (l) l.push(a.id); else left.set(w, [a.id]); });
+      for (const l of left.values()) l.reverse();
+      live.forEach((x, i) => {
+        const id = out.has(x) ? undefined : left.get(say(now[i]))?.pop();
+        if (id !== undefined) { out.set(x, id); took.add(id); }
+      });
+    }
   }
   return out;
 }

@@ -42,13 +42,13 @@ const kinds = (g: Graph, ks: Iterable<string>) => [...ks].map((k) => g.el(k)).so
 
 /**
  * The pairings of A's atoms `as` with B's `bs` that keep every bond among them and no others (the
- * bond `notB` of B aside), `from` pinned. Bond orders don't count here: a benzene ring's double bonds
+ * bonds `notB` of B aside), `from` pinned. Bond orders don't count here: a benzene ring's double bonds
  * may be drawn either way.
  */
-function isomorphisms(A: Graph, B: Graph, as: Keys, bs: Keys, from: [string, string][], notB: string | null, spend: () => boolean): NodeMap[] {
+function isomorphisms(A: Graph, B: Graph, as: Keys, bs: Keys, from: [string, string][], notB: string[], spend: () => boolean): NodeMap[] {
   if (as.size !== bs.size) return [];
   const na = (k: string) => A.nbr(k).filter((q) => as.has(q));
-  const nb = (k: string) => B.nbr(k).filter((q) => bs.has(q) && cut(k, q) !== notB);
+  const nb = (k: string) => B.nbr(k).filter((q) => bs.has(q) && !notB.includes(cut(k, q)));
   // outward along the bonds from the pinned atoms, then any part not reached
   const pinned = new Map(from), order: string[] = [], seen = new Set<string>();
   for (const s of [...pinned.keys(), ...as]) {
@@ -112,7 +112,7 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
   for (const product of B.frags.values()) {
     const made = kinds(B, product);
     // (there from the start: not what this step makes)
-    if (before.has(made) && [...A.frags.values()].some((f) => kinds(A, f) === made && isomorphisms(A, B, f, product, [], null, spend).length)) continue;
+    if (before.has(made) && [...A.frags.values()].some((f) => kinds(A, f) === made && isomorphisms(A, B, f, product, [], [], spend).length)) continue;
     for (const c of product) for (const x of B.nbr(c)) {
       const tertiary = B.tertiary(c);
       if ((!B.acyl(c) && !tertiary) || B.order(c, x) !== 1 || !['7', '8', '16'].includes(B.z(x))) continue;
@@ -126,12 +126,56 @@ export function acylTransfer(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | n
           if (g.tertiary ? !isAcid(other) : g.group.size === 1 && isAcid(g.frag) && [...other].some((o) => A.z(o) === '8' && A.nbr(o).length === 1 && A.nbr(o).some((q) => A.tertiary(q)))) continue;
           const as = new Set([...g.stays, ...other]);
           if (kinds(A, as) !== made) continue;
-          for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], cut(c, x), spend)) {
+          for (const m of isomorphisms(A, B, as, product, [[g.centre, c]], [cut(c, x)], spend)) {
             // (a C=O stays a C=O: the drawing's own bond orders decide between ways that keep the atoms alike)
             let wrong = 0;
             for (const p of as) for (const q of A.nbr(p)) if (p < q && as.has(q) && A.order(p, q) !== B.order(m.get(p)!, m.get(q)!)) wrong++;
             const cost = wrong * 1e6 + motion(As, Bs, m);
             if (!best || cost < best[0] - 1e-6) best = [cost, withLeaving(A, B, m, g.group, product, rest, spend)];
+          }
+          if (spent > BUDGET) return null;
+        }
+      }
+    }
+  }
+  return best && best[1];
+}
+
+/**
+ * The pairing of an acetal, ketal, dithioacetal or cyclic one made from an aldehyde or ketone, or null when the step is
+ * none. The C=O oxygen leaves as water and the alcohol, diol or thiol keeps all its bonds, as the C=O carbon is what
+ * they add to (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 11). `rest` as for acylTransfer.
+ */
+export function acetal(As: MScene, Bs: MScene, rest: NodeMap): NodeMap | null {
+  const A = new Graph(As), B = new Graph(Bs);
+  let spent = 0;
+  const spend = () => ++spent <= BUDGET;
+  const single = (g: Graph, k: string) => g.nbr(k).filter((q) => ['8', '16'].includes(g.z(q)) && g.order(k, q) === 1);
+  // the C=O of an aldehyde or ketone: no other heteroatom on its carbon
+  const carbonyls = [...A.frags.values()].flatMap((frag) => [...frag].flatMap((c) => {
+    const o = A.nbr(c).filter((q) => A.z(q) !== '6' && A.z(q) !== '1');
+    return A.z(c) === '6' && o.length === 1 && A.z(o[0]) === '8' && A.order(c, o[0]) === 2 && A.nbr(o[0]).length === 1 ? [{ c, o: o[0], frag }] : [];
+  }));
+  if (!carbonyls.length) return null;
+  const before = new Set([...A.frags.values()].map((f) => kinds(A, f)));
+  let best: [cost: number, m: NodeMap] | null = null;
+  for (const product of B.frags.values()) {
+    const made = kinds(B, product);
+    if (before.has(made)) continue;
+    for (const c of product) {
+      const on = B.z(c) === '6' ? single(B, c) : [];
+      if (on.length !== 2) continue;
+      for (const { c: centre, o, frag } of carbonyls) {
+        const stays = [...frag].filter((k) => k !== o), others = [...A.frags.values()].filter((f) => f !== frag && [...f].some((k) => ['8', '16'].includes(A.z(k))));
+        // one diol, or two molecules of an alcohol (drawn as two)
+        const taken = [...others.map((f) => [f]), ...others.flatMap((f, i) => others.slice(i + 1).map((g) => [f, g]))];
+        for (const fs of taken) {
+          if (stays.length + fs.reduce((n, f) => n + f.size, 0) !== product.size) continue;
+          const as = new Set([...stays, ...fs.flatMap((f) => [...f])]);
+          if (kinds(A, as) !== made) continue;
+          for (const m of isomorphisms(A, B, as, product, [[centre, c]], on.map((x) => cut(c, x)), spend)) {
+            const cost = motion(As, Bs, m);
+            if (!best || cost < best[0] - 1e-6) best = [cost, withLeaving(A, B, m, new Set([o]), product, rest, spend)];
           }
           if (spent > BUDGET) return null;
         }
@@ -147,7 +191,7 @@ function withLeaving(A: Graph, B: Graph, m: NodeMap, group: Keys, product: Keys,
   const put = (more: NodeMap) => { for (const [k, v] of more) if (!out.has(k) && !taken.has(v)) { out.set(k, v); taken.add(v); } };
   for (const f of B.frags.values()) {
     if (f === product || kinds(B, f) !== kinds(A, group)) continue;
-    const ways = isomorphisms(A, B, group, f, [], null, spend);
+    const ways = isomorphisms(A, B, group, f, [], [], spend);
     if (ways.length) { put(ways[0]); break; }
   }
   put(rest);

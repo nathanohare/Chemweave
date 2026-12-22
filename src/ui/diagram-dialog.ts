@@ -7,7 +7,7 @@
 import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
-  diagramParts, diagramStructureLines, heldLines, newDiagram, renderDiagramDoc, shownText,
+  diagramParts, diagramStructureLines, heldLane, heldLines, laneLine, newDiagram, renderDiagramDoc, shownText,
   type DiagramCategory, type DiagramColours, type DiagramData,
 } from '../design/diagrams';
 import {
@@ -1219,7 +1219,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         const parts = diagramParts(cur);
         const ns = 'http://www.w3.org/2000/svg';
         for (const s of parts.shapes) {
-          const line = heldLines(s)?.[0];
+          const lane = heldLane(s), line = lane ? laneLine(cur, lane) : heldLines(s)?.[0];
           if (!line) continue;
           const x = Math.min(s.x1, s.x2), y = Math.min(s.y1, s.y2);
           const w = Math.abs(s.x2 - s.x1), h = Math.abs(s.y2 - s.y1);

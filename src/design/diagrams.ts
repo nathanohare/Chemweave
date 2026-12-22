@@ -1450,6 +1450,9 @@ export function heldLane(s: Pick<Shape, 'name'>): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** The first line of a swimlane diagram's text that names lane `n` (from 1), or null: where its name is changed. */
+export const laneLine = (d: Pick<DiagramData, 'text'>, n: number): number | null => swimLanes(parseOutline(d.text, false)).lines[n - 1]?.[0]?.n ?? null;
+
 /** A shape's words, its paragraphs joined by line breaks. */
 const saidBy = (s: Pick<Shape, 'text'> | null | undefined): string => s?.text?.runs.map((r) => r.text).join('') ?? '';
 

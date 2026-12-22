@@ -20,7 +20,7 @@ import {
 } from '../design/diagram-rows';
 import {
   MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS,
-  moCounts, moleculeHeight, moMolecule, moParts, moPeriod, moSides, parseMarkup, setMolecule, setSides,
+  heightWith, moCounts, moMolecule, moParts, moPeriod, moSides, parseMarkup, setMolecule, setSides,
   type MoSpec,
 } from '../design/mo';
 import {
@@ -107,12 +107,12 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
   const ratio = toK / fromK;
   const round3 = (v: number) => Math.round(v * 1000) / 1000;
   const paths = d.paths.map((p) => {
-    // the first imported energy is the zero only while every imported state still sits where it says
-    // (a state typed over keeps no eh, and the zero may have been that one): otherwise every energy is scaled
-    const first = p.points.find((pt) => pt.eh !== undefined)?.eh;
-    const refEh = first !== undefined && p.points.every((pt) =>
-      pt.eh === undefined || pt.g === null || !isFinite(pt.g) || Math.abs((pt.eh - first) * fromK - pt.g) <= 0.01,
-    ) ? first : undefined;
+    // the file energy the numbers are measured from (the first species', or one since deleted): used only while every
+    // imported state still sits where it says (one typed over keeps no eh); otherwise every energy is scaled
+    const zero = energyZero(p, d.quantity, d.unit);
+    const refEh = Object.values(zero ?? {}).find((ref) => p.points.every((pt) =>
+      pt.eh === undefined || pt.g === null || !isFinite(pt.g) || Math.abs((pt.eh - ref) * fromK - pt.g) <= 0.01,
+    ));
     const points: EnergyPoint[] = p.points.map((pt) => {
       if (pt.eh !== undefined && refEh !== undefined) {
         return { ...pt, g: round3((pt.eh - refEh) * toK) };
@@ -122,7 +122,9 @@ function convertEnergyUnit(d: EnergyData, nextUnit: string): Partial<EnergyData>
       }
       return { ...pt };
     });
-    return { ...p, points };
+    // (kept with the pathway: numbers rounded in another unit may no longer say it)
+    const { zero: _zero, ...rest } = p;
+    return { ...rest, points, ...keptZero(points, zero) };
   });
   return { unit: nextUnit, paths };
 }
@@ -909,8 +911,8 @@ export class DiagramPane {
       addSelect('molecule', 'Molecule', kinds, (v) => {
         const p = curPlate(), m = p?.mo;
         if (!p || !m) return;
-        const tall = moleculeHeight(this.hooks.doc().style.bondLength);
-        this.hooks.restylePlate(id, { mo: setMolecule(m, v), ...(moMolecule(v) && p.h < tall ? { h: tall } : {}) });
+        const doc = this.hooks.doc();
+        this.hooks.restylePlate(id, { mo: setMolecule(m, v), ...heightWith(doc, id, p.h, v, doc.style.bondLength) });
       });
 
       if (!moMolecule(mo0.molecule)) {

@@ -804,6 +804,7 @@ export function fragmentKey(doc: Doc, atom: number, like?: string): string {
 
 /** Draw a projection's viewing mark at the bond as it is now drawn, with its look's eye (the old one goes). Returns the mark. Call inside an edit. */
 export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mark'] {
+  const was = (d.mark?.shapes ?? []).flatMap((x) => doc.shapes.get(x) ?? []);
   if (d.mark) {
     for (const x of d.mark.arrows) doc.removeArrow(x);
     for (const x of d.mark.shapes) doc.removeShape(x);
@@ -812,7 +813,11 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
   if (!f || !b) return undefined;
   // (the mark's own eye says only how it was drawn, to find it by on opening a file)
   const eye = d.look.eye ?? 'plain';
-  return { ...drawEyeMark(doc, f, b, color, eye), color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
+  const drawn = drawEyeMark(doc, f, b, color, eye);
+  // (one hidden or locked in the Layers panel stays so when it is drawn again)
+  const kept = { ...(was.length && was.every((s) => s.hidden) ? { hidden: true } : {}), ...(was.length && was.every((s) => s.locked) ? { locked: true } : {}) };
+  if (kept.hidden || kept.locked) for (const x of drawn.shapes) doc.updateShape(x, kept);
+  return { ...drawn, color, at: [f.x, f.y, b.x, b.y], ...(eye !== 'plain' ? { eye } : {}) };
 }
 
 /** A projection given another look: its viewing mark is drawn again where that look has another eye (one moved by hand stays put otherwise). Call inside an edit. */

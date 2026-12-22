@@ -589,6 +589,26 @@ export const moMolecule = (id: string | undefined): MoMolecule | undefined => (i
 /** The least height (points, for bonds of length `L`) that keeps a ready-made molecule's names apart: it has about twice the levels of most two-atom diagrams. */
 export const moleculeHeight = (L: number): number => Math.round(22 * L);
 
+/** The diagrams grown for a ready-made molecule, by drawing and frame: the height each had, and the one it was given. */
+const grownFrom = new WeakMap<object, Map<number, { from: number; to: number }>>();
+
+/**
+ * The height a diagram (frame `id` of `doc`, `h` tall now) takes with `molecule` picked, or nothing to keep its own:
+ * a ready-made molecule has twice the levels of most two-atom diagrams, so one shorter than that needs grows, and the
+ * height it had comes back with Two Atoms or Custom, unless it was changed since.
+ */
+export function heightWith(doc: object, id: number, h: number, molecule: string, L: number): { h?: number } {
+  const need = moleculeHeight(L), grown = grownFrom.get(doc) ?? new Map<number, { from: number; to: number }>();
+  if (moMolecule(molecule)) {
+    if (h >= need) return {};
+    grownFrom.set(doc, grown.set(id, { from: h, to: need }));
+    return { h: need };
+  }
+  const was = grown.get(id);
+  grown.delete(id);
+  return was && h === was.to ? { h: was.from } : {};
+}
+
 /** The diagram of a ready-made molecule, with `electrons` in it (not given: the neutral molecule's). Null: not one of MO_MOLECULES. */
 export function fromMolecule(id: string, electrons?: number): MoSpec | null {
   const m = moMolecule(id);
