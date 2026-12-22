@@ -2729,6 +2729,11 @@ export class Deck {
     return { put: () => { if (v) v.styles = after; }, back: () => { if (v) v.styles = before; } };
   }
 
+  /** Whether any slide has a structure on it (in Slide Master view, a slide of the deck's own or a page of the view). */
+  hasStructures(): boolean {
+    return this.slides.some((_, i) => this.docOf(i).atoms.size > 0) || !!this.view?.real.slides.some((s) => s.doc.atoms.size > 0);
+  }
+
   /**
    * Draw structures on every slide in another style (File > Drawing Style). 'restyle' redraws
    * what is there in it; 'new-only' keeps what is there looking as it does. One undo step.
@@ -2742,7 +2747,8 @@ export class Deck {
       this.restyleAll();
     };
     // (in Slide Master view the slides here are its pages: the deck's own get the style when it closes)
-    const styles = this.styleHold({ style: next, how });
+    // (the style they are in already, picked first: nothing to give them)
+    const styles = this.view && !this.view.styles && sameStyle(next, before.drawing) ? { put: () => {}, back: () => {} } : this.styleHold({ style: next, how });
     const all = this.slides.map((_, i) => i);
     this.contentEdit('Change Drawing Style', all, () => {
       for (const i of all) {

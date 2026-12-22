@@ -86,7 +86,7 @@ import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
-import { applyStyle, fromSymbolFont, isSymbolFont, sliceRuns } from '../richtext';
+import { applyStyle, fromSymbolFont, hasSymbolSign, isSymbolFont, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf, pushAll } from './min-max';
 import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
@@ -388,7 +388,7 @@ function runText(r: Element | null): string {
   for (const ch of text) {
     const code = ch.charCodeAt(0), coded = code >= 0xf020 && code <= 0xf0ff;
     const letter = coded ? String.fromCharCode(code - 0xf000) : ch, sign = fromSymbolFont(letter);
-    if (coded) out += !others && (sign !== letter || code < 0xf07f) ? sign : ch;
+    if (coded) out += !others && (hasSymbolSign(letter) || code < 0xf07f) ? sign : ch;
     else out += all ? sign : ch;
   }
   return out;
@@ -3712,9 +3712,13 @@ class Reader {
     const sh = native();
     if (!sh) return false;
     // (a box saved here that PowerPoint made one of its own: its place in Format ▸ Order and its number for what points at it stay)
-    let box0: { s?: { stack?: unknown }; sid?: unknown } | null = null;
+    let box0: { s?: Record<string, unknown>; sid?: unknown } | null = null;
     try { box0 = JSON.parse(this.tagsOf(from, kid(sp, 'nvSpPr', 'nvPr'))[TAG.shape] ?? 'null'); } catch { /* a damaged tag says nothing */ }
-    if (typeof box0?.s?.stack === 'number' && Number.isFinite(box0.s.stack)) sh.stack = box0.s.stack;
+    // (and its place in the Selection Pane, its group and its lock)
+    if (box0?.s && typeof box0.s === 'object') {
+      const { stack, z, grp, grpName, locked } = plainShapeFields(box0.s);
+      Object.assign(sh, { ...(stack !== undefined ? { stack } : {}), ...(z !== undefined ? { z } : {}), ...(grp !== undefined ? { grp } : {}), ...(grpName !== undefined ? { grpName } : {}), ...(locked ? { locked } : {}) });
+    }
     const made = doc.addShape(sh);
     if (typeof box0?.sid === 'number') this.saveId('s', box0.sid, made.id);
     return true;

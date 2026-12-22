@@ -80,6 +80,20 @@ describe('Slide Master ▸ Drawing Style for new work only', () => {
     // (one taken back with Undo isn't given to them)
     expect(drawn((d, style) => { d.setDrawingStyle(style(3), 'restyle'); d.undo(); })).toEqual([1, 1, 1]);
   });
+  it('changes nothing when the style is the one the presentation has, and says the slides have structures', () => {
+    const host = new Doc(), deck = Deck.blank(host);
+    deck.attach();
+    expect(deck.hasStructures()).toBe(false);
+    // (a bond drawn twice the style's length)
+    const long = host.style.bondLength * 2;
+    host.edit('Draw', () => { const a = host.addAtom(100, 100), b = host.addAtom(100 + long, 100); host.addBond(a.id, b.id, 1); });
+    deck.openMasterView();
+    expect(deck.hasStructures()).toBe(true);
+    deck.setDrawingStyle({ ...deck.master.drawing }, 'restyle');
+    deck.closeMasterView();
+    const [a, b] = [...deck.docOf(0).atoms.values()];
+    expect(Math.abs(a.x - b.x)).toBeCloseTo(long, 3);
+  });
 });
 
 describe('Slide Master ▸ the panel beside a placeholder being typed in', () => {
@@ -137,7 +151,7 @@ describe('PowerPoint shapes', () => {
   });
   it('keep a see-through outline of the fill\'s own color given in PowerPoint to a box saved here', async () => {
     const doc = new Doc();
-    doc.bulk(() => doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#4472c4', filled: true, stack: 3 }));
+    doc.bulk(() => doc.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 200, y2: 160, color: '#4472c4', filled: true, stack: 3, z: 4, grp: 2, grpName: 'Results', locked: true }));
     const files = unzipSync(await save(doc));
     const xml = strFromU8(files[S1]);
     const line = '<a:ln w="76200"><a:solidFill><a:srgbClr val="4472C4"><a:alpha val="40000"/></a:srgbClr></a:solidFill></a:ln>';
@@ -145,7 +159,7 @@ describe('PowerPoint shapes', () => {
     const cut = xml.slice(0, at).replace(/<a:ln\b[^>]*(?:\/>|>(?:(?!<\/a:ln>).)*<\/a:ln>)/, '');
     const got = docsOf(readPptx(zipSync({ ...files, [S1]: strToU8(cut + line + xml.slice(at)) })))[0];
     const again = strFromU8(unzipSync(await save(got))[S1]);
-    expect([...got.shapes.values()][0].stack).toBe(3);
+    expect([...got.shapes.values()][0]).toMatchObject({ stack: 3, z: 4, grp: 2, grpName: 'Results', locked: true });
     expect(again).toMatch(/<a:ln w="76200"[^>]*>.*?<a:alpha val="40000"\/>/);
     // (a box shaded to its outline's color, see-through, is as it was)
     const shaded = new Doc();
@@ -188,6 +202,17 @@ describe('Text and fills from PowerPoint', () => {
     const text = (runs: string) => [...docsOf(readPptx(powerPointDeck(() => box(100, runs))))[0].captions.values()][0].runs.map((r) => r.text).join('');
     expect(text(run('x\uf0f0\uf07f', '<a:sym typeface="Symbol"/>'))).toBe('x\uf0f0\uf07f');
     expect(text(run('a\uf0e0', '<a:latin typeface="Symbol"/><a:sym typeface="Wingdings"/>'))).toBe('α\uf0e0');
+  });
+  // (Adobe's Symbol Encoding: B0 the degree sign, B1 plus-minus, B4 multiply, B8 divide)
+  it('in the Symbol font are saved as those signs in the font around them, the degree and plus-minus signs too', async () => {
+    const latin = '<a:latin typeface="Symbol" pitchFamily="18" charset="2"/>';
+    const d = docsOf(readPptx(powerPointDeck(() => box(100, run('12') + run('\uf0b8\uf0b4', latin) + run('3 25\uf0b0C \uf0b1', '<a:sym typeface="Symbol"/>')))))[0];
+    const text = (x: Doc) => [...x.captions.values()][0].runs.map((r) => r.text).join('');
+    expect(text(d)).toBe('12÷×3 25°C ±');
+    const bytes = await save(d), xml = strFromU8(unzipSync(bytes)[S1]);
+    expect(xml).toContain('÷×');
+    expect(xml).not.toContain('<a:latin typeface="Symbol"');
+    expect(text(docsOf(readPptx(bytes))[0])).toBe('12÷×3 25°C ±');
   });
   it('in the Symbol font in a table saved here come back as they were', async () => {
     const doc = new Doc();

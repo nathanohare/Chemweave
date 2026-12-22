@@ -469,6 +469,9 @@ for (const [k, v] of FROM_SYMBOL) if (!TO_SYMBOL.has(v)) TO_SYMBOL.set(v, k);
 
 export const isSymbolFont = (font: string | undefined): boolean => !!font && /^symbol$/i.test(font.trim());
 
+/** Whether the Symbol font has a sign, or a letter, for this character's code (some, ° and ±, are the character itself). */
+export const hasSymbolSign = (ch: string): boolean => FROM_SYMBOL.has(ch);
+
 /** Text written in the Symbol font, as the characters it shows. */
 export function fromSymbolFont(text: string): string {
   let out = '';
