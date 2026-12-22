@@ -99,13 +99,16 @@ export function pushArrowsOf(doc: Doc, ids: Iterable<number>): Arrow[] {
 }
 
 /**
- * The bond that holds the pair a hydride reagent typed as one label gives ("a B–H", "an Al–H"): NaBH4, NaBH3CN,
- * NaBH(OAc)3, LiBHEt3, LiAlH4 or BH3CN with a −, whose B or Al has no lone pair. Null for any other atom, and for a
+ * The bond that holds the pair a hydride reagent typed as one label gives ("a B–H", "an Al–H", "a B–D"): NaBH4, NaCNBH3,
+ * NaBH(OAc)3, LiAlD4 or Zn(BH4)2, or BH3CN with a −, whose B or Al has no lone pair. A salt is told by its text, as the label
+ * reader puts the − of NaCNBH3 elsewhere and can't read every group. Null for any other atom, and for a
  * BH4−, whose hydrogens can be pointed at in its label.
  */
 function hydrideInLabel(doc: Doc, id: number): string | null {
   const a = doc.atoms.get(id);
   if (!a?.label || doc.degree(id) || undrawnCount(doc, id)) return null;
+  const t = a.label.trim(), salt = /^(?:Li|Na|K|Cs|Mg|Ca|Zn)(?![a-z])/.test(t) ? /(B|Al)([HD])(?![a-z])|([HD])\d?(B|Al)(?![a-z])/.exec(t) : null;
+  if (salt) return `${(salt[1] ?? salt[4]) === 'B' ? 'a B' : 'an Al'}–${salt[2] ?? salt[3]}`;
   const at = atomLabelGraph(a, 0)?.atoms.find((x, i) => (x.z === 5 || x.z === 13) && !!x.hCount && (x.charge === -1 || (i === 0 && a.charge === -1)));
   return at ? (at.z === 5 ? 'a B–H' : 'an Al–H') : null;
 }

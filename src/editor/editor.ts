@@ -4469,12 +4469,12 @@ export class Editor {
     if (!from || from.kind === 'point') return this.route;
     const there = fromH ? undrawnCount(doc, fromH.atom) > 0 : from.kind === 'gap' ? doc.atoms.has(from.a1) && doc.atoms.has(from.a2)
       : (from.kind === 'atom' ? doc.atoms : from.kind === 'bond' ? doc.bonds : doc.shapes).has(from.id);
-    if (!there) { this.route = null; this.onHint(''); }
+    if (!there) { this.route = null; this.onHint(''); return null; }
     // (the drawing has changed since: the bond as the copy made of it now has it)
     if (fromH) {
       const r = this.route!, a = doc.atoms.get(fromH.atom)!, off = (w: Vec) => dot(norm(w), norm(fromH.way));
       // (and a bond drawn since where the hydrogen would go: it goes the nearest free way)
-      if (doc.neighbors(a.id).some((n) => off(sub(n, a)) > Math.cos(40 * DEG))) r.fromH = { atom: a.id, way: undrawnWays(doc, this.measure(), a.id).reduce((x, y) => (off(y) > off(x) ? y : x)) };
+      if (doc.neighbors(a.id).some((n) => off(sub(n, a)) > Math.cos(40 * DEG))) r.fromH = { atom: a.id, way: undrawnWays(doc, this.measure(), a.id).reduce((x, y) => (off(y) > off(x) ? y : x), mul(fromH.way, -1)) };
       const on = this.withHydrogens([r.fromH!]), made = on.made[0];
       if (made) { r.from = { kind: 'bond', id: made.bond }; r.at[0] = endCentre(on.doc, r.from); }
     }
