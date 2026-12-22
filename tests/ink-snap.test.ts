@@ -25,7 +25,7 @@ import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { Workbook } from '../src/sheet/workbook';
 import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
 import { tableHtml } from '../src/io/table-clip';
-import { Deck } from '../src/deck/deck';
+import { defaultMaster } from '../src/deck/deck';
 import { readPptx } from '../src/io/pptx-read';
 import { writePptx } from '../src/io/pptx-write';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -201,10 +201,10 @@ describe('Snap to Text on a drawing', () => {
   it('keeps a table\'s highlights in a slide, a drawing copied and the table copied as text for other programs', async () => {
     const table = setPart(emptyTable(1, 2, 80), { r: 0, c: 0 }, { runs: [{ text: 'Not ' }, { text: 'H2O', highlight: YELLOW }] });
     expect(tableHtml(table)).toMatch(/background(-color)?:\s*#ffeb3b/i);
-    const slide = new Doc(), deck = new Deck(new Doc());
+    const slide = new Doc();
     slide.edit('t', () => slide.addShape({ kind: 'table', x1: 100, y1: 100, x2: 260, y2: 130, table } as never));
-    const back = readPptx(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', contents: slide.contents(), notes: '' }] }, { async picture() { return null; }, async svgToPng() { return null; } } as never));
-    expect([...back.slides[0].contents.shapes.values()].flatMap((x) => (x.table ? x.table.rows.flat().map((c) => lit(c.runs)) : []))).toEqual([[`H2O:${YELLOW}`], []]);
+    const back = readPptx(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc: slide, notes: '' }] }, { async picture() { return null; }, async svgToPng() { return null; } } as never));
+    expect(back.slides[0].contents.shapes.flatMap((x) => (x.table ? x.table.rows.flat().map((c) => lit(c.runs)) : []))).toEqual([[`H2O:${YELLOW}`], []]);
   }, 30_000);
 
   it('colors a slide\'s citation or field whole, so that its number never shows twice', () => {
