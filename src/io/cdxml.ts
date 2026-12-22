@@ -5,6 +5,7 @@
 import { lineStartsIn } from './line-starts';
 import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { plainAnionEnds } from '../chem/hapto';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -26,18 +27,19 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
 import { type Vec, DEG, boundArcDegrees } from '../geom';
-import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
+import { arrowEllipse, chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
 import { kids, descendants, withoutDoctype, nestingDepth, nestedDeeperThan, MAX_NESTING, MAX_OBJECT_ID, partNestingLimit } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
+import { rasterSize } from '../render/image-header';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
@@ -199,7 +201,7 @@ const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read
  * (a SMILES with @, / or \\): Expand Label draws it out, but only CDXML keeps it while it is a label.
  */
 export function stereoAbbreviationNote(name: string): string {
-  return `The abbreviation “${name}” in this copy has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`;
+  return `The abbreviation “${name}” in this copy has stereochemistry in its group. CDXML files keep it, as do other saved and exported files, copied SMILES and the chemistry checks where they can show it (not a trans double bond in a ring, nor some bridged-ring stereocenters), and Expand Label draws it out with its R/S and E/Z.`;
 }
 
 /** What pasting a copy says of an abbreviation held as an inner fragment whose stereochemistry is lost. */
@@ -1100,10 +1102,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const at = grid.rows[r]?.[c];
       if (at) addText(at.cell, t);
     }
+    const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
+    const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
     // the size most of the text is set in becomes the table's own; runs keep any other size
+    // (the tag of a table saved here says the table's own, which most of the text may be set apart from)
     const sizes = new Map<number, number>();
     for (const row of grid.rows) for (const c of row) for (const r of c.cell.runs) if (r.size !== undefined && r.text.trim()) sizes.set(r.size, (sizes.get(r.size) ?? 0) + r.text.length);
-    const common = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? st.captionSize;
+    const common = tag ? tag.size ?? st.captionSize : [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? st.captionSize;
     const plain = (runs: TextRun[], size: number) => runs.map((r) => { if (r.size !== size) return r; const { size: _, ...rest } = r; return rest; });
     let table: NonNullable<Shape['table']> = {
       cols: grid.cols,
@@ -1116,8 +1121,6 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       lines: 'acs',
     };
     if (common !== st.captionSize) table.size = common;
-    const tagEl = kids(tbl).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TABLE_TAG);
-    const tag = parseTableTag(tagEl?.getAttribute('Value') ?? null);
     const cellBorders = grid.rows.map((row) => row.map((c) => c.borders));
     table = applyTableTag(table, tag, linesFromBorders(cellBorders), cellBorders);
     // with the tag, cells line up as their columns do unless they were set on their own
@@ -1228,13 +1231,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     // the circle through the tail
     // (less than a whole turn, as a circle's arc above: what is kept and written back too)
     const angular = boundArcDegrees(Number(ang ?? 0));
-    const ell = ellipseArcBez(a, tail, head, angular);
+    const way = ownFile ? savedHalfWay(a, tail, head, angular) : undefined, ell = ellipseArcBez(a, tail, head, angular, way);
     if (ell) {
       arrow.sweep = 0;
       arrow.bez = ell.map((p) => chordLocal(arrow.tail, arrow.head, p));
       // the ellipse itself, so the arrow can go back to ChemDraw as its arc arrow
       const P = (n: string) => { const v = pts(a.getAttribute(n)); return chordLocal(arrow.tail, arrow.head, { x: v[0], y: v[1] }); };
       arrow.ellipse = { center: P('Center3D'), major: P('MajorAxisEnd3D'), minor: P('MinorAxisEnd3D'), angular };
+      // (its angle with the sign of the side it is on, so it is written with it)
+      if (way) arrow.ellipse.angular = arrowEllipse(arrow)?.angularSize ?? angular;
     }
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
@@ -1957,6 +1962,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
+    const anionEnds = plainAnionEnds(doc);
+    const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
@@ -1973,7 +1980,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       }
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
-      const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
+      // (an OH at one end of an η³ O–C(=O)–O chain is a hydrogencarbonate's: drawn plain, that O would be a
+      // carbonate's, which has no hydrogen on a metal (Doc.valenceSum). With OH at both ends it is a carbonate as
+      // files written here before had it, both ends with the hydrogen their one bond would give alone)
+      const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
+      const implicitOk = auto && (!hasImplicitH(atom.z) || [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
@@ -2004,21 +2015,28 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
         // (a group's stereo marks are kept with the label: Expand Label draws them, from the group's
-        // SMILES or the label read with it (coordinators #795); while it stays a label, the molfile
-        // writer, and so saved and exported files other than CDXML (whose group tag keeps the marks)
-        // and the engine's checks, leave them out)
+        // SMILES or the label read with it (coordinators #795), and the molfile writer writes them for a
+        // label, so saved and exported files and the engine's checks have them: label-stereo.ts)
         // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment
         // with no group kept: its wedges and R/S are lost, as the label is read by its name)
         if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);
         else if (!atom.group && innerStereo) lostStereoNicknames.add(groupName ?? atom.label ?? text);
-        if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
+        // (D and T say the isotope too, where the file gives none)
+        const heavyH = text === 'D' ? 2 : text === 'T' ? 3 : undefined;
+        if (hShown === null && (atom.z === 6 || (atom.z === 1 && heavyH)) && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
+          if (heavyH && !atom.isotope) atom.isotope = heavyH;
           atom.label = null;
         }
       }
       // a label the file lets run its own way (the node has no LabelDisplay) that runs the way this
       // program would run it by itself is automatic, so it turns again when the structure changes:
       // the justification is then only where the text sat when it was saved
+      // (H3O⁺ is always written with its direction, which is this program's own too)
+      if (atom.fixedDir && atom.just === 'left' && !doc.degree(atom.id)) {
+        const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, 0, 0, !atom.hideCharge, !!atom.showCarbon);
+        if (spec && hydronium(spec, 0)) { atom.just = 'auto'; atom.fixedDir = undefined; }
+      }
       if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
         // (one letter is written the same whichever way it runs: the file can't say which)
         if ([...text].length <= 1) atom.just = 'auto';
@@ -2296,7 +2314,7 @@ function readPinTags(tags: [number, string][], refOf: Map<Element, string>, doc:
         const p = v[end];
         if (!p || !Array.isArray(p.ref) || !Array.isArray(p.at) || !p.at.slice(0, 2).every((n) => typeof n === 'number' && Number.isFinite(n))) continue;
         const ref = p.ref.map((k) => atomOf.get(String(k)));
-        if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on)) continue;
+        if (ref.some((x) => x === undefined) || !['atom', 'bond', 'gap'].includes(p.on) || ref.length < (p.on === 'atom' ? 1 : 2)) continue;
         pin[end] = { on: p.on, ref: ref as number[], at: { x: p.at[0], y: p.at[1] }, hand: p.hand < 0 ? -1 : 1, was: { ...r[end] }, ...(p.on === 'atom' && typeof p.len === 'number' && p.len > 0 ? { len: p.len } : {}), ...(Array.isArray(p.dir) && p.dir.length === 2 && p.dir.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { dir: { x: p.dir[0], y: p.dir[1] } } : {}), ...(Array.isArray(p.turn) && p.turn.length === 2 && p.turn.every((n) => typeof n === 'number' && Number.isFinite(n)) ? { turn: { x: p.turn[0], y: p.turn[1] } } : {}) };
       }
       if (pin.tail || pin.head) r.pin = pin;
@@ -3022,7 +3040,8 @@ export function pictureSeen(el: Element): { hash: string; px?: { w: number; h: n
     if (!mime) return { hash };
     const bytes = new Uint8Array(hex.length >> 1);
     for (let i = 0, j = 0; i < bytes.length; i++, j += 2) bytes[i] = (HEX[hex.charCodeAt(j)] << 4) | HEX[hex.charCodeAt(j + 1)];
-    const px = imageSize(bytes, mime);
+    // (as stored, not turned by a photo's Exif orientation: as earlier versions wrote it, and as another program that drops the tag gives it back)
+    const px = mime === 'image/jpeg' ? rasterSize(bytes, mime) : imageSize(bytes, mime);
     return px ? { hash, px } : { hash };
   }
   return null;
@@ -3263,8 +3282,25 @@ export function cycleOf(doc: Doc, bonds: number[]): number[] | null {
  * arc arrow along an ellipse, from its tail through AngularSize degrees on the side that ends at its
  * head; null for a circular arc (axes within 3%) or one without its axes.
  */
-export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number): { x: number; y: number }[] | null {
+export function ellipseArcBez(el: Element, tail: number[], head: number[], angularSize: number, way?: 1 | -1): { x: number; y: number }[] | null {
   const c = pts(el.getAttribute('Center3D')), ma = pts(el.getAttribute('MajorAxisEnd3D')), mi = pts(el.getAttribute('MinorAxisEnd3D'));
   if (c.length < 2 || ma.length < 2 || mi.length < 2) return null;
-  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize);
+  return ellipseArcPoints({ x: c[0], y: c[1] }, { x: ma[0] - c[0], y: ma[1] - c[1] }, { x: mi[0] - c[0], y: mi[1] - c[1] }, { x: tail[0], y: tail[1] }, { x: head[0], y: head[1] }, angularSize, way);
+}
+
+/**
+ * The way round (ellipseArcPoints) of an arrow this program saved as half an ellipse, or within half a degree of it, whose
+ * ends don't say: earlier versions wrote its angle without its sign, but its BoundingBox (its curve's points and the same margin all
+ * round) is on the side it was drawn. Undefined for another arc, or a box that doesn't tell.
+ */
+function savedHalfWay(el: Element, tail: number[], head: number[], angularSize: number): 1 | -1 | undefined {
+  const saved = pts(el.getAttribute('BoundingBox'));
+  if (saved.length < 4 || saved.some((v) => !Number.isFinite(v)) || Math.abs(Math.abs(angularSize) - 180) > 0.5) return undefined;
+  const off = ([1, -1] as const).map((way) => {
+    const arc = ellipseArcBez(el, tail, head, angularSize, way);
+    if (!arc) return NaN;
+    const xs = [tail[0], head[0], ...arc.map((p) => p.x)], ys = [tail[1], head[1], ...arc.map((p) => p.y)];
+    return Math.hypot(minOf(xs) + maxOf(xs) - saved[0] - saved[2], minOf(ys) + maxOf(ys) - saved[1] - saved[3]) / 2;
+  });
+  return Math.abs(off[0] - off[1]) > 0.05 ? (off[0] < off[1] ? 1 : -1) : undefined;
 }

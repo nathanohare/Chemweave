@@ -300,7 +300,7 @@ describe('Add ID Label and Add Caption', () => {
       sameDrawing: () => ({ left: () => false }), numbering: { same: true, style: 'numbers', prefix: '', suffix: '' },
       // (the structure is deleted while its key is being worked out)
       structureKeys: async () => { doc.edit('Delete', () => { for (const a of [...f]) doc.removeAtom(a); }); return new Map(); },
-      doc, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
+      doc, oneBySalt: (await import('../src/ui/shell-guards')).oneBySalt, saltFragment: (await import('../src/chem/species')).saltFragment, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
     });
     await addTiedText('label');
     expect(doc.atoms.size).toBe(0);
@@ -419,7 +419,7 @@ describe('Settings that change how labels are drawn', () => {
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook',
     'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
@@ -427,7 +427,7 @@ describe('Settings that change how labels are drawn', () => {
     'withRenamedTools', 'RENAMED_TOOLS',
     'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
-    'arrowGaps', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
+    'arrowGaps', 'arrowRules', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
     'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
     'haptoLook', 'iPadApp', 'keymap', 'labelPrefs', 'liveLink', 'livePrefs', 'matchStructure', 'modeColours',
     'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',

@@ -135,7 +135,7 @@ describe('another part of the file with other headings', () => {
     const e = editor({ kind: 'workbook', file: 'a.xlsx', item: 'sheet:Yields' }, bytes, stepsFor(PD), await bookOf(bytes));
     e.wb.chem = { structure: () => null, prop: () => null } as never;
     e.choose('Item', 'sheet:Runs');
-    expect(e.error()).toBe('Reading…');
+    expect(e.error()).toContain('still being read');
     await until(() => !e.error());
     expect(e.heads()).toEqual(['Run', 'Mass']);
   });

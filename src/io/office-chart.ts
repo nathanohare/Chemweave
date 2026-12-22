@@ -3,9 +3,9 @@
 // Excel workbook embedded beside it, which their Edit Data opens. Reading takes the chart and
 // puts the numbers it cached back into cells.
 
-import { Package, PackageReader, kids, rAttr, NS, REL } from './ooxml';
-import { applyColorMods, themeColorHex } from './dml-color';
-import { chartXml, readChartXml, levelBlock, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { Package, PackageReader, kids, rAttr, NS, REL, bareFormula } from './ooxml';
+import { applyColorMods, systemColorHex, themeColorHex } from './dml-color';
+import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -186,30 +186,33 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
   };
   // a newer chart: each block of data's numbers and labels, with their references
   for (const dim of Array.from(doc.getElementsByTagNameNS(CX_NS, 'numDim')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'strDim')))) {
-    const f = kids(dim, 'f')[0]?.textContent?.trim();
-    const lvl = kids(dim, 'lvl')[0];
-    if (!f || !lvl) continue;
-    const pts = kids(lvl, 'pt');
-    const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
-    if (!room(count)) continue;
-    const values: string[] = Array(count).fill('');
+    const f = bareFormula(kids(dim, 'f')[0]?.textContent).trim();
+    // (labels in several levels: each its own column or row of the reference, the innermost first)
+    const block = dim.localName === 'strDim' ? exLevels(dim) : null;
     const text = dim.localName === 'strDim';
-    for (const pt of pts) {
-      const i = Number(pt.getAttribute('idx'));
-      const v = pt.textContent ?? '';
-      // (labels stay labels: one that reads as a number or starts with = is not made one)
-      if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
-    }
-    out.push({ ref: f, values });
+    kids(dim, 'lvl').slice(0, block?.levels ?? 1).forEach((lvl, li) => {
+      if (!f) return;
+      const pts = kids(lvl, 'pt');
+      const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
+      if (!room(count)) return;
+      const values: string[] = Array(count).fill('');
+      for (const pt of pts) {
+        const i = Number(pt.getAttribute('idx'));
+        const v = pt.textContent ?? '';
+        // (labels stay labels: one that reads as a number or starts with = is not made one)
+        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = text || !Number.isFinite(Number(v)) ? textInput(v) : v;
+      }
+      out.push({ ref: block ? block.ref(li) : f, values });
+    });
   }
   // a name given by reference
   for (const td of Array.from(doc.getElementsByTagNameNS(CX_NS, 'txData'))) {
-    const f = kids(td, 'f')[0]?.textContent?.trim();
+    const f = bareFormula(kids(td, 'f')[0]?.textContent).trim();
     if (f) out.push({ ref: f, values: [textInput(kids(td, 'v')[0]?.textContent ?? '')] });
   }
   for (const tag of ['numRef', 'strRef']) {
     for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, tag))) {
-      const f = kids(el, 'f')[0]?.textContent?.trim();
+      const f = bareFormula(kids(el, 'f')[0]?.textContent).trim();
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
@@ -256,7 +259,7 @@ const CACHE_TOTAL = 1_000_000;
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string>; xlsx?: string; xlsxPart?: string; bookTooBig?: boolean; moved?: boolean; lost?: string[] } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -283,7 +286,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const { xlsx, part, tooBig } = embeddedBook(pkg, path, doc);
   const moved = JSON.stringify(chartRefs(box.chart)) !== JSON.stringify(chartRefs(got.chart));
   if (xlsx && !cut.values && !moved) box = { ...box, book: { xlsx, key: boxBookKey(box), ...(part ? { part } : {}) } };
-  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}) };
+  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map, ...(xlsx ? { xlsx, ...(part ? { xlsxPart: part } : {}) } : {}), ...(tooBig ? { bookTooBig: true } : {}), ...(moved ? { moved } : {}), ...(got.lost ? { lost: got.lost } : {}) };
 }
 
 /**
@@ -303,6 +306,9 @@ function sourceFormats(chart: Chart, doc: Document): void {
     if (code) s.sourceFmt = code;
   }
 }
+
+/** What is said on opening of a part of a chart that isn't shown here (readChart's `lost`; the Excel reader lists it with its own). */
+export const chartLostWarning = (what: string): string => `Not shown here in some charts, and left out when the file is saved: ${what}.`;
 
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */
 function chartColorMap(doc: Document): Record<string, string> | undefined {
@@ -363,7 +369,7 @@ export function themeColorsOf(pkg: PackageReader, from: string): Record<string, 
     const v = kids(c)[0];
     if (!v) continue;
     // (a system color without the color it last was: the window's is white, the rest black, as PowerPoint's reader has it)
-    const hex = v.localName === 'sysClr' ? v.getAttribute('lastClr') ?? (v.getAttribute('val') === 'window' ? 'FFFFFF' : '000000') : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
+    const hex = v.localName === 'sysClr' ? systemColorHex(v) : v.localName === 'srgbClr' ? v.getAttribute('val') : null;
     if (hex && /^[0-9a-f]{6}$/i.test(hex)) out[c.localName] = hex;
   }
   return out;

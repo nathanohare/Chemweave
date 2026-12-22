@@ -2,23 +2,24 @@
 // glued to their units and hyphens in number ranges. Used to format chemistry as it is typed
 // and by the formatting check (blue underlines). Rewritten from SI Assistant's chemtext.py.
 
+import { trimEndWhere } from './space-runs';
 import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-marks';
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
+import { formulaUnits } from '../chem/r-numbers';
 import { chargeDigitEdits, chargeNote } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
-// plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl: both are in GROUPS,
-// so a word like Ac2O reads the same either way (Ac2O is acetic anhydride, not actinium oxide).
+// plus D and T for the hydrogen isotopes. Pr is also propyl and Ac also acetyl:
+// a word like Ac2O reads the same either way (Ac2O is acetic anhydride, not actinium oxide).
 const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn '
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
   + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
-const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
-  'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
-// (TBS and TIPS need no entry: they read as the elements T, B, S and T, I, P, S. No entry may
-// be readable as a run of other units, or a long word could take the matcher a long time.)
+const UNITS_READ = formulaUnits(ELEMENTS, ALKYL_MARKS);
+// (one list with the R-number and label readers. TBS and TIPS need no entry: they read as the elements
+// T, B, S and T, I, P, S; formulaUnits leaves out every name readable as a run of other units.)
 // Ligands written in lower case: part of a formula inside brackets (Pd2(dba)3, Ni(cod)2,
 // [Ir(cod)Cl]2); "pin" also straight after B (B2pin2).
 const LIGANDS = ['dba', 'cod', 'nbd', 'bpy', 'bipy', 'dtbbpy', 'dtbpy', 'ppy', 'phen', 'py', 'acac',
@@ -30,7 +31,7 @@ const alternatives = (words: string[]) => [...words].sort((a, b) => b.length - a
 // one unit of a formula: an element, a group, or an alkyl group with an i/n/s/t in front
 // (iPr2NEt, nBu4NI, tBu3P, N(iPr)2, Ti(OiPr)4)
 // (the i, n, s or t that counts is marked first: see formula-marks.ts)
-const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${alternatives([...ELEMENTS, ...GROUPS])})`;
+const UNIT = `(?:[${ALKYL_MARKS}]-?(?:Pr|Bu)|${UNITS_READ})`;
 const INNER = `(?:${alternatives(LIGANDS).replace(/\bpin\b/, `[p${PIN_MARK}]in`)}|${UNIT})`;
 const PAREN = `\\((?:${INNER}\\d*)+\\)\\d*`;
 const BRACKET = `\\[(?:${INNER}\\d*|${PAREN})+\\]\\d*`;
@@ -40,7 +41,8 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
 const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C/;
 // (U2OS, UV\d* and Ho2C: read as elements once U, V and Ho became elements: the U2OS cell line, UV
-// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o)
+// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o;
+// names such as HAdV5 and TrCP1, readable as Ad and Tr with elements, are told apart by formulaUnits)
 const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
 
 /** Is this whole word one of those (SN2, IC50, HCT116), so not a formula whatever its letters? */
@@ -388,7 +390,7 @@ export const WORD_ENDS = ' ,.;:!?)]}/–-\t\n ';
  */
 export function typingFormats(text: string, end: number, look: (i: number) => CharLook, leave: ReadonlySet<string> = new Set(), rules?: Partial<AutoChemRules>): FixEdit[] {
   const upto = text.slice(0, end);
-  const wordStart = /\S*$/.exec(upto)!.index;
+  const wordStart = trimEndWhere(upto, (c) => !/\s/.test(c)).length;
   const out: FixEdit[] = [];
   if (rules?.formula !== false) {
     const digits = formulaDigits(upto, end, leave);

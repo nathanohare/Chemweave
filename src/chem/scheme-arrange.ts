@@ -9,7 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { ROLE_LISTS } from './gone-atoms';
-import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
+import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, itemFinder, schemeItems, type Item, isShownStep } from './reaction';
 import { arrowTextRefs, isLockedItem, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { figureHeld } from '../editor/frames';
@@ -61,7 +61,7 @@ export interface ArrangeOptions {
  * What is selected: ids of atoms, captions, shapes and arrows (all empty: the whole drawing).
  * `unlocked`: locked pictures and locked figures' parts stay out of it, with the steps joined to them.
  */
-export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<number>; arrows: Set<number>; unlocked?: boolean }
+export interface Scope { atoms: Set<number>; captions: Set<number>; shapes: Set<number>; arrows: Set<number>; fixedRoles?: boolean; unlocked?: boolean }
 
 /** A structure, or starting materials joined by + signs, that the scheme leads into or out of. */
 /** `focus`: the own focal point of its one structure, which goes on the arrows' line in a row. */
@@ -130,14 +130,14 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   for (const r of doc.arrows.values()) {
     if (isHidden(r) || unseen.has(r.id)) continue;
     // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
-    if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
+    if (!(all || scope.arrows.has(r.id)) || !isShownStep(doc, r)) continue;
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)
     const kept = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref)) ? r.step! : null;
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
-    const reread = !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
+    const reread = !scope.fixedRoles && !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
     const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond, doc), species) : kept) : interpretArrow(r, items, bond);
     if (isStep(roles)) {
       steps.push({ arrow: r, roles });

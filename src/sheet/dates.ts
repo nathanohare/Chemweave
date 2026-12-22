@@ -4,6 +4,9 @@
 // from the calendar; this follows it. Also reading dates and times typed as text, the way Excel
 // in the US reads them.
 
+import { pushAll } from '../io/min-max';
+import { utcAt } from '../utc-date';
+
 /** Day, month (1–12) and year of a day number, and the time of day in seconds. */
 export interface DateParts { y: number; m: number; d: number; secs: number; weekday: number }
 
@@ -51,7 +54,7 @@ export function dateSerial(y: number, m: number, d: number): number | null {
  */
 export function isoSerial(v: string): number {
   const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
-  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
+  const ms = m ? utcAt(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + (Number(m[4] ?? 0) * 60 + Number(m[5] ?? 0)) * 60000 + Number(m[6] ?? 0) * 1000 : Date.parse(v);
   // (rounded once, so a date with a time is the same number as the one its cell holds)
   const n = (ms - EPOCH) / DAY_MS;
   // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
@@ -240,7 +243,7 @@ function dateTerms(text: string, outer: number): { fn: string; sign: number }[] 
     if (inner !== null) {
       const sub = dateTerms(inner, sign);
       if (!sub) return null;
-      out.push(...sub);
+      pushAll(out, sub);
       continue;
     }
     const plain = t.text.replace(/"(?:[^"]|"")*"/g, '""');

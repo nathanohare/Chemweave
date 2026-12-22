@@ -11,6 +11,7 @@ import { setLabelFont } from './editor/label-font';
 import { repeatLabelPlace } from './chem/polymer';
 import { arialWidth } from './text-metrics';
 import type { PreflightFix, PreflightIssue, PreflightResult } from './preflight';
+import { pushAll } from './io/min-max';
 
 export interface FixContext {
   /** Where a caption's text is drawn. */
@@ -88,7 +89,8 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
       const boxes = ctx.atomBoxes ?? ((id: number) => plain.atomBoxes(doc.atoms.get(id)!));
       const plain = plainMeasure(doc);
       for (const a of doc.atoms.values()) {
-        labels.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }, ...boxes(a.id));
+        labels.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y });
+        pushAll(labels, boxes(a.id));
         // a charge drawn beside a carbon with no label
         if (a.charge && a.z === 6) labels.push(grow({ x1: a.x, y1: a.y, x2: a.x, y2: a.y }, doc.style.labelSize * (a.s ?? 1)));
       }
@@ -128,6 +130,7 @@ export function thickenLines(doc: Doc, issue: PreflightIssue, ctx: FixContext): 
   doc.edit('Thicken Thin Lines', () => {
     const used = new Set<number>();
     for (const a of [...doc.arrows.values()]) {
+      if (a.hidden) continue;
       const pts = [a.tail, a.head];
       const box = grow({ x1: Math.min(...pts.map((p) => p.x)), y1: Math.min(...pts.map((p) => p.y)), x2: Math.max(...pts.map((p) => p.x)), y2: Math.max(...pts.map((p) => p.y)) }, a.headWidth + 2);
       const w = a.lineWidth ?? doc.style.lineWidth;

@@ -1,7 +1,8 @@
 // An embedded object opened in its own program (a document's Excel sheet, say): which files open
 // without asking, and the watch that brings each save there back into the document.
 
-import { avoidDeviceName, fitName } from '../si/ids';
+import { avoidDeviceName, fitName, safeFilename } from '../si/ids';
+import { trimEndChars } from '../text/space-runs';
 
 /**
  * The name an object's file is written under, from its name made safe (`safe`): cut to Windows'
@@ -12,12 +13,22 @@ import { avoidDeviceName, fitName } from '../si/ids';
  * "report\u202Egpj.exe" is written, and asked about, as "reportgpj.exe", not shown as "reportexe.jpg".
  */
 export function objectFile(safe: string): { name: string; extension: string } {
-  const tidy = (t: string): string => t.replace(/[ .]+$/, '') || 'file';
+  const tidy = (t: string): string => trimEndChars(t, ' .') || 'file';
   // eslint-disable-next-line no-control-regex
   const plain = safe.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '');
   // (a cut can leave a device name, "con      x" as "con": made safe again)
   const name = tidy(fitName(avoidDeviceName(tidy(fitName(plain)))));
   return { name, extension: /\.([^.\\/]+)$/.exec(name)?.[1] ?? 'bin' };
+}
+
+/**
+ * An object's file downloaded, where it can't open in its program (a browser): under the name the desktop
+ * app writes it under (objectFile), which the message says. `write` saves it.
+ */
+export async function downloadObjectFile(original: string, write: (name: string, extension: string) => Promise<unknown>): Promise<string> {
+  const { name, extension } = objectFile(safeFilename(original));
+  await write(name, extension);
+  return `${name} was downloaded: in a browser it can't open in its program or bring changes back here (the desktop app does both).`;
 }
 
 /**

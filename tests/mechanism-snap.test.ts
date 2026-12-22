@@ -82,7 +82,7 @@ describe('keeping arrows clear', () => {
     expect(dist(r.tail, { x: 116.5, y: 85 })).toBeLessThan(0.15 * doc.style.bondLength);
     // it stops short of the carbon instead of sitting on it
     expect(dist(r.head, doc.atoms.get(c)!)).toBeGreaterThan(0.15 * doc.style.bondLength);
-    expect(arcClash(doc, m, r.tail, r.head, r.sweep)).toBeLessThanOrEqual(arcClash(doc, m, messy.tail, messy.head, messy.sweep));
+    expect(arcClash(doc, m, r.tail, r.head, r.sweep)).toBeLessThan(0.1);
   });
 
   it('keeps the side an arrow bends to when asked', () => {

@@ -153,25 +153,27 @@ describe('a mechanism arrow whose pointer stops beside its target (#797, from #6
     const ed = new Editor(doc, new Renderer(scene, overlay), host) as unknown as { tool: unknown; pushFor(d: unknown, p: { x: number; y: number }): { tail: { x: number; y: number }; head: { x: number; y: number }; sweep: number; bez?: unknown } | null };
     let o = 0;
     doc.edit('Build', () => {
-      const a = doc.addAtom(100, 100, 8); doc.updateAtom(a.id, { label: 'O' }); o = a.id;
-      // the target: a C=C bond standing up, its middle level with O
-      doc.addBond(doc.addAtom(200, 70).id, doc.addAtom(200, 130).id, 2);
+      // the source: a long C–Si bond with its middle at (100, 100), into the C–C bond next to it
+      const c = doc.addAtom(200, 70).id;
+      o = doc.addBond(c, doc.addAtom(0, 130, 14).id).id;
+      // the target: a C–C bond standing up, its middle level with the source's
+      doc.addBond(c, doc.addAtom(200, 130).id, 1);
     });
     ed.tool = { kind: 'arrow', style: { sweep: 2 } };
     for (const way of [1, -1]) {
-      // the pointer swung 8 below (way 1) or above (−1) the line from O to the bond's middle, and
+      // the pointer swung 8 below (way 1) or above (−1) the line from the source to the bond's middle, and
       // stopped 25 along the bond on that side: from the line to where it stopped, the swing
       // looks to be on the other side
-      const d = { start: { x: 100, y: 100 }, path: [{ x: 100, y: 100 }, { x: 150, y: 100 + way * 8 }, { x: 200, y: 100 + way * 25 }], hit: { kind: 'atom', id: o }, alt: false };
+      const d = { start: { x: 100, y: 100 }, path: [{ x: 100, y: 100 }, { x: 150, y: 100 + way * 8 }, { x: 200, y: 100 + way * 25 }], hit: { kind: 'bond', id: o }, alt: false };
       const push = ed.pushFor(d, { x: 200, y: 100 + way * 25 });
       expect(push).toBeTruthy();
       const { center, radius } = arcCenter(push!.tail, push!.head, push!.sweep);
       const mid = add(center, fromAngle(angleOf(sub(push!.tail, center)) + push!.sweep / 2, radius));
       expect(Math.sign(mid.y - (push!.tail.y + push!.head.y) / 2)).toBe(way);
     }
-    // a straight drag, from the side of O to the far end of the bond, is no swing: the arrow takes
+    // a straight drag, from the source to the far end of the bond, is no swing: the arrow takes
     // the side it takes when the pointer goes straight to the bond's middle
-    const straight = (end: { x: number; y: number }) => ed.pushFor({ start: { x: 100, y: 100 }, path: [{ x: 100, y: 100 }, { x: (100 + end.x) / 2, y: (100 + end.y) / 2 }, end], hit: { kind: 'atom', id: o }, alt: false }, end);
+    const straight = (end: { x: number; y: number }) => ed.pushFor({ start: { x: 100, y: 100 }, path: [{ x: 100, y: 100 }, { x: (100 + end.x) / 2, y: (100 + end.y) / 2 }, end], hit: { kind: 'bond', id: o }, alt: false }, end);
     expect(Math.sign(straight({ x: 200, y: 125 })!.sweep)).toBe(Math.sign(straight({ x: 200, y: 100 })!.sweep));
     expect(Math.sign(straight({ x: 200, y: 75 })!.sweep)).toBe(Math.sign(straight({ x: 200, y: 100 })!.sweep));
   });

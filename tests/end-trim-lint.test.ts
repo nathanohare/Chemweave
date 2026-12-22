@@ -2,11 +2,10 @@
 // engine tries such a pattern from each character of a run and looks to the end of the text each
 // time, so a run of tens of thousands of spaces or line breaks in pasted text or a file that is not at
 // its end takes seconds (coordinators' batch of damaged or hostile files). Take them off with
-// `trimEnd()`, or `trimEndWhere`, `trimEndNewlines` and `trimEndSpaces` from src/text/space-runs.ts,
+// `trimEnd()`, or `trimEndChars`, `trimChars`, `trimEndWhere`, `trimEndNewlines` and `trimEndSpaces` from src/text/space-runs.ts,
 // which read the run once. A pattern counts when any of its alternatives is such a trim (`/^\n+|\n+$/`,
 // `/(?:\s|x)+$/`). KNOWN holds those there were when the check began or was widened to alternatives
-// and groups, per file (mostly on short names, words and labels); a file may not gain one, and a file that loses one must lower its number
-// (the list only shrinks).
+// and groups, per file; every one has since been converted, so no file may have one.
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -14,39 +13,12 @@ import ts from 'typescript';
 
 const ROOT = join(__dirname, '..');
 
-/** End-anchored trims per file when the check began. */
-export const KNOWN: Record<string, number> = {
-  'src/chem/hrms.ts': 2,
-  'src/chem/nmr/frequency.ts': 1,
-  'src/chem/nmr/known-peaks.ts': 1,
-  'src/chem/species.ts': 1,
-  'src/cli/figures.ts': 1,
-  'src/document/references.ts': 2,
-  'src/io/batch-convert.ts': 1,
-  'src/io/docx-read.ts': 1,
-  'src/io/molfile-3d.ts': 2,
-  'src/io/path-name.ts': 1,
-  'src/io/workspace-file.ts': 1,
-  'src/keep/shared.ts': 1,
-  'src/main.ts': 1,
-  'src/recognise/reader.ts': 1,
-  'src/si/folder.ts': 2,
-  'src/si/ids.ts': 3,
-  'src/si/ms-check.ts': 1,
-  'src/si/ms-parse.ts': 2,
-  'src/si/ms-read.ts': 1,
-  'src/si/packed.ts': 1,
-  'src/si/si-import.ts': 2,
-  'src/si/unpack-memory.ts': 1,
-  'src/text/spelling.ts': 4,
-  'src/ui/si-manuscript.ts': 1,
-  'src/ui/si-mode.ts': 1,
-  'src/ui/watch-object-file.ts': 1,
-};
+/** End-anchored trims per file that are still to convert: none. */
+export const KNOWN: Record<string, number> = {};
 
 /** Where the atom of a pattern's source that starts at `i` ends: an escape, a bracketed set, a group, or one character. */
 function atomEnd(src: string, i: number): number {
-  if (src[i] === '\\') return i + 2;
+  if (src[i] === '\\') return i + (/^\\(?:[pPu]\{[^}]*\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/.exec(src.slice(i))?.[0].length ?? 1);
   if (src[i] === '[') {
     for (let j = i + 1; j < src.length; j++) { if (src[j] === '\\') j++; else if (src[j] === ']' && j > i + 1) return j + 1; }
     return src.length;
@@ -77,14 +49,13 @@ function alternatives(src: string): string[] {
 }
 
 /**
- * Whether `atom` matches one character of white space or a set of them: `\s`, `\n`, a space, a
- * bracketed set, or a group of such alternatives (in a group, a plain character too: `(?:\s|x)`).
+ * Whether `atom` matches one character: an escape (`\s`, `\.`, `\0`, `\p{L}`), a bracketed set, a plain character,
+ * or a group of such alternatives (`(?:\s|x)`).
  */
-function oneChar(atom: string, inGroup = false): boolean {
-  if (/^\\[snrt]$/.test(atom) || atom === ' ' || (atom.startsWith('[') && atomEnd(atom, 0) === atom.length)) return true;
-  if (inGroup && (/^\\.$/.test(atom) || (atom.length === 1 && !'()[]|.^$+*?{}'.includes(atom)))) return true;
+function oneChar(atom: string): boolean {
+  if (/^\\[^bB1-9k]/.test(atom) || (atom.length === 1 && !'()[]|^$+*?{}\\'.includes(atom)) || (atom.startsWith('[') && atomEnd(atom, 0) === atom.length)) return true;
   const g = /^\((?:\?:)?([\s\S]*)\)$/.exec(atom);
-  return !!g && atomEnd(atom, 0) === atom.length && alternatives(g[1]).every((a) => a !== '' && atomEnd(a, 0) === a.length && oneChar(a, true));
+  return !!g && atomEnd(atom, 0) === atom.length && alternatives(g[1]).every((a) => a !== '' && atomEnd(a, 0) === a.length && oneChar(a));
 }
 
 /**
@@ -161,7 +132,11 @@ describe('end-anchored trims', () => {
       "a.replace(/^\\s+|[ \\t]*$/g, '');",
       "a.replace(/(?:ab)+$/, '');",
       "a.replace(/a|\\d+$/, '');",
+      "a.replace(/\\.+$/, '');",
+      "a.replace(/-+$/, '');",
+      "a.replace(/\\p{L}*$/u, '');",
+      "/\\+$/.test(a); /\\*$/.test(a);", // one plus or star at the end, not a repeat
     ].join('\n');
-    expect(endTrims('a.ts', code)).toEqual([1, 2, 3, 4, 5, 10, 11, 12]);
+    expect(endTrims('a.ts', code)).toEqual([1, 2, 3, 4, 5, 7, 10, 11, 12, 14, 15, 16, 17]);
   });
 });

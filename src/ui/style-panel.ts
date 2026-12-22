@@ -14,9 +14,9 @@ export { tidyStyle };
 import { descriptorChoices } from './analysis-panel';
 import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
-import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
+import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
-import { symbolSpot } from '../chem/mechanism';
+import { chargeSpot } from '../chem/charge-signs';
 import { setStereoShown, setStereoText } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { applyCharge, type Selection } from '../editor/editor';
@@ -144,7 +144,7 @@ export class StylePanel {
    * other symbols); this one places it by the atom's labels and bonds only.
    */
   setCharge: (atomId: number, charge: number) => void = (id, charge) =>
-    applyCharge(this.doc, id, charge, false, (a, size) => symbolSpot(this.doc, plainMeasure(this.doc), a.id, [], size).at);
+    applyCharge(this.doc, id, charge, false, (a, size) => chargeSpot(this.doc, plainMeasure(this.doc), a.id, size));
   /** Crop a picture with the mouse (its handles cut the edges off), or stop. */
   cropWithMouse: (shapeId: number) => void = () => {};
   /** Frames (set up by the app): add one round the selection, or fit a box round what is inside it. */
@@ -388,9 +388,10 @@ export class StylePanel {
       b.addEventListener('click', () => set('Detach', () => ({ pin: undefined })));
       this.body.append(b);
     }
-    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r) && !(r.ellipse && arcSpan(r))) {
+    if (!r.equilibrium && !r.shaftSpacing && !r.elbow && isCurved(r)) {
       // a ready-made shape between the same two ends (or the arrow's own path, drawn or built up bend by bend)
-      const now = shapeOf(r);
+      // (along an ellipse, as a short mechanism arrow is, it is still one curve)
+      const now = r.ellipse && arcSpan(r) ? 'single' : shapeOf(r);
       const opts: Opt<string>[] = [['single', 'Single curve'], ['s', 'S (two bends)'], ['u', 'U-turn'], ['loop', 'Loop']];
       if (!now) opts.push(['path', `Own path (${(r.bez!.length + 1) / 3} curves)`]);
       this.select('Shape', opts, now ?? 'path', (v) => {
@@ -666,6 +667,10 @@ export class StylePanel {
     if (l || box) this.subheading('Border');
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
+    // (ink has a line of its own, not an outline)
+    const seeThrough = (x: Shape) => hasOutline(x) && !isInk(x);
+    const outlined = any(seeThrough);
+    if (outlined) this.number('Outline Transparency (%)', Math.round(lineClear(outlined) * 100), 5, 0, 100, (v) => set('Outline Transparency', seeThrough, () => ({ lineTransparency: v ? Math.min(1, v / 100) : undefined })), 'How much shows through the outline: 0 is solid');
     if (l) {
       const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
       // (whichever shape was selected first: a box before a line doesn't hide the line's setting)

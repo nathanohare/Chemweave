@@ -307,6 +307,8 @@ export class SheetView {
   readonly noteLayer: HTMLDivElement;
   /** Data > Circle Invalid Data: red rings round cells that break their rules, until cleared. */
   circleInvalid = false;
+  /** The address of the HYPERLINK formula last asked for (linkOf). */
+  private linkMemo: { sheet: Sheet; key: ReturnType<typeof keyOf>; gen: number; formula: string; link: string | null } | null = null;
   private circles: { gen: number; sheet: Sheet; rules: Validation[]; cells: { row: number; col: number }[] } | null = null;
   /** The cell with a note the pointer is over. */
   private hovered: Cursor | null = null;
@@ -1759,7 +1761,7 @@ export class SheetView {
     const out: string[] = [];
     for (const para of text.split('\n')) {
       let line = '';
-      for (const word of (para.match(/\S*\s|\S+$/g) ?? [para]).flatMap(widePieces)) {
+      for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
         if (line && this.textWidth(line + word, font) <= width) { line += word; continue; }
         if (line) out.push(line.trimEnd());
         line = word;
@@ -1847,11 +1849,12 @@ export class SheetView {
           ctx.fillStyle = style.fill;
           ctx.fillRect(x - 1, y - 1, w + 1, h + 1);
         }
-        if (look?.bar) this.drawDataBar(look.bar, x, y, w, h);
+        // (a row too short to hold one, under 4 px, shows none)
+        if (look?.bar && h >= 4) this.drawDataBar(look.bar, x, y, w, h);
         if (look?.icon) { const sz = Math.min(14 * z, h - 4); if (sz > 0) this.drawIcon(look.icon.set, look.icon.level, x + 3 * z, y + h / 2, sz); }
         if (s.sparklines.length) {
           const sp = sparklineAt(s.sparklines, rr, cc);
-          if (sp) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
+          if (sp && h >= 4) this.drawSparkline(s, sp.group, sp.item, x, y, w, h);
         }
         contents.push(() => {
         if (cell?.structure) this.drawStructure(cell.structure, x, y, w, h, style, budget);
@@ -2207,6 +2210,7 @@ export class SheetView {
   private drawFilterButton(x: number, y: number, w: number, h: number, on: boolean): void {
     const ctx = this.ctx;
     const s = Math.min(16, h - 4);
+    if (s <= 0) return; // (a row too short to hold it)
     const bx = x + w - s - 3, by = y + h - s - 2;
     ctx.fillStyle = on ? this.accent() : '#f3f4f6';
     ctx.strokeStyle = '#9aa3b5';
@@ -2235,6 +2239,7 @@ export class SheetView {
     const rect = this.cellRect(h.r, h.c);
     if (!rect) return null;
     const size = Math.min(16, rect.h - 4);
+    if (size <= 0) return null;
     return x >= rect.x + rect.w - size - 3 && y >= rect.y + rect.h - size - 2 ? h.c : null;
   }
 
@@ -3710,7 +3715,9 @@ export class SheetView {
     const hx = rect.x + rect.w, hy = rect.y + rect.h;
     const m = this.sheet!.mergeAt(R.r2, R.c2);
     if (m) return false;
-    return Math.abs(x - hx) <= 5 && Math.abs(y - hy) <= 5 && R.r2 < MAX_ROWS - 1;
+    // (a cell on the last row has one, to fill it right, left or up, as in Excel; whole columns have none, as no fill
+    // of them fits: the sheet's every row)
+    return Math.abs(x - hx) <= 5 && Math.abs(y - hy) <= 5 && !(R.r1 === 0 && R.r2 >= MAX_ROWS - 1);
   }
 
   private onDown(e: PointerEvent): void {
@@ -4545,8 +4552,16 @@ export class SheetView {
   linkOf(r: number, c: number): string | null {
     const s = this.sheet;
     if (!s) return null;
-    return s.cell(r, c)?.link ?? linkOfFormula(s.formulas.get(keyOf(r, c)),
-      (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
+    const own = s.cell(r, c)?.link;
+    if (own != null) return own;
+    const key = keyOf(r, c), formula = s.formulas.get(key);
+    if (!formula) return null;
+    // asked at every move of the pointer: worked out once until the values or the formula change
+    const m = this.linkMemo;
+    if (m && m.sheet === s && m.key === key && m.gen === s.valuesGen && m.formula === formula) return m.link;
+    const link = linkOfFormula(formula, (address) => s.wb.formulaAt(s, address, { row: r, col: c }, r, c));
+    this.linkMemo = { sheet: s, key, gen: s.valuesGen, formula, link };
+    return link;
   }
 
   private tipFor(r: number, c: number): string {

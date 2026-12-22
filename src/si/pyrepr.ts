@@ -6,6 +6,7 @@
 // True/False, lists, tuples and dicts (in their order). A number read from a project file keeps
 // whether it was written as a decimal (pyjson.ts); `pyF` marks one worked out here as a decimal.
 
+import { trimEndChars } from '../text/space-runs';
 import { sha } from '../sha';
 import { isFloat, pyFloat } from './pyjson';
 
@@ -84,12 +85,12 @@ export function pyG(x: number): string {
   const exp = Number(x.toExponential(5).split('e')[1]);
   if (exp < -4 || exp >= 6) {
     const [m, e] = x.toExponential(5).split('e');
-    const mant = m.includes('.') ? m.replace(/0+$/, '').replace(/\.$/, '') : m;
+    const mant = m.includes('.') ? trimEndChars(m, '0').replace(/\.$/, '') : m;
     const n = Number(e);
     return `${mant}e${n < 0 ? '-' : '+'}${String(Math.abs(n)).padStart(2, '0')}`;
   }
   const s = x.toFixed(Math.max(0, 5 - exp));
-  return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
+  return s.includes('.') ? trimEndChars(s, '0').replace(/\.$/, '') : s;
 }
 
 /** Python's "{:+.1f}". */

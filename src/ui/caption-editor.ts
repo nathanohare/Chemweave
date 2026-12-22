@@ -707,7 +707,8 @@ export class CaptionEditor {
     switch (e.key) {
       case 'Enter': return run(() => ed.enter(shift));
       case 'Backspace': return run(() => ed.backspace(word));
-      case 'Delete': return run(() => ed.deleteForward(word));
+      // (Shift+Delete with text selected is Cut on Windows and Linux: left to the text field, whose cut event does it)
+      case 'Delete': if (shift && !ctrl && !isMac && !ed.collapsed) return; return run(() => ed.deleteForward(word));
       case 'Tab': return run(() => ed.indent(shift ? -1 : 1));
     }
     if (!ctrl) return;

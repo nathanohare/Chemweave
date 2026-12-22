@@ -2,6 +2,8 @@
 
 /** Said when a picture can't be made for the file and is left out; the rest of the file is saved. */
 export const PICTURE_LOST_NOTE = 'A picture that could not be drawn was left out.';
+/** Said once when a picture went in with its effects worked in and its original could not go beside it. */
+export const PICTURE_WORKED_IN_NOTE = 'A picture was saved with its sharpening or background removal worked in, without its original.';
 
 /** Said when a drawing's picture can't be made: a light gray box stands in its place, and the drawing's chemistry is kept in the file (Word, PowerPoint). */
 export const PICTURE_STANDIN_NOTE = 'A picture that could not be drawn was saved as a gray box; its chemistry is kept.';
@@ -15,6 +17,9 @@ export const PICTURE_STANDIN_OBJECT_NOTE = "An embedded object's picture could n
 /** Said when an embedded object's own data can't be read (damaged): only the picture it shows is saved, as a plain picture (Word, PowerPoint). */
 export const OBJECT_LOST_NOTE = "An embedded object's own data could not be read, so only its picture was saved; the object itself was not kept.";
 
+/** Said when a removed background or sharpening can't be worked into the picture Word or PowerPoint shows: the picture is saved without it. */
+export const PICTURE_EFFECTS_NOTE = 'A picture was saved without its removed background or sharpening, which could not be worked in.';
+
 const PIVOT_LOST = ', so only its cells were saved, as values.';
 
 /** Said when a PivotTable can't be saved as one, and why. */
@@ -25,5 +30,5 @@ export const isPivotLostNote = (note: string): boolean => note.startsWith('The P
 
 /** Whether a note a writer gave is one of these (the save is then told to the person once, AutoSave too, as a picture or object that was not kept). */
 export function isPictureNote(note: string): boolean {
-  return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE || note === OBJECT_LOST_NOTE;
+  return note === PICTURE_LOST_NOTE || note === PICTURE_STANDIN_NOTE || note === PICTURE_STANDIN_FLAT_NOTE || note === PICTURE_STANDIN_OBJECT_NOTE || note === OBJECT_LOST_NOTE || note === PICTURE_EFFECTS_NOTE;
 }
