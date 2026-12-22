@@ -1523,7 +1523,7 @@ function textSelected(): boolean {
 /** Copy the selection; with nothing selected nothing is copied and the clipboard is left as it was (the maintainer). */
 function copy(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.copySelect); return Promise.resolve(); }
-  return copyDrawing(doc, editor.sel).then(flash, (err) => flash('Could not copy: ' + String(err)));
+  return copyDrawing(doc, editor.sel).then((m) => { flash(m); }, (err) => { flash('Could not copy: ' + String(err)); });
 }
 
 async function cut(): Promise<void> {
@@ -3485,6 +3485,8 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
       window.removeEventListener('wheel', onZoomAfterFrame, true);
       ghost.remove();
       over.style.cursor = '';
+      // (placed or called off: the hint has nothing more to ask for)
+      hint?.();
       if (!e) { resolve(null); return; }
       const r = over.getBoundingClientRect();
       resolve(renderer.toDoc(e.clientX - r.left, e.clientY - r.top));
@@ -3514,7 +3516,7 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
     window.addEventListener('resize', onZoomAfterFrame, true);
     window.addEventListener('wheel', onZoomAfterFrame, true);
     over.style.cursor = 'copy';
-    if (!drag) flash(`Click where the ${what} should go. Esc cancels.`, 6000);
+    const hint = drag ? undefined : flash(`Click where the ${what} should go. Esc cancels.`, 6000);
   });
 }
 
@@ -5952,7 +5954,7 @@ async function copySvgOfSelection(): Promise<void> {
   let svg = got.svg;
   if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
   const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
-  return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
+  return copySvg(svg).then((m) => { flash(m + left, left ? 8000 : undefined); }, (err) => { flash('Could not copy: ' + String(err)); });
 }
 
 let lastTurn = { angle: '90', dir: 'cw' };
@@ -6192,9 +6194,10 @@ function sameDrawing(what = 'The result', done = 'added', everyTime = false): { 
   };
 }
 
-let flashTimer = 0;
-function flash(msg: string, ms = 3500, action?: { label: string; run: () => void }): void {
-  const el = $('#flash');
+let flashTimer = 0, flashes = 0;
+/** Say something at the foot of the window for a while. The function given back puts this message away early (never one said since). */
+function flash(msg: string, ms = 3500, action?: { label: string; run: () => void }): () => void {
+  const el = $('#flash'), mine = ++flashes;
   el.textContent = macKeys(msg);
   el.classList.toggle('has-action', !!action);
   if (action) {
@@ -6207,6 +6210,7 @@ function flash(msg: string, ms = 3500, action?: { label: string; run: () => void
   el.classList.add('show');
   clearTimeout(flashTimer);
   flashTimer = window.setTimeout(() => el.classList.remove('show'), ms);
+  return () => { if (flashes === mine) el.classList.remove('show'); };
 }
 
 // ---------------------------------------------------------------- tabs: drawings and slide decks

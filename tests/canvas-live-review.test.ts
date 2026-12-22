@@ -401,3 +401,30 @@ describe('the Analysis box', () => {
     expect(box.button.textContent).toBe('No structure selected');
   });
 });
+
+describe('the hint while something new follows the pointer', () => {
+  it('goes once the object is placed or called off, but not a message said since', async () => {
+    const over = document.createElement('div'), said = document.createElement('div');
+    over.id = 'overlay'; said.id = 'flash';
+    over.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 700);
+    document.body.append(over, said);
+    onTestFinished(() => { over.remove(); said.remove(); });
+    const noop = () => undefined;
+    const { flash, placeWithPointer } = fromMain(['flash', 'placeWithPointer'], {
+      $: (q: string) => document.querySelector(q), macKeys: (t: string) => t, flashTimer: 0, flashes: 0,
+      renderer: { toScreen: (p: unknown) => p, toDoc: (x: number, y: number) => ({ x, y }) }, drawDrawing: noop, popupHost: () => document.body, ws: { active: {} }, doc: { contentsKey: 'k' }, pasteCentre: noop,
+    });
+    const place = () => placeWithPointer({ doc: new Doc(), box: { x1: 0, y1: 0, x2: 40, y2: 30 } }, 'diagram');
+    const showing = () => said.classList.contains('show');
+    let placed = place();
+    expect(showing()).toBe(true);
+    over.dispatchEvent(new MouseEvent('pointerdown', { clientX: 200, clientY: 200, button: 0, bubbles: true, cancelable: true }));
+    expect(await placed).toEqual({ x: 200, y: 200 });
+    expect(showing()).toBe(false);
+    placed = place();
+    flash('Saved');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(await placed).toBeNull();
+    expect(showing()).toBe(true);
+  });
+});
