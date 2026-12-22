@@ -21,7 +21,7 @@ import { boxLendsTab } from './ui/drawing-box';
 import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
 import { answeredWithError } from './web-error';
 import { SI_FOLDER_IN_BROWSER, SI_NO_SAVE_WHY } from './si/messages';
-import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
+import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, tabMark, type Side as SplitSide } from './ui/split-screen';
 import './commands/menus';
 // every mode's Font group, the same controls in the same order (G5-26), before anything looks for them
 import './ui/font-groups-install';
@@ -37,12 +37,12 @@ import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
 import { RETIRED_COMMANDS } from './retired';
-import { Toolboxes, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
+import { Toolboxes, withoutAuto, isOwnFlyout, lockIcon, sideFolded, commandButton, defaultToolboxes, menuCommands, boxIds, boxGrid, boxTitle, flyGrid, isEditable, withoutGoneItems, isOwnBox, overflowOf, CONTEXT_BOXES, NOT_IN_TOOLBOX_MENU, type ContextBox, type Pickable, type ToolboxDef, type ToolboxState } from './ui/toolboxes';
 import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
-import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { readRibbons, ribbonContextMenu, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
@@ -204,7 +204,7 @@ import type { PptxOptions } from './io/pptx-write';
 import { EFFECTS, animName, newAnim, highlightParts } from './deck/animation';
 import { askKeyViews } from './ui/key-views';
 import { SLIDE_TEMPLATES, applyTemplate, type SlideTemplate } from './deck/templates';
-import { showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
+import { leaveOutWebviewMenu, showContextMenu, setMenuKeys, topMenuEntry, type MenuItem } from './ui/context-menu';
 import { MasterPanel } from './ui/master-panel';
 import { PAGE_PROMPTS, refsCaption } from './deck/master-view';
 import { QuickBar } from './ui/quick-bar';
@@ -380,7 +380,7 @@ import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, drawing
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
-import { StructurePictures } from './ui/structure-pictures';
+import { fileRowHeights, picturesFor } from './ui/structure-pictures';
 import { LabelTooltip } from './ui/label-tooltip';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -1435,17 +1435,8 @@ function previewStereo(on: boolean): void {
   editor.requestScene();
 }
 
-// The webview's own right-click menu (Back, Refresh, Save as, Inspect) is no use in the app, and
-// its Refresh reloads it: left out wherever the app gives no menu of its own, except in text boxes
-// (cut, copy, paste and spelling there). Caught on the way in, before anything over the slide
-// (a shape's own handler, say) can stop it reaching the window (laptop bench pp-effects-masters).
-if (isTauri()) {
-  window.addEventListener('contextmenu', (e) => {
-    const t = e.target as HTMLElement | null;
-    if (t?.closest?.('input, textarea, [contenteditable=""], [contenteditable="true"]')) return;
-    e.preventDefault();
-  }, true);
-}
+// (the webview's own right-click menu: left out of the desktop app)
+if (isTauri()) leaveOutWebviewMenu(window);
 
 // Files dropped on the window: pictures go on the drawing or slide, other files open in tabs
 // (the desktop app leaves drops to the page: tauri.conf.json's dragDropEnabled is off, which
@@ -6312,14 +6303,6 @@ const modeTool: Record<Tab['mode'], string> = { ...START_TOOL };
 // (in the drawing style of the structure's own workbook: one read for a query, or a tab not showing, has its own)
 const sheetChem = new SheetChem(chem, (c, o, style) => structureMolfile(c, style ?? ws.active.book?.drawingStyle ?? ACS_1996, o));
 
-// Pictures of structures for Excel files, drawn in the workbook's drawing style
-const filePictures = new WeakMap<DocStyle, StructurePictures>();
-function picturesFor(style: DocStyle): StructurePictures {
-  let p = filePictures.get(style);
-  if (!p) { p = new StructurePictures(() => style); filePictures.set(style, p); }
-  return p;
-}
-
 /** Twice the screen's pixels, so pictures stay sharp when Excel is zoomed in. */
 const FILE_PICTURE_SCALE = 2;
 
@@ -6384,7 +6367,9 @@ const sheetFiles: SheetFileDeps = {
     }
     return new Uint8Array(await (await canvasPng(canvas)).arrayBuffer());
   },
-  rowHeights: (s) => sheetMode?.view.autoHeights(s) ?? new Map(),
+  // (in the drawing style and theme of the workbook being written, which may not be the one showing:
+  // a recovery copy or AutoSave of a tab behind another)
+  rowHeights: fileRowHeights(() => sheetMode?.view),
   // structures as ChemDraw objects (Settings ▸ General): ChemDraw's data, and an EMF to show until opened
   // (the EMF with any photos in it, as for Word and PowerPoint objects: coordinators #866)
   chemdraw: async (s, style, notes) => {
@@ -8367,7 +8352,7 @@ function renderTabs(): void {
       if (to !== null) {
         e.preventDefault();
         const n = ws.tabs[(to + ws.tabs.length) % ws.tabs.length];
-        if (n !== ws.active) ws.activate(n);
+        if (n !== focusTab()) showTab(n);
         keepTabFocus();
       } else if (e.key === 'Delete') {
         e.preventDefault();
@@ -8443,7 +8428,7 @@ new ResizeObserver(() => showTabArrows()).observe(tabStrip);
 const menuAt = (b: HTMLElement) => { const r = b.getBoundingClientRect(); return [Math.max(4, r.right - 220), r.bottom + 2] as const; };
 tabList.addEventListener('click', () => {
   const [x, y] = menuAt(tabList);
-  showContextMenu(x, y, ws.tabs.map((t) => ({ cmd: `tab-show:${t.id}`, label: `${t === ws.active ? '✓ ' : ''}${ws.label(t)}${t.dirty ? ' •' : ''}` })), {
+  showContextMenu(x, y, ws.tabs.map((t) => ({ cmd: `tab-show:${t.id}`, label: `${ws.label(t)}${t.dirty ? ' •' : ''}`, checked: t === focusTab() })), {
     run: (cmd) => { const t = ws.tabs.find((x) => `tab-show:${x.id}` === cmd); if (t) showTab(t); },
     key: () => undefined,
   });
@@ -15850,6 +15835,7 @@ function layoutSplit(): void {
   icon.className = 'tab-icon';
   icon.innerHTML = TAB_ICONS[st.other.mode][0];
   splitName.replaceChildren(icon, ws.label(st.other));
+  splitName.className = `tab-${st.other.mode}`; // (its icon in the color of its kind, as on its tab)
   splitName.title = `${ws.label(st.other)} (${TAB_ICONS[st.other.mode][1]})`;
   splitBody.title = live ? '' : `Click to work on ${ws.label(st.other)}`;
   const pair = insertPair(st);
@@ -15873,8 +15859,13 @@ function splitTabMark(el: HTMLElement): void {
   const sp = ws.split;
   const side = t && sp ? (sp.left === t ? 'left' : sp.right === t ? 'right' : null) : null;
   el.dataset.split = side ?? '';
-  // the tab on the other side of the split showing: shaded, between an active tab and the rest
-  el.classList.toggle('tab-beside', !!t && !!splitState() && ws.besideOf(ws.active) === t);
+  // the tab being worked on is the highlighted one (the canvas beside a document or sheet, while it has the keys),
+  // and the tab on the other side of the split showing is shaded, between an active tab and the rest
+  const m = tabMark(t, focusTab(), ws.active, splitState() ? ws.besideOf(ws.active) : null);
+  el.classList.toggle('active', m.on);
+  el.setAttribute('aria-selected', String(m.on));
+  el.tabIndex = m.on ? 0 : -1;
+  el.classList.toggle('tab-beside', m.beside);
 }
 
 /** What the picture side shows now, so it is drawn again only when that changes. */
@@ -17685,7 +17676,7 @@ function currentSettings(): Settings {
     slideThemes,
     askWholeDrawing,
     palettes: getPalettes(),
-    toolboxes: toolboxState,
+    toolboxes: withoutAuto(toolboxState, contextBoxes.auto),
     ribbons: ribbonPrefs,
     quickBar: quickPrefs,
     myStyles: ownStyles,
@@ -18057,6 +18048,9 @@ function applySettings(s: Settings): void {
     editor.changed();
   }
   toolboxes.render();
+  // (one that came out for the selection isn't in the settings: out again while that is still selected)
+  contextBoxes.auto.clear();
+  contextBoxes.follow();
   tickToolboxes();
   placeSidePanel();
   tickMethylStyle();
@@ -21374,17 +21368,10 @@ ribbonLive.install();
   canvasRibbon.tabEnd.after(gear);
 }
 // right-click a ribbon's tabs (or a group's name) to customize it
-function ribbonContextMenu(mode: string, el: HTMLElement): void {
-  el.addEventListener('contextmenu', (e) => {
-    if (!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn')) return;
-    e.preventDefault();
-    showContextMenu(e.clientX, e.clientY, [
-      { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
-      { cmd: 'collapse-ribbon', label: ribbonCollapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
-    ], { key: (c) => commandKey(c), run: (c) => (c === 'customize-ribbon' ? ribbonEditor.open(RIBBON_OF_MODE[mode]) : command(c)) });
-  });
-}
-for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonContextMenu(mode, $(id));
+const ribbonMenu = (mode: string, el: HTMLElement): void => ribbonContextMenu(el, {
+  collapsed: ribbonCollapsed, key: (c) => commandKey(c), customize: () => ribbonEditor.open(RIBBON_OF_MODE[mode]), run: (c) => { command(c); },
+});
+for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonMenu(mode, $(id));
 /** SI Project's ribbon, made when its mode is first opened: laid out with your changes, its gear and right-click menu added. */
 function siRibbonMade(el: HTMLElement): void {
   // (made after start-up: fitted on resizing, with its ▴, and its dropdowns marked, as the others are)
@@ -21393,7 +21380,7 @@ function siRibbonMade(el: HTMLElement): void {
   ribbonsNow();
   if (ribbonPrefs.si) applyRibbons();
   ribbonLive.install();
-  ribbonContextMenu('si', el);
+  ribbonMenu('si', el);
 }
 
 /** View > Toolboxes > Customize Toolboxes, at a toolbox (Custom Toolbox unless one is named). */
@@ -21892,7 +21879,7 @@ function pageEdgesMenu(): MenuItem | null {
   if (!p || !p.grow) return null;
   const w = wallsOf(p);
   return { label: 'Page Edges', items: [
-    ...SIDES.map((s) => ({ cmd: `page-edge:${s}`, label: `${w[s] !== undefined ? '✓ ' : ''}Fix ${SIDE_NAMES[s][0].toUpperCase()}${SIDE_NAMES[s].slice(1)} Edge` })),
+    ...SIDES.map((s) => ({ cmd: `page-edge:${s}`, label: `Fix ${SIDE_NAMES[s][0].toUpperCase()}${SIDE_NAMES[s].slice(1)} Edge`, checked: w[s] !== undefined })),
     null, { cmd: 'page-setup' }, { cmd: 'page-grid-settings' },
   ] };
 }
