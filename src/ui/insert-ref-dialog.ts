@@ -15,6 +15,8 @@ export interface RefGroup {
   name: string;
   refs: Reference[];
   style?: string;
+  /** Why its references couldn't be read (My Library), or '': said in place of "No references." */
+  problem?: string;
 }
 const groupKey = (g: RefGroup): string => g.key ?? g.name;
 
@@ -85,10 +87,12 @@ export function chooseRefsToInsert(groups: RefGroup[], byDoi: () => Promise<Refe
           l.title = shortLabel(r);
           kids.push(l);
         }
-        if (!g.refs.length) kids.push(el('p', 'muted small', 'No references.'));
+        if (!g.refs.length) kids.push(g.problem ? el('p', 'refs-warning', g.problem) : el('p', 'muted small', 'No references.'));
       }
       // (how to add one is behind the "i", not a line of its own)
-      if (none) kids.push(withInfo(el('p', 'muted', 'No references.'), 'Use By DOI… or Manage References… to add one.'));
+      const problem = all.find((g) => g.problem)?.problem;
+      if (none && problem) kids.push(el('p', 'refs-warning', problem));
+      else if (none) kids.push(withInfo(el('p', 'muted', 'No references.'), 'Use By DOI… or Manage References… to add one.'));
       list.replaceChildren(...kids);
       show();
     };

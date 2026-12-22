@@ -63,6 +63,20 @@ const onWindows = () => isTauri() && /Windows/.test(navigator.userAgent);
 /** The printer last printed to (kept while the app is open). */
 let lastPrinter = '';
 
+/**
+ * The pages asked for in the Print window, of `n` pages: '' for all of them, else page numbers and
+ * ranges with no spaces ("1-3,5"), as WebView2 takes them; or the message that says what is wrong.
+ * Spaces go only beside a hyphen or comma: "1 2" is a comma left out, not page 12.
+ */
+export function pageRange(typed: string, n: number): { pages: string } | { error: string } {
+  const t = typed.trim();
+  if (!t) return { pages: '' };
+  if (!/^\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*$/.test(t)) return { error: 'Pages are page numbers or ranges, separated by commas: 1-3, 5' };
+  const pages = t.replace(/\s+/g, '');
+  const wrong = pages.split(',').find((r) => { const [a, b = a] = r.split('-').map(Number); return a < 1 || b < a || b > n; });
+  return wrong === undefined ? { pages } : { error: `Pages ${wrong} can't be printed: give page numbers from 1 to ${n}, each range with its first page before its last.` };
+}
+
 /** The Windows app: printer, copies and pages asked here, then printed at the pages' own size. */
 async function printHere(what: { pages: string[]; w: number; h: number }): Promise<void> {
   const list = await invoke<{ names: string[]; default: string | null }>('printers').catch(() => null);
@@ -76,14 +90,12 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
   ], { ok: 'Print', note: `${n} page${n > 1 ? 's' : ''}, ${inches(what.w)} × ${inches(what.h)} in, ${what.w > what.h ? 'landscape' : 'portrait'}. Microsoft Print to PDF saves a PDF.` });
   if (!v) { clear(); return; }
   lastPrinter = v.printer;
-  const pages = (v.pages ?? '').replace(/\s+/g, '');
-  if (pages && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(pages)) { clear(); await showError('Pages are page numbers or ranges, separated by commas: 1-3, 5'); return; }
   // (a range backward or past the last page is refused here, so the printer and copies picked aren't lost to the system's Print window)
-  const wrong = pages ? pages.split(',').find((r) => { const [a, b = a] = r.split('-').map(Number); return a < 1 || b < a || b > n; }) : undefined;
-  if (wrong !== undefined) { clear(); await showError(`Pages ${wrong} can't be printed: give page numbers from 1 to ${n}, each range with its first page before its last.`); return; }
+  const range = pageRange(v.pages ?? '', n);
+  if ('error' in range) { clear(); await showError(range.error); return; }
   const copies = Math.max(1, Math.min(999, Math.round(Number(v.copies) || 1)));
   try {
-    await invoke('print_page', { printer: v.printer, w: what.w, h: what.h, copies, pages, collate: true, duplex: 'default', color: 'default' });
+    await invoke('print_page', { printer: v.printer, w: what.w, h: what.h, copies, pages: range.pages, collate: true, duplex: 'default', color: 'default' });
     clear();
   } catch (e) {
     // a WebView2 too old for its print settings: the system's Print window instead

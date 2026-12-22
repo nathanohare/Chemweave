@@ -132,6 +132,26 @@ describe('Keeper restore with null stamp ▸ saved-over check', () => {
   });
 });
 
+describe('Keeper ▸ a copy found after its session was declined', () => {
+  it('asks at the start only about that copy, and Recover Unsaved Work lists the others too', async () => {
+    for (const atStart of [true, false]) {
+      const ws = workspace();
+      const store = memoryStore();
+      const prefs = { ...DEFAULT_KEEP, versionsKeep: 0, recoveryMinutes: 0, lockFiles: false };
+      const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, store);
+      const tab = (id: number, name: string) => ({ id, name, mode: 'drawing', path: null, stamp: null, file: `tab-${id}.cdxml`, copied: 1 });
+      const s: Session = { session: 'old', started: 1, beat: 2, offered: false, asked: ['tab-1.cdxml'], tabs: [tab(1, 'declined.cdxml'), tab(2, 'found.cdxml')] };
+      await store.put('recovery/old/tab-1.cdxml', cdxml(1));
+      await store.put('recovery/old/tab-2.cdxml', cdxml(1));
+      await (keeper as unknown as { offer(left: Session[], atStart: boolean): Promise<void> }).offer([s], atStart);
+      expect(ws.tabs.map((t) => t.name).filter((n) => n === 'declined.cdxml' || n === 'found.cdxml')).toEqual(atStart ? ['found.cdxml'] : ['declined.cdxml', 'found.cdxml']);
+      // (the declined copy stays, and isn't asked about at the next start)
+      expect(store.files.has('recovery/old/tab-1.cdxml')).toBe(atStart);
+      if (atStart) expect(JSON.parse(dec(store.files.get('recovery/old/session.json')!.data))).toMatchObject({ offered: true, tabs: [{ name: 'declined.cdxml' }] });
+    }
+  });
+});
+
 describe('Keeper AutoSave ▸ a stamped file that cannot be read just now', () => {
   it('pauses AutoSave and lets it go on by itself once the file is seen again as it was', async () => {
     const ws = workspace();

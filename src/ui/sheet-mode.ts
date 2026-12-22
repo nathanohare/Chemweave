@@ -5,12 +5,14 @@
 // cell holds and how its value was worked out.
 
 import { cssEscape, tickMenuItems } from './escape';
+import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
 import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
+import { soundContents } from '../io/clip-check';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
@@ -233,7 +235,7 @@ export class SheetMode {
     // the shared Font group in the ribbon (done once for the page; main.ts usually has already)
     installFontGroups();
     this.chem = chem;
-    this.pictures = new StructurePictures(() => this.book?.drawingStyle ?? ({} as DocStyle));
+    this.pictures = new StructurePictures(() => this.book?.drawingStyle);
     const $ = <T extends HTMLElement>(s: string) => document.querySelector(s) as T;
     this.nameBox = $('#sh-name');
     this.bar = $('#sh-formula');
@@ -360,7 +362,7 @@ export class SheetMode {
   private inkOn(pens: InkPens): PageInk {
     const v = this.view, PT = 0.75;
     // (a line is measured in the pane it starts in, frozen or scrolled, all the way)
-    let pane: { row: number; col: number } | undefined;
+    let pane: { row: number; col: number } | undefined, drawnIn = pane;
     const inks = (ids: number[], label: string, change: (o: SheetInk) => SheetObject | null) => {
       const which = new Set(ids);
       v.setObjects(label, (list) => list.flatMap((o) => { if (!which.has(o.id) || !isSheetInk(o)) return [o]; const got = change(o); return got ? [got] : []; }));
@@ -383,11 +385,16 @@ export class SheetMode {
         if (got.length) v.setObjects(pasted ? 'Paste Ink' : s[0].tool === 'highlighter' ? 'Highlighter' : 'Pen', (list) => [...list, ...got]);
         return got.map((o) => o.id);
       },
+      snap: (stroke, look) => {
+        const s = v.sheet, cells = s ? v.cellsUnder(stroke.map((p) => { const q = { x: p.x / PT, y: p.y / PT }; return drawnIn ? v.pointSeen(q, drawnIn) : q; })) : [];
+        if (cells.length) this.edit('Fill Color', (sh) => { for (const a of cells) sh.patchStyle(a, { fill: look.color }); });
+        return cells.length > 0;
+      },
       remove: (ids) => inks(ids, 'Erase Ink', () => null),
       move: (ids, dx, dy) => inks(ids, 'Move', (o) => ({ ...o, at: v.anchorMoved(o, dx / PT, dy / PT) })),
       recolor: (ids, patch) => inks(ids, patch.color ? 'Ink Color' : patch.width ? 'Ink Thickness' : 'Ink Transparency', (o) => recolorSheetInk(o, patch, (dx, dy) => v.anchorMoved(o, dx, dy))),
       lookOf: (id) => { const o = v.sheet?.objects.find((x) => x.id === id); return isSheetInk(o) ? sheetInkLook(o) : null; },
-      preview: (p) => { if (!p) pane = undefined; v.inkPreview = p; v.render(); },
+      preview: (p) => { if (!p) { drawnIn = pane; pane = undefined; } v.inkPreview = p; v.render(); },
       zoom: (k) => v.setZoom(v.zoom * k),
     }, pens);
   }
@@ -928,7 +935,7 @@ export class SheetMode {
           else this.host.flash('Dashboard tiles support scatter, line, column, bar, area, pie, Sankey, treemap and decomposition tree charts. Insert this chart type on a sheet instead.', 5000);
         } else this.charts.insert(name.slice(6) as ChartKind);
         break;
-      case 'chart-gallery': this.chartGallery.toggle(this.ribbon.querySelector<HTMLElement>('[data-sh="chart-gallery"]')); break;
+      case 'chart-gallery': this.chartGallery.toggle(buttonFor('chart-gallery', { kind: 'sh' }) ?? this.ribbon.querySelector<HTMLElement>('[data-sh="chart-gallery"]')); break;
       case 'dash-add-chart': void this.dashUi.addTile('chart'); break;
       case 'dash-add-kpi': void this.dashUi.addTile('kpi'); break;
       case 'dash-add-table': void this.dashUi.addTile('table'); break;
@@ -1512,7 +1519,7 @@ export class SheetMode {
     const v = this.view;
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
-    if (!kind) { const b = this.ribbon.querySelector('[data-sh=insert]')!.getBoundingClientRect(); this.insertMenu(b.left, b.bottom + 2); return; }
+    if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
     const n = kind === 'row' ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
     if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
@@ -1526,7 +1533,7 @@ export class SheetMode {
     const v = this.view;
     const R = v.sel.range;
     kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
-    if (!kind) { const b = this.ribbon.querySelector('[data-sh=delete]')!.getBoundingClientRect(); this.deleteMenu(b.left, b.bottom + 2); return; }
+    if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
     const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
     const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
@@ -2789,7 +2796,12 @@ export class SheetMode {
     } else if (got.own) {
       try {
         const o = JSON.parse(got.own);
-        if (o?.kind === OWN_KIND) block = reviveBlock(o.block, o.book, wb);
+        if (o?.kind === OWN_KIND) {
+          block = reviveBlock(o.block, o.book, wb);
+          const drawn = (x: CellBlock) => x.cells.reduce((n, row) => n + row.filter((c) => c?.structure).length, 0);
+          const lost = drawn(o.block) - drawn(block);
+          if (lost) this.host.flash(`${lost === 1 ? 'A structure' : `${lost} structures`} on the clipboard could not be read, so ${lost === 1 ? 'its cell is' : 'their cells are'} pasted without ${lost === 1 ? 'it' : 'them'}.`, 7000);
+        }
       } catch {
         block = null;
       }
@@ -3635,11 +3647,17 @@ export function ownClipText(block: CellBlock, wb: Workbook): string {
  * is pasted with it, as from a copy that never left the program.
  */
 export function reviveBlock(b: CellBlock, book?: unknown, into?: Workbook | null): CellBlock {
+  // (another program can write to the clipboard under this name: cells that aren't laid out as ours are not taken)
+  const count = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1;
+  if (!count(b.rows) || !count(b.cols) || b.cells.length > b.rows || b.cells.some((row) => !Array.isArray(row) || row.length > b.cols)) throw new Error('not cells copied here');
   const out: CellBlock = {
     ...b,
     cells: b.cells.map((row) => row.map((c) => {
-      if (!c) return undefined;
-      const out = { ...c, structure: c.structure ? makeStructure(c.structure.contents, c.structure.source) : undefined };
+      if (!c || typeof c !== 'object') return undefined;
+      // (a structure only when every object in it is sound, as a drawing pasted is checked)
+      const drawn = c.structure ? soundContents(c.structure.contents) : null;
+      const out = { ...c, structure: drawn ? makeStructure(drawn, c.structure!.source) : undefined };
+      if (out.input !== undefined && typeof out.input !== 'string') delete out.input;
       // (a rich value's pointer only as a whole number from 1, and its input only as text)
       const rich = c.rich as { vm?: unknown; input?: unknown } | undefined;
       if (rich !== undefined && !(rich && typeof rich === 'object' && Number.isInteger(rich.vm) && (rich.vm as number) >= 1 && (rich.input === undefined || typeof rich.input === 'string'))) delete out.rich;

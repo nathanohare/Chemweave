@@ -55,6 +55,9 @@ describe('R-group tables', () => {
     // CH3–[CH2]2–CH3 is butane, C4H10 (PubChem CID 7843).
     expect(formulaOf(row(d)!.molblock)).toBe('C4H10');
     expect(d.atoms.size).toBe(3);
+    // (the second unit's copy is no atom of the drawing)
+    expect(row(d)!.map.filter((id) => id === -1)).toHaveLength(1);
+    expect(row(d)!.map.filter((id) => id !== -1).sort((x, y) => x - y)).toEqual([...d.atoms.keys()].sort((x, y) => x - y));
     expect(row(build('n'))).toBeNull();
   });
 
