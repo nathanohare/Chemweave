@@ -20,7 +20,7 @@ import { chiralShown } from '../chem/shown-configuration';
 import { groupNumberSource } from '../group-numbers';
 import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
-import { parseToc } from '../document/toc';
+import { listsAll, parseToc, tocEntries } from '../document/toc';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
 import { readPictureFx } from './picture-xml';
@@ -36,7 +36,7 @@ import { embeddable, obfuscate } from './font-embed';
 import { dataUrl, fromDataUrl, imageSize, pictureDataUrl, pictureMime } from '../render/images';
 import { PICTURE_EXT, cleanExt, picturePart } from './picture-parts';
 import { drawingInEmf } from '../render/emf';
-import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, splitParagraphs, type NumFormat } from '../text/paragraphs';
+import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, cleanPara, ownSchemeId, splitParagraphs, type NumFormat } from '../text/paragraphs';
 import { SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
 import { documentMeasure } from '../text/font-measure';
@@ -131,8 +131,6 @@ const OUTLINE: Record<string, number> = lookup(Object.fromEntries([1, 2, 3, 4, 5
 const WORD_INNER_CHAR = new Set(['DefaultParagraphFont', 'FootnoteReference', 'EndnoteReference', 'CommentReference', 'PageNumber', 'LineNumber', 'PlaceholderText']);
 const TAB_KINDS: Record<string, TabStop['kind']> = lookup({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', decimal: 'decimal' });
 const TAB_LEADERS: Record<string, TabStop['leader']> = lookup({ dot: 'dot', middleDot: 'dot', hyphen: 'hyphen', underscore: 'underscore', heavy: 'underscore' });
-/** Word's bullets written in symbol fonts (Symbol, Wingdings, Courier New's o), as the characters they show. */
-const SYMBOL_BULLETS: Record<string, string> = lookup({ '\uf0b7': '•', '\uf0a7': '■', '\uf0d8': '➢', '\uf0fc': '✓', '\uf076': '◆', '\uf0a8': '◆', '\uf06f': '○', o: '○', '\uf0ab': '★', '\uf02d': '–' });
 /** VML's named colours a watermark may use. */
 const VML_COLOURS: Record<string, string> = lookup({ silver: '#c0c0c0', gray: '#808080', grey: '#808080', black: '#000000', white: '#ffffff', red: '#ff0000', blue: '#0000ff', green: '#008000', yellow: '#ffff00', navy: '#000080', maroon: '#800000', teal: '#008080', purple: '#800080', olive: '#808000', lime: '#00ff00', aqua: '#00ffff', fuchsia: '#ff00ff' });
 const JUSTIFY: Record<string, Justify> = lookup({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' });
@@ -209,6 +207,7 @@ const WARN = {
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
+  contentsLines: 'A table of contents that lists more than headings 1 to 3 was kept as the lines it showed. It no longer updates.',
   hidden: 'Hidden text is kept and saved back to Word, but isn\'t shown here.',
   hiddenCells: 'Hidden text in table cells and notes was left out.',
   noteObjects: 'Some pictures, structures, equations, fields (such as page numbers and caption numbers) and other objects inside footnotes and endnotes were left out.',
@@ -384,10 +383,10 @@ function finalTabs(p: PProps): TabStop[] | undefined {
 interface CellLook { p: PProps; r: RProps }
 interface WStyle { id: string; type: string; name: string; basedOn?: string; next?: string; isDefault: boolean; p: PProps; r: RProps; el: Element }
 /** A list level: its number format and text, its indents, its start value and the level after which it starts again (lvlRestart, 1-based; 0 never). */
-interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** The number's own bold and italic (w:lvl/w:rPr). */ r?: { bold?: boolean; italic?: boolean } }
+interface Level { fmt: string; text: string; p: PProps; start: number; restart?: number; /** Its number's or bullet's font, bold and italic (w:lvl/w:rPr). */ font?: string; r?: { bold?: boolean; italic?: boolean } }
 interface Piece { runs: TextRun[]; pageBreak: boolean; soft: boolean; colBreak?: boolean; /** Index entries and marked citations in it (XE and TA fields). */ xe?: IndexMark[]; ta?: AuthorityMark[] }
 interface Ctx { base: RProps; pieces: Piece[]; cell: boolean; /** Comments on a point with no character before them in their line, and where they are (cmtSettle). */ pend?: { id: number; piece: Piece; at: number; moved?: boolean }[] }
-interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
+interface Field { /** A caption number kept as Word had it whose result is hidden text (w:vanish): its text is the cached number, shown as nothing. */ hid?: boolean; /** Its result held hidden text (and the text of it that was not deleted), and shown text that is more than spaces. */ hidSeen?: boolean; hidText?: string; visSeen?: boolean; instr: string; phase: 'instr' | 'result'; swallow: boolean; /** The field's own data (w:fldData, base64): EndNote's citations. */ data?: string; text: string; props: RProps; /** How its result's first text looks, which is what Word shows (EndNote sets superscript only there). */ shown?: RProps; done: boolean; ref?: { id: number; mark: string; text: string; above?: boolean; page?: boolean; number?: string }; toc?: boolean; /** A table of contents (TOC \\o): its object, which takes the look of its lines as Word last wrote them. */ tocId?: number; /** The lines a table of contents shows, where they may be more than the headings (contentsKept). */ lines?: string[]; /** A form field's settings (w:ffData), and the form field made of it. */ ff?: Element; form?: number; /** A HYPERLINK field: the link open before it, put back at its end. */ before?: { link: string | undefined }; /** A manager's citation (its object) whose shown text is kept; a manager's bibliography (its object) whose entries are kept. */ cite?: number; bib?: number; /** Its separator (where its result starts). */ sep?: Element; /** Another field inside its instruction. */ inner?: boolean; /** A field kept as Word had it: the object made of it (its result is gathered into it). */ kept?: number; /** The field itself was deleted while Word tracked changes (its result is kept as it was, deleted text and all). */ gone?: boolean }
 /** A list item in a table cell: Word's list, and the cell paragraph it is (`idx` in `at.cell`'s paragraphs, the cell set once read). */
 interface CellNum { num: { id: string; abs: string; ilvl: number }; at: { cell?: TableCell }; idx: number }
 interface OutPara { ps: ParaStyle; runs: TextRun[]; mark: rt.RunStyle; style: string; contextual: boolean; table?: boolean; bib?: string; markRev?: string; /** A list item: Word's list (numId), the levels it uses (abstractNumId) and its level. */ num?: { id: string; abs: string; ilvl: number }; /** A list item's own w:ind as written (empty: none). */ ind?: string; /** A table's: the list items in its cells, in order, which Word counts with the rest (F2b-R05). */ cellNums?: CellNum[] }
@@ -397,7 +396,13 @@ export async function readDocx(bytes: Uint8Array, deps: DocxReadDeps = {}): Prom
   const reader = new DocxReader(bytes, deps);
   const app = deps.keepBibliography ? reader.bibliographyApp() : null;
   if (app) reader.keepBib = await deps.keepBibliography!(app);
-  return reader.read();
+  return readContents(reader, (asLines) => Object.assign(new DocxReader(bytes, deps, asLines), { keepBib: reader.keepBib }));
+}
+
+/** The file as `reader` reads it, or, where a table of contents lists more than the headings, as a second reader does that keeps its lines: which ones is known only with the whole text read. */
+function readContents(reader: DocxReader, again: (asLines: ReadonlySet<number>) => DocxReader): { doc: DocText; warnings: string[] } {
+  const got = reader.read(), kept = reader.contentsKept(got.doc);
+  return kept.size ? again(kept).read() : got;
 }
 
 /**
@@ -596,8 +601,23 @@ class DocxReader {
   private keptCites: number[] = [];
   private keptBibs: number[] = [];
 
-  constructor(bytes: Uint8Array, private deps: DocxReadDeps) {
+  /** `asLines`: the tables of contents (counted from 0) kept as the lines the file has; none on a first reading (contentsKept). */
+  constructor(bytes: Uint8Array, private deps: DocxReadDeps, private asLines: ReadonlySet<number> = new Set()) {
     this.pkg = new PackageReader(bytes);
+  }
+
+  /** How many tables of contents were met, and those read as live ones that ask for more than headings 1 to 3: which, their levels here, whether they list a part of the text only, and their lines. */
+  private contentsMet = 0;
+  private contents: { at: number; levels: number; part: boolean; lines: string[] }[] = [];
+
+  /**
+   * The tables of contents a live one would lose lines of: those that ask for other styles (TOC \t), marked entries (\f) or levels past the
+   * third and show a line that is no heading here, and those of one part of the text (\b). One of headings 1 to 3 only is live whatever its lines
+   * say, as headings may have changed since Word last updated it.
+   */
+  contentsKept(doc: DocText): Set<number> {
+    const items = [1, 2, 3].map((n) => (this.contents.some((c) => c.levels === n) ? tocEntries(doc, n).flatMap((e) => [e.text, `${e.num ?? ''} ${e.text}`]) : []));
+    return new Set(this.contents.filter((c) => (c.part ? c.lines.some((l) => l.trim()) : !listsAll(c.lines, items[c.levels - 1]))).map((c) => c.at));
   }
 
   /** The reference manager whose bibliography the document has (EndNote, Mendeley, Zotero), or null. */
@@ -1275,7 +1295,7 @@ class DocxReader {
     const rp = this.readRPr(kid(l, 'rPr'));
     const r = { ...(rp.bold !== undefined ? { bold: rp.bold } : {}), ...(rp.italic !== undefined ? { italic: rp.italic } : {}) };
     return {
-      ...(Object.keys(r).length ? { r } : {}),
+      ...(Object.keys(r).length ? { r } : {}), ...(rp.font ? { font: rp.font } : {}),
       fmt: this.a(kid(l, 'numFmt')) ?? 'decimal', text: this.a(kid(l, 'lvlText')) ?? '', p: this.readPPr(kid(l, 'pPr')),
       start: Number.isFinite(start) ? Math.round(start) : 0, ...(Number.isFinite(restart) ? { restart: Math.round(restart) } : {}),
     };
@@ -1831,9 +1851,8 @@ class DocxReader {
       const bytes = this.pkg.bytes(path);
       try {
         t = bytes && chunkText(bytes, (b) => {
-          const inner = new DocxReader(b, this.deps);
-          inner.isChunk = true;
-          const got = inner.read();
+          const chunk = (asLines?: ReadonlySet<number>) => Object.assign(new DocxReader(b, this.deps, asLines), { isChunk: true });
+          const got = readContents(chunk(), chunk);
           for (const w of got.warnings) this.warnings.add(w);
           return got.doc;
         }, (w) => this.warnings.add(w), (what) => this.warn(what === 'tables' ? 'embeddedTables' : 'embeddedPictures'));
@@ -2231,6 +2250,7 @@ class DocxReader {
     // a kept bibliography's paragraph: its text goes to the bibliography's entries
     if (this.capture) this.capture.paras.push([]);
     const inToc = this.fields.some((f) => f.toc) || !!this.capture;
+    for (const f of this.fields) f.lines?.push('');
     this.displayMath = false;
     if (this.cmtNext.length) { ctx.pend = this.cmtNext.map((id) => ({ id, piece: ctx.pieces[0], at: 0, moved: true })); this.cmtNext = []; }
     this.inline(kids(el), ctx);
@@ -2313,8 +2333,8 @@ class DocxReader {
         if (sc === null) this.warn('numbering');
         else if (sc) scheme = sc;
       } else {
-        const b = SYMBOL_BULLETS[level.text] ?? level.text;
-        if (b !== defaultBullet(ilvl) && BULLET_LIBRARY.includes(b)) bullet = b;
+        const b = bulletIn(level.text, level.font);
+        if (b !== defaultBullet(ilvl)) bullet = b;
       }
     }
     // a paragraph that carries on the list item above (Shift+Enter), as written here: our hidden
@@ -2527,7 +2547,11 @@ class DocxReader {
       if (r.hidden) { if (top.gone || !this.revDeleted()) { top.hidSeen = true; top.hidText = (top.hidText ?? '') + text; } }
       else if (shown && /\S/.test(text)) top.visSeen = true;
     }
-    if (this.swallowing()) { this.tocLook(text, r, ctx.base); return; }
+    if (this.swallowing()) {
+      if (shown) for (const f of this.fields) if (f.lines) f.lines[f.lines.length - 1] += text;
+      this.tocLook(text, r, ctx.base);
+      return;
+    }
     this.endSeq = null;
     // (hidden text in a manager's bibliography being gathered is left out, as before)
     if (r.hidden) { if (!this.capture) this.hiddenText(ctx, text, props); return; }
@@ -3445,8 +3469,18 @@ class DocxReader {
     // a table of contents: ours again, its lines (Word's last update) left out, as they are worked out here
     const toc = parseToc(ins);
     if (toc && !ctx.cell) {
+      const at = toc.kind === 'toc' ? this.contentsMet++ : -1;
+      if (this.asLines.has(at)) { this.warn('contentsLines'); return; }
       const id = this.emitObject(ctx, toc, f.props);
-      if (id !== null) { f.swallow = true; f.toc = true; if (toc.kind === 'toc') f.tocId = id; }
+      if (id !== null) {
+        f.swallow = true;
+        f.toc = true;
+        if (toc.kind === 'toc') {
+          f.tocId = id;
+          const part = /\\b\b/i.test(ins);
+          if (part || /\\[ft]\b/i.test(ins) || Number(/\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(ins)?.[1] ?? 0) > 3) this.contents.push({ at, levels: toc.levels, part, lines: (f.lines = ['']) });
+        }
+      }
       return;
     }
     // an older Word's link: HYPERLINK "address" (or \l "bookmark"); the text it shows is the link's

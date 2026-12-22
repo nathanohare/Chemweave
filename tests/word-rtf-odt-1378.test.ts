@@ -126,6 +126,56 @@ describe('drawings in Word files (#1378)', () => {
   });
 });
 
+describe('a table of contents in a Word file that lists more than headings 1 to 3 (#1378)', () => {
+  const p = (text: string, style = '') => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ''}${text}</w:p>`;
+  const r = (t: string) => `<w:r>${t}</w:r>`, tx = (t: string) => r(`<w:t>${t}</w:t>`), ch = (k: string) => r(`<w:fldChar w:fldCharType="${k}"/>`);
+  /** A Word file of a contents with this field code and these lines, over two headings and a paragraph. */
+  async function file(code: string, lines: string[]): Promise<Uint8Array> {
+    const d = newDocument();
+    const files = unzipSync(await writeDocx({ ...d, runs: [{ ...runStyleOf(d.styles.Heading1), text: 'Opening\nResults' }], paras: [{ style: 'Heading1' }, { style: 'Heading1' }] }, deps));
+    const rows = lines.map((l, i) => p(`${i ? '' : ch('begin') + r(`<w:instrText xml:space="preserve"> ${code} </w:instrText>`) + ch('separate')}${tx(l)}${r('<w:tab/>')}${tx('2')}${i === lines.length - 1 ? ch('end') : ''}`)).join('');
+    files[MAIN] = strToU8(strFromU8(files[MAIN]).replace('<w:body>', `<w:body>${rows}`));
+    return zipSync(files);
+  }
+  const kinds = async (code: string, lines: string[]) => {
+    const { doc, warnings } = await readDocx(await file(code, lines));
+    return { toc: objects(doc).some((o) => o.kind === 'toc'), text: plain(doc), said: warnings.some((w) => w.includes('table of contents')) };
+  };
+
+  it.each([['TOC \\f \\h', ['Opening', 'A marked entry']], ['TOC \\o "1-3" \\t "Box Title,1"', ['Opening', 'A box']], ['TOC \\o "1-5"', ['Opening', 'A fourth level']], ['TOC \\o "1-3" \\b Part', ['Opening']]])('keeps the lines of %s, and says so', async (code, lines) => {
+    const got = await kinds(code, lines);
+    expect(got).toMatchObject({ toc: false, said: true });
+    for (const l of lines) expect(got.text).toContain(`${l}\t2`);
+  });
+
+  it('is live when all its lines are headings, or it asks for headings 1 to 3 alone (which may have changed since Word last updated it)', async () => {
+    for (const [code, lines] of [['TOC \\o "1-5" \\h', ['Opening', 'Results']], ['TOC \\o "1-3" \\h \\z \\u', ['An old heading']]] as [string, string[]][]) {
+      const got = await kinds(code, lines);
+      expect(got, code).toMatchObject({ toc: true, said: false });
+      expect(got.text).not.toContain('old heading');
+    }
+  });
+});
+
+describe('list bullets outside the bullet library (#1378)', () => {
+  const list = (bullet: string): DocText => { const d = newDocument(); return { ...d, runs: [{ ...runStyleOf(d.styles.Normal), text: 'First\nSecond' }], paras: [{ list: 'bullet', bullet }, { list: 'bullet', bullet }] }; };
+  const bullets = (d: DocText) => d.paras.map((p) => p.bullet);
+
+  it('are kept through Word, RTF and OpenDocument files', async () => {
+    expect(bullets((await readDocx(await writeDocx(list('→'), deps))).doc)).toEqual(['→', '→']);
+    expect(bullets(readRtf(await writeRtf(list('→'), deps)).doc)).toEqual(['→', '→']);
+    expect(bullets(readOdt(await writeOdt(list('→'), deps)).doc)).toEqual(['→', '→']);
+  });
+
+  it('are the signs a symbol font shows, and the usual one where the sign is not known (never its letter)', () => {
+    const file = (code: string) => rtf(`{\\fonttbl{\\f0 Arial;}{\\f3\\fcharset2 Wingdings;}}{\\*\\listtable{\\list{\\listlevel\\levelnfc23{\\leveltext\\'01\\'${code};}{\\levelnumbers;}\\f3}\\listid7}}{\\*\\listoverridetable{\\listoverride\\listid7\\listoverridecount0\\ls1}}\\pard\\ls1\\f0 One\\par`).doc;
+    expect(bullets(file('a7'))[0]).toBe('■');
+    const other = file('4a');
+    expect(other.paras[0].list).toBe('bullet');
+    expect(other.paras[0].bullet).toBeUndefined();
+  });
+});
+
 describe('RTF files (#1378)', () => {
   // (a Windows metafile of one META_STRETCHDIB record, [MS-WMF] 2.3.1.6, and its META_EOF)
   function wmf(): Uint8Array {

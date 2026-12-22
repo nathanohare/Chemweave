@@ -27,7 +27,7 @@ import { pagesApart, tablesApart } from '../document/split-tables';
 import { sameHf, sectionsOf } from '../document/sections';
 import { bodyEmpty, bodyFromZones, hfFieldText, pageTotalOf, plainLook, boxesWithoutPageFields, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { BORDER_SPACE, cleanBorders, sameBox } from '../document/para-borders';
-import { autoNumLabel, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
+import { autoNumLabel, bulletIn, defaultBullet, fitParas, formatNumber, laidParas, lineGroups, LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, paraCount, schemeOf, splitParagraphs, type ListInfo, type NumFormat, type SchemeLevel } from '../text/paragraphs';
 import { INK_WIDEST, inkId } from '../design/geo';
 import { inkSteps } from '../design/ink';
 import { inkObjectLine, isInkObject, type InkObject } from '../document/ink-objects';
@@ -264,9 +264,6 @@ function borderLine(v: string, widths: string | null): BorderLine | null {
   return { style, w: Math.min(72, Math.max(0.05, Math.round(line * 100) / 100)), color };
 }
 
-/** Bullets of symbol fonts (Symbol and Wingdings, at U+F020 to U+F0FF; LibreOffice's OpenSymbol), as the characters they show. */
-const SYMBOL_BULLETS = new Map([['\uf0b7', '•'], ['\uf0a7', '■'], ['\uf0d8', '➢'], ['\uf0fc', '✓'], ['\uf076', '◆'], ['\uf0a8', '◆'], ['\uf06f', '○'], ['\uf0ab', '★'], ['\uf02d', '–'], ['\ue00a', '•'], ['\ue00c', '■']]);
-
 /** A level of a list style (ODF 1.3 Part 3, 16.31 and on), as it is shown here. */
 interface OdLevel { /** Its number's format and label; none where the file doesn't say. */ number?: SchemeLevel; /** It shows nothing in front of its paragraphs. */ none?: boolean; bullet?: string; /** Its paragraphs' left margin. */ left?: number }
 
@@ -279,9 +276,8 @@ function odLevel(el: Element, level: number): OdLevel {
   const left = within(points(attr(align, 'fo', 'margin-left')));
   const out: OdLevel = left !== null ? { left } : {};
   if (el.localName === 'list-level-style-bullet') {
-    const ch = [...(attr(el, 'text', 'bullet-char') ?? '')][0];
-    const got = ch && (SYMBOL_BULLETS.get(ch) ?? ch);
-    if (got && got.trim() && !/[\u0000-\u001f\ue000-\uf8ff]/.test(got)) out.bullet = got;
+    const got = bulletIn(attr(el, 'text', 'bullet-char'), attr(kid(el, 'text-properties'), 'fo', 'font-family') ?? attr(kid(el, 'text-properties'), 'style', 'font-name') ?? undefined);
+    if (got) out.bullet = got;
   } else if (el.localName === 'list-level-style-number') {
     const f = attr(el, 'style', 'num-format');
     if (f === null) return out;

@@ -14,3 +14,5 @@ Fixed: Files: an OpenDocument (.odt) file keeps caption numbers as numbers that 
 Fixed: Files: an OpenDocument (.odt) file keeps index entries, with their subentries. A note says when a cross-reference (See…) can't be saved.
 Fixed: Files: an OpenDocument (.odt) file keeps the page number a section starts at, and the number the document's pages start at, also where a table comes first.
 Fixed: Files: text that another program put in an OpenDocument (.odt) file in marked blocks (CDATA, in the format's own terms) is read, instead of being left out.
+Fixed: Files: a table of contents in a Word document that lists more than headings 1 to 3 (marked entries, other styles, deeper levels, or one part of the text) keeps its lines, and a message says so, instead of losing those that are not headings.
+Fixed: Files: a list bullet that is not in the bullet library, such as an arrow, stays that bullet when a Word, RTF or OpenDocument (.odt) file is opened, instead of becoming the usual one.

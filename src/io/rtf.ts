@@ -32,7 +32,7 @@ import { chartPictureNow, pngDataUrlPixels } from '../render/chart-box-paint';
 import { linkFromTarget, officeTarget } from '../links';
 import { hyperlinkParts } from './field-link';
 import { bibliography } from '../document/references';
-import { BULLET_LIBRARY, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
+import { bulletIn, defaultBullet, LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, listsAll, parseToc, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, indexMark, parseIndex, parseTa, parseToa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { pagesApart, tablesApart } from '../document/split-tables';
@@ -250,7 +250,7 @@ interface Field {
 }
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
-interface LevelDef { nfc: number; start: number; text: string }
+interface LevelDef { nfc: number; start: number; text: string; /** The font of its number or bullet (\f). */ font?: number }
 
 /**
  * A BMP file of a packed device-independent bitmap (a BITMAPINFO, its colors and its pixels, as RTF's
@@ -1058,8 +1058,9 @@ class RtfReader {
     const lv = p.ls !== undefined ? this.listLevelOf(p.ls, p.ilvl ?? 0) : null;
     const list = lv ? (lv.nfc === 23 ? 'bullet' as const : lv.nfc === 255 ? undefined : 'number' as const) : p.list;
     const scheme = lv && list === 'number' ? this.schemeOf(lv.levels) : undefined;
-    // a bullet from the bullet library that the level isn't given by default (as the Word reader keeps them: docx-read.ts)
-    const bullet = lv && list === 'bullet' && lv.level.text !== defaultBullet(p.ilvl ?? 0) && BULLET_LIBRARY.includes(lv.level.text) ? lv.level.text : undefined;
+    // a bullet that the level isn't given by default (as the Word reader keeps them: docx-read.ts)
+    const shown = lv && list === 'bullet' ? bulletIn(lv.level.text, this.fonts.get(lv.level.font ?? -1)) : undefined;
+    const bullet = shown !== defaultBullet(p.ilvl ?? 0) ? shown : undefined;
     // the paragraph's own alignment, else its style's in the file's stylesheet, else RTF 1.9.1's \ql default (where no style of ours says more)
     const own = p.align ?? this.styleAlign.get(p.style ?? 0) ?? (style ? undefined : 'left');
     const out: ParaStyle = {
@@ -1753,6 +1754,7 @@ class RtfReader {
       case 'lfolevel': if (this.listMode === 'over') this.overLevel++; return;
       case 'listoverridestartat': return;
       case 'listlevel': if (this.listMode === 'list') this.curLevels.push({ nfc: 0, start: 1, text: '' }); return;
+      case 'f': if (this.listMode === 'list' && last) last.font = n ?? 0; return;
       case 'levelnfc': case 'levelnfcn': if (this.listMode === 'list' && last) last.nfc = n ?? 0; return;
       case 'levelstartat':
         if (this.listMode === 'list' && last) last.start = n ?? 1;
