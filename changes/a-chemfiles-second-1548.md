@@ -15,3 +15,6 @@ Fixed: Files: a mechanism arrow attached to a structure in a table cell stays at
 Fixed: Files: a ChemDraw attachment point whose atoms can't be found is no longer deleted from the file on saving.
 Fixed: Files: reagent text that ChemDraw saved as a lone label stays in its reaction step's list of reagents.
 Fixed: Files: a CDXML file with a damaged curved-arrow setting opens instead of failing.
+Fixed: Files: a reaction whose reactant and product were chosen by hand keeps them after its structures trade places between table cells, or one is moved out of the table.
+Fixed: Files: an atom drawn in a file with an unread ChemDraw attachment point can no longer become part of it, and the point goes once its atoms are deleted.
+Fixed: Files: an icon with holes keeps its fill and takes a new outline color when its outline is changed in ChemDraw.

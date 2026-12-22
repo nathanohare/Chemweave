@@ -148,6 +148,8 @@ const CURVE_PARTS = 8;
  */
 function arrowCurve(a: Arrow, box: Box): [number, number][] {
   const pts = arrowPoints(a, 96);
+  // (an elbow that ends where it starts is one point)
+  if (pts.length < 2) return [];
   if (pointsBack(a)) pts.reverse();
   const at = [0];
   for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));

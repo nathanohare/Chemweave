@@ -304,6 +304,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     ordOf.set(el, i);
     const v = Number(el.getAttribute('id'));
     if (isFileId(v) && v > maxId) maxId = v;
+    // (an attachment point can name an atom the file hasn't got: a new one must not take that id)
+    if (el.nodeName === 'n') for (const x of (el.getAttribute('Attachments') ?? '').split(/\s+/)) if (x && isFileId(Number(x)) && Number(x) > maxId) maxId = Number(x);
   }
   const ord = new Map<string, number>();
   /** A structure in a table cell is read from a copy: each copied element's original, and what each read from one became. */
@@ -1661,12 +1663,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
    * their look). False for a shape that is only a fill (a ring's) and has lost it: its curves are read instead.
    */
   const curvesRestyled = (s: Partial<Shape>, seen: { curves?: unknown; fill?: unknown; line?: unknown } | undefined, g: Element): boolean => {
-    const was = (v: unknown) => (Array.isArray(v) && Number.isInteger(v[0]) && typeof v[1] === 'string' ? { at: v[0] as number, hex: v[1].toLowerCase(), bits: Number(v[2]) || 0, width: typeof v[3] === 'string' ? Number(v[3]) : NaN } : null);
+    const was = (v: unknown) => (Array.isArray(v) && Number.isInteger(v[0]) && typeof v[1] === 'string' ? { at: v[0] as number, hex: v[1].toLowerCase(), bits: typeof v[2] === 'number' && v[2] > 0 ? v[2] : 0, width: typeof v[3] === 'string' ? Number(v[3]) : NaN } : null);
     const fill = was(seen?.fill), line = was(seen?.line);
     if (!fill && !line) return true;
     const curves = Array.from(g.getElementsByTagName('curve'));
     const type = (c: Element) => num(c, 'CurveType', 0);
-    const fills = (c: Element) => !!(type(c) & (128 | 256)) || ['Solid', 'Shaded'].includes(c.getAttribute('FillType') ?? '');
+    // (ChemDraw goes by FillType, whatever the CurveType bits still say)
+    const fills = (c: Element) => { const f = c.getAttribute('FillType'); return f ? f !== 'None' && f !== 'Unspecified' : !!(type(c) & (128 | 256)); };
     const hexOf = (c: Element) => (color(c) ?? '#000000').toLowerCase();
     const alike = (c: Element, d: Element) => {
       const p = pts(c.getAttribute('CurvePoints')), q = pts(d.getAttribute('CurvePoints'));
@@ -1697,7 +1700,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // (a weight that is only the document's, said out loud on saving, is none of its own)
       const w = Number(outline.getAttribute('LineWidth') ?? NaN), given = w > 0 && Number.isFinite(w), near = (v: number) => Math.abs(w - v) < 1e-3;
       const own = given && (Number.isFinite(line.width) ? !near(line.width) : !near(st.lineWidth) && !(now & 4 && near(st.boldWidth)));
-      if ((now & 4) !== (line.bits & 4) || own) { drop('bold', 'lineWidth'); if (own) { if (!near(st.lineWidth)) s.lineWidth = w; } else if (now & 4) s.bold = true; }
+      // (and its own weight taken off there, the document's again)
+      const reset = !given && Number.isFinite(line.width);
+      if ((now & 4) !== (line.bits & 4) || own || reset) { drop('bold', 'lineWidth'); if (own) { if (!near(st.lineWidth)) s.lineWidth = w; } else if (now & 4) s.bold = true; }
     }
     return true;
   };

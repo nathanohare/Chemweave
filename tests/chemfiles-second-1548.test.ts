@@ -135,6 +135,14 @@ describe('figures made on the command line', () => {
     expect(records).toHaveLength(2);
     expect(records[0]).toMatch(/^ethane\n[^]*> <Note>\nkept\n/);
     expect(records[1]).not.toContain('<Note>');
+    // (its chiral flag, 1 on the counts line, stays the record's own, and its atoms keep their order; BIOVIA CTfile Formats)
+    const flagged = 'bromochlorofluoromethanol\n\n\n  5  4  0  0  1  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\n    1.5000    0.0000    0.0000 O   0  0\n   -1.5000    0.0000    0.0000 F   0  0\n    0.0000    1.5000    0.0000 Cl  0  0\n    0.0000   -1.5000    0.0000 Br  0  0\n  1  2  1  1\n  1  3  1  0\n  1  4  1  0\n  1  5  1  0\nM  END\n';
+    writeFileSync(at('flag.sdf'), `${flagged}> <Note>\nkept\n\n$$$$\n`);
+    const said = JSON.stringify(await put('flag.sdf', 'flag-out.sdf'));
+    expect(said).not.toContain('could not be kept');
+    const two = readFileSync(at('flag-out.sdf'), 'utf8').split('$$$$\n').filter(Boolean).map((r) => r.split('\n'));
+    expect(two[0].slice(4, 9).map((l) => l.trim().split(/\s+/)[3])).toEqual(['C', 'O', 'F', 'Cl', 'Br']);
+    expect(two.map((r) => Number(r[3].slice(12, 15)))).toEqual([1, 0]);
   }, 60_000);
 
   it('draw does not write a binary file to a terminal', async () => {
@@ -213,6 +221,9 @@ describe('a ChemDraw file', () => {
     // (2 is the file's bold line, 1 its plain one)
     expect(after((_, line) => line.setAttribute('LineWidth', '2')).lineWidth).toBe(2);
     expect(after((_, line) => line.setAttribute('LineWidth', '1')).lineWidth ?? 1).toBe(1);
+    expect(after((_, line) => line.removeAttribute('LineWidth')).lineWidth ?? 1).toBe(1);
+    // (ChemDraw goes by FillType, whatever CurveType still says)
+    expect(after((fill) => fill.setAttribute('FillType', 'None'))).toMatchObject({ filled: false });
   });
 
   it('keeps an arrow pinned to a structure in a table cell', () => {
@@ -228,6 +239,39 @@ describe('a ChemDraw file', () => {
     const back = read(xml);
     const pin = [...back.arrows.values()][0].pin;
     expect(pin?.tail && back.atoms.get(pin.tail.ref[0])?.z).toBe(8);
+  });
+
+  it('keeps a reaction set by hand the right way round when its structures trade table cells, or one leaves the table', () => {
+    const d = new Doc();
+    d.edit('Table', () => { d.addShape({ kind: 'table', x1: 20, y1: 20, x2: 20, y2: 20, table: emptyTable(2, 2, 100) } as Omit<Shape, 'id'>); });
+    const t = [...d.shapes.values()][0];
+    // (methanol and methylamine)
+    const put = (col: number, z: number) => { const a = d.addAtom(t.x1 + 100 * col + 30, t.y1 + 12, z).id; d.addBond(a, d.addAtom(t.x1 + 100 * col + 50, t.y1 + 12, 6).id); return a; };
+    d.edit('Draw', () => { const o = put(0, 8), n = put(1, 7); d.addArrow({ ...ARROW, tail: { x: 100, y: 200 }, head: { x: 200, y: 200 }, step: { reactants: [`a${o}`], products: [`a${n}`], above: [], below: [], manual: true } } as Omit<Arrow, 'id'>); });
+    const roles = (doc: Doc) => { const s = [...doc.arrows.values()][0].step; const of = (l?: string[]) => (l ?? []).map((r) => [...doc.fragmentOf(Number(r.slice(1)))].map((i) => doc.atoms.get(i)!.z).find((z) => z !== 6)); return [of(s?.reactants), of(s?.products)]; };
+    const one = (doc: Doc, z: number) => new Set(doc.fragmentOf([...doc.atoms.values()].find((a) => a.z === z)!.id));
+    const saved = writeCdxml(d);
+    expect(roles(read(saved))).toEqual([[8], [7]]);
+    const swapped = read(saved);
+    swapped.edit('Swap', () => { const o = one(swapped, 8), n = one(swapped, 7); swapped.moveAtoms(o, 100, 0); swapped.moveAtoms(n, -100, 0); });
+    const once = again(swapped);
+    expect(roles(once)).toEqual([[8], [7]]);
+    expect([...one(once, 8)].every((i) => once.atoms.get(i)!.x > 110)).toBe(true);
+    const out = read(saved);
+    out.edit('Out', () => { out.moveAtoms(one(out, 8), 0, 150); });
+    expect(roles(again(out))).toEqual([[8], [7]]);
+  });
+
+  it('gives a new atom no id an attachment point names, and drops the point once its atoms are deleted', () => {
+    const src = file('<fragment id="2"><n id="5" p="100 100"/><n id="6" p="130 100"/><n id="9" p="115 80" NodeType="MultiAttachment" Attachments="5 13"/><n id="10" p="115 50" Element="26"/><b id="11" B="5" E="6"/><b id="12" B="9" E="10"/></fragment>');
+    const d = read(src);
+    d.edit('Draw', () => { d.addAtom(200, 100, 8); });
+    const ids = [...new DOMParser().parseFromString(writeCdxml(d), 'application/xml').querySelectorAll('[id]')].map((e) => e.getAttribute('id'));
+    expect(ids).not.toContain('13');
+    d.edit('Delete', () => { for (const id of [5, 10]) d.removeAtom(id); });
+    const xml = writeCdxml(d);
+    expect(xml).not.toContain('MultiAttachment');
+    expect(xml).not.toMatch(/ (?:B|E)="(?:5|9|10)"/);
   });
 
   it('keeps an attachment point whose atoms it can\'t find', () => {
@@ -247,6 +291,26 @@ describe('a ChemDraw file', () => {
     // (a step may name the label's node instead)
     const node = read(src.replace('AboveArrow="40"', 'AboveArrow="41"'));
     expect([...node.arrows.values()][0].step!.above).toEqual([`c${text.id}`]);
+  });
+
+  it('opens with a shape whose settings hold something that is no number', () => {
+    const xml = writeCdxml(shape({ kind: 'geo', geo: 'star5', filled: true, fillColor: '#ff0000', color: '#000000' } as Partial<Shape>));
+    const bad = xml.replace(/(&quot;line&quot;:\[\d+,&quot;#000000&quot;),\d+/, '$1,{&quot;toString&quot;:1,&quot;valueOf&quot;:1}');
+    expect(bad).not.toBe(xml);
+    expect(read(bad).shapes.size).toBe(1);
+  });
+
+  it('takes the outer line of an icon with holes for its outline', async () => {
+    await (await import('../src/design/icons')).loadIcons();
+    const xml = writeCdxml(shape({ kind: 'geo', geo: 'icon:alert-circle', filled: true, fillColor: '#ff0000', color: '#000000', lineWidth: 1.5 } as Partial<Shape>));
+    const x = new DOMParser().parseFromString(xml, 'application/xml'), curves = [...x.querySelectorAll('curve')];
+    const wide = (c: Element) => { const b = c.getAttribute('BoundingBox')!.split(' ').map(Number); return Math.abs(b[2] - b[0]); };
+    const lines = curves.filter((c) => !c.hasAttribute('FillType')), outer = lines.reduce((m, c) => (wide(c) > wide(m) ? c : m));
+    const table = x.querySelector('colortable')!, blue = x.createElement('color');
+    for (const [k, v] of [['r', '0'], ['g', '0'], ['b', '1']]) blue.setAttribute(k, v);
+    table.appendChild(blue);
+    outer.setAttribute('color', String(table.children.length + 1));
+    expect([...read(new XMLSerializer().serializeToString(x)).shapes.values()][0].color).toBe('#0000ff');
   });
 
   it('opens with a curved arrow whose settings are damaged', () => {

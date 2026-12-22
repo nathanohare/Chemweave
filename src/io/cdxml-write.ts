@@ -2517,7 +2517,12 @@ class CdxmlWriter {
     const own = s.lineWidth !== undefined && s.lineWidth > 0 && s.lineWidth !== lw && !ringPts ? f2(s.lineWidth) : null;
     let count = 0;
     const curves = (steps: GeoStep[], type: string, color: string | undefined, main = false) => {
-      for (const c of chemDrawCurves(turnSteps(moveSteps(steps, b.x1, b.y1), mid, turn))) {
+      const all = chemDrawCurves(turnSteps(moveSteps(steps, b.x1, b.y1), mid, turn));
+      // (the outline that stands for all of them is the outer one, not a hole's)
+      const area = (c: (typeof all)[number]) => { const xs = c.points.map((p) => p.x), ys = c.points.map((p) => p.y); return (maxOf(xs) - minOf(xs)) * (maxOf(ys) - minOf(ys)); };
+      let outer = all[0], most = all.length > 1 && main ? area(outer) : 0;
+      if (main) for (const c of all.slice(1)) { const a = area(c); if (a > most) { outer = c; most = a; } }
+      for (const c of all) {
         const closed = c.closed && type !== 'open';
         // CurveType's bits (to be checked in ChemDraw): closed 1, dashed 2, bold 4, filled 128
         const kinds = (closed ? 1 : 0) | (type !== 'fill' && s.dashed ? 2 : 0) | (type !== 'fill' && width > 1.75 * lw ? 4 : 0) | (type === 'fill' ? 128 : 0);
@@ -2531,7 +2536,7 @@ class CdxmlWriter {
         }));
         const seen = (color ?? '#000000').toLowerCase();
         if (main && type === 'fill') looks.fill ??= [count, seen];
-        else if (main) looks.line ??= [count, seen, kinds, own];
+        else if (main && c === outer) looks.line ??= [count, seen, kinds, own];
         count++;
       }
     };
@@ -3131,7 +3136,11 @@ class CdxmlWriter {
         const had = new Set([...st.reactants, ...st.products]), has = new Set([...now.reactants, ...now.products]);
         return [...had].every((x) => has.has(x)) && [...has].some((x) => !had.has(x));
       };
-      if (old && o && r.step && deepEqual(r.step, withoutGoneParts(o.step, doc)) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
+      if (old && o && r.step && deepEqual(r.step, withoutGoneParts(o.step, doc)) && !grew(r.step)) {
+        // (a structure of a table cell written again is a new fragment, and the id it had goes to the one now in that
+        // cell: the step names it anew, and raiseTableFigures gives the ids back)
+        if (this.namesCellStructure(old)) { this.fillStep(old, r.step, e); continue; }
+        this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
       if (!isStep(roles) && !r.step) {
@@ -3222,6 +3231,14 @@ class CdxmlWriter {
       case 's': return this.doc.shapes.has(id) ? this.source('s', id, TAGGED_SHAPE_ELEMENTS)?.getAttribute('id') ?? String(id) : null;
     }
     return null;
+  }
+
+  /** Does a step from the file name a structure that was in a table cell now written again (cellFrags)? */
+  private namesCellStructure(st: Element): boolean {
+    if (!this.cellFrags.size) return false;
+    const was = new Set([...this.cellFrags.values()].flat().map((f) => f.getAttribute('id')));
+    return ['ReactionStepReactants', 'ReactionStepProducts', 'ReactionStepPlusses', 'ReactionStepObjectsAboveArrow', 'ReactionStepObjectsBelowArrow']
+      .some((k) => (st.getAttribute(k) ?? '').split(/\s+/).some((x) => x && was.has(x)));
   }
 
   private fillStep(st: Element, roles: StepRoles, arrow: Element): void {
@@ -3738,8 +3755,27 @@ class CdxmlWriter {
     for (const s of doc.shapes.values()) put(elOf('s', s.id), named(shapeMore(s, ref), s));
   }
 
+  /**
+   * An attachment point kept as the file had it (its atoms weren't all found on reading) names no atom deleted since,
+   * and goes, with its bonds, once the last it named is deleted; so does its bond to an atom deleted since.
+   */
+  private dropGoneAttachments(): void {
+    const had = new Set(this.all.filter((e) => e.nodeName === 'n').map((e) => e.getAttribute('id')));
+    const nodes = descendants(this.root).filter((e) => e.nodeName === 'n');
+    const here = new Set(nodes.map((e) => e.getAttribute('id')));
+    for (const n of nodes) {
+      const ids = (n.getAttribute('Attachments') ?? '').split(/\s+/).filter(Boolean);
+      const left = ids.filter((x) => here.has(x) || !had.has(x));
+      if (left.length === ids.length) continue;
+      if (left.some((x) => here.has(x))) n.setAttribute('Attachments', left.join(' '));
+      else { here.delete(n.getAttribute('id')); n.parentNode?.removeChild(n); }
+    }
+    for (const b of descendants(this.root)) if (b.nodeName === 'b' && ['B', 'E'].some((k) => { const x = b.getAttribute(k); return x !== null && had.has(x) && !here.has(x); })) b.parentNode?.removeChild(b);
+  }
+
   private cleanUp(): void {
     if (!this.changed) return;
+    this.dropGoneAttachments();
     const all = descendants(this.root);
     const named = (name: string) => all.filter((e) => e.nodeName === name);
     const refs = named('step').length + named('represent').length + named('crossingbond').length + named('chemicalproperty').length + named('bracketedgroup').length;

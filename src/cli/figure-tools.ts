@@ -61,10 +61,13 @@ async function addTo(d: Drawing, type: FigureType, settings: Args): Promise<Adde
   const had = new Set(d.doc.atoms.keys());
   if (!had.size || !d.record || (type !== 'newman' && type !== 'torsion')) return addFigure(d.doc, type, settings);
   // (the record as it is, for SD and SMILES files, which hold one record for each compound)
-  const record: Drawing = { ...d, doc: structureDoc(d.doc.contents(), d.doc.style) };
+  const before = structureDoc(d.doc.contents(), d.doc.style), shapes = new Set(d.doc.shapes.keys());
+  // (numbered by its own copy too: the drawing gets the figure's atoms)
+  const record: Drawing = { ...d, doc: before, ...(d.numbered?.doc === d.doc ? { numbered: { ...d.numbered, doc: before } } : {}) };
   const added = await addFigure(d.doc, type, settings);
   const doc = structureDoc(d.doc.contents(), d.doc.style);
-  doc.bulk(() => { for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
+  // (nor the first compound's chiral flag, which would be taken for this one's)
+  doc.bulk(() => { for (const id of shapes) if (doc.shapes.has(id)) doc.removeShape(id); for (const id of [...figureAtoms(doc), ...had]) if (doc.atoms.has(id)) doc.removeAtom(id); });
   for (const k of ['record', 'fields', 'numbered', 'numbering'] as const) delete d[k];
   d.each = doc.atoms.size ? [record, { name: `${type === 'newman' ? 'Newman projection' : 'Torsion chart'} structure`, doc, record: true }] : [record];
   return added;
