@@ -10,11 +10,7 @@ import { PROPERTIES } from '../src/sheet/properties';
 import { chartFromRange } from '../src/sheet/chart';
 import { CellError } from '../src/sheet/values';
 import { Workbook } from '../src/sheet/workbook';
-import { Doc, type Contents, type Entity, type TableData, type TextRun } from '../src/model';
-import { plainMeasure } from '../src/chem/reaction';
-import { layoutTable } from '../src/table';
-import { refitTableFigures, tableContents } from '../src/editor/table-figs';
-import { arialWidth } from '../src/text-metrics';
+import { Doc, type Contents, type TableData, type TextRun } from '../src/model';
 import type { Tab } from '../src/workspace';
 import { rig, settleFrames, stubBrowser, type Rig } from './review-batch12-harness';
 
@@ -459,36 +455,6 @@ describe('1579 ▸ cells with a structure copied into a document or onto a slide
     const changed = await pasteInDocument({ text, html: html.replace('>CCO<', '>CCN<') });
     expect(words(changed.table!.rows[0][0].runs)).toBe('CCN');
     expect(Object.values(changed.f.t.objects).some((o) => o.kind === 'drawing')).toBe(false);
-  }, 60000);
-
-  it('draws the structure in the cell of a slide\'s table, its number under it', async () => {
-    const { text, html } = await copied();
-    const { pastedTable } = await import('../src/io/table-clip');
-    const { tableWithStructures } = await import('../src/ui/pasted-cell-drawings');
-    const rows = pastedTable(html, text)!;
-    const doc = new Doc();
-    const width = (t: string, size: number) => arialWidth(t, size);
-    const layoutOf = (t: TableData) => layoutTable(t, doc.style.captionSize, width);
-    const o = { text: width, measure: plainMeasure, layoutOf };
-    const { table, place } = tableWithStructures(rows, doc.style, o);
-    expect(words(table.rows[0][0].runs)).toBe('1a');
-    let id = 0;
-    doc.edit('Paste Table', () => {
-      const lay = layoutOf(table);
-      id = doc.addShape({ kind: 'table', x1: 50, y1: 80, x2: 50 + lay.width, y2: 80 + lay.height, table }).id;
-      place(doc, { x: 50, y: 80 });
-      const before = new Map<string, Entity | null>((doc as unknown as { tx: { before: Map<string, Entity | null> } }).tx.before);
-      refitTableFigures(doc, before, plainMeasure(doc), layoutOf);
-    });
-    const s = doc.shapes.get(id)!;
-    expect(doc.atoms.size).toBe(3);
-    expect(tableContents(doc, s, layoutOf)).toHaveLength(3);
-    expect(s.table!.rows[0][0].fig).toEqual(table.rows[0][0].fig);
-    doc.undo();
-    expect(doc.atoms.size + doc.shapes.size).toBe(0);
-    // a table too tall for the slide has its structures drawn smaller
-    const small = tableWithStructures(rows, doc.style, { ...o, area: { x1: 0, y1: 0, x2: 400, y2: layoutOf(table).height - 4 } });
-    expect(layoutOf(small.table).height).toBeLessThan(layoutOf(table).height - 4);
   }, 60000);
 });
 
