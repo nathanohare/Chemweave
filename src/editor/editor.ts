@@ -76,9 +76,9 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
-import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
-import { arrowFromPair, drawPairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairsMissing } from '../chem/lone-pairs';
+import { arrowFromPair, drawPairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
@@ -3813,9 +3813,11 @@ export class Editor {
       ...rest, ...(push.bez ? { sweep: 0, bez: push.bez, ...(push.ellipse ? { ellipse: push.ellipse } : {}) } : { sweep: Math.abs(push.sweep) }),
       ...(push.small ? { headLength: lw * SMALL_HEAD.length, headWidth: lw * SMALL_HEAD.width } : {}),
     };
+    const m = this.measure(), loose = new Set([...this.doc.shapes.values()].filter((s) => isLonePair(s) && Math.min(dist({ x: s.x1, y: s.y1 }, push.tail), dist({ x: s.x1, y: s.y1 }, push.head)) < 3 * this.doc.style.bondLength && pairMoves(this.doc, m, s)).map((s) => s.id));
     this.addPairOf(push);
     const pin = pushPins(this.doc, push);
     const made = this.addArrow(push.tail, push.head, { ...look, ...(pin ? { pin } : {}) }, push.bez ? 1 : Math.sign(push.sweep));
+    if (loose.size) pairsClearOf(this.doc, m, made, loose);
     this.chargesByArrows([made.id]);
     return made;
   }
@@ -3908,7 +3910,7 @@ export class Editor {
     };
     const ghosts = (id: number): Vec[] => {
       const key = `${doc.version}|${id}|${smart}|${doc.style.labelSize}`;
-      if (this.ghostKept?.key !== key) this.ghostKept = { key, dirs: smart ? morePairs(doc, m, id, 1).dirs : pairDirs(doc, m, id, pairsMissing(doc, id), pairsOn(doc, id).filter(isLonePair).map((s) => norm(sub({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, doc.atoms.get(id)!)))) };
+      if (this.ghostKept?.key !== key) this.ghostKept = { key, dirs: smart ? morePairs(doc, m, id, 1).dirs : pairDirs(doc, m, id, pairsMissing(doc, id), pairsOn(doc, id).filter(isLonePair).map((s) => pairWay(doc, m, id, s))) };
       return this.ghostKept.dirs;
     };
     const place = (id: number, way: Vec, dot = false) => symbolAt(doc, m, id, way, dot ? DOT_SIZE : PAIR_SIZE);

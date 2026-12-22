@@ -25,7 +25,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -1989,6 +1989,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       // a label the file lets run its own way (the node has no LabelDisplay) that runs the way this
       // program would run it by itself is automatic, so it turns again when the structure changes:
       // the justification is then only where the text sat when it was saved
+      // (H3O⁺ is always written with its direction, which is this program's own too)
+      if (atom.fixedDir && atom.just === 'left' && !doc.degree(atom.id)) {
+        const spec = labelSpec(atom.z, atom.label, atom.charge, atom.isotope, 0, 0, !atom.hideCharge, !!atom.showCarbon);
+        if (spec && hydronium(spec, 0)) { atom.just = 'auto'; atom.fixedDir = undefined; }
+      }
       if (!atom.fixedDir && !atom.stacked && !atom.centred && (atom.just === 'left' || atom.just === 'right')) {
         // (one letter is written the same whichever way it runs: the file can't say which)
         if ([...text].length <= 1) atom.just = 'auto';

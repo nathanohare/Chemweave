@@ -9,7 +9,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Doc, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
-import { isLonePair, pairsOn, pushArrow, symbolAt } from '../src/chem/mechanism';
+import { isLonePair, pairsOn, pairWay, pushArrow, symbolAt } from '../src/chem/mechanism';
 import { drawPairs, makeRoomForPair, pairCount, pairDirs, pairsMissing } from '../src/chem/lone-pairs';
 import { chargesByAtoms } from '../src/chem/charge-signs';
 import { atomWarnings } from '../src/chem/warnings';
@@ -49,9 +49,11 @@ const pairs = (doc: Doc, id: number) => pairsOn(doc, id).filter(isLonePair);
 const way = (doc: Doc, id: number, s: Shape) => { const a = doc.atoms.get(id)!; return deg({ x: mid(s).x - a.x, y: mid(s).y - a.y }); };
 
 describe('standard orientation', () => {
-  it('puts two pairs 120° apart in the middle of the open side: a carbonyl oxygen, an ether', () => {
+  it('puts two pairs in the middle of the open side, 120° apart on an sp2 atom and 109° on an sp3 one: a carbonyl oxygen, an ether', () => {
     expect(ways(center(8, [90], {}, 2))).toEqual([210, 330]);
-    expect(ways(center(8, [30, 150]))).toEqual([210, 330]);
+    const [a, b] = ways(center(8, [30, 150]));
+    expect(b - a).toBeCloseTo(109, -0.5);
+    expect((a + b) / 2).toBeCloseTo(270, -0.5);
   });
 
   it('puts three pairs 90° apart: an alkoxide', () => {
@@ -67,12 +69,31 @@ describe('standard orientation', () => {
   });
 
   it('puts a pair on its own squarely on a side of the letter that is open, not in the middle of the space', () => {
-    // pyridine's nitrogen at the lower left of its ring: the middle of the space is at 150°
-    expect(ways(center(7, [270, 30], {}, 2))).toEqual([180]);
     // trimethylamine, one methyl straight up: straight down
     expect(ways(center(7, [270, 30, 150]))).toEqual([90]);
-    // a nitrile's, off a bond at a slant
-    expect(ways(center(7, [150], {}, 3))).toEqual([0]);
+  });
+
+  it('puts the pair of an sp2 or sp nitrogen where the orbital points: 120° from pyridine\'s two bonds, straight on from a nitrile\'s', () => {
+    // (hybridization and geometry: IUPAC Gold Book, "hybridization")
+    expect(ways(center(7, [270, 30], {}, 2))).toEqual([150]);
+    expect(ways(center(7, [30, 150], {}, 2))).toEqual([270]);
+    expect(ways(center(7, [150], {}, 3))).toEqual([330]);
+  });
+
+  it('draws a pair within a few degrees of level or upright exactly so, and the two OH of a mirror image alike', () => {
+    expect(ways(center(7, [36, 156], {}, 2))).toEqual([270]);
+    const [left, right] = [center(8, [30.2]), center(8, [149.8])].map((x) => ways(x));
+    expect(left).toEqual([90, 270]);
+    expect(right).toEqual([90, 270]);
+  });
+
+  it('centers the pairs of a two-letter symbol on the symbol, not on the letter its bond goes to', () => {
+    const x = center(17, [330]), b = x.m.atomBoxes(x.doc.atoms.get(x.id)!)[0], c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    x.doc.edit('pairs', () => { drawPairs(x.doc, x.m, x.id, 3); });
+    const got = pairs(x.doc, x.id).map((s) => deg({ x: mid(s).x - c.x, y: mid(s).y - c.y })).sort((p, q) => p - q);
+    expect(got).toEqual([60, 150, 240]);
+    // (and Show/Hide Lone Pairs still knows them for its own)
+    expect(pairsMissing(x.doc, x.id)).toBe(0);
   });
 
   it('puts the pairs of OH and NH2 about the O or N, off the hydrogens', () => {
@@ -281,7 +302,8 @@ it('an arrow starts from the pair that faces where it goes, not one round to the
   });
   const push = pushArrow(doc, m, { kind: 'atom', id: x.nu }, { kind: 'atom', id: x.c }, { addPair: true })!;
   expect(push.start.kind).toBe('pair');
-  expect(way(doc, x.nu, doc.shapes.get((push.start as { id: number }).id)!)).toBe(270);
+  const u = pairWay(doc, m, x.nu, doc.shapes.get((push.start as { id: number }).id)!);
+  expect(deg(u)).toBe(270);
 });
 
 describe('Show/Hide Lone Pairs', () => {

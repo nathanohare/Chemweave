@@ -912,6 +912,10 @@ export function fitStacked<T extends { stacked?: 'up' | 'down' }>(spec: T, bondD
   return toward > 0.25 ? { ...spec, stacked: spec.stacked === 'up' ? 'down' : 'up' } : spec;
 }
 
+/** Hydronium on its own (and its sulfur and selenium likes): written H3O⁺, not OH3⁺, so the charge is by the O. */
+export const hydronium = (spec: LabelSpec, bonds: number): boolean =>
+  !bonds && spec.hCount === 3 && spec.tokens.length === 1 && spec.tokens[0].count === 1 && ['O', 'S', 'Se'].includes(spec.tokens[0].text);
+
 /**
  * Which way a label runs from its atom: to the right (OH), to the left (HO), or with the
  * H stacked above or below (the NH of a ring).
@@ -929,6 +933,7 @@ export function labelDir(spec: LabelSpec, bondDirs: { x: number; y: number }[], 
   if (just === 'left') return 'left';
   if (just === 'right') return 'right';
   spec = typedH(spec);
+  if (hydronium(spec, bondDirs.length)) return 'left';
   let sx = 0, sy = 0;
   for (const d of bondDirs) { sx += d.x; sy += d.y; }
   const EPS = 1e-3; // saved coordinates are rounded, so smaller differences mean nothing
