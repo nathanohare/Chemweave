@@ -3378,7 +3378,8 @@ function isoSerial(v: string): number {
   const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
   // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
   const n = ms / 86400000 + 25569;
-  return n < 61 ? n - 1 : n;
+  // (a time of day alone is a date cell on the base date, 1899-12-30: 0.25 for 06:00, below day 1 and so not counted down)
+  return n >= 1 && n < 61 ? n - 1 : n;
 }
 
 /**

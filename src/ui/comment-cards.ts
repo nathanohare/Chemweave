@@ -122,8 +122,10 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
   box.addEventListener('blur', (e) => { if ((e.relatedTarget as HTMLElement | null)?.closest?.('.cmt-mentions')) return; finish(true); });
   // (the file keys, Ctrl+S, take what is typed first)
   box.addEventListener('change', () => finish(true));
-  // keys typed here are the comment's, not the page's
-  for (const ev of ['keyup', 'keypress', 'paste', 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
+  // keys typed here are the comment's, not the page's (a paste into the plain text area goes on to the
+  // window, which leaves it to the box, but in the Windows app types in a copied drawing's SMILES; the
+  // rich text box does that itself)
+  for (const ev of ['keyup', 'keypress', ...(rich ? ['paste'] as const : []), 'copy', 'cut'] as const) box.addEventListener(ev, (e) => e.stopPropagation());
   return { el: box, focus };
 }
 

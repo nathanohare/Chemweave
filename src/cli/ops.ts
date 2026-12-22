@@ -738,13 +738,16 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   // (pictures measure text in the fonts the PNG is drawn in, whatever the format: Node has no browser to measure with; png-fonts.ts)
   // (pictures with picture corrections, which the command line can't work in, having no browser to
   // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
-  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
-  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  // keeps the part hidden out of any file; the others are drawn as they are, without the corrections.
+  // A hidden picture isn't drawn at all, so nothing of it is missing: as the renderer's sortedShapes)
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx) && !s.hidden && !s.ole?.hidden);
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
   const plural = (n: number, one: string, many: string) => `${n} picture${n === 1 ? ` ${one}` : `s ${many}`}`;
+  // (for every format drawn from recordPicture; the note on the corrections only where a picture is really drawn)
+  const fxLeftOut = (): string[] => (fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []);
   const fxNotes = (): string[] => [
-    ...(fxHidden ? [`${plural(fxHidden, 'cut to a shape, with a color made see-through or its background removed was', 'cut to a shape, with a color made see-through or their background removed were')} left out, as the command line can't work that in: export it from the app`] : []),
+    ...fxLeftOut(),
     ...(fxPlain ? [`${plural(fxPlain, 'was', 'were')} drawn without ${fxPlain === 1 ? 'its' : 'their'} picture corrections (brightness, contrast, recoloring), which the command line can't work in: export it from the app`] : []),
   ];
   const picture = () => {
@@ -790,8 +793,8 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // (a dpi with decimals is made to the nearest whole one: that is not "too big")
       return { data: r.png, notes: [...fxNotes(), ...(r.dpi < Math.round(want) ? [`made at ${r.dpi} dpi, since the drawing is too big for ${want} dpi`] : []), ...r.notes] };
     }
-    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: pictureNote(p, 'left out of the EMF file, which holds the lines and text only') }; }
-    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: pictureNote(p, 'drawn as gray boxes in the PDF file') }; }
+    case 'emf': { const p = picture(); return { data: pictureEmf(p), notes: [...fxLeftOut(), ...pictureNote(p, 'left out of the EMF file, which holds the lines and text only')] }; }
+    case 'pdf': { const p = picture(); return { data: await pdfOf(p, d.name), notes: [...fxLeftOut(), ...pictureNote(p, 'drawn as gray boxes in the PDF file')] }; }
     case 'pptx': case 'docx': return writeOffice(d, format, { chemdrawObjects: o.chemdrawObjects });
   }
 }
