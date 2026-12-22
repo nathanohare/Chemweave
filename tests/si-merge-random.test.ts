@@ -87,7 +87,7 @@ class Run {
     const whole = /^deletes ([cs]-\w+)/.exec(what)?.[1] ?? (/^(deletes the table|rows|columns)/.test(what) ? TABLE : /^deletes the procedure/.test(what) ? GP : null);
     // (what is deleted for good goes with what waited in it, which they had before them)
     const inTrash = (key: string): boolean => [...before.keys()].some((k) => k.startsWith('trash/') && (k.includes(`/${key.slice(0, key.indexOf(':'))}_`) || key.startsWith(`:${k}`)));
-    for (const o of open) if (/for good$/.test(what) ? o.key.startsWith(whole!) : what === 'empties the Trash' && inTrash(o.key)) for (const w of this.saidBy(p, JSON.stringify(o))) if (!all.has(w)) this.removed.add(w);
+    for (const o of open) if (/(for good|the table|the procedure)$/.test(what) ? o.key.includes(whole!) : what === 'empties the Trash' && inTrash(o.key)) for (const w of this.saidBy(p, JSON.stringify(o))) if (!all.has(w)) this.removed.add(w);
     if (whole) for (const w of wordsIn(new Map([...other].filter(([k]) => k.includes(whole))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);

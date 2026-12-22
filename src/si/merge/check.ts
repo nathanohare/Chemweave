@@ -88,8 +88,9 @@ export function lostIn(s: State, who: string | null = null): string[] {
   const copies = new Set(s.groups.flatMap((g) => (g.contested ? g.with : [])));
   /** Whether someone who had seen `e` deleted, or put something else in place of, one of these. `mine`: for them (a deletion that waits is one only for who made it; a row's that came first is one for all, and what others typed in it waits). */
   const wasSeen = (e: Entry | null, key: string, gone: (v: Ver) => boolean, mine: boolean): boolean => s.versions(key).some((v) => !!v.entry && !v.undo && gone(v) && (!v.group?.contested || (mine && v.entry.who === who) || (v.group.kind === 'row' && v.group.since < v.group.first)) && (!e || v.entry === e || since(v.entry, e)));
+  // (one picked in a decision says what the one it was picked from said: who had seen that one had seen it)
   const isDeleted = (v: Ver, mine: boolean): boolean => {
-    const { reg, entry: e } = v, none = (x: Ver): boolean => x.value === null;
+    const { reg } = v, e = v.origin.entry, none = (x: Ver): boolean => x.value === null;
     if (reg.file) {
       const text = reg.type === 'para' ? 'text' : 'json';
       if (reg.type !== 'file' && wasSeen(e, `${reg.file}@file`, (x) => x.value !== text, mine)) return true;
@@ -128,7 +129,7 @@ export function lostIn(s: State, who: string | null = null): string[] {
     const file = fileKeyOf(key);
     if (text === null || !file || s.items.get(key)?.value === text || said(text, kind !== 'text', file === REFS).every((x) => isIn(x, all.in(file)))) continue;
     const l = [...s.regs()].flatMap((k) => s.versions(k)[0]).filter((v) => v.reg.file === file);
-    if (l.some((v) => s.versions(v.key).some((x) => x.entry && since(x.entry, e))) || (l[0] && isDeleted({ ...l[0], entry: e }, false))) continue;
+    if (l.some((v) => s.versions(v.key).some((x) => x.entry && since(x.entry, e))) || (l[0] && isDeleted({ ...l[0], origin: { ...l[0], entry: e } }, false))) continue;
     lost.push(`${key} ${e.id}`);
   }
   return lost;
