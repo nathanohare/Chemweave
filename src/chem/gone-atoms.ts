@@ -12,7 +12,7 @@
 // written. A Smart Scheme's species frames name one atom of each structure in them (chem/smart-scheme.ts),
 // so a gone one is swapped for what is left of its structure, as attached labels are.
 
-import type { Arrow, Bond, Doc, Entity, Frame, MorphStep, StepRoles } from '../model';
+import { mapSpeciesAtoms, type Arrow, type Bond, type Doc, type Entity, type Frame, type MorphStep, type StepRoles } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { moCaptionRoles } from '../design/mo';
 
@@ -396,7 +396,7 @@ function forgetAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>, chang
         }
       }
       if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
-        const frame: Frame = { ...f, atoms, captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
+        const frame: Frame = { ...f, atoms, ...(f.speciesAtoms ? { speciesAtoms: mapSpeciesAtoms(f.speciesAtoms, (id) => (gone.has(id) ? undefined : id)) } : {}), captions: s.plate?.mo ? f.captions : f.captions.filter((id) => !goneLabels.has(id)) };
         doc.updateShape(s.id, { frame });
         changed.add(s.id);
       }

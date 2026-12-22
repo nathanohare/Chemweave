@@ -2,6 +2,7 @@
 // their formatting, arrows, and the common graphics (lines, boxes, circles, brackets,
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
+import { lineStartsIn } from './line-starts';
 import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
@@ -11,6 +12,7 @@ import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -25,6 +27,7 @@ import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { signIsTheTexts } from '../chem/label-own-marks';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -47,6 +50,7 @@ import { freshBox, withoutBook, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { withLevel, type MoLevel } from '../design/mo';
 import { crystalSrc, type PlateData } from '../design/plates';
+import { wholeSize } from '../render/crop';
 import { cdObjectPicture } from './chemdraw-objects';
 import { depthsFromWedges, drawnDepthWedges, drawnHand, keepShapeWedges, shapedRingIn } from '../chem/ring-views';
 import { stereoAnchor, stereoSense } from '../chem/stereo';
@@ -482,7 +486,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -570,9 +574,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         nodeIds.set(n.getAttribute('id') ?? '', id);
         continue;
       }
-      const z = num(n, 'Element', 6);
-      // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const inner = type === 'Fragment' || type === 'Nickname' ? kids(n).find((k) => k.nodeName === 'fragment') : undefined;
+      // (a label's node has no element: with a mass number, it is that of the inner atom with the same one, the ¹⁸O of OMe)
+      const mass = inner && !n.hasAttribute('Element') ? n.getAttribute('Isotope') : null;
+      const marked = mass ? kids(inner!).filter((k) => k.nodeName === 'n' && k.getAttribute('Isotope') === mass) : [];
+      const z = marked.length === 1 ? num(marked[0], 'Element', 6) : num(n, 'Element', 6);
+      // a label's charge may be kept only on an atom of its inner fragment (BF4− as ChemDraw saves it)
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
       const extra: Partial<Atom> = { id, charge, isotope: num(n, 'Isotope', 0) };
@@ -736,7 +743,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         else if (la === 'Left') atom.just = 'right';
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
-        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
+          ? { text: shown, look: labelLookOf(runs, shown), inner: kids(innerEl).filter((k) => k.nodeName === 'n').map((k): [number, number] => [num(k, 'Element', 6), num(k, 'Charge', 0)]) } : undefined;
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -1839,15 +1848,19 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
             } catch { plate = undefined; }
             // (a crop cuts the picture written; one ChemDraw replaced is shown whole)
             if (!trusted) { chart = undefined; math = undefined; plate = undefined; delete extra.crop; }
-            if (plate?.crystal) delete extra.crop;
-            // a crystal structure is drawn again from its data (sharper than ChemDraw's copy of the picture)
-            if (plate?.crystal && pic) { pic.src = crystalSrc(plate.crystal, bb[2] - bb[0], bb[3] - bb[1]); pic.px = { w: Math.round(bb[2] - bb[0]), h: Math.round(bb[3] - bb[1]) }; pic.crop = null; }
+            // a crystal structure is drawn again from its data (sharper than ChemDraw's copy of the picture),
+            // the whole of it at its own size where the box shows a cropped part
+            if (plate?.crystal && pic) {
+              const { w, h } = wholeSize({ x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], crop: extra.crop ?? pic.crop ?? undefined });
+              plate = { ...plate, w, h };
+              pic.src = crystalSrc(plate.crystal!, w, h); pic.px = { w: Math.round(w), h: Math.round(h) };
+            }
             // where ChemDraw draws it among the other objects, and turned as ChemDraw turns it (BoundingBox is the unturned frame)
             const z = num(ch, 'Z', 0);
             const ang = (Number(ch.getAttribute('RotationAngle') ?? NaN) / 65536) % 360;
             const rot = Number.isFinite(ang) && Math.abs(ang) > 1e-3 ? +(ang > 180 ? ang - 360 : ang < -180 ? ang + 360 : ang).toFixed(3) : 0;
             const sh = pic
-              ? doc.addShape({ id: idFor(ch), kind: 'picture', z, ...(rot ? { rot } : {}), x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], src: pic.src, px: pic.px, ...(pic.crop ? { crop: pic.crop } : {}), ...(chart ? { chart } : {}), ...(math ? { math } : {}), ...(fx ? { fx } : {}), ...(alt ? { alt } : {}), ...(plate ? { plate: { ...plate, w: bb[2] - bb[0], h: bb[3] - bb[1] } } : {}), ...extra })
+              ? doc.addShape({ id: idFor(ch), kind: 'picture', z, ...(rot ? { rot } : {}), x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], src: pic.src, px: pic.px, ...(pic.crop ? { crop: pic.crop } : {}), ...(chart ? { chart } : {}), ...(math ? { math } : {}), ...(fx ? { fx } : {}), ...(alt ? { alt } : {}), ...(plate ? { plate } : {}), ...extra })
               // only pictures this program can't show: mark where they sit, and keep them as they are
               : doc.addShape({ id: idFor(ch), kind: 'rect', x1: bb[0], y1: bb[1], x2: bb[2], y2: bb[3], dashed: true, color: '#9aa4b2', picture: true });
             from('s', sh.id, ch);
@@ -1938,7 +1951,20 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
-    for (const { atom, text, hShown, groupName, innerStereo } of pendingLabels) {
+    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of pendingLabels) {
+      let text = bare;
+      // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
+      // would go on the CH2)
+      if (signed && signIsTheTexts(signed.text, bare, atom.charge, doc.valenceSum(atom.id), signed.inner)) {
+        text = signed.text;
+        atom.charge = 0;
+        delete atom.hideCharge;
+        delete atom.supDigits;
+        delete atom.labelMarks;
+        if (signed.look.supDigits !== undefined) atom.supDigits = signed.look.supDigits;
+        if (signed.look.marks) atom.labelMarks = signed.look.marks;
+        if (atom.cdxInner) atom.cdxInner = { ...atom.cdxInner, label: text, charge: 0 };
+      }
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
@@ -2243,7 +2269,7 @@ function readGlueTags(tags: [number, string][], refOf: Map<Element, string>, doc
       const from = glue(v.from), to = glue(v.to);
       if (from) r.from = from;
       if (to) r.to = to;
-      if (v.elbow === true) { r.elbow = true; delete r.bez; }
+      if (v.elbow === true) { if (!r.equilibrium && !r.shaftSpacing) r.elbow = true; delete r.bez; }
     } catch { /* not a connector's */ }
   }
 }
@@ -2385,24 +2411,14 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
  * counted in characters (older ChemDraw) from bytes.
  */
 export function applyLineEnds(runs: TextRun[], ends: number[]): void {
-  const want = new Set(ends);
   const chars: { ch: string; run: number }[] = [];
   runs.forEach((r, k) => { for (const ch of r.text) chars.push({ ch, run: k }); });
-  const breaks: number[] = [];
-  const size = (ch: string) => { const cp = ch.codePointAt(0)!; return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; };
-  // ChemDraw counts LineStarts in bytes of UTF-8; some older files (ChemDraw 21) count characters
-  const byteLen = chars.reduce((n, c) => n + size(c.ch), 0), last = maxOf(ends);
-  const inChars = last === chars.length && last !== byteLen;
-  // (a line that would start past the text's end: offsets that don't fit this text)
-  if (!inChars && maxOf(ends.filter((e) => e < last)) > byteLen) return;
+  const starts = lineStartsIn(chars.map((c) => c.ch), ends);
+  if (!starts) return;
   const hasNewlines = chars.some((c) => c.ch === '\n');
   const word = /[\p{L}\p{N}]/u;
-  let at = 0;
-  chars.forEach((c, i) => {
-    // (never split a word or number where the text already breaks its own lines)
-    if (i > 0 && want.has(at) && !(hasNewlines && word.test(chars[i - 1].ch) && word.test(c.ch))) breaks.push(i);
-    at += inChars ? 1 : size(c.ch);
-  });
+  // (never split a word or number where the text already breaks its own lines)
+  const breaks = starts.filter((i) => !(hasNewlines && word.test(chars[i - 1].ch) && word.test(chars[i].ch)));
   for (let k = breaks.length - 1; k >= 0; k--) {
     const i = breaks[k];
     const prev = chars[i - 1];
@@ -2720,8 +2736,10 @@ const GEO_KINDS: Record<string, 'string' | 'number' | 'boolean'> = {
 function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<Shape> & Record<string, unknown>) | null {
   if (typeof saved !== 'object' || Array.isArray(saved)) return null;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(saved)) {
+  for (const [k, read] of Object.entries(saved)) {
     if (k === 'id') continue;
+    // (what an energy diagram's pathways are measured from is left out when it isn't sound, and the diagram kept)
+    const v = k === 'energy' ? soundEnergyZeros(read) : read;
     if (k === 'smart') {
       const smart = cleanSmart(v);
       if (smart) out.smart = smart;

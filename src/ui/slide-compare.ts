@@ -6,9 +6,11 @@
 import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
-import { compareDecks, matchSlides, stable, type SlideChange, type SlideView } from '../deck/compare';
-import { isFileVersion } from '../deck/other-version';
+import { onStereoWorkedOut } from '../chem/off-screen-stereo';
+import type { Doc } from '../model';
+import { compareDecks, matchSlides, slideTitle, stable, type SlideChange, type SlideView } from '../deck/compare';
 import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
+import { shareHash } from '../long-hash';
 
 export interface SlideCompareHost {
   /** The deck showing now (Accept works only on the deck being compared). */
@@ -32,8 +34,37 @@ export function viewsOf(d: Deck): SlideView[] {
   };
   // (a reference by what it is, not by the id each deck gives it: the same paper cited in both versions is no change;
   // a References slide set to list them all shows the deck's whole list, which Accept brings over with it)
-  const refOf = (id: string): unknown => { const r = d.references.find((x) => x.id === id); if (!r) return id; const { id: _id, ...rest } = r; return rest; };
-  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.map(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, ownItems: s.ownItems } }));
+  // (one deleted from the deck's list since shows nothing on the slide, so it is none)
+  const refOf = (id: string): unknown[] => { const r = d.references.find((x) => x.id === id); if (!r) return []; const { id: _id, ...rest } = r; return [rest]; };
+  // (each picture's hash worked out on the slide's own picture, which stays, so the next comparison has it too)
+  const contentsOf = (i: number) => {
+    const doc = d.docOf(i), c = doc.contents();
+    for (const s of c.shapes) if (s.kind === 'picture' && s.src) shareHash(doc.shapes.get(s.id), s, 'src', s.src);
+    return c;
+  };
+  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: contentsOf(i), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf }, extra: { comments: s.comments, refs: (s.refList?.which === 'all' ? d.references.map((r) => r.id) : s.refs)?.flatMap(refOf), refLook: s.refLook, refList: s.refList, canvas: s.canvas, notesLook: s.notesLook, notesKept: s.notesKept, ownItems: s.ownItems } }));
+}
+
+/**
+ * Slides of `theirs` that `matchSlides` didn't pair with a slide of the same title, though this deck
+ * has one free (two slides swapped are paired by place, or as one deleted and one inserted): the one
+ * with the same number when there are several, else the first.
+ */
+function titledElsewhere(mine: Deck, theirs: Deck, ours: SlideView[], others: SlideView[], pairs: [number, number][]): Map<Slide, Slide> {
+  const title = (v: SlideView) => slideTitle(v.contents).toLowerCase();
+  const a = ours.map(title), b = others.map(title);
+  const alike = pairs.filter(([i, j]) => a[i] === b[j]);
+  const taken = new Set(alike.map(([i]) => i)), done = new Set(alike.map(([, j]) => j));
+  const out = new Map<Slide, Slide>();
+  b.forEach((t, j) => {
+    if (!t || done.has(j)) return;
+    const free = a.flatMap((x, i) => (x === t && !taken.has(i) ? [i] : []));
+    const i = free.find((x) => mine.slides[x].id === theirs.slides[j].id) ?? free[0];
+    if (i === undefined) return;
+    taken.add(i);
+    out.set(theirs.slides[j], mine.slides[i]);
+  });
+  return out;
 }
 
 type State = 'open' | 'accepted' | 'rejected';
@@ -50,7 +81,7 @@ interface Item {
 const W = 132;
 
 /** A picture in the list: the deck and place it shows (this deck's slide is followed by the slide itself, as slides go in and out around it). */
-interface Thumb { cv: HTMLCanvasElement; d: Deck; i: number; slide?: Slide; /** The slide's drawing as it was when this was drawn (an edit of the slide since draws it again). */ v?: number }
+interface Thumb { cv: HTMLCanvasElement; d: Deck; i: number; slide?: Slide; /** The slide's drawing as it was when this was drawn (an edit of the slide since draws it again). */ v?: number; /** Its R/S and E/Z labels then (the drawing's stereo.version). */ labels?: number }
 
 export class SlideComparePane {
   private box: FloatBox;
@@ -65,6 +96,8 @@ export class SlideComparePane {
   private replaced = new Map<Slide, Slide>();
   /** The other version's slides matched with this deck's (as they were when the comparison began): where links to them go. */
   private pairs = new Map<Slide, Slide>();
+  /** Slides of the other version whose title this deck has on another slide than the one they are matched with by place (two swapped): that slide. */
+  private titled = new Map<Slide, Slide>();
 
   constructor(private host: SlideCompareHost) {
     // pinned, it stands down the right side of the window, as PowerPoint's Revisions pane
@@ -114,6 +147,7 @@ export class SlideComparePane {
     this.original = [];
     this.replaced.clear();
     this.pairs.clear();
+    this.titled.clear();
     this.seen = '';
     this.unwatch?.();
     this.unwatch = null;
@@ -162,8 +196,11 @@ export class SlideComparePane {
     this.original = mine.slides.slice();
     this.replaced.clear();
     this.rows.clear();
-    const changes = compareDecks(viewsOf(mine), viewsOf(theirs));
-    this.pairs = new Map(matchSlides(viewsOf(mine), viewsOf(theirs)).pairs.map(([i, j]) => [theirs.slides[j], mine.slides[i]]));
+    const ours = viewsOf(mine), others = viewsOf(theirs);
+    const changes = compareDecks(ours, others);
+    const pairs = matchSlides(ours, others).pairs;
+    this.pairs = new Map(pairs.map(([i, j]) => [theirs.slides[j], mine.slides[i]]));
+    this.titled = titledElsewhere(mine, theirs, ours, others, pairs);
     this.items = changes.map((c) => ({
       change: c,
       state: 'open',
@@ -172,12 +209,18 @@ export class SlideComparePane {
     this.box.title = `Compare with ${name}`;
     // pictures still loading draw grey at first: the thumbnails again once they are in
     this.unwatch?.();
-    this.unwatch = onImageReady(() => {
+    const labels = onStereoWorkedOut(() => {
+      if (!this.open) return;
+      // (those painted already whose labels have come since: the rest wait their turn)
+      this.enqueue(this.thumbs.filter((t) => { const doc = t.v === undefined ? null : this.docOf(t); return !!doc && (doc.stereo?.version ?? 0) !== t.labels; }));
+    });
+    const pictures = onImageReady(() => {
       if (!this.open) return;
       // pictures load one after another: one repaint when they have stopped coming (F834)
       clearTimeout(this.repaintTimer);
       this.repaintTimer = window.setTimeout(() => { if (this.open) this.enqueue(this.thumbs); }, 150);
     });
+    this.unwatch = () => { pictures(); labels(); };
     this.render();
     this.box.show(near);
     return changes.length;
@@ -228,25 +271,62 @@ export class SlideComparePane {
     return true;
   }
 
-  /** Accept one change; false when it could not be made. `ids`: numbers set aside for the other version's slides going in with it (Accept All). */
-  private accept(it: Item, ids?: Map<number, number>): boolean {
+  /**
+   * Where links to the other version's slides go here now (their numbers to this deck's). `coming`: a change being
+   * accepted now, counted as accepted. `all`: Accept All, every open change counted so.
+   */
+  private linksNow(coming?: Item, all = false): Map<number, number> {
+    const mine = this.mine!, theirs = this.theirs!;
+    const going = coming && coming.change.kind !== 'inserted' ? mine.slides[this.where(coming.slide!)] : undefined;
+    // (each deck numbers its slides by their places when it is opened, so another version's numbers are this deck's
+    // only by chance: a link to one of its slides goes to the slide here matched with it, where that is now, and
+    // to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
+    const links = new Map<number, number>();
+    for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
+    // (matched by place only, while its own slide still stands elsewhere here: that one, unless the other version's
+    // slide went in, or goes in with this one (Accept All), at the place it is matched with)
+    for (const [t, m] of this.titled) {
+      const o = this.items.find((x) => x.change.kind !== 'deleted' && theirs.slides[x.change.theirs] === t);
+      const state = !o ? 'open' : o === coming ? 'accepted' : this.stateOf(o);
+      if (state === 'accepted' || (all && state === 'open')) continue;
+      if (m !== going && mine.slides.includes(m)) links.set(t.id, m.id);
+    }
+    for (const o of this.items) {
+      if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
+      const t = theirs.slides[o.change.theirs];
+      if (t) links.set(t.id, o.made.id);
+    }
+    return links;
+  }
+
+  /**
+   * After an Accept: links in the slides accepted before (`earlier`) that went to where a slide of the other version was
+   * (`before`, from linksNow) go to where it is now, so accepting in stages links as accepting all at once does.
+   */
+  private relinkEarlier(earlier: Slide[], before: ReadonlyMap<number, number>): void {
+    const mine = this.mine!, now = this.linksNow();
+    const to = new Map<number, number>(), unsure = new Set<number>();
+    for (const [t, k] of before) {
+      const n = now.get(t) ?? k;
+      if (to.has(k) && to.get(k) !== n) unsure.add(k);
+      to.set(k, n);
+    }
+    // (two of theirs that both went to one slide here and now go to two: which a link meant isn't known, so it stays)
+    for (const [k, n] of [...to]) if (unsure.has(k) || k === n) to.delete(k);
+    if (to.size) mine.relinkTo(earlier.filter((s) => mine.slides.includes(s)), to);
+  }
+
+  /** The slides accepted from the other version so far that are still in the deck. */
+  private taken(): Slide[] {
+    return this.items.flatMap((it) => (it.change.kind !== 'deleted' && it.made && this.stateOf(it) === 'accepted' ? [it.made] : []));
+  }
+
+  /** Accept one change; false when it could not be made. `ids`: numbers set aside for the other version's slides going in with it (Accept All: `all`). */
+  private accept(it: Item, ids?: Map<number, number>, all = false): boolean {
     const mine = this.mine!, theirs = this.theirs!;
     const c = it.change;
-    // (a version read from a file numbers its slides by their places there: a link to one of its slides goes to
-    // the slide here matched with it, where that is now. Another open version numbers them as this deck does,
-    // so its links already name the right slides here and stay as they are)
-    const file = isFileVersion(theirs);
-    const links = new Map<number, number>();
-    if (file) {
-      for (const [t, m] of this.pairs) { const k = this.where(m); if (k >= 0) links.set(t.id, mine.slides[k].id); }
-      // (and to a slide of theirs put in here by an earlier Accept, the slide it became, while it is still here)
-      for (const o of this.items) {
-        if (o.change.kind !== 'inserted' || !o.made || this.stateOf(o) !== 'accepted' || !mine.slides.includes(o.made)) continue;
-        const t = theirs.slides[o.change.theirs];
-        if (t) links.set(t.id, o.made.id);
-      }
-    }
-    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), ...(file ? { links, theirs: theirs.slides.map((x) => x.id) } : {}) });
+    const links = this.linksNow(it, all);
+    const from = (k: number) => ({ ...theirs.copySlides([k]), version: true, ...(ids?.size ? { ids } : {}), links, theirs: theirs.slides.map((x) => x.id) });
     if (c.kind === 'inserted') {
       const after = this.after(it);
       mine.pasteSlides(from(c.theirs), false, after);
@@ -272,7 +352,11 @@ export class SlideComparePane {
   private decide(it: Item, yes: boolean): void {
     if (this.stateOf(it) !== 'open') return;
     if (yes) {
-      if (!this.ready() || !this.accept(it)) return;
+      if (!this.ready()) return;
+      const earlier = this.taken(), before = this.linksNow();
+      let done = false;
+      this.mine!.group('Accept Change', () => { done = this.accept(it); if (done) this.relinkEarlier(earlier, before); });
+      if (!done) return;
       this.host.changed();
     } else it.state = 'rejected';
     this.render();
@@ -285,11 +369,13 @@ export class SlideComparePane {
     const coming = yes ? this.items.filter((it) => this.stateOf(it) === 'open' && it.change.kind === 'inserted').map((it) => this.theirs!.slides[(it.change as { theirs: number }).theirs]?.id).filter((x): x is number => x !== undefined) : [];
     const fresh = coming.length ? this.mine!.reserveSlideIds(coming.length) : [];
     const ids = new Map(coming.map((id, k) => [id, fresh[k]]));
+    const earlier = yes ? this.taken() : [], before = yes ? this.linksNow() : new Map<number, number>();
     const each = () => {
       for (const it of this.items) {
         if (this.stateOf(it) !== 'open') continue;
-        if (!yes) { it.state = 'rejected'; n++; } else if (this.accept(it, ids)) n++;
+        if (!yes) { it.state = 'rejected'; n++; } else if (this.accept(it, ids, true)) n++;
       }
+      if (yes && n) this.relinkEarlier(earlier, before);
     };
     // Accept All is one step: one Undo takes every accepted change back (F183)
     if (yes) this.mine!.group('Accept All Changes', each); else each();
@@ -351,13 +437,20 @@ export class SlideComparePane {
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.drain(); });
   }
 
+  /** The drawing of a picture's slide, where it is now (null when it is gone). */
+  private docOf(t: Thumb): Doc | null {
+    const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i;
+    return at >= 0 && at < t.d.slides.length ? t.d.docOf(at) : null;
+  }
+
   private drain(): void {
     const t0 = performance.now();
     while (this.queue.length) {
       const t = this.queue.shift()!;
-      const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i;
+      const at = t.slide ? t.d.slides.indexOf(t.slide) : t.i, doc = this.docOf(t);
+      t.labels = doc?.stereo?.version ?? 0;
       this.paint(t.cv, t.d, at);
-      if (at >= 0 && at < t.d.slides.length) t.v = t.d.docOf(at).version;
+      if (doc) t.v = doc.version;
       if (performance.now() - t0 > 8) break;
     }
     if (this.queue.length) this.frame = requestAnimationFrame(() => { this.frame = 0; this.drain(); });

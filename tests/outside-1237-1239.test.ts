@@ -653,7 +653,7 @@ describe('Animate Reaction ▸ a pairing of "your pairs only" says the other ato
     const { doc, A, B } = twoChains();
     const morph: MorphStep = { exact: true, pairs: [[A[0], B[0]]], shifts: [[A[0], A[1], B[2]]] };
     doc.edit('Pairing', () => { const arrow = [...doc.arrows.values()][0]; doc.updateArrow(arrow.id, { morph }); });
-    const hooks = { doc: () => doc, renderer, selectedAtoms: () => new Set<number>(), setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined };
+    const hooks = { doc: () => doc, renderer, selectedAtoms: () => new Set<number>(), setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, slide: () => null, putOnSlide: () => undefined };
     const dlg = new AnimateDialog(hooks as never);
     dlg.open();
     const text = [...document.querySelectorAll('.animate-error')].map((n) => n.textContent).join(' ');

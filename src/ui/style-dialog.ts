@@ -311,7 +311,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       beyondHead.style.opacity = fit.checked ? '' : '0.5';
     };
     fit.addEventListener('change', showScheme);
-    textGap.addEventListener('input', showScheme);
+    // (after showArrowSize above, whose size a blank Results box follows)
+    for (const i of [textGap, captionSize, arrowSize]) i.addEventListener('input', showScheme);
     inputs.get('bondLength')!.addEventListener('input', showScheme);
     const showArrowLook = () => {
       const lw = parseFloat(arrowWidth.value) > 0 ? parseFloat(arrowWidth.value) : parseFloat(inputs.get('lineWidth')!.value);

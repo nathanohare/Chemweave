@@ -139,7 +139,7 @@ describe('a data bar with Solid Fill', () => {
     const ws = text(f, 'xl/worksheets/sheet1.xml');
     const id = /<x14:id>([^<]+)<\/x14:id>/.exec(ws)?.[1];
     expect(id).toBeTruthy();
-    expect(ws).toContain(`<x14:cfRule type="dataBar" id="${id}"><x14:dataBar gradient="0"><x14:cfvo type="num"><xm:f>2</xm:f></x14:cfvo><x14:cfvo type="autoMax"/>`);
+    expect(ws).toContain(`<x14:cfRule type="dataBar" id="${id}"><x14:dataBar minLength="0" maxLength="100" gradient="0"><x14:cfvo type="num"><xm:f>2</xm:f></x14:cfvo><x14:cfvo type="autoMax"/>`);
     expect(ws).toContain('<xm:sqref>B2:B5</xm:sqref>');
     // (as Excel's file says it: this program's own copy gone)
     delete f['customXml/item1.xml'];
@@ -150,7 +150,7 @@ describe('a data bar with Solid Fill', () => {
     const wb = squares();
     wb.edit('cf', () => wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6' })]));
     const f = await saved(wb);
-    expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('x14:dataBar');
+    expect(text(f, 'xl/worksheets/sheet1.xml')).not.toContain('gradient="0"');
     expect((await reopen(f)).book.sheets[0].condFormats[0].rule).not.toMatchObject({ gradient: false });
   });
   it('goes in the sheet\'s extLst before its sparklines, as Excel writes them', async () => {

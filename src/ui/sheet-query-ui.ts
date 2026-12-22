@@ -347,7 +347,7 @@ export class SheetQueries {
     const url = ans?.url.trim();
     if (!url || url === 'https://') return;
     if (!isUrl(url)) { this.host.flash('Give an address starting with http:// or https://.', 5000); return; }
-    this.host.flash(`Reading ${url}…`, 30000);
+    this.host.flash(`Reading ${webHost(url) || 'the page'}…`, 30000);
     let bytes: Uint8Array;
     try {
       bytes = await fetchWebSource(url);
@@ -357,7 +357,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = url.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = url.replace(/[?#].*$/, '').replace(/^([a-z]+:\/\/)[^/]*@/i, '$1').replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';
@@ -461,6 +461,8 @@ export class SheetQueries {
     let stagedFile: { name: string; bytes: Uint8Array } | null = fresh && 'file' in q.source && q.source.file && got?.bytes && !isUrl(q.source.file)
       ? { name: baseName(q.source.file), bytes: got.bytes } : null;
     let raw: QTable | null = null;
+    /** Whether the data read has its headings already (a table's, a page's), or its first row may hold them. */
+    let headed = false;
     let problem: string | null = null;
     /** The step shown: the result after it (the last, unless one is picked). */
     let at = q.steps.length - 1;
@@ -499,12 +501,27 @@ export class SheetQueries {
     const reparse = () => {
       if (!fetched) return;
       try {
-        raw = sourceTable(q.source, fetched).table;
+        ({ table: raw, headed } = sourceTable(q.source, fetched));
         problem = null;
       } catch (e) {
         raw = null;
         problem = (e as Error).message;
       }
+    };
+
+    // The first steps (headers, types) made for the data as last read: while they are still those
+    // alone, they are made again when another part of the file is read, as its headers and types
+    // are other ones.
+    let first: string | null = null;
+    const untouched = (): boolean => {
+      if (raw) first = JSON.stringify(firstSteps(raw, headed));
+      return first !== null && JSON.stringify(q.steps) === first;
+    };
+    /** The source read again after its settings changed, and its first steps with it if they were `auto`. */
+    const reparseWith = (auto: boolean) => {
+      reparse();
+      if (auto && raw) { q.steps = firstSteps(raw, headed); at = q.steps.length - 1; }
+      render();
     };
 
     const addStep = (s: QueryStep) => {
@@ -586,11 +603,20 @@ export class SheetQueries {
       srcLine.textContent = sourceText(q.source);
       settings.replaceChildren();
       const src = q.source;
-      const select = (label: string, options: [string, string][], value: string, on: (v: string) => void) => {
+      const select = (label: string, options: [string, string][], value: string, on: (v: string) => void, gone = value) => {
         const s = el('select');
         for (const [v, l] of options) s.add(new Option(l, v, false, v === value));
+        // what the query reads isn't in this file: said, and not mistaken for the first of what is
+        // (choosing one already shown as chosen would change nothing)
+        let missing: HTMLOptionElement | null = null;
+        if (!options.some(([v]) => v === value)) {
+          missing = new Option(problem ? `${gone} (not found)` : gone, value);
+          s.add(missing, 0);
+          missing.selected = true;
+          missing.disabled = !!problem;
+        }
         s.setAttribute('aria-label', label);
-        s.addEventListener('change', () => on(s.value));
+        s.addEventListener('change', () => { missing?.remove(); on(s.value); });
         const lab = el('label');
         lab.append(el('span', undefined, label), s);
         settings.append(lab);
@@ -598,15 +624,7 @@ export class SheetQueries {
       if (src.kind === 'text') {
         const opts = DELIMITERS.slice();
         if (!opts.some(([v]) => v === src.delimiter)) opts.push([src.delimiter, `"${src.delimiter}"`]);
-        // (the first steps made for the file as first read, while they are still those alone, are
-        // made again for the file read the new way: its headers and types are other ones now)
-        const reread = (source: QuerySource) => {
-          const auto = !!raw && JSON.stringify(q.steps) === JSON.stringify(firstSteps(raw, false));
-          q.source = source;
-          reparse();
-          if (auto && raw) { q.steps = firstSteps(raw, false); at = q.steps.length - 1; }
-          render();
-        };
+        const reread = (source: QuerySource) => { const auto = untouched(); q.source = source; reparseWith(auto); };
         // (Excel's File Origin shows the code page it takes the file to be in until one is chosen)
         // (each from the source as it is now, not as it was when these lists were drawn: reread does
         // not draw them again, so the other list's choice since then is kept)
@@ -616,23 +634,33 @@ export class SheetQueries {
       } else if (src.kind === 'json' && fetched) {
         let paths: string[] = [];
         try { paths = jsonPaths(JSON.parse(decodeText(fetched.bytes))); } catch { /* shown as the problem */ }
-        if (paths.length > 1) select('Records', paths.map((p) => [p, p || '(top level)']), src.path ?? '', (v) => { q.source = { ...src, path: v }; reparse(); render(); });
+        const path = src.path ?? '';
+        if (paths.length > 1 || (problem && paths.length)) select('Records', paths.map((p) => [p, p || '(top level)']), path, (v) => { const auto = untouched(); q.source = { ...src, path: v }; reparseWith(auto); }, path || '(top level)');
       } else if (src.kind === 'web' && fetched) {
         const tables = htmlTables(decodeText(fetched.bytes));
-        if (tables.length > 1) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { q.source = { ...src, table: Number(v) }; reparse(); render(); });
+        if (tables.length > 1 || (tables.length && !tables[src.table])) select('Table', tables.map((x, i) => [String(i), `${x.name} (${x.table.rows.length} rows)`]), String(src.table), (v) => { const auto = untouched(); q.source = { ...src, table: Number(v) }; reparseWith(auto); }, `Table ${src.table + 1}`);
       } else if (src.kind === 'workbook' && fetched?.book) {
-        const was = fetched;
-        select('Item', (everyItem.get(was.book!) ?? bookItems(was.book!)).map((x) => [x.item, x.label]), src.item, (v) => {
+        const items = everyItem.get(fetched.book) ?? bookItems(fetched.book);
+        // (found whatever its capitals, as it is read)
+        const item = items.find((x) => x.item.toLowerCase() === src.item.toLowerCase())?.item ?? src.item;
+        select('Item', items.map((x) => [x.item, x.label]), item, (v) => {
+          const auto = untouched();
           q.source = { ...src, item: v };
           // (read again for the item now chosen: the book read holds only the sheets the last one needed)
-          if (!wb.chem) { reparse(); render(); return; }
+          // (the file as read by now, not as it was when this list was drawn: an item chosen since put its own reading there)
+          const was = fetched;
+          if (!wb.chem || !was) { reparseWith(auto); return; }
+          // (nothing to show or load until it is read: what is here is the last item's)
+          raw = null;
+          problem = null;
+          render();
+          const mine = () => fetched === was && q.source.kind === 'workbook' && q.source.item === v;
           void readBook(was.bytes, src.file, wb, v).then((book) => {
-            if (fetched !== was || q.source.kind !== 'workbook' || q.source.item !== v) return;
+            if (!mine()) return;
             fetched = { bytes: was.bytes, book };
-            reparse();
-            render();
-          }, (e: Error) => { problem = e.message; render(); });
-        });
+            reparseWith(auto && untouched());
+          }, (e: Error) => { if (mine()) { problem = e.message; render(); } });
+        }, src.item.replace(/^table:/, 'Table ').replace(/^sheet:/, 'Sheet '));
       }
       if (src.kind !== 'web' && !(src.kind === 'json' && src.url) && !(src.kind === 'text' && isUrl(src.file))) {
         const b = el('button', undefined, 'Change Source…');
@@ -651,10 +679,11 @@ export class SheetQueries {
           stagedFile = { name: baseName(file), bytes: g.bytes };
           fetched = book ? { bytes: g.bytes, book } : { bytes: g.bytes };
           // (the settings as they are now, not as they were when this button was drawn)
+          // (steps nobody changed are made again for the new file: its columns may have other names)
+          const auto = untouched();
           q.source = { ...q.source, file } as QuerySource;
-          reparse();
+          reparseWith(auto);
           renderSettings();
-          render();
         });
         settings.append(b);
       }
@@ -728,14 +757,15 @@ export class SheetQueries {
     };
     w.actions('Close & Load', () => finish('default'), [['Close & Load To…', async () => { const p = await finish('ask'); if (typeof p === 'string') w.error(p); else if (p !== false) w.close(); }]]);
 
-    renderSettings();
     reparse();
+    renderSettings();
     render();
     w.show();
     name.blur();
     if (!fetched) {
       // an existing query: read its source again to show it
-      void fetchSource(q.source, this.wb, q.id).then((g) => { fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { problem = e.message; render(); });
+      // (a file chosen with Change Source meanwhile is the one to show: what comes of the old one, or why it can't be read, is let go)
+      void fetchSource(q.source, this.wb, q.id).then((g) => { if (fetched) return; fetched = g; reparse(); renderSettings(); render(); }, (e: Error) => { if (fetched) return; problem = e.message; render(); });
     }
   }
 

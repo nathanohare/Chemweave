@@ -37,7 +37,7 @@ export const RULES: EntryRule[] = [
     raw: 'cdxToCdxml',
     scope: ['src/'],
     // (the others open a .cdx file or ChemDraw's own clipboard copy, not an object in an Office file)
-    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts'],
+    owners: ['src/io/cdx.ts', 'src/io/chemdraw-object.ts', 'src/workspace.ts', 'src/library/structures.ts', 'src/cli/ops.ts', 'src/io/batch-convert.ts', 'src/io/clipboard.ts', 'src/si/ms-read.ts'],
     known: {},
     why: 'what reading a ChemDraw object found (stereochemistry not kept, element lists) was said for PowerPoint files only: each reader took the drawing and dropped the notes (coordinators #1187)',
   },
@@ -104,7 +104,7 @@ export const RULES: EntryRule[] = [
     scope: ['src/'],
     owners: ['src/label-charge.ts', 'src/chem/species.ts'],
     // (warnings.ts: a plain ring carbon's charge, where the two agree; it came in with #1181 while this check was being written)
-    known: { 'src/chem/aromatic.ts': 1, 'src/chem/warnings.ts': 1, 'src/io/chem-formats.ts': 1 },
+    known: { 'src/chem/aromatic.ts': 1, 'src/chem/warnings.ts': 1 },
     why: "an atom's charge is read in many places, and a contracted label's group (BF4−) or a label's written charge (NMe3+) was missed by each new one: salts split or merged wrongly (#1153, #1165)",
   },
   {
@@ -293,7 +293,7 @@ export const RAW_FORMS: RawForm[] = [
     known: {
       'src/deck/animation.ts': 1, 'src/deck/canvas-export.ts': 3, 'src/document/math.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/docx-read.ts': 2,
       'src/io/pptx-background.ts': 2, 'src/io/pptx-comments.ts': 2, 'src/io/pptx-keep.ts': 2, 'src/io/pptx-read.ts': 7, 'src/io/word-shape-path.ts': 2,
-      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 4, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
+      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 3, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
       'src/io/xlsx-view.ts': 3, 'src/io/xlsx.ts': 4, 'src/sheet/query.ts': 2, 'src/si/ms-read.ts': 1, 'src/si/ms-reports.ts': 1,
       'src/si/si-import-read.ts': 2,
     },

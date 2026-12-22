@@ -10,15 +10,14 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { valueInput } from '../sheet/workbook';
 import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
-import type { Value } from '../sheet/values';
 import {
-  type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
+  type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource, type PivotReport,
+  filePivot,
   PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
-import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange } from '../sheet/pivot-sheet';
+import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, writeDetails, withoutExcelFields, excelFieldsNote } from '../sheet/pivot-sheet';
 
 export interface PivotUiHost {
   readonly view: SheetView;
@@ -104,7 +103,8 @@ export class SheetPivots {
    * Write a PivotTable again with a change made to it, as one undoable step. Asks before the
    * report grows over cells in use, and refuses when it would run into another PivotTable.
    */
-  private async apply(s: Sheet, pt: PivotTable, label: string, quiet = false): Promise<boolean> {
+  private async apply(s: Sheet, changed: PivotTable, label: string, quiet = false): Promise<boolean> {
+    const pt = withoutExcelFields(this.wb, s, changed);
     const rep = reportOf(this.wb, s, pt);
     if (typeof rep === 'string') { this.host.flash(rep, 6000); return false; }
     const R = reportRange(pt, rep);
@@ -118,6 +118,8 @@ export class SheetPivots {
     this.wb.edit(label, () => writePivot(s, pt), this.view.place());
     this.view.refresh();
     if (this.fieldsWin && ToolWindow.open === this.fieldsWin && this.fieldsOf?.id === pt.id) this.renderFields();
+    const lost = excelFieldsNote(pt);
+    if (lost) this.host.flash(lost, 8000);
     return true;
   }
 
@@ -162,7 +164,7 @@ export class SheetPivots {
       if (!text) return 'Enter the source table or cell range.';
       const at = sourceRange(this.wb, text, home);
       if (typeof at === 'string') return 'Invalid reference: enter a cell range with a header row, or a table name.';
-      const source = /^[A-Za-z_\\][\w.]*$/.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
+      const source = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*$/u.test(text) && !readRef(this.wb, text, home) ? text : sourceText(at.sheet, at.range);
       const used = this.wb.sheets.flatMap((x) => x.pivots.map((p) => p.name));
       const fresh: PivotTable = {
         id: newPivotId(), name: newPivotName(used), source, at: { row: 2, col: 0 },
@@ -204,9 +206,9 @@ export class SheetPivots {
   // ---------------------------------------------------------------- PivotCharts
 
   /** A PivotChart of a report, beside it (inside an edit). */
-  private addChart(s: Sheet, pt: PivotTable): Chart | null {
+  private addChart(s: Sheet, pt: PivotTable, laid?: PivotReport): Chart | null {
     const kept = s.pivots.find((p) => p.id === pt.id) ?? pt;
-    const rep = reportOf(this.wb, s, kept);
+    const rep = laid ?? reportOf(this.wb, s, kept);
     const series = typeof rep === 'string' ? [] : pivotChartSeries(rep, kept.at, s.name, kept);
     const R = kept.last ?? { r1: kept.at.row, c1: kept.at.col, r2: kept.at.row, c2: kept.at.col + 2 };
     const chart: Chart = {
@@ -219,8 +221,11 @@ export class SheetPivots {
   }
 
   private insertChart(s: Sheet, pt: PivotTable): void {
+    // (with no report to chart, why)
+    const rep = reportOf(this.wb, s, pt);
+    if (typeof rep === 'string') { this.host.flash(rep, 6000); return; }
     this.view.commitEdit();
-    this.wb.edit('Insert PivotChart', () => this.addChart(s, pt), this.view.place());
+    this.wb.edit('Insert PivotChart', () => this.addChart(s, pt, rep), this.view.place());
     this.view.refresh();
     this.host.flash('The PivotChart follows the PivotTable: change the fields, or refresh, and it changes too.');
   }
@@ -263,6 +268,8 @@ export class SheetPivots {
         // cells a grown report would cover are asked about when it is refreshed on its own, never taken silently
         if (wouldCover(s, pt, R)) { problems.push(`${pt.name}: refreshing would overwrite existing cell data (${rangeName(R)}). Refresh it individually to replace them.`); continue; }
         writePivot(s, pt);
+        const lost = excelFieldsNote(pt);
+        if (lost) problems.push(lost);
       }
     }, this.view.place());
     this.view.refresh();
@@ -366,6 +373,14 @@ export class SheetPivots {
       const v = name.value.trim();
       if (!v) { name.value = pt.name; return; }
       if (this.wb.sheets.some((x) => x.pivots.some((p) => p.id !== pt.id && p.name.toLowerCase() === v.toLowerCase()))) { this.host.flash('A PivotTable with this name already exists.'); name.value = pt.name; return; }
+      const c = this.current();
+      // (one kept as Excel's file has it takes a name without being laid out again)
+      if (c && filePivot(c.pt)) {
+        this.view.commitEdit();
+        this.wb.edit('PivotTable Name', () => c.sheet.setPivots(c.sheet.pivots.map((p) => (p.id === c.pt.id ? { ...p, name: v } : p))), this.view.place());
+        this.view.refresh();
+        return;
+      }
       this.change('PivotTable Name', (p) => ({ ...p, name: v }));
     });
   }
@@ -431,7 +446,8 @@ export class SheetPivots {
     items.push(null);
     if (area === 'values') items.push(['Value Field Settings…', () => void this.valueSettings(i)]);
     else {
-      items.push(['Filter Items…', () => void this.filterItems(field, src)]);
+      // (a field Excel made, with no column here, has no items to list)
+      if (src.fields.includes(field)) items.push(['Filter Items…', () => void this.filterItems(field, src)]);
       items.push(['Sort A to Z', () => this.change(`Sort ${field}`, (p) => ({ ...p, descending: (p.descending ?? []).filter((f) => f !== field) }))]);
       items.push(['Sort Z to A', () => this.change(`Sort ${field}`, (p) => ({ ...p, descending: [...(p.descending ?? []).filter((f) => f !== field), field] }))]);
     }
@@ -446,7 +462,7 @@ export class SheetPivots {
     const items = fieldItems(src, field);
     const hid = new Set(hiddenItems(c.pt, field));
     if (items.length > 200) { this.host.flash(`${field} has ${items.length} different items: too many to list. Filter the source instead.`); return; }
-    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.text, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
+    const got = await ask(`Filter: ${field}`, items.map((it, k) => ({ name: `i${k}`, label: it.label, value: String(!hid.has(it.text)), type: 'checkbox' as const })), { ok: 'Apply Filter', note: 'Clear the items to exclude from the report.' });
     if (!got) return;
     const hidden = items.filter((_, k) => got[`i${k}`] !== 'true').map((it) => it.text);
     if (hidden.length === items.length) { this.host.flash('Keep at least one item checked.'); return; }
@@ -524,11 +540,16 @@ export class SheetPivots {
     w.bind(() => this.view.wb, this.wb, c.sheet);
     const src = w.ref('Table/Range:', c.pt.source.replace(/^=/, ''));
     w.actions('Update Source', () => {
+      // (as it is now: its layout may have changed, or it may have been cleared, while this window was open)
+      const pt = c.sheet.pivots.find((p) => p.id === c.pt.id);
+      if (!pt) return `${c.pt.name} is no longer on ${c.sheet.name}. Close this window.`;
       const text = src.value.trim();
       const at = sourceRange(this.wb, text, c.sheet);
       if (typeof at === 'string') return at;
       const source = readRef(this.wb, text, c.sheet) ? sourceText(at.sheet, at.range) : text;
-      const next = { ...c.pt, source };
+      const next: PivotTable = { ...pt, source };
+      // (other records: laid out from them here, as Excel's parts hold the old ones)
+      if (next.file && source !== pt.source) next.file = { ...next.file, print: '' };
       const recs = readSource(this.wb, next, c.sheet);
       if (typeof recs === 'string') return recs;
       // fields that went away leave the report
@@ -578,7 +599,12 @@ export class SheetPivots {
   /** Show Details: the records behind a number, on a new sheet (Excel's double-click on a value). */
   showDetails(): void {
     const b = this.bodyCell();
-    if (!b) { this.host.flash('Click a number in the PivotTable to see the records behind it.'); return; }
+    if (!b) {
+      // (a report that can't be laid out here has no records to show: why)
+      const c = this.focusHere(), why = c ? reportOf(this.wb, c.sheet, c.pt) : null;
+      this.host.flash(typeof why === 'string' ? why : 'Click a number in the PivotTable to see the records behind it.', 6000);
+      return;
+    }
     const src = readSource(this.wb, b.pt, b.sheet);
     const rep = reportOf(this.wb, b.sheet, b.pt);
     if (typeof src === 'string' || typeof rep === 'string') return;
@@ -589,10 +615,7 @@ export class SheetPivots {
     let sheet: Sheet;
     this.wb.edit('Show Details', () => {
       sheet = this.wb.addSheet(this.wb.newSheetName(), this.wb.sheets.indexOf(b.sheet));
-      rows.forEach((row, r) => row.forEach((v: Value, c) => {
-        const input = v === null ? undefined : valueInput(v);
-        if (input || r === 0) sheet.setCell(r, c, { input: input || undefined, style: r === 0 ? { bold: true, fill: '#dde6f4' } : undefined });
-      }));
+      writeDetails(sheet, rows, src.formats);
     }, this.view.place());
     this.view.goSheet(this.wb.sheets.indexOf(sheet!));
     this.view.select({ r1: 0, c1: 0, r2: rows.length - 1, c2: rows[0].length - 1 });
