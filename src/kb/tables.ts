@@ -479,7 +479,7 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     if (/^(1h|δ ?h|h shift|1h shift|1h \(ppm\))/i.test(h)) c.shift = '1H';
     else if (/^(13c|δ ?c|c shift|13c shift|13c \(ppm\))/i.test(h)) c.shift = '13C';
     else if (/shift|ppm|δ/i.test(h)) c.shift = '1H';
-    if (/^(solvent|nucleus|kind|type|class|group)$/i.test(h)) c.filter = true;
+    if (/^(solvent|nucleus|kind|type|class|group)(?: \(\d{1,5}\))?$/i.test(h)) c.filter = true;
     return c;
   });
   if (columns.some((c) => c.key === 'cas')) { /* searched as CAS */ }

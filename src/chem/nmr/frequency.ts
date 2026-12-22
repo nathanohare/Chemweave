@@ -492,11 +492,12 @@ function bareCelsius(text: string, start: number, end: number): boolean {
   if (decimal || /[.,]/.test(next[1])) return UNIT_AFTER.test(tail) || MHZ_AFTER.test(tail);
   return !CARBON_LABEL.test(tail);
 }
-/** Whether the number from `start` to `end` is a temperature with the same one in its bracket, "25 (298 K)", "298 (25 °C)": never a
- *  shift with the temperature it was measured at, "8.12 (298 K)". */
-export function temperatureTwice(text: string, start: number, end: number): boolean {
-  const m = /^\s{0,3}\(\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}\)/.exec(text.slice(end, end + 24));
-  if (!m) return false;
+/** Whether the whole number from `start` to `end` is a temperature with the same one in its bracket, at the end of a heading,
+ *  "(δ 25 (298 K)): 171.4", "δ 298 [25 °C]: 171.4": never a shift with the temperature it was measured at, "25.4 (298 K), 14.1",
+ *  "7 (280 K)". `closed`: the heading ends where the text does. */
+export function temperatureTwice(text: string, start: number, end: number, closed = false): boolean {
+  const m = /^\s{0,3}[([]\s{0,3}([-−]?\d{1,3}(?:\.\d{1,2})?)\s{0,3}(K|[°º˚]\s{0,2}C|℃)\s{0,3}[)\]]\s{0,3}([):]|$)/.exec(text.slice(end, end + 32));
+  if (!m || (!m[3] && !closed) || !/^[-−]?\d{1,3}$/.test(text.slice(start, end))) return false;
   const own = Number(text.slice(start, end).replace('−', '-')), other = Number(m[1].replace('−', '-'));
   return Math.abs((m[2] === 'K' ? other - own : own - other) - 273.15) <= 1;
 }
@@ -534,13 +535,36 @@ const NOT_HEADER = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/i;
 // (the same, to find every one in one pass: written out as a literal, never built from text)
 const NOT_HEADER_ALL = /\b(?:cf|lit|see|compare|literature)\b|\bJ\s{0,3}=/gi;
 /** Words just before a bracket that make it a literature comparison: "cf. lit. (300 MHz, acetone)". */
-const QUALIFIED = /(?:^|[^A-Za-z])(?:(?:cf|lit|see|compare|literature)\.?|(?:lit\.|literature)\s?\[?\d{1,3}(?:[,–-]\s?\d{1,3}){0,3}\]?)\s{0,3}$/i;
+const QUALIFIED = /(?:^|[^A-Za-z])(?:cf|lit|see|compare|literature)\.?\s{0,3}$/i;
 /** Words just before a bracket that make it a literature comparison for withoutLiteratureBrackets: "cf. (…)", "compare (…)",
- *  "literature (…)", "lit. (…)", "cf. lit (…)", with the reference's number after it or not, "cf. lit.12 (…)", "lit.[12] (…)", never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
+ *  "literature (…)", "lit. (…)", "cf. lit (…)", never a pointer, "see (400 MHz, CDCl3)", nor a bare "lit" in a sentence, "spectrum matched
  *  lit (CDCl3)", whose brackets may be the report's own (rule-6 review of batch 1446). */
-const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:(?:cf\.?|compare)(?:\s{0,3}lit\.?)?|(?:literature|lit\.)(?:\s?\[?\d{1,3}(?:[,–-]\s?\d{1,3}){0,3}\]?)?)\s{0,3}$/i;
-/** "reported" just before a bracket: a literature comparison's only where the text gives another frequency, the report's own. */
-const REPORTED_BEFORE = /(?:^|[^A-Za-z])reported\s{0,3}$/i;
+const LITERATURE_BEFORE = /(?:^|[^A-Za-z])(?:(?:cf\.?|compare)(?:\s{0,3}lit\.?)?|literature|lit\.)\s{0,3}$/i;
+/** Words just before a bracket that make it a literature comparison only where the report has a header of its own beside it (besideOwn),
+ *  as they may as well stand before the report's own, "as reported (400 MHz, CDCl3)", "made as in lit. 12 (400 MHz, CDCl3)":
+ *  "reported", and a literature word with the reference's number, "cf. lit.12", "lit.[12]", "literature 12a", "ref. 12". */
+const REPORTED_BEFORE = /(?:^|[^A-Za-z])(?:reported|(?:reported|literature\.?|lit\.|ref\.)\s?(?:[[(]?\d{1,3}[a-z]?(?:[,–-]\s?\d{1,3}[a-z]?){0,3}[\])]?|[⁰¹²³⁴-⁹]{1,4}))\s{0,3}$/i;
+/** A bracket, with at most one more inside it at a time. */
+const BRACKET = /\(((?:[^()]|\([^()]{0,40}\)){1,160})\)/g;
+/** The brackets of a text that are a report's own header, in order, [start, end]: a frequency and something named beside it,
+ *  "(400 MHz, CDCl3)", not "(recorded at 400 MHz)", with no literature word before it or at its start. */
+function ownHeaders(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of text.matchAll(BRACKET)) {
+    if (!/\d\s{0,3}MHz/i.test(m[1]) || !/,\s{0,3}[A-Za-z([]|[A-Za-z\d)]\s{0,3},/.test(m[1])) continue;
+    const before = text.slice(Math.max(0, m.index - 32), m.index);
+    if (!REPORTED_BEFORE.test(before) && !QUALIFIED.test(before) && !NOT_HEADER.test(m[1])) out.push([m.index, m.index + m[0].length]);
+  }
+  return out;
+}
+/** Whether the bracket from `at` to `end` has one of the report's own headers beside it: at most 200 characters off, with no δ,
+ *  shift or other report's label between them ("reported (400 MHz, CDCl3): δ 7.26 (s, 1H). 13C NMR (101 MHz, CDCl3)" has none). */
+function besideOwn(text: string, own: readonly [number, number][], at: number, end: number): boolean {
+  let lo = 0, hi = own.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (own[mid][0] < at) lo = mid + 1; else hi = mid; }
+  const near = (from: number, to: number): boolean => to - from <= 200 && !/[δ𝛿]|NMR|\d\.\d/u.test(text.slice(from, to));
+  return (lo < own.length && near(end, own[lo][0])) || (lo > 0 && near(own[lo - 1][1], at));
+}
 /** The same words at a bracket's start: "(cf. lit. 300 MHz, acetone)", "(lit. 300 MHz)"; never "(see below, 400 MHz)",
  *  nor a header that starts with a note in brackets of its own, "((cf. Fig. 2), 400 MHz, CDCl3)". */
 const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
@@ -549,7 +573,8 @@ const LITERATURE_START = /^\s{0,3}(?:cf\b|compare\b|literature\b|lit\.)/i;
  *  preamble's readers of the solvent and frequency, as reportHeaders leaves such a bracket out of the header. A bracket
  *  that is never closed is no bracket. In one pass. */
 export function withoutLiteratureBrackets(text: string): string {
-  if (!/cf|lit|compare|reported/i.test(text)) return text;
+  if (!/cf|lit|compare|reported|ref\./i.test(text)) return text;
+  let own: [number, number][] | null = null;
   const unclosed = unclosedOpens(text, true);
   const open: number[] = [];
   // (where each blanked bracket starts and ends; an inner one is inside its outer one, so the last outer one found is kept)
@@ -560,7 +585,7 @@ export function withoutLiteratureBrackets(text: string): string {
     else if (CLOSES(ch) && open.length) {
       const at = open.pop()!;
       const before = text.slice(Math.max(0, at - 32), at);
-      if (LITERATURE_BEFORE.test(before) || (REPORTED_BEFORE.test(before) && /\d\s{0,3}MHz/i.test(text.slice(0, at) + text.slice(i))) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
+      if (LITERATURE_BEFORE.test(before) || (REPORTED_BEFORE.test(before) && besideOwn(text, own ??= ownHeaders(text), at, i + 1)) || LITERATURE_START.test(text.slice(at + 1, Math.min(i, at + 40)))) {
         while (cuts.length && cuts[cuts.length - 1][0] > at) cuts.pop();
         cuts.push([at, i + 1]);
       }
@@ -664,7 +689,7 @@ function scanOnce(text: string): Scanned {
       continue;
     }
     // (a ratio's colon, "CDCl3/CD3OD 9:1", ends nothing)
-    if (ch === ':' && label >= 0 && out.end < 0 && !(/(?:^|[^\w.:])\d{1,2}$/.test(text.slice(Math.max(0, i - 3), i)) && /^\d{1,2}(?![\w]|[.,]\d)/.test(text.slice(i + 1, i + 5)))) { out.end = i; continue; }
+    if (ch === ':' && label >= 0 && out.end < 0 && !(!/\b(?:of|for|compounds?|cmpds?|products?|isomers?|entry|entries)\s{0,3}\d{1,2}$/i.test(text.slice(Math.max(0, i - 16), i)) && /(?:^|[^\w.:])\d{1,2}$/.test(text.slice(Math.max(0, i - 3), i)) && /^\d{1,2}(?![\w]|[.,]\d)/.test(text.slice(i + 1, i + 5)))) { out.end = i; continue; }
     if (/[\d\-−]/.test(ch)) {
       // (a token starts after no letter, digit or point; or glued to a δH or δC heading, "δH7.26")
       const prev = text[i - 1] ?? '';
@@ -788,9 +813,13 @@ export function reportHeaders(text: string): ReportHeader[] {
     }
     HEADER_ALL.lastIndex = no ? index + 1 : index + m[0].length;
   }
-  // (one after "reported" is a literature comparison's where the report has a header of its own)
-  const own = out.length > 1 ? out.filter((h) => !REPORTED_BEFORE.test(text.slice(Math.max(0, h.index - 24), h.index))) : out;
-  if (own.length) out = own;
+  // (one after "reported" or a reference's number is a literature comparison's where the report's own header stands beside it)
+  const compared = (h: ReportHeader): boolean => REPORTED_BEFORE.test(text.slice(Math.max(0, h.index - 32), h.index));
+  if (out.length > 1 && out.some(compared)) {
+    const own = ownHeaders(text);
+    const kept = out.filter((h) => !compared(h) || !besideOwn(text, own, h.index, h.index + h.length));
+    if (kept.length) out = kept;
+  }
   lastHeaders = { text, out };
   return out;
 }
