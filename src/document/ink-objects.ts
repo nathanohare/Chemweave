@@ -7,6 +7,7 @@ import type { Shape } from '../model';
 import * as rt from '../richtext';
 import { inkColor, inkLine, inkShape, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { isInkId } from '../design/geo';
+import { lastStart } from '../text/paragraphs';
 import { floatOf, nextObjectId, objectOffsets, objectRun, type DocObject, type DocText, type Float } from './document';
 import type { DocLayout, PageBox } from './doc-layout';
 
@@ -79,7 +80,7 @@ interface Anchor { at: number; page: number }
 function anchors(t: DocText, lay: DocLayout): (page: number, y: number) => Anchor {
   const text = rt.plainText(t.runs), starts = [0];
   for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
-  const paraOf = (at: number) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= at) lo = m; else hi = m - 1; } return lo; };
+  const paraOf = (at: number) => lastStart(starts, at);
   // (a figure in the text with words beside it is part of a line, which an anchor leaves as it is)
   const alone = new Set<number>(), words = new Set<number>();
   let at = 0;

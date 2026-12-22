@@ -6,7 +6,7 @@ import type { TextRun } from '../model';
 import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
-import { fitParas, paraCount } from '../text/paragraphs';
+import { fitParas, lastStart, paraCount } from '../text/paragraphs';
 import { scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
@@ -99,11 +99,7 @@ export function matchingScripts(runs: readonly TextRun[], query: string, hits: [
     shown.set(k, p!);
     return p!;
   };
-  const runAt = (i: number): number => {
-    let lo = 0, hi = starts.length - 1;
-    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
-    return lo;
-  };
+  const runAt = (i: number): number => lastStart(starts, i);
   return hits.filter(([a]) => {
     let t = a;
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
