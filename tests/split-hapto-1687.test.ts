@@ -1,18 +1,23 @@
 // @vitest-environment jsdom
 // Split Hapto Bond, and a ligand drawn with a line from the metal to each of its atoms: the ligand
 // keeps the formula and the electron count it has with one bond to its middle.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc, isMetalAtom, type Atom, type BondDisplay } from '../src/model';
 import { TEMPLATES, freePlacement, placeTemplate } from '../src/chem/templates';
 import { bondHapto, haptoEnd, splitHapto } from '../src/chem/hapto';
 import { toMolfile } from '../src/chem/molfile';
 import { hasImplicitH, implicitHydrogens } from '../src/chem/elements';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
 import { countElectrons } from '../src/chem/electrons';
 import { StructureChecks } from '../src/chem/warnings';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, type ChemFormat } from '../src/io/chem-formats';
+
+vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } unobserve() { /* nor here */ } disconnect() { /* nor here */ } });
+window.requestAnimationFrame = () => 0;
 
 let RDKit: { get_mol(s: string): { get_descriptors(): string; delete(): void } };
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
@@ -117,6 +122,20 @@ describe('Split Hapto Bond', () => {
       expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
       doc.undo();
       expect(doc.bonds.get(pi.id)!.order).toBe(order);
+    }
+  });
+  it('is taken back by Add Hapto Bond: the alkene or alkyne has its double or triple bond again', () => {
+    for (const [order, formula] of [[2, 'C2H4Fe'], [3, 'C2H2Fe']] as const) {
+      const doc = onMiddle({ n: 2, orders: [order], open: true });
+      const scene = document.createElement('canvas'), ed = new Editor(doc, new Renderer(scene, document.createElement('canvas')), document.createElement('div'));
+      ed.paused = true;
+      split(doc);
+      for (const a of doc.atoms.values()) ed.sel.atoms.add(a.id);
+      ed.bondMetalToRing();
+      expect(hapto(doc)).toHaveLength(1);
+      const pi = [...doc.bonds.values()].find((b) => [b.a1, b.a2].every((id) => doc.atoms.get(id)!.z === 6 && !doc.atoms.get(id)!.multi))!;
+      expect(pi.order).toBe(order);
+      expect(exactMass(doc)).toBeCloseTo(massOf(formula), 2);
     }
   });
   it('gives partial bonds, which take no hydrogen, where a line would take one: an agostic C–H, two atoms of a benzene ring', () => {
