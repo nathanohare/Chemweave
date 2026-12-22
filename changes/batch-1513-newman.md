@@ -14,4 +14,3 @@ Fixed: Canvas: mapping one reaction step keeps the green made-bond marks of the 
 Fixed: Canvas: mapping every step again takes the old map numbers, colors and bond marks off structures that are no longer in a step, so no number is used twice.
 Fixed: Canvas: a linked Newman projection is calculated again when an atom of its structure becomes a point of attachment.
 Fixed: Slides: changing a cropped equation keeps its size and crop, instead of making it smaller.
-Fixed: Command line: a TLC plate's Rf typed with a decimal comma (0,45) no longer gives a note that the spot is past the solvent front.

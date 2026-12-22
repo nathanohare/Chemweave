@@ -7,7 +7,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import ts from 'typescript';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
@@ -935,6 +935,8 @@ describe('Pane edges and the ruler', () => {
 });
 
 describe('The Live Preview grip', () => {
+  // (the SI Project code is large: loading it is not part of the first test's time)
+  beforeAll(async () => { await import('../src/ui/si-mode'); }, 60000);
   const pointer = (type: string, x: number, o: { button?: number; buttons?: number } = {}) => {
     const e = new MouseEvent(type, { bubbles: true, clientX: x, button: o.button ?? 0, buttons: o.buttons ?? 0 }) as MouseEvent & { pointerId: number };
     Object.assign(e, { pointerId: 1 });
