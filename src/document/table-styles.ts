@@ -41,6 +41,9 @@ export interface TableStyleDef {
   name: string;
   group: 'Plain' | 'Grid' | 'List' | 'Custom';
   parts: Partial<Record<PartName, StylePart>>;
+  /** How many rows a banded row takes, and how many columns a banded column (Word's row and column band sizes; one when left out). */
+  rowBand?: number;
+  colBand?: number;
 }
 
 /** Word's line widths are eighths of a point; these are the widths offered. */
@@ -317,12 +320,14 @@ function partsOf(t: TableData, def: TableStyleDef, r: number, c: number): { part
       case 'lastCol': if (last && lastC === m - 1) out.push({ part, r0: 0, r1: n - 1, c0: m - 1, c1: m - 1 }); break;
       case 'band1H': case 'band2H': {
         if (builtin || !look.bandRows || r < head || (total && lastR === n - 1)) break;
-        if (((r - head) % 2 === 0) === (name === 'band1H')) out.push({ part, r0: r, r1: lastR, c0: 0, c1: m - 1 });
+        const size = def.rowBand ?? 1, band = Math.floor((r - head) / size), r0 = head + band * size;
+        if ((band % 2 === 0) === (name === 'band1H')) out.push({ part, r0, r1: Math.max(lastR, Math.min(r0 + size, total ? n - 1 : n) - 1), c0: 0, c1: m - 1 });
         break;
       }
       case 'band1V': case 'band2V': {
         if (builtin || !look.bandCols || (first && c === 0) || (last && lastC === m - 1)) break;
-        if (((c - (first ? 1 : 0)) % 2 === 0) === (name === 'band1V')) out.push({ part, r0: 0, r1: n - 1, c0: c, c1: lastC });
+        const size = def.colBand ?? 1, from = first ? 1 : 0, band = Math.floor((c - from) / size), c0 = from + band * size;
+        if ((band % 2 === 0) === (name === 'band1V')) out.push({ part, r0: 0, r1: n - 1, c0, c1: Math.max(lastC, Math.min(c0 + size, last ? m - 1 : m) - 1) });
         break;
       }
     }
@@ -531,14 +536,36 @@ export class PaintDrag {
   }
 }
 
-/** Take a block's own borders off, back to the style's lines. */
+/** Take a block's own borders off, back to the style's lines: the cells just outside it lose the side they share with it too, as applyBorders gave it to both. */
 export function clearBorders(t: TableData, block: CellBlock): TableData {
+  const inside = (r: number, c: number) => r >= block.r0 && r <= block.r1 && c >= block.c0 && c <= block.c1;
+  const shared = new Map<string, BorderSide[]>();
+  const drop = (r: number, c: number, side: BorderSide) => {
+    if (r < 0 || c < 0 || r >= t.rows.length || c >= t.cols.length) return;
+    const o = coveringCell(t, r, c);
+    if (inside(o.r, o.c)) return;
+    const k = `${o.r},${o.c}`;
+    shared.set(k, [...(shared.get(k) ?? []), side]);
+  };
+  for (let r = block.r0; r <= block.r1; r++) {
+    for (let c = block.c0; c <= block.c1; c++) {
+      if (!t.rows[r]?.[c]) continue;
+      const o = coveringCell(t, r, c);
+      if (o.r !== r || o.c !== c) continue;
+      const down = rowSpanOf(t, r, c), across = spanOf(t, r, c);
+      for (let k = c; k < c + across; k++) { drop(r - 1, k, 'bottom'); drop(r + down, k, 'top'); }
+      for (let k = r; k < r + down; k++) { drop(k, c - 1, 'right'); drop(k, c + across, 'left'); }
+    }
+  }
   return {
     ...t,
     rows: t.rows.map((row, r) => row.map((cell, c) => {
-      if (r < block.r0 || r > block.r1 || c < block.c0 || c > block.c1 || !cell.borders) return cell;
+      if (!cell.borders) return cell;
+      let b: CellBorders | undefined = cell.borders;
+      if (inside(r, c)) b = undefined;
+      else for (const side of shared.get(`${r},${c}`) ?? []) b = setSide(b, side, null);
       const { borders: _, ...rest } = cell;
-      return rest;
+      return b ? { ...rest, borders: b } : rest;
     })),
   };
 }

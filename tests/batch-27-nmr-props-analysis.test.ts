@@ -325,7 +325,9 @@ describe('after the review of the outside-review fixes', () => {
     const kb = await import('../src/kb/compounds');
     const row = (text: string) => kb.constantsRow({ cid: 1, name: 'x', formula: 'C', mw: 16, smiles: 'C', vp: { text, source: 'test' } } as never);
     expect(row('5 to 10 mmHg at 25 °C').vpAt).toBe(25);
-    expect(row('1013 hPa at 20 °C; 5e-3 Pa at 25 °C').vpAt).toBe(25);
+    // (a unit that isn't read, nPa, is passed over with its temperature; hPa is read)
+    expect(row('5 nPa at 20 °C; 5e-3 Pa at 25 °C').vpAt).toBe(25);
+    expect(row('10 hPa at 20 °C; 5e-3 Pa at 25 °C').vpAt).toBe(20);
     // 1.2 × 10⁻³ Pa = 9.0 × 10⁻⁶ mmHg (1 Pa = 0.00750062 mmHg, BIPM SI Brochure, 9th ed., Table 8)
     expect(kb.vpMmHg('1.2e−3 Pa at 25 °C')).toBeCloseTo(1.2e-3 * 0.00750062, 12);
   });

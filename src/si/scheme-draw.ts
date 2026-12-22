@@ -25,7 +25,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { plainMeasure } from '../chem/reaction';
 import { arialWidth } from '../text-metrics';
-import { ACS_1996, type DocStyle } from '../style';
+import { ACS_1996, scaleOwnLabels, type DocStyle } from '../style';
 import type { Json } from './project';
 
 const MM = 72 / 25.4;
@@ -151,7 +151,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   };
   // (a repeat bracket's n or number, by its lower end, is part of what it takes up)
   const shapeRoom = (sh: Shape): Rect => {
-    const b = paintedBox(sh);
+    const b = paintedBox(sh, doc.style.lineWidth);
     if (sh.kind !== 'bracket' || !sh.repeat) return b;
     const size = repeatSize(sh), w = arialWidth(sh.repeat, size), p = repeatLabelPlace(sh, size, w);
     return unionRect(b, { x1: p.x, y1: p.y - 0.72 * size, x2: p.x + w, y2: p.y + 0.21 * size });
@@ -179,7 +179,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         remapRefs('a', rest as unknown as Record<string, unknown>, (_kind, id) => ids.get(id));
         if (rest.ringOf && rest.ringOf.length < 3) delete rest.ringOf;
         if (rest.enhStereo && rest.enhStereo.type !== 'abs') rest.enhStereo = { ...rest.enhStereo, group: groups(rest.enhStereo.type, rest.enhStereo.group ?? 1) };
-        if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; }
+        if (f !== 1) { rest.s = (rest.s ?? 1) * f; rest.x = a.x * f; rest.y = a.y * f; Object.assign(rest, scaleOwnLabels(rest, f)); }
         const n = doc.addAtom(rest.x, rest.y, a.z, rest);
         ids.set(id, n.id);
         atoms.push(n.id);
@@ -194,7 +194,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         const a1 = ids.get(bd.a1), a2 = ids.get(bd.a2);
         if (a1 === undefined || a2 === undefined) continue;
         const { id: _id, crossing: _over, ...rest } = structuredClone(bd);
-        if (f !== 1) rest.s = (rest.s ?? 1) * f;
+        if (f !== 1) { rest.s = (rest.s ?? 1) * f; Object.assign(rest, scaleOwnLabels(rest, f)); }
         bondIds.set(bd.id, doc.addBond(a1, a2, bd.order, bd.display, { ...rest, a1, a2 }).id);
       }
       copyCrossing(doc, contents.bonds, bondIds);

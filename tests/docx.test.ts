@@ -487,7 +487,7 @@ describe('opening files made by Word', () => {
     const { doc, warnings } = await readDocx(wordFile('<w:p><w:r><w:t>x</w:t></w:r></w:p>', {
       sect, rels: [['rIdH', 'header', 'header1.xml'], ['rIdF', 'footer', 'footer1.xml']], extra: { 'word/header1.xml': hdr, 'word/footer1.xml': ftr },
     }));
-    expect(doc.hf).toEqual({ header: ['Smith et al.', '', 'SI'], footer: ['', 'Page', ''], numbers: 'footer-center', prefix: 'S', start: 5, onFirst: true });
+    expect(doc.hf).toEqual({ header: ['Smith et al.', '', 'SI'], footer: ['', 'Page', ''], numbers: 'footer-center', prefix: 'S', start: 5, onFirst: true, fullSize: true });
     expect(warnings.join(' ')).toMatch(/after the page number/);
   });
 
