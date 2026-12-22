@@ -635,7 +635,7 @@ export class DocLayouter {
     // (the tops the figures placed by an earlier layout were measured from; any other figure, also one in the same paragraph, is measured from the last one's)
     const placed: DocLayout['aheadTops'] = new Map();
     for (let pass = 0; pass < AHEAD_PASSES && this.ahead.length; pass++) {
-      known.push(...this.ahead);
+      pushAll(known, this.ahead);
       for (const a of this.ahead) placed.set(a.id, { para: a.para, ...lay.paraTops[a.para] });
       lay = { ...this.layoutOnce(t, only, known), aheadTops: placed };
     }

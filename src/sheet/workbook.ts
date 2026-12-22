@@ -4152,7 +4152,7 @@ export class Workbook {
     for (let k = 0; k < out.length; k++) for (const j of readers.get(out[k]) ?? []) if (!--waits[place.get(j)!]) out.push(j); // bounded: each formula goes in once
     if (out.length < work.length) {
       const done = new Set(out), left = work.filter((i) => !done.has(i));
-      out.push(...left);
+      pushAll(out, left);
       // (of those left, not the ones that only read a ring: taken off from the last reader back)
       const inside = new Set(left), into = new Map<number, number[]>(), reads = new Map<number, number>();
       for (const i of left) for (const j of readers.get(i) ?? []) { const l = into.get(j); if (l) l.push(i); else into.set(j, [i]); reads.set(i, (reads.get(i) ?? 0) + 1); }
