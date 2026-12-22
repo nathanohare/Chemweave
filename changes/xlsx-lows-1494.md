@@ -1,4 +1,4 @@
-Fixed: Rows hidden by a filter in an OpenDocument spreadsheet (.ods) stay hidden when it is opened, with a message that the filter itself isn't kept.
+Fixed: Rows hidden by a filter in an OpenDocument spreadsheet (.ods) stay hidden with their filter when it is opened, or with a message where the filter can't be kept.
 Fixed: Older statistics functions in OpenDocument spreadsheets, such as LEGACY.TDIST and LEGACY.NORMSDIST, work instead of showing #NAME?.
 Fixed: Comments in OpenDocument spreadsheets open as notes instead of being left out.
 Fixed: Opening an OpenDocument spreadsheet with a hidden sheet says that the sheet is shown here.

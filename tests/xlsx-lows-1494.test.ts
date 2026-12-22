@@ -62,6 +62,33 @@ describe('OpenDocument spreadsheets (.ods)', () => {
     expect([0, 1, 2].map((r) => got.book.sheets[0].hiddenRows.has(r))).toEqual([false, true, false]);
     expect(got.warnings.join(' ')).toMatch(/filter/i);
   });
+  describe('with its filter in the file', () => {
+    const row = (t: string, v: number, hidden = false) => `<table:table-row${hidden ? ' table:visibility="filter"' : ''}>${word(t)}<table:table-cell office:value-type="float" office:value="${v}"><text:p>${v}</text:p></table:table-cell></table:table-row>`;
+    const total = '<table:table-row><table:table-cell/></table:table-row><table:table-row><table:table-cell table:formula="of:=SUBTOTAL(9;[.B2:.B4])" office:value-type="float" office:value="10"><text:p>10</text:p></table:table-cell></table:table-row>';
+    const open = (test: string, rows = row('a', 10) + row('b', 20, true) + row('c', 30, true)) =>
+      readOds(ods(`${table(`<table:table-row>${word('Name')}${word('Yield')}</table:table-row>${rows}${total}`)}<table:database-ranges><table:database-range table:name="__Anonymous_Sheet_DB__0" table:target-range-address="Sheet1.A1:Sheet1.B4"><table:filter>${test}</table:filter></table:database-range></table:database-ranges>`));
+    const sum = (got: ReturnType<typeof open>) => { got.book.recalc(); return got.book.sheets[0].value(5, 0); };
+    it('leaves its rows out of SUBTOTAL, and shows them again when it is cleared', () => {
+      const got = open('<table:filter-condition table:field-number="1" table:value="15" table:operator="&lt;" table:data-type="number"/>'), s = got.book.sheets[0];
+      expect(s.filter).toEqual({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: { 1: { kind: 'compare', op: '<', value: 15 } } });
+      expect([...s.hiddenRows.keys()]).toEqual([2, 3]);
+      expect(sum(got)).toBe(10);
+      expect(got.warnings.join(' ')).not.toMatch(/filter/i);
+      got.book.edit('Clear', () => s.setCondition(1, null));
+      expect(s.hiddenRows.size).toBe(0);
+    });
+    it('keeps a filter on text as the values that show', () => {
+      const got = open('<table:filter-condition table:field-number="0" table:value="a" table:operator="="><table:filter-set-item table:value="a"/></table:filter-condition>');
+      expect(got.book.sheets[0].filter?.conditions).toEqual({ 0: { kind: 'values', allowed: ['a'] } });
+      expect(sum(got)).toBe(10);
+    });
+    it('is left out, and said, where it doesn\'t hide the rows the file has hidden', () => {
+      const got = open('<table:filter-condition table:field-number="1" table:value="25" table:operator="&lt;" table:data-type="number"/>');
+      expect(got.book.sheets[0].filter).toBeNull();
+      expect([...got.book.sheets[0].hiddenRows.keys()]).toEqual([2, 3]);
+      expect(got.warnings.join(' ')).toMatch(/2 rows hidden by a filter stay hidden.*SUBTOTAL/);
+    });
+  });
   it('reads the old statistics functions stored with LEGACY.', () => {
     const s = readOds(ods(table(formula('of:=LEGACY.TDIST(2.1;10;2)') + formula('of:=LEGACY.NORMSDIST(1)') + formula('of:=LEGACY.CHIDIST(3;2)')))).book.sheets[0];
     expect([0, 1, 2].map((r) => s.cell(r, 0)?.input)).toEqual(['=TDIST(2.1,10,2)', '=NORMSDIST(1)', '=CHIDIST(3,2)']);
@@ -316,6 +343,16 @@ describe('a workbook counting from 1904', () => {
     foreign(f);
     expect((await reopen(f)).book.sheets[0].filter?.conditions).toEqual({ 0: after, 1: after });
   });
+  it('writes and reads a filter\'s dates in a table with a total row', async () => {
+    const { wb, s } = book();
+    // (the last row is the total, a plain number, which is not one of the dates filtered)
+    s.setCell(4, 0, { input: '3' });
+    s.setTables([{ ...newTable({ r1: 0, c1: 0, r2: 4, c2: 1 }, []), totals: true }]);
+    s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: { 0: after } });
+    const got = (await reopen(await saved(wb))).book.sheets[0];
+    expect(got.filter?.conditions).toEqual({ 0: after });
+    expect([...got.hiddenRows.keys()]).toEqual([1]);
+  });
   it('writes and reads a highlight rule\'s dates by the workbook\'s count', async () => {
     const { wb, s } = book();
     s.setCondFormats([newCondFormat([{ r1: 1, c1: 0, r2: 3, c2: 0 }], { kind: 'cells', op: 'ge', value: 43831, look: { bold: true } })]);
@@ -371,12 +408,98 @@ describe('sheets and structures changed in Excel', () => {
     expect(s.cell(1, 2)?.style?.numFmt).toBeUndefined();
     expect(s.objects.length).toBe(0);
   });
+  it('gives the copy the molfile its structure was read from', async () => {
+    const { f } = await copied();
+    const molblock = '\n  test\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n';
+    edit(f, 'customXml/item1.xml', (t) => {
+      const doc = new DOMParser().parseFromString(t, 'text/xml'), root = doc.documentElement;
+      const holder = [root, ...Array.from(root.getElementsByTagName('*'))].find((e) => /^\s*\{/.test(e.textContent ?? '') && !e.children.length)!;
+      const model = JSON.parse(holder.textContent!);
+      model.sheets[0].cells.find((c: { structure?: unknown }) => c.structure).source = { molblock };
+      holder.textContent = JSON.stringify(model);
+      return new XMLSerializer().serializeToString(doc);
+    });
+    const s = (await reopen(f)).book.sheets[0];
+    expect([s.cell(1, 0), s.cell(1, 2)].map((c) => c?.structure?.source?.molblock)).toEqual([molblock, molblock]);
+  });
   it('keeps the picture of a copy whose cell holds something else', async () => {
     const { f } = await copied();
     edit(f, S1, (t) => t.replace(/<c r="C2"[^>]*?(?:\/>|>.*?<\/c>)/, '<c r="C2"><v>5</v></c>'));
     const s = (await reopen(f)).book.sheets[0];
     expect(s.cell(1, 2)?.input).toBe('5');
     expect(s.objects.map((o) => [o.kind, o.at.col])).toEqual([['picture', 2]]);
+  });
+  it('shows a SMILES typed over a copy in Excel, without the copied picture', async () => {
+    for (const col of ['C', 'A']) {
+      const { f, drawing } = await copied();
+      const cell = /<c r="C2"[^>]*?(?:\/>|>.*?<\/c>)/.exec(text(f, S1))![0], typed = cell.replace(/<c r="C2"( s="\d+")?.*/, `<c r="${col}${col === 'C' ? 2 : 3}"$1 t="inlineStr"><is><t>CCN</t></is></c>`);
+      expect(typed).toMatch(/ s="/);
+      if (col === 'C') edit(f, S1, (t) => t.replace(cell, typed));
+      else {
+        edit(f, S1, (t) => t.replace(cell, '').replace('</sheetData>', `<row r="3">${typed}</row></sheetData>`));
+        edit(f, drawing, (t) => t.replace(/<xdr:col>2<\/xdr:col>(.*?)<xdr:row>1<\/xdr:row>/, '<xdr:col>0</xdr:col>$1<xdr:row>2</xdr:row>').replace(/(<xdr:to><xdr:col>)3/, '$11').replace(/^([^]*<xdr:to>.*?<xdr:row>)\d+/, '$14'));
+      }
+      const s = (await reopen(f)).book.sheets[0], at = col === 'C' ? s.cell(1, 2) : s.cell(2, 0);
+      expect([at?.input, at?.structure, at?.style?.numFmt], col).toEqual(['CCN', undefined, undefined]);
+      expect(s.objects, col).toEqual([]);
+      expect(s.cell(1, 0)?.structure, col).toBeDefined();
+    }
+  });
+  /** Two structures with one SMILES, R1-C-O-R2 in A2 and the other way round in A3; the cells copied in Excel as said (from, to), with their pictures. */
+  const labeled = async (moves: [string, string][], over = false) => {
+    const wb = await withStructure(), s = wb.sheets[0];
+    const one = (a: string, b: string) => { const d = new Doc(); d.begin('Draw'); { const at = [d.addAtom(0, 0), d.addAtom(20, 0), d.addAtom(40, 0), d.addAtom(60, 0)]; at.forEach((x, i) => { if (i) d.addBond(at[i - 1].id, x.id, 1); }); d.updateAtom(at[0].id, { label: a }); d.updateAtom(at[2].id, { z: 8 }); d.updateAtom(at[3].id, { label: b }); } d.commit(); return makeStructure({ atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [], arrows: [], shapes: [] }); };
+    wb.edit('Draw', () => { s.setCell(1, 0, { structure: one('R1', 'R2') }); s.setCell(2, 0, { structure: one('R2', 'R1') }); });
+    wb.recalc();
+    await wb.chem!.settled();
+    wb.recalc();
+    const f = await saved(wb), drawing = Object.keys(f).find((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k))!;
+    const cellOf = (at: string) => new RegExp(`<c r="${at}"[^>]*?(?:/>|>.*?</c>)`);
+    // (one SMILES for both, as the file's hidden texts say)
+    expect(new Set(['A2', 'A3'].map((at) => cellOf(at).exec(text(f, S1))![0].replace(at, ''))).size).toBe(1);
+    for (const [from, to] of moves) {
+      const c = cellOf(from).exec(text(f, S1))![0].replace(`r="${from}"`, `r="${to}"`);
+      const t = text(f, S1);
+      f[S1] = strToU8((cellOf(to).test(t) ? t.replace(cellOf(to), c) : t.replace(new RegExp(`(<row r="${to.slice(1)}".*?)</row>`), `$1${c}</row>`)));
+      const [col, row] = [to.charCodeAt(0) - 65, Number(to.slice(1)) - 1];
+      edit(f, drawing, (t) => {
+        const all = [...t.matchAll(/<xdr:(\w+)Anchor[^>]*>.*?<\/xdr:\1Anchor>/g)].map((m) => m[0]), a = all.find((x) => x.includes(`name="Structure ${from}"`))!;
+        const put = a.replace(/(<xdr:from><xdr:col>)\d+(.*?<xdr:row>)\d+/, `$1${col}$2${row}`).replace(/(<xdr:to><xdr:col>)\d+(.*?<xdr:row>)\d+/, `$1${col + 1}$2${row + 1}`);
+        const was = over ? all.find((x) => x.includes(`name="Structure ${to}"`)) : undefined;
+        return (was ? t.replace(was, '') : t).replace('</xdr:wsDr>', `${put}</xdr:wsDr>`);
+      });
+    }
+    return { f, drawing, labels: async () => { const sh = (await reopen(f)).book.sheets[0]; return { sh, of: (r: number, c: number) => sh.cell(r, c)?.structure?.contents.atoms.map((a) => a.label).filter((l) => /^R/.test(l ?? '')).join(' ') }; } };
+  };
+  it('tells structures with one SMILES by the picture copied with each', async () => {
+    const { labels } = await labeled([['A3', 'C3'], ['A2', 'C2']]);
+    const { sh, of } = await labels();
+    expect([of(1, 0), of(2, 0), of(1, 2), of(2, 2)]).toEqual(['R1 R2', 'R2 R1', 'R1 R2', 'R2 R1']);
+    expect(sh.objects).toEqual([]);
+  });
+  it('shows the SMILES of a copy without a picture where the labels are the other way round in another', async () => {
+    const { f, drawing, labels } = await labeled([['A3', 'C3']]);
+    edit(f, drawing, (t) => t.replace(/^([^]*)<xdr:(\w+)Anchor[^>]*>.*?<\/xdr:\2Anchor>(<\/xdr:wsDr>)$/, '$1$3'));
+    const { sh, of } = await labels();
+    expect(of(2, 2)).toBeUndefined();
+    expect(sh.cell(2, 2)?.input).toContain('*');
+    expect(sh.cell(2, 2)?.style?.numFmt).toBeUndefined();
+  });
+  it('gives a structure copied over another with its SMILES the one copied', async () => {
+    for (const gone of [true, false]) {
+      const { sh, of } = await (await labeled([['A2', 'A3']], gone)).labels();
+      expect([of(1, 0), of(2, 0)], String(gone)).toEqual(['R1 R2', 'R1 R2']);
+      expect(sh.objects).toEqual([]);
+    }
+  });
+  it('leaves typed text that is a cut structure\'s SMILES as text', async () => {
+    const f = await saved(await withStructure());
+    const cell = /<c r="A2"[^>]*?(?:\/>|>.*?<\/c>)/.exec(text(f, S1))![0];
+    edit(f, S1, (t) => t.replace(cell, '').replace('</sheetData>', '<row r="3"><c r="A3" t="inlineStr"><is><t>CC</t></is></c></row></sheetData>'));
+    const drawing = Object.keys(f).find((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k))!;
+    edit(f, drawing, (t) => t.replace(/<xdr:(\w+)Anchor[^>]*>.*?<\/xdr:\1Anchor>/, ''));
+    const s = (await reopen(f)).book.sheets[0];
+    expect([s.cell(2, 0)?.input, s.cell(2, 0)?.structure]).toEqual(['CC', undefined]);
   });
   it('gives a sheet added in Excel nothing of another sheet\'s', async () => {
     const wb = new Workbook(['Data']);
@@ -420,8 +543,9 @@ describe('sheets and structures changed in Excel', () => {
     expect(s.cell(1, 0)?.structure).toBeDefined();
     expect(s.objects).toEqual([]);
   });
-  it('shows the SMILES of a copy where different structures were saved as it', async () => {
-    const { f } = await copied();
+  it('shows the SMILES of a copy where different structures were saved as it and its picture is gone', async () => {
+    const { f, drawing } = await copied();
+    edit(f, drawing, (t) => { const a = /<xdr:(\w+)Anchor[^>]*>.*?<\/xdr:\1Anchor>/.exec(t)!; return t.slice(0, a.index + a[0].length) + '</xdr:wsDr>'; });
     // (a second structure, of another label, saved as the same SMILES)
     edit(f, 'customXml/item1.xml', (t) => {
       const doc = new DOMParser().parseFromString(t, 'text/xml'), root = doc.documentElement;
@@ -454,6 +578,15 @@ describe('filters on Excel tables', () => {
   it('says so when a condition can\'t be read', async () => {
     expect(await tables('<filterColumn colId="0"><top10 val="1"/></filterColumn>', '')).toMatch(/some filter settings/);
     expect(await tables(over, '')).not.toMatch(/some filter settings/);
+  });
+  it('says so when the sheet has a filter of its own, though it filters nothing', async () => {
+    const { wb, s } = filled([['A', 'B', '', 'C', 'D'], [1, 2, '', 3, 4], [5, 6, '', 7, 8]]);
+    s.setTables([newTable({ r1: 0, c1: 0, r2: 2, c2: 1 }, [])]);
+    const f = await saved(wb);
+    edit(f, 'xl/tables/table1.xml', (t) => t.replace(/<autoFilter ref="([^"]*)"\/>/, `<autoFilter ref="$1">${over}</autoFilter>`));
+    edit(f, S1, (t) => t.replace('</sheetData>', '</sheetData><autoFilter ref="D1:E3"/>'));
+    foreign(f);
+    expect((await reopen(f)).warnings.join(' ')).toMatch(/some filter settings/);
   });
   it('says so when a second table is filtered too', async () => {
     expect(await tables(over, over)).toMatch(/some filter settings/);

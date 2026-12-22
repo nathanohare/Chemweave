@@ -6,10 +6,11 @@
 
 import { strFromU8 } from 'fflate';
 import { xmlPart } from './xml';
-import { Workbook, CellStyle, type Sheet } from '../sheet/workbook';
+import { Workbook, CellStyle, type CompareOp, type Condition, type Filter, type Sheet } from '../sheet/workbook';
 import type { CellNote } from '../sheet/notes';
 import { parseRange, quoteSheet, quoteSheets, rangeName, Range, MAX_COLS, MAX_ROWS } from '../sheet/refs';
 import { formulaRefs, normalizeFormula, parseFormula } from '../sheet/formula';
+import { maxOf } from './min-max';
 import { dateSerial } from '../sheet/dates';
 import { isBuiltInName, nameProblem, type DefinedName } from '../sheet/names';
 import { kids, kid, unzipPackage, PackageError } from './ooxml';
@@ -524,6 +525,51 @@ function nameFormula(text: string, renamed: ReadonlyMap<string, string>, sheets:
 /** Is a name one Excel would refuse (one that reads as a cell, such as TAX2024, which a file with one would be damaged for)? */
 const unusableName = (name: string): boolean => (/^[\x20-\x7e]*$/.test(name) ? nameProblem(name) !== null : !NAME_LIKE.test(name));
 
+/** The most cells looked at to see whether one of the file's filters can be kept. */
+const FILTER_CELLS = 4e6;
+/** A filter's comparisons (OpenDocument 1.3 Part 3, 19.684 table:operator) as they are here. */
+const FILTER_OPS = new Map<string, CompareOp>([['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>='], ['!=', '<>']]);
+
+/**
+ * The filters of the file's database ranges (table:filter, 9.5.2) that hid rows, put on their sheets, so totals made with
+ * SUBTOTAL leave those rows out. A comparison with a number is that comparison; any other test of a column (text, a list of
+ * values, a pattern) is the list of what its rows that still show have in it. Kept only where the filter made so hides the
+ * very rows the file has hidden. The rows of `filtered` whose filter is kept are taken off it.
+ */
+function readFilters(sheet: Element, book: Workbook, names: string[], renamed: ReadonlyMap<string, string>, filtered: Map<Sheet, Set<number>>): void {
+  const kept: [Sheet, Filter][] = [];
+  for (const list of kids(sheet, 'database-ranges')) for (const el of kids(list, 'database-range')) {
+    const test = kid(el, 'filter'), at = tAttr(el, 'target-range-address');
+    if (!test || !at || tAttr(el, 'contains-header') === 'false' || tAttr(el, 'orientation') === 'column') continue;
+    const [ref] = formulaRefs(excelFromOpenFormula(`of:=[${at}]`, renamed));
+    const s = book.sheets[names.indexOf(ref?.sheet ?? '')], hid = s && filtered.get(s);
+    if (!ref?.b || !s || !hid || kept.some(([x]) => x === s)) continue;
+    const range = { r1: ref.a.row, c1: ref.a.col, r2: Math.min(ref.b.row, Math.max(s.lastRow, maxOf([...hid]))), c2: ref.b.col };
+    const tests = Array.from(test.getElementsByTagNameNS(TABLE, 'filter-condition'));
+    const uses = new Map<string | null, number>();
+    for (const x of tests) uses.set(tAttr(x, 'field-number'), (uses.get(tAttr(x, 'field-number')) ?? 0) + 1);
+    // (each tested column is read down its rows: more cells than a spreadsheet's own filter could need are not gone through)
+    if (uses.size * (range.r2 - range.r1) > FILTER_CELLS) continue;
+    const conditions: Record<number, Condition> = {};
+    for (const x of tests) {
+      const field = Number(tAttr(x, 'field-number') ?? NaN), col = range.c1 + field;
+      if (!Number.isInteger(field) || field < 0 || col > range.c2 || conditions[col]) continue;
+      const op = FILTER_OPS.get(tAttr(x, 'operator') ?? ''), value = Number(tAttr(x, 'value') || NaN);
+      if (op && tAttr(x, 'data-type') === 'number' && Number.isFinite(value) && uses.get(tAttr(x, 'field-number')) === 1) { conditions[col] = { kind: 'compare', op, value }; continue; }
+      const shown = new Set<string>();
+      for (let r = range.r1 + 1; r <= range.r2; r++) if (!hid.has(r)) shown.add(s.shownText(r, col));
+      conditions[col] = { kind: 'values', allowed: [...shown] };
+    }
+    const tried = Object.entries(conditions).map(([c, cond]) => [Number(c), cond] as const);
+    let same = tried.length > 0;
+    for (let r = range.r1 + 1; r <= range.r2 && same; r++) same = (hid.has(r) || s.hiddenRows.has(r)) ? !hid.has(r) || tried.some(([c, cond]) => s.passes(r, c, cond) === false) : tried.every(([c, cond]) => s.passes(r, c, cond) !== false);
+    if (!same) continue;
+    kept.push([s, { range, conditions }]);
+    for (const r of [...hid]) if (r > range.r1 && r <= range.r2) hid.delete(r);
+  }
+  if (kept.length) book.build(() => { for (const [s, f] of kept) s.restoreFilter(f); });
+}
+
 /** Open an OpenDocument spreadsheet. */
 export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
   spacesCut = 0;
@@ -561,12 +607,14 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const warnings: string[] = [];
   if (stylesLost) warnings.push('The styles of this file were damaged and were left out; the values were read.');
   const lostNames: LostNames = { refused: 0, unread: 0 };
-  let pictures = 0, hiddenSheets = 0, filterRows = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, cutMerges = 0, repeatBudget = REPEATED_CELLS, mergeBudget = REPEATED_MERGES;
   // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
   let lookBudget = REPEATED_CELLS;
   // (and the blocks array formulas fill, all together: each is made cell by cell, whatever size the file says)
   let arrayBudget = REPEATED_CELLS;
   const { links, lost: lostLinks } = readLinks(content, new Map(tables.map((t, i) => [(tAttr(t, 'name') || `Sheet${i + 1}`).toLowerCase(), names[i]])));
+  /** The rows a filter hid, by sheet. */
+  const filtered = new Map<Sheet, Set<number>>();
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -727,7 +775,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           }
           for (let k = 0; k < n; k++) {
             if (h !== undefined) s.setRowHeight(r + k, h);
-            if (hidden && !tail) { s.setRowHidden(r + k, true); if (vis === 'filter') filterRows++; }
+            if (hidden && !tail) { s.setRowHidden(r + k, true); if (vis === 'filter') { const on = filtered.get(s); if (on) on.add(r + k); else filtered.set(s, new Set([r + k])); } }
           }
         }
         // the row's cells, made once: those that hold something in every copy, a look alone in the first 1000
@@ -813,7 +861,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // (values and formatting alone each have a budget of their own, and each warning names its own)
   const VALUES = `values the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`;
   const LOOKS = `formatting alone that the file repeats is read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all, besides the cells with values.`;
-  if (filterRows) warnings.push(`${filterRows.toLocaleString('en-US')} row${filterRows > 1 ? 's' : ''} hidden by a filter ${filterRows > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${filterRows > 1 ? 'them' : 'it'} with Show Hidden Rows.`);
+  if (filtered.size) {
+    readFilters(sheet, book, names, renamed, filtered);
+    let n = 0;
+    for (const rows of filtered.values()) n += rows.size;
+    if (n) warnings.push(`${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} hidden by a filter ${n > 1 ? 'stay' : 'stays'} hidden, but the filter was left out: show ${n > 1 ? 'them' : 'it'} with Show Hidden Rows. Totals made with SUBTOTAL count ${n > 1 ? 'them' : 'it'}.`);
+  }
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   const leftOut = (n: number, why: (many: boolean) => string) => { if (n) warnings.push(`${n} name${n > 1 ? 's were' : ' was'} left out, ${why(n > 1)}.`); };
   leftOut(lostNames.refused, (many) => `as Excel can't use ${many ? 'them (names' : 'it (a name'} that can be read as a cell, or with a character Excel doesn't take)`);

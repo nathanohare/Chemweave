@@ -12,7 +12,7 @@
 //   picture (a structure's, which Excel moves with its cell), or after a sort by the same value
 //   in its column (a structure's SMILES, a property column's numbers).
 
-import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle } from '../sheet/workbook';
+import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
 import { formulaRefs, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
@@ -878,6 +878,8 @@ export function restoreSheet(
   inArray: (r: number, c: number) => boolean = () => false,
   /** The workbook's saved structures by the SMILES each was saved as, for cells copied in Excel (restoreCopies). */
   copies?: ReadonlyMap<string, ModelCell | null>,
+  /** The saved structure whose picture is over a cell now, where it was saved as the text there. */
+  drawn: Drawn = () => undefined,
 ): Restored {
   const out: Restored = { structures: 0, changed: 0, put: [] };
   for (const col of ms.chemCols) {
@@ -939,6 +941,8 @@ export function restoreSheet(
   const byExcel = (r: number, c: number) => !!s.cell(r, c)?.input?.startsWith('=') || inArray(r, c);
   const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote)
     && !(savedAsValue(i) && byExcel(r, c));
+  /** Whether a cell looks like the one a structure was saved in: in the format that hides its SMILES, unless that was shown. */
+  const hides = (i: number, r: number, c: number) => !ms.cells[i].structure || !!ms.cells[i].shown || s.cell(r, c)?.style?.numFmt === hidden;
   const claim = (i: number, r: number, c: number) => { at.set(i, { r, c }); claimed.add(keyOf(r, c)); };
   // saved as a value, and its cell (where the grid says it is now) given a formula in Excel: that
   // formula took its place, and it is not looked for in other cells holding the same value
@@ -982,7 +986,8 @@ export function restoreSheet(
         const dl = L >= 0 ? r0 - rows[L] : Infinity, dr = R < rows.length ? rows[R] - r0 : Infinity;
         const left = dl <= dr;
         const j = left ? L : R;
-        if (holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
+        // (text typed and shown is no structure whose own cell was taken away)
+        if (hides(i, rows[j], c0) && holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
         if (left) L--; else R++;
       }
       return false;
@@ -1019,7 +1024,7 @@ export function restoreSheet(
           continue;
         }
         const r = rowOf(k), c = colOf(k);
-        if (c !== c0 && holds(i, r, c) && (x.shown || s.cell(r, c)?.style?.numFmt === hidden)) { best = k; break; }
+        if (c !== c0 && holds(i, r, c) && hides(i, r, c)) { best = k; break; }
         if (left) L--; else R++;
       }
       if (best !== null) {
@@ -1053,15 +1058,9 @@ export function restoreSheet(
     // (chem: false in an entry from an older build meant unset, not off: only chemOff, which this program writes for it, is off)
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix, ...(x.fix.chemOff || 'chem' in x.fix ? { chem: x.fix.chemOff ? false : x.fix.chem ? true : undefined } : {}), chemOff: undefined } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      // (with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
-      // read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first
-      // M  END is its last line, with no data lines after it)
-      const mb = x.source?.molblock;
-      const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
-      const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
-      const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
-      const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
-      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
+      // (another structure's cell with the same SMILES, R1's over R2's, copied over this one in Excel: the one whose picture is there)
+      const shows = drawn(p.r, p.c, x.wrote);
+      s.setCell(p.r, p.c, { structure: savedStructure(shows?.structure ? shows : x)!, style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting (only the height its own row was fitted to)
       const h = s.rowHeights.get(p.r);
@@ -1153,27 +1152,45 @@ export function restoreSheet(
     const to = m.row(r);
     if (to !== null && s.rowHeights.get(to) === px) { s.setRowHeight(to, undefined); s.setFittedRow(to, px); }
   }
-  if (copies) out.structures += restoreCopies(s, raw, copies, hidden, inArray);
+  if (copies) out.structures += restoreCopies(s, raw, copies, hidden, inArray, drawn);
   // a structure's SMILES that couldn't be put back is shown (its cell's format hid it under the picture)
   const shown = [...s.cells].filter(([k, cell]) => !cell.structure && cell.style?.numFmt === hidden && structureCols.has(colOf(k)) && typeof raw.get(k) === 'string');
   for (const [k, cell] of shown) s.setCell(rowOf(k), colOf(k), { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) });
   return out;
 }
 
+/** The saved structure whose picture is over a cell, if it was saved as this text. */
+export type Drawn = (r: number, c: number, wrote: Wrote) => ModelCell | undefined;
+
+/**
+ * A saved cell's structure, with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
+ * read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first M  END is its last line,
+ * with no data lines after it.
+ */
+function savedStructure(x: ModelCell): Structure | undefined {
+  if (!x.structure) return undefined;
+  const mb = x.source?.molblock;
+  const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
+  const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
+  const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
+  return makeStructure(x.structure, one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined);
+}
+
 /**
  * Structure cells copied in Excel, to another column or sheet too: each cell with the SMILES a structure was saved as, still
- * in the format that hides it, is that structure again. Where different structures were saved as that SMILES (null), which
- * one it is isn't known, and the SMILES is shown instead. Gives how many.
+ * in the format that hides it, is that structure again: the one whose picture came with it, where that is known. Where
+ * different structures were saved as that SMILES (null) and no picture tells which, the SMILES is shown instead. Gives how many.
  */
-export function restoreCopies(s: Sheet, raw: ReadonlyMap<number, Wrote>, copies: ReadonlyMap<string, ModelCell | null>, hidden: string, inArray: (r: number, c: number) => boolean = () => false): number {
+export function restoreCopies(s: Sheet, raw: ReadonlyMap<number, Wrote>, copies: ReadonlyMap<string, ModelCell | null>, hidden: string, inArray: (r: number, c: number) => boolean = () => false, drawn: Drawn = () => undefined): number {
   let n = 0;
   for (const [k, v] of raw) {
     const x = typeof v === 'string' && v !== '' ? copies.get(v) : undefined;
     if (x === undefined) continue;
     const r = rowOf(k), c = colOf(k), cell = s.cell(r, c);
     if (!cell || cell.structure || cell.input?.startsWith('=') || cell.style?.numFmt !== hidden || inArray(r, c)) continue;
-    if (!x?.structure) { s.setCell(r, c, { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) }); continue; }
-    s.setCell(r, c, { structure: makeStructure(x.structure), style: tidy({ ...cell.style, numFmt: x.fix?.numFmt ?? undefined }) });
+    const from = drawn(r, c, v) ?? x, structure = from && savedStructure(from);
+    if (!structure) { s.setCell(r, c, { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) }); continue; }
+    s.setCell(r, c, { structure, style: tidy({ ...cell.style, numFmt: from.fix?.numFmt ?? undefined }) });
     n++;
   }
   return n;
