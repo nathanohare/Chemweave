@@ -13802,7 +13802,7 @@ async function readDocPaste(e: ClipboardEvent | null, wantHtml = false): Promise
   if (p?.kind === 'drawing' && (e || !text || mayHoldOwnDrawing(text))) return drawn(p.doc);
   // (cells copied from a spreadsheet here: their own table, which the Paste command's text alone doesn't hold)
   const cells = e ? null : copiedCellsHtml(text);
-  if (text) return { text, ...(cells ? { html: cells } : {}), ...(seen?.html !== undefined ? { mark: seen.html } : {}) };
+  if (text) return { text, ...(seen?.html !== undefined ? { mark: seen.html } : {}), ...(cells ? { html: cells } : {}) };
   if (p?.kind === 'picture') return { picture: { bytes: p.bytes, mime: p.mime, size: p.size } };
   return {};
 }
