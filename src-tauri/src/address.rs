@@ -10,12 +10,8 @@ struct Address<'a> {
     scheme: &'a str,
     /// With its port.
     host: &'a str,
-    /// The path, query and fragment.
-    after: &'a str,
-    /// The host is one, and what comes after it is no part of a password: a password typed with a
-    /// `/`, `?`, `#` or backslash in it (`jdoe:12/ab@host`) looks like a host with a path, but for the
-    /// `@` further on.
-    sure: bool,
+    /// What may be shown after the scheme; None for nothing.
+    shown: Option<String>,
 }
 
 /// The schemes a browser reads an address after however many slashes follow, or none.
@@ -55,12 +51,24 @@ fn read_address(url: &str) -> Option<Address<'_>> {
     }
     // (a file's path, with no host before it)
     if scheme.eq_ignore_ascii_case("file") && slashes == "///" {
-        return Some(Address { scheme, host: "", after: &tail[2..], sure: true });
+        return Some(Address { scheme, host: "", shown: Some(tail[2..].to_string()) });
     }
     let (place, after) = rest.split_at(rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len()));
     let (user, host) = place.rsplit_once('@').map_or((false, place), |(_, h)| (true, h));
+    // The host is one, and what comes after it is no part of a password: a password typed with a `/`,
+    // `?`, `#` or backslash in it (`jdoe:12/ab@host`) looks like a host with a path, but for the `@`
+    // further on.
     let sure = rest.is_empty() || (host_and_port(host).is_some() && (!after.contains('@') || (!user && plain_host(host))));
-    Some(Address { scheme, host, after, sure })
+    let shown = if sure {
+        Some(format!("{host}{after}"))
+    } else if host_and_port(host).is_none() {
+        // (what comes before the first `/` can't be a host, so that `/` is part of a password, which
+        // ends at the last `@` or before it)
+        after.rsplit_once('@').map(|(_, t)| t).filter(|t| host_and_port(&t[..t.find(['/', '?', '#', '\\']).unwrap_or(t.len())]).is_some()).map(str::to_string)
+    } else {
+        None
+    };
+    Some(Address { scheme, host, shown })
 }
 
 /// An address as said in a message: without its query, fragment or user name and password, which can
@@ -69,7 +77,7 @@ fn read_address(url: &str) -> Option<Address<'_>> {
 pub(crate) fn shown_url(url: &str) -> String {
     let cut = |s: &str| s[..s.find(['?', '#']).unwrap_or(s.len())].to_string();
     if let Some(a) = read_address(url) {
-        return if a.sure { format!("{}://{}{}", a.scheme, a.host, cut(a.after)) } else { format!("{}://…", a.scheme) };
+        return format!("{}://{}", a.scheme, a.shown.map_or("…".to_string(), |s| cut(&s)));
     }
     // (not an address, but "jdoe:password@host" typed without its https:// may be one; a file's path and an email address are not)
     let b = url.as_bytes();

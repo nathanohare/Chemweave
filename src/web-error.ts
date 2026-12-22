@@ -4,8 +4,9 @@
 //
 // What of an address may be shown at all is worked out in one place, readAddress. The rule: no part of
 // a user name or password is ever shown, and where it is in doubt what is one, nothing after the
-// scheme is. src-tauri/src/address.rs reads addresses in the same way; the cases both are tested with
-// are in tests/web-address-cases.txt.
+// scheme is. (A password with a / in it ends at the last @ at the latest, so what follows that can be
+// shown where the first / can't be the end of a host.) src-tauri/src/address.rs reads addresses in the
+// same way; the cases both are tested with are in tests/web-address-cases.txt.
 
 /** What is shown in place of what may be a user name or password. */
 const HIDDEN = '…';
@@ -47,6 +48,8 @@ interface Address {
    * backslash in it (jdoe:12/ab@host) looks like a host with a path, but for the @ further on.
    */
   sure: boolean;
+  /** What may be shown after the scheme. */
+  shown: string;
 }
 
 /** An address taken apart; null for a text that isn't one. */
@@ -56,13 +59,16 @@ function readAddress(url: string): Address | null {
   const scheme = `${m[1]}://`;
   const rest = url.slice(m[0].length);
   // (a file's path, with no host before it)
-  if (/^file$/i.test(m[1]) && m[2] === '///') return { scheme, host: '', after: `/${rest}`, user: false, sure: true };
+  if (/^file$/i.test(m[1]) && m[2] === '///') return { scheme, host: '', after: `/${rest}`, user: false, sure: true, shown: `/${rest}` };
   const end = rest.search(/[/?#\\]/);
   const place = end < 0 ? rest : rest.slice(0, end), after = end < 0 ? '' : rest.slice(end);
   const at = place.lastIndexOf('@');
   const host = place.slice(at + 1), user = at >= 0;
   const sure = rest === '' || (isHost(host) && (!after.includes('@') || (!user && plainHost(host))));
-  return { scheme, host, after, user, sure };
+  if (sure) return { scheme, host, after, user, sure, shown: host + after };
+  // (what comes before the first / can't be a host, so that / is part of a password, which ends at the last @ or before it)
+  const tail = isHost(host) || !after.includes('@') ? '' : after.slice(after.lastIndexOf('@') + 1);
+  return { scheme, host, after, user, sure, shown: isHost(tail.replace(/[/?#\\].*$/s, '')) ? tail : HIDDEN };
 }
 
 const withoutQuery = (s: string): string => s.replace(/[?#].*$/s, '');
@@ -70,7 +76,7 @@ const withoutQuery = (s: string): string => s.replace(/[?#].*$/s, '');
 /** An address without its user name and password, for a list, where its query tells two sources apart. */
 export function withoutPassword(url: string): string {
   const a = readAddress(url);
-  if (a) return a.scheme + (a.sure ? a.host + a.after : HIDDEN);
+  if (a) return a.scheme + a.shown;
   // (not an address, but "jdoe:password@host" typed without its https:// may be one; a file's path and an email address are not)
   return /:.*@/s.test(url) && !/^(?:[a-z]:[/\\]|mailto:)/i.test(url) ? HIDDEN : url;
 }
