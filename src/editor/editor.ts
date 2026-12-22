@@ -36,7 +36,7 @@ import { Renderer, measureText } from '../render/renderer';
 import { captionReading, readSpecies } from '../chem/species';
 import { tidyStyle } from '../render/highlight';
 import { ASCENT, blankRoomAt } from '../text/layout';
-import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
+import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, scaleTableByHand, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
 import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
 import { clampMove, inWalls } from '../page-grid';
@@ -69,7 +69,7 @@ import { removableHydrogens, setMethylStyle, toggleChainEndLabels, toggleExplici
 import { groupStereoLoss, selectedGroup } from '../chem/group-smiles';
 import { addInk, restack as restackObjects, stackItems, usesStacking, type StackMove } from './stacking';
 import { groupHandles, groupPull, groupSizing, placeGroupText, stretchGroup, type GroupSizing, type GroupText } from './group-scale';
-import { bracketPartner, groupMembers, groupSelection, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
+import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBracketPair, selectedGroups, ungroupSelection, withBracketPartners, withGroups } from './groups';
 import { aromaticBondInRing, circleRing, circleRings, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
@@ -78,7 +78,7 @@ import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, 
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
-import { refitTableFigures, tableContents } from './table-figs';
+import { refitTableFigures, seatStructures, tableCellStructures, tableContents } from './table-figs';
 import { energyFrameOf, energyLevelAt, energyPlotGeometry, energySpanAt, insertEnergySpeciesAt, plotFromBox, putEnergy, refitEnergy, withEnergyPoint, xFracAtX, type EnergyData } from '../design/energy';
 import { SMART_LAYOUTS, layoutFits, addBranch, addLoop, arrangeSmart, branchSpots, fanSteps, removeBranch, resizeSmart, reverseStep, readSmart, smartIsFree, smartLayoutOf, cleanUpCycle, formatSmart, removeLoop, setLoopMiddle, setStepNames, setStepReagentArrows, type LoopJoin, stepToHolder, stepHolderToText, fillHolder, fillHoldersDrawn, holderFrameOf, holderToSlotText, insertSlot, makeSmart, moveSlot, refitSmart, removeSlot, setSlotRuns, setSlotStructure, setSlotText, setStepRuns, setStepStructure, setStepText, smartFrameOf, smartMarks, slotToHolder, ungroupSmart, type SmartData, type StepPart, type TextPart } from '../chem/smart-scheme';
 import type { SmartFormat } from '../chem/smart-format';
@@ -866,6 +866,8 @@ export class Editor {
       if (this.options.rerouteArrows) this.rerouteArrows(before);
       // a focal point broken up goes back to the middle; joined structures keep the drawn-from one's
       if (tidyFocal(this.doc, before, this.drawFrom) > 0) queueMicrotask(() => this.onFocalLost());
+      // what was drawn on to a grouped structure is in its group too
+      keepGroupsWhole(this.doc, before);
       // a turn step's hand pairing whose atom was taken away or split off moves to its structure's other atoms
       tidyTurnMorph(this.doc, before);
     };
@@ -1480,6 +1482,8 @@ export class Editor {
   /** A handle on a group's box pressed: the group as it is now, which the whole drag is worked out from. */
   private startGroupScale(d: Drag, grp: number): void {
     const doc = this.doc, sel = withFrameContents(doc, this.withGroupsPicked(groupMembers(doc, grp, (k, id) => this.sel[`${k}s`].has(id))));
+    // (a structure is grouped whole: atoms of one drawn on in an earlier version, with no group of their own, go with it)
+    for (const id of [...sel.atoms]) for (const x of doc.fragmentOf(id)) if (!sel.atoms.has(x) && this.pickableAtom(x)) sel.atoms.add(x);
     const box = selectionBox(doc, sel, this.measure());
     if (!box) return;
     const texts = [...sel.captions].map((id) => doc.captions.get(id)).filter((c): c is Caption => !!c).map((c) => ({ c: { ...c }, frame: this.r.captionFrame(c) }));
@@ -7928,7 +7932,8 @@ export class Editor {
     for (const id of doc.captions.keys()) if (!mine.captions.has(id) && !this.onlyPrompt(id)) others.captions.add(id);
     for (const id of doc.arrows.keys()) if (!mine.arrows.has(id)) others.arrows.add(id);
     for (const id of doc.shapes.keys()) if (!mine.shapes.has(id)) others.shapes.add(id);
-    const boxes = units(doc, others, m).map((u) => u.box);
+    // (a group counts as one thing, so a copy of it is told by its whole box)
+    const boxes = joinGroups(doc, units(doc, others, m)).map((u) => u.box);
     const gap = doc.style.bondLength;
     let t = clearOffset(b, boxes, gap, page);
     // (no clear spot near, on a full slide: never exactly over a copy put there before, a step down and to the right of it instead)
@@ -8591,6 +8596,15 @@ export class Editor {
     const at = (p: Vec): Vec => add(c, mul(sub(p, c), f));
     // (with the structures' repeat brackets, picked or not)
     const shapes = new Set([...s.shapes, ...repeatBracketsOf(doc)(s.atoms)]);
+    // (which cell of a table each structure is in, before anything moves: it stays in that cell)
+    const seats = new Map<number, Map<string, Set<number>>>();
+    for (const id of shapes) {
+      const sh = doc.shapes.get(id);
+      if (sh?.kind !== 'table' || !sh.table) continue;
+      const held = tableCellStructures(doc, sh, this.r.tableLayout(sh.table));
+      for (const [k, f] of held) if (![...f].every((x) => s.atoms.has(x))) held.delete(k);
+      seats.set(id, held);
+    }
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
@@ -8625,7 +8639,12 @@ export class Editor {
         // (and a line of ink's thickness, which is in its outline)
         const line = inkLine(sh);
         if (line) doc.updateShape(id, inkWidthPatch(doc.shapes.get(id)!, line.width * f));
+        if (sh.table) {
+          const table = scaleTableByHand(sh.table, f, this.r.tableLayout(sh.table)), lay = this.r.tableLayout(table);
+          doc.updateShape(id, { table, x2: p1.x + lay.width, y2: p1.y + lay.height });
+        }
       }
+      for (const [id, held] of seats) { const sh = doc.shapes.get(id)!; if (held.size) seatStructures(doc, sh, this.r.tableLayout(sh.table!), held); }
     });
     if (!about) this.changed();
     return true;

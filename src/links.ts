@@ -115,7 +115,7 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
 /**
  * Where a link goes, from a box for a web page or a file (Action Settings) that showed `was`: left
  * as it is when the box wasn't changed (a file's link read from PowerPoint), else what was typed. A
- * file's name changed to another with the same ending is still a file's, and a path in quotes, as
+ * file's name changed to another with the same ending is still a file's (not example.org/notes.md, a site's), and a path in quotes, as
  * Copy as Path gives it, is what is inside them.
  */
 export function retypedLink(typed: string, was: string): string | null {
@@ -123,7 +123,7 @@ export function retypedLink(typed: string, was: string): string | null {
   if (was && s === was.trim()) return was;
   if (/^".*"$/.test(s)) return normalizeLink(s, 'file');
   const ending = (x: string) => (x.includes('.') ? x.slice(x.lastIndexOf('.') + 1).toLowerCase() : '');
-  if (was && linkKind(was) === 'file' && ending(s) && ending(s) === ending(was.trim()) && BARE_SITE.test(s) && !/^www\./i.test(s) && !doiOf(s)) return s;
+  if (was && linkKind(was) === 'file' && ending(s) && ending(s) === ending(was.trim()) && BARE_SITE.test(s) && !(s.includes('/') && siteName(s)) && !/^www\./i.test(s) && !doiOf(s)) return s;
   return normalizeLink(typed);
 }
 

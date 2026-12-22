@@ -226,6 +226,97 @@ describe('a whole group sized by a corner of its box', () => {
     expect((s.y2 - s.y1) / 40).toBeCloseTo(k, 3);
     for (const l of lengths) expect(l / L).toBeCloseTo(k, 3);
   });
+
+  it('keeps each structure of a table in its cell: columns and rows go with the group', () => {
+    for (const out of [1.6, 0.6]) {
+      const { doc, ed, drag } = setup();
+      const L = doc.style.bondLength, text = (t: string) => ({ runs: [{ text: t }] });
+      let id = 0;
+      const mols: number[][] = [];
+      doc.edit('build', () => {
+        id = doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: 270, y2: 60, grp: 1, table: { cols: [90, 90, 90], rows: [[text('Product'), text('Entry'), text('Yield')], [{ runs: [] }, text('1'), text('35%')], [{ runs: [] }, text('2'), text('90%')]], head: 1, lines: 'acs' } } as Omit<Shape, 'id'>).id;
+      });
+      const lay = () => { const s = doc.shapes.get(id)!; return { s, l: layoutTable(s.table!, doc.style.captionSize, arialWidth) }; };
+      // (ethanol in the last cell of the first row, propane in the one under it)
+      for (const [r, c, n] of [[1, 2, 3], [2, 2, 3]]) {
+        doc.edit('put', () => {
+          const { s, l } = lay(), x = s.x1 + (l.xs[c] + l.xs[c + 1]) / 2, y = s.y1 + (l.ys[r] + l.ys[r + 1]) / 2;
+          const at = Array.from({ length: n }, (_, i) => doc.addAtom(x + (i - 1) * L * 0.87, y + (i % 2 ? -L / 4 : L / 4), r === 1 && i === 2 ? 8 : 6, { grp: 1 }).id);
+          at.slice(1).forEach((a, i) => doc.addBond(at[i], a));
+          mols.push(at);
+        });
+      }
+      const seats = () => mols.map((m) => {
+        const { s, l } = lay(), xs = m.map((a) => doc.atoms.get(a)!.x), ys = m.map((a) => doc.atoms.get(a)!.y);
+        const x = (Math.min(...xs) + Math.max(...xs)) / 2 - s.x1, y = (Math.min(...ys) + Math.max(...ys)) / 2 - s.y1;
+        return [l.ys.findIndex((v) => v > y) - 1, l.xs.findIndex((v) => v > x) - 1];
+      });
+      expect(seats()).toEqual([[1, 2], [2, 2]]);
+      const cols = lay().s.table!.cols;
+      pick(ed, doc, id);
+      const se = ed.handles().find((h) => h.which === 'se')!, nw = ed.handles().find((h) => h.which === 'nw')!;
+      drag(se.at, { x: nw.at.x + (se.at.x - nw.at.x) * out, y: nw.at.y + (se.at.y - nw.at.y) * out });
+      const now = lay();
+      now.s.table!.cols.forEach((w, i) => expect(w / cols[i]).toBeCloseTo(out, 1));
+      expect(now.s.x2 - now.s.x1).toBeCloseTo(now.l.width, 3);
+      expect(now.s.y2 - now.s.y1).toBeCloseTo(now.l.height, 3);
+      expect(seats()).toEqual([[1, 2], [2, 2]]);
+      doc.undo();
+      expect(lay().s.table!.cols).toEqual(cols);
+    }
+  });
+
+  it('takes along what was drawn on to its structure, so a Z double bond stays Z', () => {
+    for (const older of [false, true]) {
+      const { doc, ed, drag } = setup();
+      const at: number[] = [];
+      let shape = 0;
+      doc.edit('build', () => {
+        for (const [x, y] of [[0, 0], [12, -7], [26, -7]]) at.push(doc.addAtom(x, y, 6, { grp: 1 }).id);
+        doc.addBond(at[0], at[1]); doc.addBond(at[1], at[2], 2);
+        shape = doc.addShape({ kind: 'geo', geo: 'rect', x1: 80, y1: -20, x2: 140, y2: 20, filled: true, grp: 1 } as Omit<Shape, 'id'>).id;
+      });
+      doc.edit('extend', () => { const f = doc.addAtom(38, 0, 9); at.push(f.id); doc.addBond(at[2], f.id); });
+      expect(doc.atoms.get(at[3])!.grp).toBe(1);
+      // (as a file saved before kept it: the atom drawn on has no group)
+      if (older) { doc.edit('older', () => doc.updateAtom(at[3], { grp: undefined })); expect(doc.atoms.get(at[3])!.grp).toBeUndefined(); }
+      const len = () => { const p = doc.atoms.get(at[2])!, q = doc.atoms.get(at[3])!; return Math.hypot(p.x - q.x, p.y - q.y); };
+      const was = len();
+      pick(ed, doc, shape);
+      const se = ed.handles().find((h) => h.which === 'se')!, nw = ed.handles().find((h) => h.which === 'nw')!;
+      drag(se.at, { x: (se.at.x + nw.at.x) / 2, y: (se.at.y + nw.at.y) / 2 });
+      const s = doc.shapes.get(shape)!, k = (s.x2 - s.x1) / 60;
+      expect(k).toBeLessThan(0.7);
+      expect(len() / was).toBeCloseTo(k, 3);
+    }
+  });
+
+  it('lets go of an arrow\'s end on a shape outside the group, as moving the group does', () => {
+    const { doc, ed, drag } = setup();
+    let shape = 0, arrow = 0, outside = 0;
+    doc.edit('build', () => {
+      shape = doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 40, y2: 40, filled: true, grp: 1 } as Omit<Shape, 'id'>).id;
+      outside = doc.addShape({ kind: 'geo', geo: 'rect', x1: 200, y1: 0, x2: 240, y2: 40, filled: true } as Omit<Shape, 'id'>).id;
+      arrow = doc.addArrow({ tail: { x: 40, y: 20 }, head: { x: 200, y: 20 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 3, grp: 1, from: { shape, port: 1 }, to: { shape: outside, port: 3 } }).id;
+    });
+    pick(ed, doc, shape);
+    ed.sel.arrows.add(arrow);
+    const se = ed.handles().find((h) => h.which === 'se')!;
+    drag(se.at, { x: se.at.x + 100, y: se.at.y + 40 });
+    const r = doc.arrows.get(arrow)!;
+    expect(r.from?.shape).toBe(shape);
+    expect(r.to).toBeUndefined();
+  });
+
+  it('a structure pasted with only some of its atoms in a group, or one joined to another group, keeps its groups', () => {
+    const { doc } = setup();
+    const ids: number[] = [];
+    doc.edit('paste', () => { ids.push(doc.addAtom(0, 0, 6, { grp: 4 }).id, doc.addAtom(14, 0, 6).id); doc.addBond(ids[0], ids[1]); });
+    expect(doc.atoms.get(ids[1])!.grp).toBeUndefined();
+    doc.edit('other', () => { ids.push(doc.addAtom(28, 0, 6, { grp: 5 }).id); });
+    doc.edit('join', () => { doc.addBond(ids[1], ids[2]); });
+    expect(ids.map((i) => doc.atoms.get(i)!.grp)).toEqual([4, 5, 5]);
+  });
 });
 
 describe('the text bar along the top of the drawing', () => {
@@ -289,6 +380,23 @@ describe('pasting the same thing again', () => {
       return `${s.x1},${s.y1}`;
     };
     expect(new Set([copy(), copy(), copy()]).size).toBe(3);
+  });
+
+  it('nor a copy of a group, told by the box round all of it', () => {
+    const { doc, ed } = setup();
+    const page = { w: 320, h: 180 };
+    doc.edit('slide', () => { doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 320, y2: 180, filled: true } as Omit<Shape, 'id'>); });
+    const copy = (grp: number) => {
+      let ids: number[] = [];
+      doc.edit('Paste', () => {
+        ids = [100, 160].map((x) => doc.addShape({ kind: 'geo', geo: 'rect', x1: x, y1: 60, x2: x + 40, y2: 100, filled: true, grp } as Omit<Shape, 'id'>).id);
+        ed.sel = withGroups(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(ids) });
+        ed.placeClear(page);
+      });
+      const s = doc.shapes.get(ids[0])!;
+      return `${s.x1},${s.y1}`;
+    };
+    expect(new Set([copy(1), copy(2), copy(3)]).size).toBe(3);
   });
 });
 

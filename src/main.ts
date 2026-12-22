@@ -2006,7 +2006,12 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
 async function pasteText(text: string, html?: string, plain = false): Promise<void> {
   const here = sameDrawing('The pasted text');
   if (!plain && looksLikeChemistry(text)) {
-    if (chem.ready) { if (await pasteChemistry(text, true)) return; }
+    if (chem.ready) { if (await pasteChemistry(text, true)) {
+      // (text that reads as a structure, copied from a document together with a drawn one: that one is left out)
+      const left = leftOutNote(html);
+      if (left) flash(left, 8000);
+      return;
+    } }
     // (while the engine loads, a molfile or reaction waits to be pasted again; a word that might be
     // SMILES becomes a text box at once, and the user is told how to get the structure)
     else if (text.includes('M  END') || isRxn(text) || isReactionSmiles(text)) { flash(engineDownText(' paste again in a moment')); return; }

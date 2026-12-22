@@ -65,6 +65,15 @@ describe('Check Accessibility ▸ a slide template drawn behind the text', () =>
     return { deck, d };
   };
 
+  it('a picture-filled shape of the template is not taken for its color, and a freeform is measured at this slide\'s size', () => {
+    const deck = deckModule.Deck.blank(new Doc()), page = deck.page(0);
+    const shape = (o: object) => ({ kind: 'rect', id: 1, x1: 0, y1: 0, x2: 10, y2: 10, filled: true, color: '#000000', ...o });
+    const contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [shape({ picFill: { src: 'data:image/png;base64,' } }), shape({ id: 2, poly: [{ x: 0, y: 0 }, { x: 10, y: 10 }] })] };
+    const got = pageFills({ ...page, master: { ...page.master, art: { size: { w: page.size.w / 2, h: page.size.h / 2 }, master: { xml: ['x'], contents } } } } as never);
+    expect(got.some((s) => s.picFill)).toBe(false);
+    expect(got.find((s) => s.id === 2)!.poly).toEqual([{ x: 0, y: 0 }, { x: 20, y: 20 }]);
+  });
+
   it('a white title on the theme\'s dark band is not reported, and dark text on it is', () => {
     for (const id of ['steel-band', 'teal', 'tangerine']) {
       const { deck, d } = titled(id);
@@ -172,6 +181,9 @@ describe('A link typed as a plain file name', () => {
     const retyped = (links as unknown as { retypedLink(typed: string, was: string): string | null }).retypedLink;
     expect(retyped('results2.custom', 'results.custom')).toBe('results2.custom');
     expect(retyped('example.org', 'https://example.org/a')).toBe('https://example.org');
+    // (a site's page with that ending is a page)
+    expect(retyped('example.org/notes.md', 'results/notes.md')).toBe('https://example.org/notes.md');
+    expect(retyped('results.v2/notes.md', 'notes.md')).toBe('results.v2/notes.md');
     expect(retyped('www.example.org', 'talk.org')).toBe('https://www.example.org');
     expect(retyped('"C:\\Talks\\handout.pdf"', '')).toBe('C:\\Talks\\handout.pdf');
   });

@@ -68,6 +68,9 @@ export function stretchGroup(doc: Doc, sel: Selection, fx: number, fy: number, a
     const r = doc.arrows.get(id);
     if (!r) continue;
     const patch: Partial<Arrow> = { tail: at(r.tail), head: at(r.head) }, bez = bezPoints(r);
+    // (an end on a shape that isn't in the group comes loose from it, as when the group is moved)
+    if (r.from && !sel.shapes.has(r.from.shape)) patch.from = undefined;
+    if (r.to && !sel.shapes.has(r.to.shape)) patch.to = undefined;
     if (bez) patch.bez = bezFrom(patch.tail!, patch.head!, bez.map(at));
     doc.updateArrow(id, patch);
   }

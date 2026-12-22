@@ -83,6 +83,19 @@ function canvasShow(after?: number) {
 }
 
 describe('Looking around a canvas slide in the show', () => {
+  it('a button moved into the black bar beside the slide, where it does not show, takes no click there', () => {
+    const { p, add } = canvasShow();
+    p.resize(1160, 540, 1);
+    add({ kind: 'rect', x1: 20, y1: 100, x2: 120, y2: 200, filled: true, link: LINK });
+    p.show(1);
+    // (a bar 100 pixels wide on each side)
+    expect(p.actionAt(170, 150)?.link).toBe(LINK);
+    p.panBy(-100, 0);
+    expect(p.actionAt(70, 150)).toBeNull();
+    expect(p.linkAt(70, 150)).toBeNull();
+    expect(p.actionAt(110, 150)?.link).toBe(LINK);
+  });
+
   it('a link is clicked where the moved view shows it, not where it was', () => {
     const { p, add } = canvasShow();
     add({ kind: 'rect', x1: 500, y1: 100, x2: 600, y2: 200, filled: true, link: LINK });

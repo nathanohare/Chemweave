@@ -15,3 +15,5 @@ Fixed: Slides and Design: a shape with a bevel has no thin diagonal line across 
 Fixed: Design: Yes and No in the Literature Search, Risk Assessment and Optimizing a Reaction flowcharts are no longer printed over a box edge or an arrow.
 Fixed: Slides: a Slide Picker button works in Presenter View (also the G key): every slide shows on the presenter's screen, and the audience sees the one you select.
 Fixed: Slides: a Look Around button works in Presenter View (also the L key): drag and scroll to look around a Canvas slide, and the audience sees the same view. Esc goes back to the show.
+Fixed: Slides, Design and Canvas: sizing a table with a structure in it, by its group's box or with Scale, sizes its columns and rows too, so each structure stays in its own cell. It used to move into the next column.
+Fixed: Slides, Design and Canvas: an atom, ring or template drawn on to a structure in a group joins the group. Sizing or moving the group used to leave it behind, which could turn a Z double bond into E.

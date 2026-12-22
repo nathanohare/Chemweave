@@ -1177,16 +1177,22 @@ export class Player {
     return this.current.videoSpots(this.done, this.idleFired()).map((s) => this.fromFrame(s));
   }
 
+  /** Is a point on the slide's own place, not in the bars beside it, where a canvas looked around in shows nothing? */
+  private onSlide(px: number, py: number): boolean {
+    const size = this.deck.size, b = slidePlace(this.w, this.h, { size });
+    return px >= b.x && py >= b.y && px <= b.x + size.w * b.k && py <= b.y + size.h * b.k;
+  }
+
   /** The link at a point on the canvas (CSS pixels from its corner), if any. */
   linkAt(px: number, py: number): string | null {
-    if (this.moving) return null;
+    if (this.moving || !this.onSlide(px, py)) return null;
     const p = this.toFrame(px, py);
     return this.current.linkAt(p.x, p.y, this.done, this.idleFired());
   }
 
   /** What a click at a point does: a shape's action or zoom (with its box), else a link in the text. */
   actionAt(px: number, py: number): { link: string; zoom?: Shape['zoom']; rect?: Rect } | null {
-    if (this.moving) return null;
+    if (this.moving || !this.onSlide(px, py)) return null;
     const p = this.toFrame(px, py);
     const sh = this.current.shapeActionAt(p.x, p.y, this.done, this.idleFired());
     if (sh) {
@@ -1732,7 +1738,7 @@ export class Player {
     // (without going on to the next slide, though this one's time may be up)
     if (this.moving) this.finish(false);
     // (and that time starts again, or the show would leave the slide as soon as the view gets there)
-    if (this.timeUp) this.startClock();
+    this.startClock();
     const from = this.away ?? this.keyAfter(this.done);
     if (go) {
       // the first time the show gets to that keyframe
