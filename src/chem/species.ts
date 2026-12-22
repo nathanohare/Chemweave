@@ -492,7 +492,7 @@ function mayHold(c: Caption): boolean {
 }
 
 interface Memo {
-  version: number;
+  version: string;
   /** Kept through structures moving in a step still being made: worked out again once it is done. */
   moved: boolean;
   /** What the arrows' text was worked out from, besides where the structures are. */
@@ -538,10 +538,10 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   let s = memo.get(doc);
   const limits = `${ROLE_LIMITS.reach} ${ROLE_LIMITS.lane}`;
   if (s && s.limits !== limits) s = undefined;
-  if (s && s.version !== doc.version && onlyMoved(doc, s)) { s.version = doc.version; s.moved = true; }
-  if (!s || s.version !== doc.version || (s.moved && !doc.editing)) {
+  if (s && s.version !== doc.stamp && onlyMoved(doc, s)) { s.version = doc.stamp; s.moved = true; }
+  if (!s || s.version !== doc.stamp || (s.moved && !doc.editing)) {
     s = {
-      version: doc.version, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
+      version: doc.stamp, moved: false, atoms: doc.atoms.size, bonds: doc.bonds.size, style: doc.style, things: thingsOf(doc), limits,
       arrowText: arrowCaptions(doc, m ?? plainMeasure(doc)), read: new Map(),
     };
     memo.set(doc, s);

@@ -36,6 +36,7 @@ import { SlideFrames } from '../src/deck/playback';
 import { fitPasted } from '../src/io/fit-drawing';
 import { pickReuseSlides } from '../src/ui/reuse-slides';
 import { askKeyViews } from '../src/ui/key-views';
+import { editCustomShows } from '../src/ui/show-setup-dialog';
 import { axisView } from '../src/deck/turn3d';
 
 const noop = () => undefined;
@@ -142,4 +143,16 @@ describe('3-D Rotation: Key Views ▸ Play', () => {
       vi.useRealTimers();
     }
   });
+});
+
+it('does not reuse a removed custom show id when making a copy', async () => {
+  const pending = editCustomShows([{ id: 0, name: 'A', slides: [1] }, { id: 1, name: 'B', slides: [1] }], [{ id: 1, name: 'Example' }]);
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.show-setup')!;
+  const list = dialog.querySelector<HTMLSelectElement>('.cs-list')!;
+  const button = (name: string) => [...dialog.querySelectorAll('button')].find((b) => b.textContent === name)!;
+  list.value = '1';
+  button('Remove').click();
+  button('Copy').click();
+  dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  expect((await pending)?.shows.map((s) => s.id)).toEqual([0, 2]);
 });
