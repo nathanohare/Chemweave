@@ -508,7 +508,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
         const along = to.kind === 'atom' ? bondDirs(doc, to.id).reduce((t, b) => t + Math.max(0, dot(norm(sub(shaped.head, c1)), b) - Math.cos(55 * DEG)), 0) : 0;
         const off = slant(chordPoint(t0, shaped.head, shaped.bez[0]), t0, departure(sd));
         const score = clash + 3 * along + (sd !== usual ? 0.25 : 0) + 0.1 * Math.abs(Math.abs(shaped.bez[0].y) - 0.8) + 0.6 * off;
-        if (score < sScore) { sScore = score; sClash = clash; bestS = { tail: t0, head: shaped.head, sweep: 0, bez: shaped.bez, start: from }; }
+        if (score < sScore) { sScore = score; sClash = clash; bestS = { tail: t0, head: shaped.head, sweep: 0, bez: shaped.bez, start: from, ...(from.kind === 'atom' && toDraw[0]?.pair ? { pair: toDraw[0].pair } : {}) }; }
       }
     }
     // an S when asked for; otherwise only when it is clearly clearer than the best curve
@@ -529,7 +529,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
         // the shortest way round that is clear, on the usual side
         const length = sampleBez(path, 16).reduce((t, q, i, a) => (i ? t + dist(q, a[i - 1]) : t), 0) / Math.max(dist(t0, shaped.head), 1e-6);
         const score = clash + 0.15 * length + (sd !== usual ? 0.25 : 0);
-        if (score < dScore) { dScore = score; dClash = clash; bestD = { tail: t0, head: shaped.head, sweep: 0, bez: shaped.bez, start: from }; }
+        if (score < dScore) { dScore = score; dClash = clash; bestD = { tail: t0, head: shaped.head, sweep: 0, bez: shaped.bez, start: from, ...(from.kind === 'atom' && toDraw[0]?.pair ? { pair: toDraw[0].pair } : {}) }; }
       }
     }
     if (bestD && dClash < bestClash - 0.25) return bestD;
@@ -540,10 +540,13 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
 /** Somewhere an arrow may start: the point, the way it should set off, and how much worse than the best it is. */
 interface ArrowStart { at: Vec; out: Vec | null; cost: number; end?: PushEnd; pair?: PushArrow['pair'] }
 
+/** An atom's unpaired electrons: a doublet's one, a triplet's two (a singlet's two are a lone pair). */
+export const unpairedOn = (doc: Doc, id: number): number => ({ doublet: 1, triplet: 2, singlet: 0 })[doc.atoms.get(id)?.radical ?? 'singlet'];
+
 /** How many lone pairs an atom has beyond those drawn on it (0 where its electrons can't be told). */
 function undrawnPairs(doc: Doc, id: number, drawn: number): number {
   const e = electronsOf(doc, id);
-  return e ? Math.max(0, Math.floor(e.nb / 2) - drawn) : 0;
+  return e ? Math.max(0, Math.floor((e.nb - unpairedOn(doc, id)) / 2) - drawn) : 0;
 }
 
 /** Places round an atom to draw the lone pair an arrow to `c1` starts from: open ones, those facing it first. */
@@ -587,12 +590,13 @@ function electronsToward(doc: Doc, m: Measure, id: number, c1: Vec, o: Pick<Push
   const dots = on.filter((s) => s.symbol === 'Electron'), drawn = on.filter(isLonePair), signs = on.filter((s) => s.symbol === 'CircleMinus');
   let use = o.fishhook && dots.length ? dots : o.fishhook === false && drawn.length ? drawn : on;
   if (o.addPair) {
-    if (o.fishhook && !dots.length && a.radical === 'doublet') return { facing: [], toDraw: radicalStarts(doc, m, id) };
+    if (o.fishhook && !dots.length && unpairedOn(doc, id)) return { facing: [], toDraw: radicalStarts(doc, m, id) };
     use = o.fishhook && dots.length ? dots : drawn.length ? drawn : arrowRules.fromMinus ? signs : [];
   }
   const pairs = use.map((s) => ({ s, d: norm(sub(shapeCentre(s), a)) })).sort((x, y) => dot(y.d, want) - dot(x.d, want));
   const near = pairs.filter((x) => dot(x.d, want) > Math.cos(110 * DEG));
-  const facing = (near.length || !o.addPair ? near : pairs).map((x) => x.s);
+  // (no atom has more than four; a crafted file could pile up hundreds)
+  const facing = (near.length || !o.addPair ? near : pairs).slice(0, 8).map((x) => x.s);
   if (facing.length || !o.addPair) return { facing, toDraw: [] };
   if (a.charge < 0 && arrowRules.fromMinus) return { facing, toDraw: minusStarts(doc, m, id) };
   return { facing, toDraw: undrawnPairs(doc, id, drawn.length) ? pairStarts(doc, m, id, c1) : [] };
@@ -693,7 +697,7 @@ function besidePair(doc: Doc, pair: Shape, to: Vec): { at: Vec; out: Vec } {
   const owner = pairOwner(doc, pair);
   const pc = shapeCentre(pair);
   const out = owner !== null ? norm(sub(pc, doc.atoms.get(owner)!)) : norm(sub(to, pc));
-  return { at: add(pc, mul(out, pairGap(doc, Math.max(Math.abs(pair.x2 - pair.x1), Math.abs(pair.y2 - pair.y1))))), out };
+  return { at: add(pc, mul(out, pairGap(doc, Math.hypot(pair.x2 - pair.x1, pair.y2 - pair.y1)))), out };
 }
 
 /**
@@ -901,12 +905,12 @@ export function arrowPath(r: Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pi
 }
 
 /** Every arrow's line and head (worked out once for each version of the drawing). */
-const arrowLines = new WeakMap<Doc, { version: number; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] }>();
+const arrowLines = new WeakMap<Doc, { version: number; restores: number; lines: { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] }>();
 function otherArrows(doc: Doc): { id: number; pts: Vec[]; head: Vec; heads: boolean; half: boolean }[] {
   const got = arrowLines.get(doc);
-  if (got && got.version === doc.version) return got.lines;
+  if (got && got.version === doc.version && got.restores === doc.restores) return got.lines;
   const lines = [...doc.arrows.values()].filter((r) => !r.elbow && arrowDrawn(doc, r)).map((r) => ({ id: r.id, pts: arrowPath(r), head: r.head, heads: r.headStyle !== 'none', half: halfHead(r) }));
-  arrowLines.set(doc, { version: doc.version, lines });
+  arrowLines.set(doc, { version: doc.version, restores: doc.restores, lines });
   return lines;
 }
 
@@ -1186,7 +1190,8 @@ export function drawnEnd(doc: Doc, m: Measure, r: Pick<Arrow, 'tail' | 'head'> &
 }
 
 /** Whether an arrow is a fishhook, with one barb. */
-const halfHead = (r: Partial<Pick<Arrow, 'headStyle'>>) => r.headStyle === 'halfLeft' || r.headStyle === 'halfRight';
+/** Is an arrow a fishhook, which moves one electron? (A tool's style leaves a full head unsaid.) */
+export const halfHead = (r: Partial<Pick<Arrow, 'headStyle'>>) => r.headStyle === 'halfLeft' || r.headStyle === 'halfRight';
 
 /** How badly an arrow as drawn now runs into the structure, labels and other arrows (0 when clear). */
 export function arrowClash(doc: Doc, m: Measure, r: Arrow): number {

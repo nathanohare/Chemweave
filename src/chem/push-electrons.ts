@@ -244,8 +244,8 @@ function symbolsByAtom(doc: Doc, atoms: Set<number>): Map<number, Shape[]> {
     // next drawing; a symbol on a locked atom is still no visible neighbour's, as the nearest drawn atom is the locked one)
     const o = symbolAtom(doc, s).id;
     if (o === null || !atoms.has(o)) continue;
-    // (a plain + near an atom may be a scheme's: it is the atom's when it stands in for the sign of its label, or is stuck to it)
-    if (sign && !doc.atoms.get(o)!.hideCharge && s.pin?.on !== 'atom') continue;
+    // (a plain + near an atom may be a scheme's: it is the atom's when it stands in for the sign of its label)
+    if (sign && !doc.atoms.get(o)!.hideCharge) continue;
     out.set(o, [...(out.get(o) ?? []), s]);
   }
   return out;

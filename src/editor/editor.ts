@@ -74,9 +74,9 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
-import { arrowClash, bendSide, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
+import { arrowClash, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, isLonePair, pairBox, pairOwner, pushArrow, pushEndAt, pushPins, sameEnd, onePairMore, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { chargesByAtoms, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -3459,7 +3459,7 @@ export class Editor {
     let to = headEnd(doc, endOf(this.hitTest(p), p), p);
     if (from.kind === 'point' && to.kind === 'point') return null;
     // only where electrons are, and where they can go (elsewhere the end is left where it is on the page)
-    const fishhook = t.style.headStyle !== 'full';
+    const fishhook = halfHead(t.style);
     from = startAt(doc, from, fishhook ? 1 : 2) ?? { kind: 'point', p: d.start };
     to = endAt(doc, from, to, p) ?? { kind: 'point', p };
     if (from.kind === 'point' && to.kind === 'point') return null;
@@ -3487,11 +3487,19 @@ export class Editor {
   private tellNoElectrons(start: Vec, end: Vec): void {
     const t = this.tool;
     if (t.kind !== 'arrow') return;
-    const doc = this.doc, m = this.measure();
-    const at = tailEnd(doc, pushEndAt(doc, m, start), start);
-    const from = startAt(doc, at, t.style.headStyle === 'full' ? 2 : 1);
-    if (!from) { this.onNotice('This arrow isn\'t attached: there are no electrons to move where it starts. Start at a lone pair or a bond.'); return; }
-    if (from.kind !== 'point' && !sameEnd(from, headEnd(doc, pushEndAt(doc, m, end), end)) && !endAt(doc, from, headEnd(doc, pushEndAt(doc, m, end), end), end)) this.onNotice('This arrow\'s head isn\'t attached: its electrons can\'t go there. End at an atom with room for them, a bond next to them or the gap where a bond forms.');
+    const doc = this.doc;
+    const at = tailEnd(doc, this.pushSpot(start), start);
+    const from = startAt(doc, at, halfHead(t.style) ? 1 : 2);
+    if (!from) { this.onNotice('This arrow isn\'t attached: there are no electrons to move where it starts. Start at a lone pair, a bond or, for a fishhook, an unpaired electron.'); return; }
+    if (from.kind !== 'point' && !sameEnd(from, headEnd(doc, this.pushSpot(end), end)) && !endAt(doc, from, headEnd(doc, this.pushSpot(end), end), end)) this.onNotice('This arrow\'s head isn\'t attached: its electrons can\'t go there. End at an atom with room for them, a bond next to them or the gap where a bond forms.');
+  }
+
+  /** What an arrow drawn by hand starts or ends on at `p`: as pushEndAt, and a plain sign moved off its label stands for its atom. */
+  private pushSpot(p: Vec): PushEnd {
+    const e = pushEndAt(this.doc, this.measure(), p);
+    if (e.kind !== 'point') return e;
+    const h = this.hitTest(p), signed = h?.kind === 'shape' ? this.signedAtom(h.id) : null;
+    return signed === null ? e : { kind: 'atom', id: signed };
   }
 
   /** The atom a plain + or − sign drawn beside it (moved off its label) stands for, or null. */
@@ -3521,7 +3529,8 @@ export class Editor {
   private addPairOf(push: PushArrow): void {
     if (!push.pair) return;
     const pair = this.doc.addShape({ kind: 'symbol', symbol: this.pairSymbol(push.start), ...pairBox(push.pair.at, push.pair.dir) });
-    const on = symbolPin(this.doc, pair);
+    // (to the atom it was drawn for, however far out a very large label puts it)
+    const on = push.start?.kind === 'atom' ? makePin(this.doc, 'atom', [push.start.id], push.pair.at, shapeAxis(pair)) : symbolPin(this.doc, pair);
     if (on) this.doc.updateShape(pair.id, { pin: on });
   }
 
@@ -3533,9 +3542,11 @@ export class Editor {
     const t = this.tool, d = this.drag;
     if (!h || this.keyHot || t.kind !== 'arrow' || !this.curvedTool()) return h;
     if (d && (d.mode !== 'draw' || d.alt)) return h;
-    const doc = this.doc, k = t.style.headStyle === 'full' ? 2 : 1;
+    const doc = this.doc, k = halfHead(t.style) ? 1 : 2;
     // (a drawn plus is no start: only what an arrow can take from lights up)
     if (h.kind === 'shape' && !d && !this.liveRoute() && isAtomSymbol(doc.shapes.get(h.id))) return startAt(doc, { kind: 'pair', id: h.id }, k) ? h : null;
+    const signOn = h.kind === 'shape' && !d && !this.liveRoute() ? this.signedAtom(h.id) : null;
+    if (signOn !== null) return startAt(doc, { kind: 'atom', id: signOn }, k) ? h : null;
     if (h.kind !== 'atom' && h.kind !== 'bond') return h;
     const here: PushEnd = { kind: h.kind, id: h.id };
     const at = d?.hit ?? null;
@@ -3544,7 +3555,8 @@ export class Editor {
     const lit = (from: PushEnd, p: Vec | undefined): Hit => { const to = endAt(doc, from, here, p); return to && (to.kind === 'atom' || to.kind === 'bond') ? { kind: to.kind, id: to.id } : null; };
     if (!d) return route ? lit(route.from, this.pointer) : startAt(doc, here, k) ? h : null;
     const from: PushEnd | null = at && (at.kind === 'atom' || at.kind === 'bond') ? startAt(doc, { kind: at.kind, id: at.id }, k)
-      : at?.kind === 'shape' && isAtomSymbol(doc.shapes.get(at.id)) ? { kind: 'pair', id: at.id } : null;
+      : at?.kind !== 'shape' ? null : isAtomSymbol(doc.shapes.get(at.id)) ? startAt(doc, { kind: 'pair', id: at.id }, k)
+      : ((o) => (o === null ? null : startAt(doc, { kind: 'atom', id: o }, k)))(this.signedAtom(at.id));
     if (sameHit(h, at)) return from ? h : null;
     if (!from) return h;
     return lit(from, d.last);
@@ -3571,14 +3583,14 @@ export class Editor {
     if (here.kind === 'point') return null;
     // (the end that stays is already drawn: read as a drawn head or tail is, a gap first for a head, so it is not moved to a pair near it)
     const other = drawnEnd(doc, m, r, which === 'tail' ? 'head' : 'tail');
-    const fishhook = r.headStyle !== 'full';
+    const fishhook = halfHead(r);
     const start = which === 'tail' ? startAt(doc, here, fishhook ? 1 : 2) : other;
     if (!start) return null;
     const from = start;
     const to = which === 'head' ? endAt(doc, from, here, p) : other;
     if (!to || sameEnd(from, to)) return null;
     // keep the side it bends to, and its shape: an arc stays an arc, a drawn curve or S keeps its curve
-    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(r.bez?.length ? { keep: r.bez } : { arcOnly: true }), self: r.id, fishhook, ...(which === 'tail' ? { addPair: true } : {}) });
+    const push = pushArrow(doc, m, from, to, { side: bendSide(r), ...(r.bez?.length ? { keep: r.bez } : { arcOnly: true }), self: r.id, fishhook, ...(which === 'tail' && arrowKind(r) === 'mechanism' ? { addPair: true } : {}) });
     if (!push) return null;
     return { patch: { ...this.pushPatch(r, push), pin: pushPins(doc, push) }, push };
   }
@@ -3644,7 +3656,7 @@ export class Editor {
     const doc = this.doc;
     const m = this.measure();
     const arrows = [...this.sel.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isCurved(r) && !r.equilibrium && !r.elbow);
-    const plans = arrows.map((r) => ({ r, push: cleanUpArrow(doc, m, r, true) })).filter((x): x is { r: Arrow; push: PushArrow } => !!x.push);
+    const plans = arrows.map((r) => ({ r, push: cleanUpArrow(doc, m, r, arrowKind(r) === 'mechanism') })).filter((x): x is { r: Arrow; push: PushArrow } => !!x.push);
     const sameBez = (a?: Vec[], b?: Vec[]) => (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((p, i) => dist(p, b![i]) < 1e-4);
     const changed = plans.filter(({ r, push }) => push.pair || dist(r.tail, push.tail) > 0.01 || dist(r.head, push.head) > 0.01 || Math.abs(r.sweep - push.sweep) > 1e-4 || !sameBez(r.bez, push.bez));
     if (!changed.length) return 0;
@@ -3675,7 +3687,7 @@ export class Editor {
         const to = drawnEnd(doc, m, r, 'head');
         const side = bendSide(r);
         // snapped where it is drawn between things; between free points the same two ends
-        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, ...(r.headStyle !== 'full' ? { fishhook: true } : {}) }) : null;
+        const push = !sameEnd(from, to) && (from.kind !== 'point' || to.kind !== 'point') ? pushArrow(doc, m, from, to, { side, s, arcOnly: !s, self: r.id, ...(halfHead(r) ? { fishhook: true } : {}) }) : null;
         const patch: Partial<Arrow> = push
           ? { ...this.pushPatch(r, push), ...(r.pin ? { pin: pushPins(doc, push) } : {}) }
           : s ? { sweep: 0, bez: [{ x: 0.25, y: 0.8 * side }, { x: 0.75, y: -0.8 * side }] } : { bez: undefined, sweep: -side * 120 * DEG };
@@ -3702,10 +3714,10 @@ export class Editor {
     // (tidied once more, so a wobble at the start doesn't leave tiny curves)
     const pts = fit.length > 7 ? simplifyPath(fit, this.tol(5)) ?? fit : fit;
     if (pts.length < 4 || dist(pts[0], pts[pts.length - 1]) < this.tol(4)) return;
-    const k = t.style.headStyle === 'full' ? 2 : 1;
-    const from = startAt(doc, tailEnd(doc, pushEndAt(doc, m, pts[0]), pts[0]), k) ?? { kind: 'point', p: pts[0] };
+    const k = halfHead(t.style) ? 1 : 2;
+    const from = startAt(doc, tailEnd(doc, this.pushSpot(pts[0]), pts[0]), k) ?? { kind: 'point', p: pts[0] };
     const end: Vec = pts[pts.length - 1];
-    const to = endAt(doc, from, headEnd(doc, pushEndAt(doc, m, end), end), end) ?? { kind: 'point', p: end };
+    const to = endAt(doc, from, headEnd(doc, this.pushSpot(end), end), end) ?? { kind: 'point', p: end };
     // each end moved onto what it is on (its handle going with it), facing the way the stroke left or arrived
     const last = pts.length - 1;
     const drawn = handStart(doc, m, from, pts[1], k === 1);
@@ -3730,9 +3742,9 @@ export class Editor {
 
   /** Start drawing a curved arrow through points: from what is at `p` (a lone pair, atom or bond), or from `p`. */
   private startRoute(p: Vec, free = false): void {
-    const doc = this.doc, m = this.measure();
-    const k = this.tool.kind === 'arrow' && this.tool.style.headStyle === 'full' ? 2 : 1;
-    const found = free ? { kind: 'point' as const, p } : startAt(doc, tailEnd(doc, pushEndAt(doc, m, p), p), k);
+    const doc = this.doc;
+    const k = this.tool.kind === 'arrow' && halfHead(this.tool.style) ? 1 : 2;
+    const found = free ? { kind: 'point' as const, p } : startAt(doc, tailEnd(doc, this.pushSpot(p), p), k);
     const here = found ?? { kind: 'point' as const, p };
     this.route = { from: here, at: [here.kind === 'point' ? p : endCentre(doc, here)], dirs: [null] };
     this.onHint('Click each point the arrow passes through, then click the target atom or bond (or double-click or press Enter to end). Drag a point to set the arrow\'s direction there. Backspace removes a point; Esc cancels.');
@@ -3764,8 +3776,8 @@ export class Editor {
   private routeClick(p: Vec, free = false): void {
     const r = this.liveRoute();
     if (!r) return;
-    const doc = this.doc, m = this.measure();
-    const here = free ? null : endAt(doc, r.from, headEnd(doc, pushEndAt(doc, m, p), p), p);
+    const doc = this.doc;
+    const here = free ? null : endAt(doc, r.from, headEnd(doc, this.pushSpot(p), p), p);
     if (here && here.kind !== 'point') { this.finishRoute(here); return; }
     this.routePoint(p, null);
   }
@@ -3792,7 +3804,7 @@ export class Editor {
     }
     const end: PushEnd = to ?? { kind: 'point', p: at[at.length - 1] };
     // the ends sit just off what they are on, facing the next (or last) point
-    const drawn = handStart(doc, m, r.from, at[1], t.style.headStyle !== 'full');
+    const drawn = handStart(doc, m, r.from, at[1], halfHead(t.style));
     at[0] = drawn?.tail ?? endPointToward(doc, m, r.from, at[1], 'start');
     at[at.length - 1] = endPointToward(doc, m, end, at[at.length - 2], 'end');
     const pts = throughPoints(at, dirs);
@@ -7843,7 +7855,7 @@ export class Editor {
     if (!r.removed && !r.added) return picked ? 'These atoms have no hydrogens to draw.' : WHY.hydrogens;
     this.sel = emptySel();
     this.changed();
-    return r.removed ? `${r.removed} H atom${r.removed > 1 ? 's' : ''} hidden (those on wedges, charged, on heteroatoms or with an arrow stuck to them are kept).` : r.added > 1 ? `${r.added} hydrogens drawn as atoms.` : '1 hydrogen drawn as an atom.';
+    return r.removed ? `${r.removed} H atom${r.removed > 1 ? 's' : ''} hidden (those on wedges, charged, on heteroatoms or with an arrow or symbol stuck to them are kept).` : r.added > 1 ? `${r.added} hydrogens drawn as atoms.` : '1 hydrogen drawn as an atom.';
   }
 
   toggleAromaticCircles(): string | null {

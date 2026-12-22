@@ -112,7 +112,10 @@ describe('where a curved arrow may end', () => {
   it('puts a bond\'s electrons on either of its own atoms, in the gap beside it, but not in a gap elsewhere', () => {
     const { doc, co, c, o, n, a } = acetone();
     expect(endAt(doc, bond(co), atom(o))).toEqual(atom(o));
-    expect(endAt(doc, bond(co), { kind: 'gap', a1: c, a2: n })).toEqual({ kind: 'gap', a1: c, a2: n });
+    // (a proton has room for the pair, a hydroxide ion's full shell has not)
+    const h = doc.edit('H', () => doc.addAtom(200, 200 + 2 * L, 1, { charge: 1 }).id);
+    expect(endAt(doc, bond(co), { kind: 'gap', a1: c, a2: h })).toEqual({ kind: 'gap', a1: c, a2: h });
+    expect(endAt(doc, bond(co), { kind: 'gap', a1: c, a2: n })).toBeNull();
     expect(endAt(doc, bond(co), { kind: 'gap', a1: a, a2: n })).toBeNull();
   });
 
@@ -373,5 +376,48 @@ describe('the rules hold however an arrow is drawn or changed', () => {
     expect(push.start).toEqual(atom(n));
     expect(push.pair).toBeDefined();
     expect(p.arrowSpot({ kind: 'shape', id: plus })).toBeNull();
+  });
+
+  it('treats the plain curved and S-shaped arrow tools, whose style says nothing of a head, as moving two electrons', () => {
+    // a methyl radical has one electron no pair; a fishhook may start at it, a full arrow may not
+    const { doc, rad, c } = build((at) => ({ rad: at(0, 0, 6, { radical: 'doublet' }), c: at(3, 0, 6, { charge: 1 }) }));
+    const R = doc.atoms.get(rad)!, C = doc.atoms.get(c)!;
+    const drag = { start: { x: R.x, y: R.y }, last: { x: C.x, y: C.y }, path: [{ x: R.x, y: R.y }, { x: C.x, y: C.y }], hit: { kind: 'atom', id: rad }, alt: false };
+    for (const s of [false, true]) {
+      const kind = (style: object) => editor(doc, { sweep: 2, ...(s ? { s } : {}), ...style }).pushFor(drag, C)?.start?.kind;
+      expect(kind({})).toBe('point');
+      expect(kind({ headStyle: 'halfLeft' })).toBe('atom');
+    }
+  });
+
+  it('gives a triplet carbene no lone pair, and a singlet one its pair', () => {
+    // CH2: two unpaired electrons as a triplet, one pair as a singlet (Gold Book, "carbenes")
+    const { doc, m, t, s, c } = build((at) => ({ t: at(0, 0, 6, { radical: 'triplet' }), s: at(0, 4, 6, { radical: 'singlet' }), c: at(3, 2, 6, { charge: 1 }) }));
+    expect(startAt(doc, atom(t), 2)).toBeNull();
+    expect(startAt(doc, atom(t), 1)).toEqual(atom(t));
+    expect(startAt(doc, atom(s), 2)).toEqual(atom(s));
+    expect(pushArrow(doc, m, atom(t), atom(c), { addPair: true, fishhook: true })?.pair).toBeUndefined();
+    expect(pushArrow(doc, m, atom(s), atom(c), { addPair: true })?.pair).toBeDefined();
+  });
+
+  it('draws the lone pair an S-shaped arrow starts from, and does not end a pair in a gap beside a full atom', () => {
+    const { doc, m, n, c, cl } = build((at) => ({ n: at(0, 0, 8, { charge: -1 }), c: at(3, 0, 6, { charge: 1 }), cl: at(0, 3, 17, { charge: -1 }) }));
+    const p = pushArrow(doc, m, atom(n), atom(c), { s: true, addPair: true })!;
+    expect(p.bez).toBeDefined();
+    expect(p.pair).toBeDefined();
+    expect(dist(p.pair!.at, p.tail)).toBeLessThan(0.4 * L);
+    expect(endAt(doc, atom(n), { kind: 'gap', a1: n, a2: c })).toEqual({ kind: 'gap', a1: n, a2: c });
+    expect(endAt(doc, atom(n), { kind: 'gap', a1: n, a2: cl })).toBeNull();
+  });
+
+  it('Clean Up Arrow adds no lone pair for a curved arrow made plain', () => {
+    for (const kind of ['plain', 'mechanism'] as const) {
+      const { doc, m, n, c } = build((at) => ({ n: at(0, 0, 8, { charge: -1 }), c: at(3, 0, 6, { charge: 1 }) }));
+      const id = draw(doc, pushArrow(doc, m, atom(n), atom(c))!, { kind });
+      const ed = editor(doc);
+      ed.sel.arrows.add(id);
+      ed.cleanUpArrows();
+      expect([...doc.shapes.values()].filter((s) => s.symbol === 'LonePair')).toHaveLength(kind === 'plain' ? 0 : 1);
+    }
   });
 });

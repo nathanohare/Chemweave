@@ -45,7 +45,7 @@ function frameOf(doc: Doc, ref: number[], hand0 = 1): Frame | null {
     if (s < 1e-6) return null;
     u = mul(d, 1 / s);
   }
-  const hand = a2 ? sideOfLine(a0, u, a2) || hand0 : 1;
+  const hand = a2 ? sideOfLine(a0, u, a2) || (hand0 < 0 ? -1 : 1) : 1;
   return { o: a0, u, v: mul(perp(u), hand), s, hand };
 }
 
