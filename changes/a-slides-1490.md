@@ -4,7 +4,7 @@ Fixed: Slides: Apply in Action Settings with nothing changed leaves the button's
 Fixed: Spreadsheet: a HYPERLINK formula with a file's name (=HYPERLINK("Budget.xlsx")) opens that file beside the workbook, as in Excel, rather than a web address made from it. As in Excel, a web site needs https:// or www. there.
 Fixed: Slides: words typed right before or after a citation in Outline View, or on the line after it, are ordinary text, not raised, and are no longer lost when slides are added, deleted or moved.
 Fixed: Slides: words typed right after a link, a slide field (a slide number or date) or a tracked change in Outline View are no longer part of it.
-Fixed: Slides and Design: the labels of a locked or hidden energy diagram or other figure can no longer be picked by their border, which moved or deleted the figure.
+Fixed: Slides and Design: the labels of a locked or hidden energy diagram or other figure can no longer be selected by their border, which moved or deleted the figure.
 Fixed: Slides: Check Accessibility judges text with no size of its own, in shapes and text boxes, at the size it is drawn, so large text is no longer held to the rule for small text.
 Fixed: Slides, Canvas and Design: Check Accessibility lists tables with no header row, and table text that is hard to read on its cell's color.
 Fixed: Slides: F11 fills the screen in the audience window of a show in a browser.
