@@ -41,7 +41,7 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[α\]/g;
 
 /**
  * A report with the decimal commas of its shifts as points, of the same length, each of its lists on its own: what comes before or after a

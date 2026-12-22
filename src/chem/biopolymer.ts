@@ -112,7 +112,7 @@ function threeLetterWords(body: string): string[] | null {
   if (!/^[A-Za-z0-9()\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+$/.test(body)) return null;
   const words = body.replace(/\b([DLdl])[-\u2010-\u2015\u2212]\s*(?=[A-Za-z]{3}\b)/g, '$1~').split(/[\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+/).filter(Boolean)
     // (a residue's number, Ala1-Gly2)
-    .map((w) => (THREE.has(w.replace(/\d{1,3}$/, '').toLowerCase()) ? w.replace(/\d+$/, '') : w));
+    .map((w) => (/^[A-Za-z]{3}\d/.test(w) && THREE.has(w.slice(0, 3).toLowerCase()) && !/\D/.test(w.slice(3)) ? w.slice(0, 3) : w));
   const isCode = (w: string) => THREE.has(w.toLowerCase().replace(/^[dl]~/, ''));
   const codes = words.filter(isCode).length;
   const ends = (N_WORDS[words[0]?.toLowerCase()] ? 1 : 0) + (C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0);
