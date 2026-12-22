@@ -15,8 +15,8 @@ import { writeCdxml } from '../src/io/cdxml-write';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
-const smiles = (doc: Doc): string => {
-  const m = RDKit.get_mol(toMolfile(doc, [...doc.atoms.keys()]).molblock), bare = RDKit.get_mol(m.remove_hs()), out = bare.get_smiles();
+const smiles = (doc: Doc, withH = false): string => {
+  const m = RDKit.get_mol(toMolfile(doc, [...doc.atoms.keys()]).molblock), bare = RDKit.get_mol(withH ? m.get_molblock() : m.remove_hs()), out = bare.get_smiles();
   m.delete(); bare.delete();
   return out;
 };
@@ -86,7 +86,7 @@ describe('a plain bold or hashed bond from a carbon whose hydrogens are drawn', 
     const m0 = mid(doc), m1 = mid(copy), shift = { x: m1.x - m0.x, y: m1.y - m0.y };
     const b = copy.bondBetween(find(at).id, find(far).id)!;
     copy.edit('Wedge', () => copy.updateBond(b.id, { a1: find(at).id, a2: find(far).id, display: was.display === 'bold' ? 'wedge' : 'hashWedge' }));
-    return smiles(copy);
+    return smiles(copy, true);
   };
 
   it('stays a P–H phosphorus\'s, from either end, and beside a tert-butyl', () => {
@@ -102,8 +102,9 @@ describe('a plain bold or hashed bond from a carbon whose hydrogens are drawn', 
         return { p: p.id, b: b.id };
       });
       expect([display, start, bulky, stereoAnchor(doc, doc.bonds.get(b)!)]).toEqual([display, start, bulky, p]);
-      expect(smiles(doc)).toContain('@');
-      expect(smiles(doc)).toBe(asWedge(doc, b, p));
+      // (with its hydrogen kept: the engine gives a P–H no configuration without it)
+      expect(smiles(doc, true)).toContain('@');
+      expect(smiles(doc, true)).toBe(asWedge(doc, b, p));
     }
   });
 
