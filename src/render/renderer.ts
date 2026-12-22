@@ -6,24 +6,25 @@
 // and bond and only recomputed near what changed.
 
 import { radicalDotSpots, RADICAL_DOT } from './radical-dots';
-import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, type TextBase, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, Arrow, PARTIAL, Caption, Shape, flipsFreely, PICTURE_SHADOWS, pictureRadius, applyBase, captionBase, enhancedText, CHIRAL_FLAGS, flagTextSize, inBoxDy, type TextBase, type HighlightStyle } from '../model';
 import { centredSpots, fullStyle, highlightPieces, highlightSizes, movePieces, tracePieces, type Piece } from './highlight';
 import { highlightFx, layerPaints, needsFx, patternMarks, regionOf, rgba, unionOf, type FxLayer, type FxPaint, type FxStep, type HighlightFx, type Region, shapeShadow } from './highlight-fx';
 import { circledRingsThroughBond, ellipseArc, ringCircle, ringsThroughBond, type RingCircle } from '../chem/aromatic';
 import { chainArc, piLooksOf } from '../chem/hapto';
 import { crossingGapsCached, type FrontLine } from '../chem/crossing';
-import { Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, DEG } from '../geom';
+import { dist, Vec, Rect, sub, add, mul, norm, perp, len, dot, passParam, boxInk, angleOf, arcCenter, fromAngle, turnedCorners, normAngle, DEG } from '../geom';
 import { atomMargin, bondEndHalf, bondEndPrefs, bondWidths, docMapLook, doubleBondGap, labelBold, wedgeWidth } from '../style';
 import { depthFractions, depthShadePrefs, shadeLook, shadeStep } from './depth-shade';
 import { joinWideEnds, lineMitres, endTip, meetBeside, LINE_MITRE_LIMIT, type WideEnd, type EndJoin, type LineEnd } from './bond-joins';
 import { chainSide } from '../chem/double-bond-side';
+import { asDrawn } from '../chem/hybrid';
 import { CAP, CHARGE_ROOM, chargeInk, chargePrefs, labelBonds, labelSpec, layoutLabel, LabelLayout, labelLook } from '../chem/labels';
 import type { StructureChecks } from '../chem/warnings';
 import { isGenericLabel } from '../chem/labels';
 import { carbonCharge } from './carbon-charge';
 export { carbonCharge };
 import { besidePath, pathPoints } from '../arrow-path';
-import { bracketPath, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
+import { bracketPath, drawnLines, isCurved, shaftOffset, shapeOrder, elbowRoute, isElbow, boxOf, boxShadow, paintedBox, shapeMid, shapeTurn, bezPoints, bezHeadBack, bezPathAt, bezSlice, sampleBez, polylineLength, polylineAt, type PathStep } from '../objects';
 import { atomStereoText, bondStereoText, shownDescriptor, axialStyle, StereoPlacer, PlacedLabel } from '../chem/stereo';
 import { arialWidth } from '../text-metrics';
 import { inkCut, labelInk, ownInk, placeInk, roundInk, type Ink } from '../chem/label-ink';
@@ -33,7 +34,7 @@ import { layoutText, FONT_STACK, withStack, PPT_SINGLE, type TextLayout } from '
 import { drawLayout } from '../text/draw';
 import { geoDef, moveSteps, shapeOutline, shapeTextArea, traceSteps, type GeoStep } from '../design/geo';
 import { inkLine, inkSteps, plainInk } from '../design/ink';
-import { cutCorners, fillInk, fillShade, flatInk, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
+import { cutCorners, fillInk, fillShade, flatInk, lineClear, patternClear, patternInk, ringShadowGroups, ringShadowSize, shadowLook, shadowPieces, insetPolygon, dotCentres, gradientBands, hatchLines, isDotPattern, patternAngles, patternSpacing, radialBands, shadedPieces, shapePolygons, signedArea } from './fills';
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
@@ -45,6 +46,7 @@ import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
+import { pushAll } from '../io/min-max';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -381,7 +383,7 @@ export class Renderer {
         for (const bid of doc.adj.get(id) ?? []) {
           const b = doc.bonds.get(bid)!;
           this.bondCache.delete(bid);
-          if (b.order === 1.5) seen.add(b.a1 === id ? b.a2 : b.a1);
+          if (b.order === 1.5 || b.hybrid) seen.add(b.a1 === id ? b.a2 : b.a1);
         }
         this.atomCache.delete(id);
         const a = doc.atoms.get(id);
@@ -425,7 +427,7 @@ export class Renderer {
       was.ids = new Set([...was.groups.values()].flatMap((g) => groupIds(g.group)));
     }
     if (any) this.fxBoxes(new Map([...this.wholeHighlights(doc)].map(([k, g]) => [k, { key: k, group: g }])), touched, boxes);
-    rects.push(...boxes.values());
+    pushAll(rects, boxes.values());
   }
 
   /**
@@ -560,6 +562,7 @@ export class Renderer {
 
   /** The lines a bond draws, for the gap it leaves in a bond behind it. */
   private frontLines(doc: Doc, o: Bond): FrontLine[] {
+    o = asDrawn(o);
     const ds = doc.style, w = bondWidths(ds, o);
     const p = doc.atoms.get(o.a1)!, q = doc.atoms.get(o.a2)!;
     const extra = o.display === 'bold' || o.display === 'hash' ? (w.boldWidth - w.lineWidth) / 2 : 0;
@@ -583,7 +586,7 @@ export class Renderer {
         const a = doc.atoms.get(id)!, next = ring[(i + 1) % ring.length];
         cx += a.x;
         cy += a.y;
-        const edge = (doc.adj.get(id) ?? []).map((e) => doc.bonds.get(e)!).find((e) => e.a1 === next || e.a2 === next);
+        const edge = (doc.adj.get(id) ?? []).map((e) => asDrawn(doc.bonds.get(e)!)).find((e) => e.a1 === next || e.a2 === next);
         if (edge && (edge.order === 2 || edge.order === 1.5)) doubles++;
       });
       const it = { size: ring.length, doubles };
@@ -597,6 +600,7 @@ export class Renderer {
     let c = this.bondCache.get(b.id);
     if (c) return c;
     c = { side: 0, trim1: 0, trim2: 0 };
+    b = asDrawn(b);
     // a ring or allyl bonded to a metal as one, drawn delocalized (the bonds stay as they are)
     if ((b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid') {
       const looks = piLooksOf(doc, b);
@@ -639,12 +643,34 @@ export class Renderer {
       }
       c.side = side;
       if (side !== 0) {
-        c.trim1 = this.trimAt(doc, p, q, side);
-        c.trim2 = this.trimAt(doc, q, p, -side);
+        c.trim1 = this.dashJoin(doc, b, p, q, side) ?? this.trimAt(doc, p, q, side);
+        c.trim2 = this.dashJoin(doc, b, q, p, -side) ?? this.trimAt(doc, q, p, -side);
       }
     }
     this.bondCache.set(b.id, c);
     return c;
+  }
+
+  /**
+   * How far to pull back a partial double bond's dashed line (or, where it is negative, carry it on) at bare
+   * atom `at` to run into the dashed line of the next such bond, on the same side, with a mitred corner;
+   * null where there is none, or its side is not set.
+   */
+  private dashJoin(doc: Doc, b: Bond, at: Atom, other: Atom, side: number): number | null {
+    if (b.order !== 1.5 || b.dpos === 'auto' || this.atomInfo(doc, at).boxes.length) return null;
+    const way = angleOf(sub(other, at));
+    let next: Bond | null = null, turn = Infinity;
+    for (const id of doc.adj.get(at.id) ?? []) {
+      const o = asDrawn(doc.bonds.get(id)!);
+      if (o.id === b.id) continue;
+      const t = normAngle(side * (angleOf(sub(doc.atoms.get(o.a1 === at.id ? o.a2 : o.a1)!, at)) - way));
+      if (t < turn) { turn = t; next = o; }
+    }
+    if (!next || next.order !== 1.5 || next.circle || next.plain || (next.dpos !== 'left' && next.dpos !== 'right')) return null;
+    if ((next.dpos === 'right') !== ((next.a1 === at.id ? -side : side) > 0)) return null;
+    if (turn < 30 * DEG || turn > 330 * DEG) return null;
+    const w = bondWidths(doc.style, b), notch = w.lineWidth / 2 / doubleBondGap({ ...doc.style, ...w });
+    return (1 - Math.sign(Math.PI - turn) * notch) / Math.tan(turn / 2);
   }
 
   /** How far to pull back the inner line of a double bond at atom `at` (fraction of the gap). */
@@ -689,13 +715,13 @@ export class Renderer {
     const out: LineEnd[] = [];
     if (this.atomInfo(doc, a).boxes.length) return out;
     for (const bid of doc.adj.get(a.id) ?? []) {
-      const b = doc.bonds.get(bid);
+      const raw = doc.bonds.get(bid), b = raw && asDrawn(raw);
       if (!b || b.spokes || b.order === 4) continue;
       const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
       if (!o) continue;
       const ds = doc.style, w = bondWidths(ds, b);
       let h = w.lineWidth / 2;
-      if (b.order === 1 || b.order === PARTIAL || b.display === 'dative' || (b.order === 1.5 && b.plain && !b.circle) || this.bondInfo(doc, b).pi) {
+      if (b.order === 1 || b.order === PARTIAL || b.display === 'dative' || (b.order === 1.5 && (b.circle ? circledLook(b) : b.plain)) || this.bondInfo(doc, b).pi) {
         // (a dashed bond starts and ends with a dash, so it meets other lines as a plain one does)
         if (b.display === 'dative' || b.display === 'hash' || b.display === 'hashWedge' || b.display === 'wavy' || b.display === 'wavyWedge' || b.display === 'hydrogen') continue;
         if (b.display === 'bold') h = w.boldWidth / 2;
@@ -977,7 +1003,7 @@ export class Renderer {
     }
     for (const b of bonds) {
       // double bonds (E/Z), and single bonds that are a chiral axis (Ra/Sa)
-      if (b.order !== 2 && !b.stereoLabel && !info?.bond(b.id)) continue;
+      if (b.hybrid || (b.order !== 2 && !b.stereoLabel && !info?.bond(b.id))) continue;
       const text = bondStereoText(b, info);
       if (text) draw(text, place.bond(b, text), '#000');
       else if (this.previewStereo && !b.showStereo && !b.stereoLabel) {
@@ -1260,7 +1286,7 @@ export class Renderer {
       // (nor its H dot, radical dots, atom number or attachment mark, which sit beside the label and so under or by the box)
       const typing = a.id === this.hiddenLabel;
       if (a.hDot && !info.layout && !typing) this.drawHDot(ctx, doc, a);
-      if (a.radical && !typing) this.drawRadicalDots(ctx, doc, a, info);
+      if (a.radical && a.hybrid !== true && !typing) this.drawRadicalDots(ctx, doc, a, info);
       if (a.showNumber && a.atomNumber && !typing) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
       if (hasAttachDiamond(a) && !typing) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
       if (a.attach === 'Star' && !typing) this.drawAttachStar(ctx, doc, a);
@@ -1471,6 +1497,7 @@ export class Renderer {
    */
   private band(doc: Doc, b: Bond, p: Atom, q: Atom): { s: Vec; e: Vec; hs: number; he: number } | null {
     if (b.spokes || b.display === 'dative') return null;
+    b = asDrawn(b);
     const single = b.order === 1 || b.order === PARTIAL;
     const ds = doc.style, w = bondWidths(ds, b);
     let hs: number, he: number;
@@ -1573,6 +1600,7 @@ export class Renderer {
 
   /** `pi`: the extra lines of a double or triple bond (its π bonds) go to a batch of their own (see piColors). */
   private bondPaths(doc: Doc, b: Bond, p: Atom, q: Atom, bb: BondBatch, piLines?: PiLines): void {
+    b = asDrawn(b);
     const { thin, bold, dashed, fills, tips } = bb;
     const k = b.s ?? 1;
     const ds = doc.style;
@@ -1672,10 +1700,11 @@ export class Renderer {
     // ChemDraw's aromatic bond drawn as one line (no ring circle): drawn as the single bond would be
     if (b.order === 1.5 && b.plain && !b.circle) { this.bondPaths(doc, { ...b, order: 1, plain: undefined }, p, q, bb); return; }
 
-    // an aromatic ring drawn with a circle: a plain line, and the stretch of each ring's circle
-    // that faces this bond
+    // an aromatic ring drawn with a circle: a plain line (or the bond's own look, a wedge or dashes,
+    // as a single bond has it), and the stretch of each ring's circle that faces this bond
     if (b.order === 1.5 && b.circle) {
-      line(b.display === 'bold' ? bold : thin, s, e);
+      if (circledLook(b)) this.bondPaths(doc, { ...b, order: 1, circle: undefined, plain: undefined }, p, q, bb);
+      else line(b.display === 'bold' ? bold : thin, s, e);
       for (const { center, radius, ellipse } of this.bondInfo(doc, b).circles ?? []) {
         if (ellipse) {
           // a ring seen at an angle: its circle is an ellipse
@@ -1823,8 +1852,11 @@ export class Renderer {
     if (b.order === 3) {
       // (Triple ▸ Bold: the middle line is the bold one, as the main line of a bold double bond is)
       line(b.display === 'bold' ? bold : thin, s, e);
-      offLine(piLines && piLines.n >= 2 ? piLines.bb.thin : thin, add(s, mul(nrm, gap)), add(e, mul(nrm, gap)));
-      offLine(piLines && piLines.n >= 1 ? piLines.bb.thin : thin, sub(s, mul(nrm, gap)), sub(e, mul(nrm, gap)));
+      // (a dashed third line is on the left of a1→a2 unless set to the right)
+      const dash = b.line2 === 'dash' ? (b.dpos === 'right' ? 1 : -1) : 0;
+      const third = (n: number, sg: number) => { const to = piLines && piLines.n >= n ? piLines.bb : bb; return dash === sg ? to.dashed : to.thin; };
+      offLine(third(2, 1), add(s, mul(nrm, gap)), add(e, mul(nrm, gap)));
+      offLine(third(1, -1), sub(s, mul(nrm, gap)), sub(e, mul(nrm, gap)));
       return;
     }
 
@@ -2054,7 +2086,8 @@ export class Renderer {
     // (a design shape's outline, and any other's own width: a graphic's from a ChemDraw file, an outline's from a PowerPoint file, or one kept when the drawing style changed)
     const own = s.kind === 'geo' ? geoLineWidth(s, lw) : s.kind !== 'table' && s.kind !== 'ring' && s.kind !== 'picture' ? s.lineWidth : undefined;
     ctx.lineWidth = own ?? (s.bold ? lw * 2.5 : lw);
-    ctx.strokeStyle = s.color ?? '#000';
+    const seeLine = s.kind === 'geo' || s.kind === 'rect' || s.kind === 'oval' || s.kind === 'line' ? lineClear(s) : 0;
+    ctx.strokeStyle = seeLine ? withAlpha(s.color ?? '#000000', 1 - seeLine) : s.color ?? '#000';
     ctx.fillStyle = s.color ?? '#000';
     const dw = own ?? lw;
     // (dots are as wide as the line drawn, bold or not, or they would run together)
@@ -2357,7 +2390,8 @@ export class Renderer {
       ctx.setLineDash(shaftDash(r, lw));
       ctx.beginPath();
       const s = add(tail, mul(dir, tback)), e = sub(head, mul(dir, back));
-      ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y);
+      if (r.line === 'wavy') traceWave(ctx, [s, e], lw);
+      else { ctx.moveTo(s.x, s.y); ctx.lineTo(e.x, e.y); }
       ctx.stroke();
       ctx.setLineDash([]);
       // (a short arrow's heads are shortened as its shaft is, so they don't reach back past its tail)
@@ -2449,9 +2483,10 @@ export class Renderer {
     ctx.setLineDash(shaftDash(r, lw));
     ctx.lineJoin = 'miter';
     ctx.beginPath();
-    ctx.moveTo(s0.x, s0.y);
-    for (let i = 1; i < n - 1; i++) ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.lineTo(e.x, e.y);
+    // (each leg its own waves, so the corners stay where they are)
+    const legs = [s0, ...pts.slice(1, n - 1), e];
+    if (r.line === 'wavy') for (let i = 1; i < legs.length; i++) traceWave(ctx, [legs[i - 1], legs[i]], lw);
+    else legs.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
     ctx.stroke();
     ctx.setLineDash([]);
     this.arrowHead(ctx, pts[n - 1], dirEnd, r.headStyle, r);
@@ -2474,8 +2509,9 @@ export class Renderer {
     ctx.setLineDash(shaftDash(r, lw));
     ctx.beginPath();
     for (const k of [h, -h]) {
-      ctx.moveTo(r.tail.x + n.x * k, r.tail.y + n.y * k);
-      ctx.lineTo(stop.x + n.x * k, stop.y + n.y * k);
+      const from = add(r.tail, mul(n, k)), to = add(stop, mul(n, k));
+      if (r.line === 'wavy') traceWave(ctx, [from, to], lw);
+      else { ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); }
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2505,6 +2541,7 @@ export class Renderer {
       for (let i = 0; i < 20 && lo < hi; i++) { const mid = (lo + hi) / 2; if (behind(mid) < 0) hi = mid; else lo = mid; }
       const part = bezSlice(side, 0, lo);
       if (!part.length) continue;
+      if (r.line === 'wavy') { traceWave(ctx, sampleBez(part, 24), lw); continue; }
       ctx.moveTo(part[0].x, part[0].y);
       for (let i = 1; i + 2 < part.length; i += 3) ctx.bezierCurveTo(part[i].x, part[i].y, part[i + 1].x, part[i + 1].y, part[i + 2].x, part[i + 2].y);
     }
@@ -2540,9 +2577,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    ctx.arc(center.x, center.y, radius, a0 + (hasTail ? s * back : 0), a1 - (hasHead ? s * back : 0), sweep < 0);
-    ctx.lineTo(end.x, end.y);
+    const from = a0 + (hasTail ? s * back : 0), to = a1 - (hasHead ? s * back : 0);
+    // (along the sweep itself: the two angles can lie either side of the turn from 180° to −180°)
+    const run = sweep - s * back * (+hasTail + +hasHead);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...Array.from({ length: 49 }, (_, i) => add(center, fromAngle(from + (run * i) / 48, radius))), end], ctx.lineWidth);
+    else {
+      ctx.moveTo(start.x, start.y);
+      ctx.arc(center.x, center.y, radius, from, to, sweep < 0);
+      ctx.lineTo(end.x, end.y);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
     this.roundTail(ctx, r, hasTail, tail);
@@ -2572,12 +2615,15 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.setLineDash(shaftDash(r, ctx.lineWidth));
     ctx.beginPath();
-    ctx.moveTo(start.x, start.y);
-    if (path.length) {
-      ctx.lineTo(path[0].x, path[0].y);
-      for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
+    if (r.line === 'wavy') traceWave(ctx, [start, ...(path.length ? sampleBez(path, 24) : []), end], ctx.lineWidth);
+    else {
+      ctx.moveTo(start.x, start.y);
+      if (path.length) {
+        ctx.lineTo(path[0].x, path[0].y);
+        for (let i = 1; i + 2 < path.length; i += 3) ctx.bezierCurveTo(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y, path[i + 2].x, path[i + 2].y);
+      }
+      ctx.lineTo(end.x, end.y);
     }
-    ctx.lineTo(end.x, end.y);
     ctx.stroke();
     ctx.setLineDash([]);
     if (r.ellipse) this.roundTail(ctx, r, hasTail, tail);
@@ -2904,7 +2950,8 @@ export class Renderer {
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (!p || !q) continue;
       const g = of(b.highlight, b.hl, b.s ?? 1);
-      g.bonds.push([p, q]);
+      // (a hapto bond drawn as a line to each atom: along those lines)
+      pushAll(g.bonds, drawnLines(doc, b, p, q));
       g.lit.push(b);
     }
     for (const a of atoms) if (a.highlight) of(a.highlight, a.hl, a.s ?? 1).atoms.push(a);
@@ -3448,11 +3495,19 @@ export class Renderer {
       r = { x1: Math.min(r.x1, f.x1), y1: Math.min(r.y1, f.y1), x2: Math.max(r.x2, f.x2), y2: Math.max(r.y2, f.y2) };
     } else if (c.fit && c.boxH) {
       // a text box that doesn't grow with its text keeps its height
-      const top = c.inBox ? c.y - c.inBox.dy : r.y1;
+      const top = this.captionTop(c);
       r = { ...r, y1: Math.min(r.y1, top), y2: Math.max(r.y2, top + c.boxH) };
     }
     this.capBoxes.set(c, r);
     return r;
+  }
+
+  /** The top of a text box that keeps its height (not a placeholder), before it is turned. */
+  captionTop(c: Caption): number {
+    if (c.inBox) return c.y - c.inBox.dy;
+    // (one from PowerPoint: where PowerPoint has the top of its text)
+    if (c.pbox) return c.y - inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, this.baseOf(c), this.captionSize);
+    return c.y + this.captionLayout(c).box.y1;
   }
 
   /** Slide Master view: every placeholder's box is outlined on screen, as in PowerPoint. */
@@ -3572,7 +3627,7 @@ type HighlightGroup = { colour: string; style: Required<HighlightStyle>; scale: 
 
 /** The atoms a highlight covers, and the ends of its bonds. */
 function groupIds(g: HighlightGroup): number[] {
-  return [...g.atoms.map((a) => a.id), ...g.lit.flatMap((b) => [b.a1, b.a2])];
+  return [...g.atoms.map((a) => a.id), ...g.lit.flatMap((b) => [b.a1, b.a2]), ...g.bonds.flatMap(([p, q]) => [p.id, q.id])];
 }
 
 /**
@@ -3598,6 +3653,15 @@ function ovalShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: n
  * minus the box itself (corners of radius `r`).
  */
 function shadowBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, d: number): void {
+  if (d <= 0) return;
+  // (a shadow as far off as the box is wide or high: the moved box doesn't meet the box, and shows whole)
+  if (d >= Math.min(w, h)) { ctx.roundRect(x + d, y + d, w, h, r); return; }
+  // (nearly so: the moved box's far corner is past where the box's round corners begin, so the outline
+  // below would cross itself; drawn in pieces instead)
+  if (d + r > Math.min(w, h)) {
+    traceRegion(ctx, shadowPieces(shapePolygons({ id: 0, kind: 'rect', x1: x, y1: y, x2: x + w, y2: y + h, rounded: true, radius: r })[0], d, d));
+    return;
+  }
   const R = x + w, B = y + h;
   if (r >= d && r > 0) {
     // the two rounded outlines cross near the top-right and bottom-left corners
@@ -3630,6 +3694,9 @@ function shadowBand(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   }
   ctx.closePath();
 }
+
+/** Whether an aromatic bond of a ring drawn with a circle has a look of its own (a wedge, hashes, dashes), not a plain or bold line. */
+const circledLook = (b: Bond): boolean => !!b.display && b.display !== 'solid' && b.display !== 'bold';
 
 /** `tips`: the part-round tips of square-ended thin lines (see endTip). */
 interface BondBatch { thin: Path2D; bold: Path2D; dashed: Path2D; fills: Path2D; tips: Path2D }
@@ -3670,7 +3737,8 @@ interface RingBeside { size: number; doubles: number }
 
 /** A colour with some see-through: "#rrggbb" and opacity 0–1 as rgba(). */
 function withAlpha(c: string, a: number): string {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(c);
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : c);
   return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${+a.toFixed(3)})` : c;
 }
 
@@ -3680,6 +3748,32 @@ export function turnAt(ctx: CanvasRenderingContext2D, at: Vec, deg: number): voi
   ctx.translate(at.x, at.y);
   ctx.rotate(deg * DEG);
   ctx.translate(-at.x, -at.y);
+}
+
+
+/**
+ * A wavy arrow's shaft added to the current path: waves along the line through `pts`, in proportion to the
+ * line's width `lw` as a wavy bond's are, starting and ending on the line so the head sits on its end.
+ */
+function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurveTo'>, pts: Vec[], lw: number): void {
+  const total = polylineLength(pts);
+  if (total < 1e-6) return;
+  const waves = Math.min(MAX_HASHES, Math.max(2, Math.round(total / (lw * 3.5)))), half = total / waves / 2;
+  // (lower on a line too short for whole waves)
+  const high = Math.min(lw * 4, half * 2.5);
+  // (walked once along the line: every other stop is a wave's middle)
+  let i = 1, gone = 0;
+  const next = (want: number): { at: Vec; n: Vec } => {
+    while (i < pts.length - 1 && want > gone + dist(pts[i - 1], pts[i])) { gone += dist(pts[i - 1], pts[i]); i++; } // bounded: by the points of the line
+    const l = dist(pts[i - 1], pts[i]), dir = l > 1e-9 ? mul(sub(pts[i], pts[i - 1]), 1 / l) : { x: 0, y: 0 };
+    return { at: add(pts[i - 1], mul(dir, Math.min(l, want - gone))), n: perp(dir) };
+  };
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let w = 0; w < waves; w++) { // bounded: at most MAX_HASHES waves
+    const mid = next((2 * w + 1) * half), end = next((2 * w + 2) * half);
+    const c = add(mid.at, mul(mid.n, (w % 2 ? -1 : 1) * high));
+    ctx.quadraticCurveTo(c.x, c.y, end.at.x, end.at.y);
+  }
 }
 
 /** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */

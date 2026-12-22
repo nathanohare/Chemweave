@@ -6,6 +6,7 @@
 // the project, and can be large). Files that are compressed already (PDFs, pictures, zips) are
 // stored as they are, which is much faster.
 
+import { trimEndChars } from '../text/space-runs';
 import { zipSync, type Zippable } from 'fflate';
 import { fitStem, slugify } from './ids';
 import { SiProjectError, type SiProject } from './project';
@@ -138,7 +139,7 @@ export async function saveSnapshot(p: SiProject, label = '', now = new Date()): 
   if (p.readOnly) throw new SiProjectError('This SI project is open read-only.');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const name = label.trim() ? `${stamp}_${slugify(label, 40)}` : stamp;
-  const top = p.folder.where.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || 'SI project';
+  const top = trimEndChars(p.folder.where.replace(/\\/g, '/'), '/').split('/').pop() || 'SI project';
   const { files, bytes: listed, count } = await snapshotList(p);
   const tooBig = () => new SiProjectError(`This project is too large for a snapshot (more than ${SNAPSHOT_MAX_FILES.toLocaleString('en-US')} files and folders, or ${SNAPSHOT_MAX_BYTES / 1024 ** 3} GB). To keep a copy of it, copy the project folder in your file manager, or move large data files out of the project.`);
   if (count > SNAPSHOT_MAX_FILES || listed > SNAPSHOT_MAX_BYTES) throw tooBig();

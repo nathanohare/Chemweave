@@ -12,8 +12,9 @@ import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
-import { figureHeld, isFigureFrame } from '../editor/frames';
+import { figureHeld, frameMembers, isFigureFrame } from '../editor/frames';
 import { energyDrawn } from '../design/energy';
+import { repeatBracketsOf } from '../chem/move-structure';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
 import { dragPress } from './drag-press';
@@ -71,12 +72,15 @@ export function reorderLayers(frontToBack: number[], ids: number[], to: number):
 /**
  * The shapes a figure draws itself: an energy diagram's lines, a Newman projection's lines and
  * circle, a torsional energy chart's lines and box (isFigureFrame). They have no row of their own:
- * they go with the figure's row (its text and arrows go with it too: figureHeld). A shape put on an
- * energy diagram by hand keeps a row of its own.
+ * they go with the figure's row (its text and arrows go with it too: figureHeld), and so do the repeat
+ * brackets drawn with an energy diagram's structures. A shape put on an energy diagram by hand keeps a row of its own.
  */
 function figureShapes(doc: Doc, s: Shape): number[] {
   if (!isFigureFrame(s)) return [];
-  return s.frame!.shapes.filter((id) => { const x = doc.shapes.get(id); return !!x && (!s.energy || energyDrawn(x)); });
+  const own = s.frame!.shapes.filter((id) => doc.shapes.has(id));
+  if (!s.energy) return own;
+  const brackets = new Set(own.some((id) => doc.shapes.get(id)!.kind === 'bracket') ? repeatBracketsOf(doc)(frameMembers(doc, s.frame!).atoms) : []);
+  return own.filter((id) => energyDrawn(doc.shapes.get(id)!) || brackets.has(id));
 }
 
 export class LayersPanel {
@@ -111,7 +115,7 @@ export class LayersPanel {
     };
     this.bar.append(
       button('Show All', 'Show every hidden object on the slide', () => this.showAll(false)),
-      button('Hide All', 'Hide every picture, shape, text box and ChemDraw object on the slide (they stay in the file)', () => this.showAll(true)),
+      button('Hide All', 'Hide every picture, shape, arrow, text box and ChemDraw object on the slide (they stay in the file)', () => this.showAll(true)),
       button('Close', 'Close the Selection Pane', () => this.onClose()),
     );
     this.list = document.createElement('div');
@@ -147,15 +151,20 @@ export class LayersPanel {
     if (!doc) return;
     // (a part of a ChemDraw object hides with its object, below, not by its own Hide as well: Show
     // All still clears a Hide of its own)
+    // (and a figure's text and arrows hide with the figure: hidden on their own as well, they would stay hidden when it is shown again)
+    const fig = { captions: new Set<number>(), arrows: new Set<number>() };
+    if (hide) for (const s of doc.shapes.values()) if (isFigureFrame(s)) { for (const id of s.frame!.captions) fig.captions.add(id); for (const id of s.frame!.arrows) fig.arrows.add(id); }
     const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin && !(hide && x.ole));
-    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
+    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole) && !fig.captions.has(x.id));
     // (and ChemDraw objects from PowerPoint, every part of each)
+    const arrows = [...doc.arrows.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole) && !fig.arrows.has(x.id));
     const oles = new Set<number>();
     for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);
-    if (!shapes.length && !caps.length && !oles.size) return;
+    if (!shapes.length && !caps.length && !arrows.length && !oles.size) return;
     this.hooks.edit(hide ? 'Hide All' : 'Show All', () => {
       for (const x of shapes) doc.updateShape(x.id, { hidden: hide || undefined });
       for (const x of caps) doc.updateCaption(x.id, { hidden: hide || undefined });
+      for (const x of arrows) doc.updateArrow(x.id, { hidden: hide || undefined });
       for (const id of oles) this.setOleHidden(doc, id, hide);
     });
   }
@@ -177,7 +186,7 @@ export class LayersPanel {
     if (!order.length && !top.length) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = this.pane ? 'Text boxes, structures, pictures and shapes on the slide are listed here.' : 'Shapes, pictures and tables on the page are listed here.';
+      p.textContent = this.pane ? 'Text boxes, structures, arrows, pictures and shapes on the slide are listed here.' : 'Shapes, pictures and tables on the page are listed here.';
       this.list.replaceChildren(p);
       return;
     }
@@ -232,10 +241,10 @@ export class LayersPanel {
     // (by its name, where it has one: a PowerPoint line's or connector's)
     // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
     for (const r of doc.arrows.values()) {
-      if (fig.arrows.has(r.id)) continue;
+      if (fig.arrows.has(r.id) && !r.hidden) continue;
       ++n;
-      const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
-      if (r.ole) row.append(this.eye(doc, false, r.ole, () => {}));
+      const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.hidden || !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
+      row.append(this.eye(doc, !!r.hidden, r.ole, (hide) => doc.updateArrow(r.id, { hidden: hide || undefined })));
       rows.push(row);
     }
     return rows;

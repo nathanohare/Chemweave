@@ -1043,6 +1043,7 @@ button.link { border: 0; background: none; padding: 0 2px; color: var(--accent);
 
 /* small question windows (Rotate…, Scale…) */
 dialog.ask { min-width: min(92vw, 340px); }
+dialog.ask:has(.ask-group) { width: min(92vw, 600px); }
 dialog.library-location { width: min(92vw, 560px); box-sizing: border-box; }
 dialog.library-location .ask-form { grid-template-columns: minmax(0, 1fr); }
 dialog.library-location .ask-form > p { margin: 4px 0; }
@@ -1067,6 +1068,12 @@ dialog.si-progress { width: min(92vw, 400px); }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) { display: contents; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > .ask-name { grid-column: 1; max-width: 16em; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > :is(input, select, textarea) { grid-column: 2; }
+/* fields side by side under one name (a header's left, center and right) */
+.ask-form > .ask-group { display: contents; }
+.ask-group > .ask-name { grid-column: 1; align-self: end; padding-bottom: 4px; }
+.ask-group-boxes { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
+.ask-group-boxes > .ask-row { grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; }
+.ask-group-boxes .ask-name { font-size: var(--fs-xs); color: var(--muted); }
 dialog.ask-compact { width: min(92vw, 340px); }
 dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr); }
 .ask-form > .ask-row.ask-check, .ask-form > .ask-row.ask-wide { margin: 0; max-width: none; }
@@ -1078,6 +1085,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 .ask-row.ask-off > :is(.ask-name, input, select, textarea) { opacity: 0.55; cursor: default; }
 /* (a row built without the ask-name class, as the spreadsheet tool windows build theirs: its label dims too) */
 .ask-row.ask-off > span:first-child { opacity: 0.55; }
+.ask-group.ask-off > .ask-name { opacity: 0.55; cursor: default; }
 .ask-form:has(> .para-border-preview) > .ask-row:is([data-field='top'], [data-field='bottom'], [data-field='left'], [data-field='right'], [data-field='between']) { grid-column: 1; }
 .para-border-preview {
   grid-column: 2; grid-row: 2 / span 5; justify-self: center;
@@ -1086,7 +1094,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 }
 .para-border-edge { position: absolute; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .para-border-edge::after { content: ''; position: absolute; border-color: currentColor; border-style: dashed; border-width: 0; }
-.para-border-edge[aria-pressed='true'] { color: var(--accent); }
+.para-border-edge:is([aria-pressed='true'], [aria-pressed='mixed']) { color: var(--accent); }
 .para-border-edge[aria-pressed='true']::after { border-style: solid; }
 .para-border-top, .para-border-bottom, .para-border-between { left: 12px; right: 12px; height: 16px; }
 .para-border-top { top: 0; }
@@ -3138,6 +3146,33 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 .label-tip-head { align-self: stretch; text-align: left; }
 .label-tip img { display: block; max-width: 300px; height: auto; }
 .label-tip-formula { color: #5f687b; font-variant-numeric: tabular-nums; }
+/* Resonance structures: the preview and practice cards (ui/resonance-card.ts) */
+.reso-card { position: fixed; z-index: 60; width: 286px; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); font: var(--fs-sm) var(--ui-font); padding: 5px 8px 8px; display: grid; gap: 5px; outline: none; accent-color: var(--accent); }
+.reso-head { display: flex; align-items: center; gap: 4px; font-weight: 600; }
+.reso-head .reso-x { margin-left: auto; border: none; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 2px; }
+.reso-stage { display: grid; grid-template-columns: 20px 1fr 20px; align-items: stretch; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+.reso-stage canvas { justify-self: center; display: block; }
+.reso-step { border: none; background: none; color: #5f687b; font-size: 18px; padding: 0; cursor: pointer; }
+.reso-step:hover { background: rgba(0, 0, 0, 0.06); }
+.reso-cap { display: flex; align-items: center; gap: 6px; }
+.reso-count { color: var(--muted); }
+.reso-strip { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.reso-tile { position: relative; flex: none; }
+.reso-pic { display: block; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; cursor: pointer; }
+.reso-pic canvas { display: block; }
+.reso-tile.on .reso-pic { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.reso-tile input { position: absolute; top: 1px; left: 1px; margin: 1px; width: 12px; height: 12px; }
+.reso-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.reso-foot .reso-check { display: flex; align-items: center; gap: 4px; margin-right: auto; }
+.reso-foot button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
+.reso-foot button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.reso-foot button:disabled { opacity: 0.5; cursor: default; }
+.reso-card:focus-visible { outline: 2px solid transparent; }
+.reso-card :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.reso-say { line-height: 1.35; border-left: 3px solid var(--line); padding: 1px 0 1px 7px; }
+.reso-say.right { border-color: #2e8b57; }
+.reso-say.wrong { border-color: #c0392b; }
+.reso-tip { max-width: 420px; padding: 4px; }
 /* Sheet: contextual ribbon tabs, table looks and conditional formatting */
 .rb-tabs button.rb-context { color: #fff; background: rgba(255, 255, 255, 0.18); }
 .rb-tabs button.rb-context[aria-selected='true'] { background: var(--panel); color: var(--accent); }
@@ -5780,7 +5815,8 @@ body.si-mode:not(.floating-drawing) :is(#dock-left, #dock-right) { display: none
 body.si-mode:not(.floating-drawing) .toolbox.floating { display: none; }
 body.si-mode.floating-drawing #canvas-host { display: block; }
 body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
-#si-pane { grid-area: host; position: relative; display: grid; grid-template-columns: var(--si-tree-w, 260px) minmax(0, 1fr) var(--si-live-w, 400px); min-width: 0; min-height: 0; background: var(--surround); }
+/* (however wide the list and the preview were dragged, the page keeps 380px in a narrower window: the preview gives up width first, then the list) */
+#si-pane { --si-tree: min(var(--si-tree-w, 260px), max(160px, 100% - 620px)); --si-live: min(var(--si-live-w, 400px), max(240px, 100% - var(--si-tree) - 380px)); grid-area: host; position: relative; display: grid; grid-template-columns: var(--si-tree) minmax(0, 1fr) var(--si-live); min-width: 0; min-height: 0; background: var(--surround); }
 /* SI Project mode's gray words a shade darker than the rest of the program's (lighter in dark themes):
    7.6:1 on white (5.6:1 before), 6.0:1 on the gray theme's ribbon, 7.5:1 on the dark panel */
 #si-pane, #si-ribbon { --muted: #4b5466; }
@@ -5800,14 +5836,14 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 #si-pane .si-root > .si-ic { color: var(--muted); }
 #si-pane .si-row.on { background: color-mix(in srgb, var(--text) 10%, var(--panel)); box-shadow: inset 2px 0 0 var(--si-ink); }
 :root:not([data-icons='colour']) #si-ribbon .ci-ic { --ic-acc: var(--ic-ink); }
-#si-pane.si-live-off { grid-template-columns: var(--si-tree-w, 260px) minmax(0, 1fr) 22px; }
+#si-pane.si-live-off { grid-template-columns: var(--si-tree) minmax(0, 1fr) 22px; }
 /* View ▸ Navigation Pane off: the list of sections and compounds hidden, the page and the preview wider */
-#si-pane.si-tree-off { grid-template-columns: 0 minmax(0, 1fr) var(--si-live-w, 400px); }
+#si-pane.si-tree-off { --si-tree: 0px; grid-template-columns: 0 minmax(0, 1fr) var(--si-live); }
 #si-pane.si-tree-off.si-live-off { grid-template-columns: 0 minmax(0, 1fr) 22px; }
 #si-pane.si-tree-off > .si-tree { visibility: hidden; overflow: hidden; padding: 0; border: 0; }
 #si-pane.si-tree-off > .si-tree-grip { display: none; }
 /* the border between the tree and the page: drag it to change the tree's width */
-.si-tree-grip { position: absolute; top: 0; bottom: 0; left: calc(var(--si-tree-w, 260px) - 3px); width: 6px; cursor: col-resize; z-index: 3; }
+.si-tree-grip { position: absolute; top: 0; bottom: 0; left: calc(var(--si-tree) - 3px); width: 6px; cursor: col-resize; z-index: 3; }
 .si-tree-grip:hover, .si-tree-grip.on { background: linear-gradient(to right, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px); }
 /* the live preview: the page picked as it prints, on the right; folded to a strip */
 .si-live { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--line); background: var(--surround); }
@@ -5826,7 +5862,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 /* (a target at least 24 px across) */
 .si-page-fold::before { content: ''; position: absolute; inset: -2px -4px; }
 .si-page-fold svg { width: 10px; height: 10px; }
-#si-pane.si-page-off:not(.si-live-off) { grid-template-columns: var(--si-tree-w, 260px) 0 minmax(0, 1fr); }
+#si-pane.si-page-off:not(.si-live-off) { grid-template-columns: var(--si-tree) 0 minmax(0, 1fr); }
 #si-pane.si-page-off:not(.si-live-off) > .si-page { visibility: hidden; padding: 0; overflow: hidden; }
 #si-pane.si-page-off:not(.si-live-off) .si-live-grip { cursor: default; background: var(--surround); border-color: transparent; box-shadow: none; }
 #si-pane.si-page-off:not(.si-live-off) .si-live-grip::after { display: none; }
@@ -5954,6 +5990,9 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-fields { padding: 2px 10px; }
 .si-field { display: grid; grid-template-columns: 150px minmax(0, 1fr) 22px 22px; gap: 8px; align-items: start; padding: 5px 0; border-top: 1px solid var(--line); }
 .si-field:first-child { border-top: 0; }
+/* (a narrow page: the name on a line of its own with the flag and remove buttons, the boxes under it) */
+.si-narrow .si-field { grid-template-columns: minmax(0, 1fr) 22px 22px; gap: 2px 8px; }
+.si-narrow .si-field > .si-fbody { grid-row: 2; grid-column: 1 / -1; }
 .si-flabel { padding-top: 3px; font-size: var(--fs-sm); font-weight: 500; color: var(--text); }
 .si-req { color: var(--accent); margin-left: 2px; }
 .si-fbody { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -5972,6 +6011,9 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-part { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .si-part input, .si-part select { padding: 1px 4px; font-size: var(--fs-sm); max-width: 220px; }
 .si-part input.si-num { width: 6em; }
+/* (a compound's name: as wide as the page) */
+.si-field[data-key='name'] .si-part { flex: 1 1 100%; min-width: 0; }
+.si-field[data-key='name'] .si-part > input { flex: 1; min-width: 0; max-width: none; }
 /* (Optical rotation: narrower boxes, so the wavelength fits on the line the field had without it) */
 .si-field[data-key="rotation"] .si-part[data-part="wavelength"] input.si-num { width: 4.4em; }
 .si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part input.si-num { width: 3.6em; }
@@ -6410,7 +6452,7 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 .si-front-title { font-weight: 600; }
 .si-front-head { display: flex; align-items: center; gap: 4px; margin: 6px 0 2px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); font-style: italic; }
 .si-front-list { display: flex; flex-direction: column; gap: 2px; }
-.si-front-author, .si-front-aff { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.si-front-author, .si-front-aff { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: var(--fs-sm); }
 .si-front-author input, .si-front-aff input { padding: 1px 4px; font-size: var(--fs-sm); }
 .si-front-name { width: 200px; }
 .si-front-marks { width: 60px; }
@@ -6976,6 +7018,8 @@ body.header-wrap header > #tabs { order: 99; flex: 1 0 100%; height: 28px; }
 body.row-tight :is(header, .rb-tabs) > #btn-search > :is(span, kbd) { display: none; }
 body.row-tight :is(header, .rb-tabs) > #btn-search { padding: 0 6px; }
 body.row-tight .rb-tabs .cr-calc-name { display: none; }
+/* (the ribbon's tabs closer together, so an object's own tab, Shape Format, joins them without the ribbon growing a line; touch keeps its width) */
+html:not(.touch-ui) body.row-tight .rb-tabs > .rb-tablist > [role='tab'] { padding-inline: 8px; }
 body.row-tight #tabs.tabs-narrow .tab.active .tab-name { max-width: 64px; }
 /* (and the strip's ‹ › go: the ▾ lists every open file, and the strip still scrolls) */
 body.row-tight #tabs > :is(.tab-left, .tab-right) { display: none !important; }

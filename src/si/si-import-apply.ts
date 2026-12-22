@@ -25,7 +25,7 @@ import { hrmsSpecies } from './checks';
 import { rstrip } from './py';
 import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
-import { trimEndNewlines } from '../text/space-runs';
+import { trimEndChars, trimEndNewlines } from '../text/space-runs';
 import { LONG_TABLE_NOTE } from '../table';
 
 export const PRINT_FROM_FIELDS = 'fields';        // the program writes the text from the fields
@@ -259,7 +259,7 @@ async function setCover(project: SiProject, plan: ImportPlan, result: ApplyResul
   const cover = plan.cover as ImportedCover | null;
   if (!cover || !cover.keep) return;
   const s = project.settings;
-  const folderName = project.folder.where.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() ?? '';
+  const folderName = trimEndChars(project.folder.where.replace(/\\/g, '/'), '/').split('/').pop() ?? '';
   const title = String(s.title ?? '').trim();
   let changed = false;
   if (cover.title && (!title || title === folderName)) { s.title = cover.title; result.cover.push('title'); changed = true; }

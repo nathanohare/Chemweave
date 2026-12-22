@@ -8,7 +8,8 @@ import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
-import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
+import { SYMBOLS } from './chem/elements';
+import { hybridsOnPage, hybridsPlain } from './chem/hybrid';
 import { inkPatch } from './design/ink';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -25,6 +26,7 @@ import { labelCharge } from './label-charge';
 import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
+import { drawnHaptoKekule, type HaptoKekule } from './chem/hapto-kekule';
 
 /**
  * 'dative' is a coordinate bond, drawn as an arrow from the donor (a1) to the acceptor (a2).
@@ -274,6 +276,12 @@ export interface Atom {
    */
   ecount?: ElectronCountSettings;
   /**
+   * In a drawn resonance hybrid: this atom's charge and unpaired electron are shown for the whole ion, not on the atom
+   * ('charge': only the charge, nitrogen dioxide's unpaired electron being on its nitrogen in each structure).
+   * See chem/hybrid.ts. Goes when either is changed.
+   */
+  hybrid?: true | 'charge';
+  /**
    * The pairing chosen by hand for a step across an equivalency sign into this structure (Animate
    * Reaction, a '(turn)' step): the sign is only lines, so it is kept on one atom of the structure
    * after it. In atom ids, as on an arrow (Arrow.morph).
@@ -335,7 +343,7 @@ export function ringCarbonCharge(a: Atom): number {
   for (const b of g.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
   // (an atom with all its hydrogens written, the NH2 of CNH2, takes no charge; the NH of CNH does)
   const open = (i: number) => implicitHydrogens(g.atoms[i].z, Math.ceil(used[i] - 1e-6), 0) > (g.atoms[i].hCount ?? 0);
-  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open) === 0 ? a.charge : 0);
+  return head.charge + (negativeChargeSite(g.atoms, used, 0, a.charge, open, g.bonds) === 0 ? a.charge : 0);
 }
 
 /**
@@ -543,6 +551,9 @@ export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, b
   };
 }
 
+/** Whether a bond of this order can have its second (or third) line drawn this way: a double bond any way, a triple bond dashed. */
+export const line2Fits = (order: number, line2: Bond['line2']): boolean => !line2 || order === 2 || (order === 3 && line2 === 'dash');
+
 /**
  * Give `out`, a copy of part of a drawing with the same ids, the labels of the drawing as they are now.
  * Where they are still being worked out the copy has its own worked out (frozenStereo), and is told what the
@@ -608,7 +619,8 @@ export interface Bond {
   crossing?: number[];
   /**
    * How a double bond's second line is drawn, where it isn't a plain line (ChemDraw's Display2):
-   * dashed (a partial double bond, as in an amide's resonance form), bold or hashed.
+   * dashed (a partial double bond, as in an amide's resonance form), bold or hashed. A triple bond's third
+   * line may be dashed too (a bond between double and triple, as in an azide's resonance hybrid).
    */
   line2?: 'dash' | 'bold' | 'hash';
   /** Which character of a1's label the bond meets, counted from 0 (ChemDraw's BeginAttach; unset is the default). */
@@ -617,6 +629,11 @@ export interface Bond {
   endAttach?: number;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
+  /**
+   * In a drawn resonance hybrid: the order its lines are drawn with (1.5 with a dashed second line, 2, or 3 with a
+   * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
+   */
+  hybrid?: 1.5 | 2 | 3;
   /**
    * A hapto bond (to a multicentre point) drawn as a line from the metal to each of the point's
    * atoms, rather than one line to their middle.
@@ -880,6 +897,12 @@ export interface ParaStyle {
   ppx?: string;
   /** Documents: starts a new page. */
   pageBreak?: boolean;
+  /**
+   * An SI project's Live Preview: pages this document leaves out (the Spectra section, shown on its
+   * own) print just before this paragraph's page, or after the whole document (`after`). The pages
+   * from here on are numbered past them, and the contents list their headings, `at` pages into them.
+   */
+  leftOut?: { pages: number; heads: { level: number; text: string; at: number }[]; after?: boolean };
   /** Documents set in columns: starts the next column. */
   colBreak?: boolean;
   /** Documents: the first line's indent from the rest, in points (less than 0 hangs it out). */
@@ -1200,6 +1223,8 @@ export type ArrowHead = 'none' | 'full' | 'halfLeft' | 'halfRight';
 export interface Arrow {
   /** Slides: its name in PowerPoint's Selection Pane, where it was given one (not PowerPoint's own "Straight Arrow Connector 3"). */
   name?: string;
+  /** Hidden (Selection Pane): not drawn, printed or picked, but kept and saved (figureHeld lists it with a hidden figure's arrows). */
+  hidden?: boolean;
   /** Auto-Animate Steps: things with the same piece number move as one piece in the slide show (and are one picture in PowerPoint). */
   piece?: number;
   /** Part of a ChemDraw object from PowerPoint: saved back to PowerPoint as that object, which opens in ChemDraw (OleMark). */
@@ -1454,6 +1479,8 @@ export interface Shape {
   lineWidth?: number;
   /** See-through amount of the fill, 0 (solid) to 1 (clear). */
   transparency?: number;
+  /** See-through amount of the outline of a box, oval, line or design shape, 0 (solid) to 1 (clear). */
+  lineTransparency?: number;
 
   /** x1, y1 is the top left corner; for a table x2, y2 follow from its layout and are kept up to date when it changes. */
   x1: number;
@@ -1680,6 +1707,9 @@ export function dataFrameKind(s: Pick<Shape, DataFrameKind>): DataFrameKind | nu
 
 /** Is this shape the invisible frame of a drawing kept as data (its fill and outline aren't its own)? */
 export const isDataFrame = (s: Pick<Shape, DataFrameKind>): boolean => dataFrameKind(s) !== null;
+
+/** Can a click on this shape do something in the slide show (Action Settings)? A design shape, an action button, or a plain box or oval; not a diagram, a table, or a frame round other things. */
+export const takesAction = (s: Shape): boolean => (s.kind === 'geo' || ((s.kind === 'rect' || s.kind === 'oval') && !s.picture && !s.frame)) && !isDataFrame(s);
 
 /**
  * Can this shape be turned to any angle (Slides and Design, and an orbital's lobes anywhere),
@@ -2347,6 +2377,9 @@ export class Doc {
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
 
+  /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), not there before it. */
+  addedNow(kind: 'a' | 's', id: number): boolean { return this.tx?.before.get(kind + id) === null; }
+
   begin(label: string): void {
     if (this.tx) return; // nested: fold into the outer transaction
     this.tx = { label, before: new Map(), after: new Map() };
@@ -2407,6 +2440,7 @@ export class Doc {
     this.restores++;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.haptoMemo = null;
     this.longMemo = null;
     this.chartMemo = null;
     forgetAromaticRings(this);
@@ -2957,6 +2991,7 @@ export class Doc {
     this.touch('a', id);
     const n = { ...a, ...patch, id };
     if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
+    if (n.hybrid && !('hybrid' in patch) && (n.charge !== a.charge || n.radical !== a.radical)) { delete n.hybrid; if (!('hideCharge' in patch)) delete n.hideCharge; }
     // a contracted label's group belongs to the label it was made with: new label text (typed,
     // replaced, pasted or set in the Properties pane) stands for what it says, not the old group (#351)
     // (the mass number it kept was the group's attachment atom's: [13CH2]CC contracted as a label, #351)
@@ -3100,8 +3135,8 @@ export class Doc {
     const id = extra.id ?? this.newId();
     this.touch('b', id);
     const b: Bond = { id, a1, a2, order, display, dpos: 'auto', ...extra };
-    // (a second line is a double bond's: one given for another order is not kept, as updateBond has it)
-    if (b.order !== 2) delete b.line2;
+    // (a second line's style given for an order that has none is not kept, as updateBond has it)
+    if (!line2Fits(b.order, b.line2)) delete b.line2;
     this.rawSet('b', id, b);
     return b;
   }
@@ -3113,6 +3148,7 @@ export class Doc {
     const next: Bond = { ...b, ...patch, id };
     // (a ChemDraw order kept from the file goes once the bond is given another order)
     if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
+    if (next.hybrid && 'order' in patch && !('hybrid' in patch)) { delete next.hybrid; if (!('dpos' in patch)) next.dpos = 'auto'; }
     // (a chair's wavy bond given a look by hand, wavy again too, or another order, is no longer the
     // chair's; a recolor or another change that leaves its look keeps it)
     if (('display' in patch || 'order' in patch) && !('shapeWavy' in patch)) delete next.shapeWavy;
@@ -3123,8 +3159,8 @@ export class Doc {
       && (next.display === 'wedge' || next.display === 'hashWedge' || next.display === 'hollowWedge')) delete next.faceGuessed;
     if ('faceGuessed' in patch && !patch.faceGuessed) delete next.faceGuessed;
     if ('fileOrder' in patch && patch.fileOrder === undefined) delete next.fileOrder;
-    // (a dashed, bold or hashed second line is a double bond's: a bond given another order loses it, so it doesn't come back when the bond is made double again)
-    if (('order' in patch || 'line2' in patch) && next.order !== 2 && next.line2) delete next.line2;
+    // (a dashed, bold or hashed second line is a double bond's, and a dashed third line a triple bond's: a bond given another order loses it, so it doesn't come back when the bond is changed back)
+    if (next.line2 && (!line2Fits(next.order, next.line2) || (next.order !== b.order && !('line2' in patch)))) delete next.line2;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
@@ -3311,6 +3347,7 @@ export class Doc {
       for (const x of c.captions) this.rawSet('c', x.id, clone(x));
       for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
+      if (!hybridsOnPage.allowed) hybridsPlain(this);
     });
     this.allDirty = true;
   }
@@ -3368,12 +3405,18 @@ export class Doc {
   valenceSum(atomId: number): number {
     const a = this.atoms.get(atomId);
     const rad = a ? radicalElectrons(a) : 0;
-    let own = 0, toMetal = 0, aromatic = 0;
+    // An odd ligand bonded to a metal through its middle (η⁵-cyclopentadienyl, η³-allyl, a
+    // carboxylate's O–C–O) counts as the molfile writer writes it, whatever orders its bonds were
+    // drawn with: one Kekulé form, and one atom the anion, with one bond fewer to give (the CH2 at an
+    // allyl's end, the O of a formate), so the drawing's formula is the file's.
+    const hapto = this.haptoWritten();
+    let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
       if (outsideValence(b)) continue;
-      if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += b.order;
-      else { own += b.order; if (b.order === 1.5) aromatic++; }
+      const order = hapto?.kekule.get(bid) ?? b.order;
+      if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
+      else { own += order; if (order === 1.5) aromatic++; }
     }
     // A neutral ring chalcogen or a charged carbon in an odd-sized carbocyclic ring (cyclopentadienide,
     // tropylium) can have single bonds in its aromatic ring; a phenyl anion's or cation's, or a
@@ -3394,74 +3437,19 @@ export class Doc {
       // azide, M–N⁻–N⁺≡N, or of a nitro group) is one resonance form of a covalent X ligand instead.
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, this.metalOrders(atomId), this.nextToOnium(atomId))) toMetal = 0;
     }
-    // An O or S at the end of a chain bonded η³ to a metal through its middle (a carboxylate's or
-    // dithiocarboxylate's O–C–O, CpFe(η³-O2CH)) is one end of the anion's π-system: it carries no
-    // hydrogen, as the molfile writer writes it (one O the anion, the other C=O), so it shows O, not OH.
-    if (a && own === 1 && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenEnd(atomId)) own += 1;
-    // (and the chain's middle atom drawn with single bonds to both ends, the C of formate drawn O–C–O,
-    // takes the double bond to one end the writer gives it: CH, not CH2)
-    else if (a && !toMetal && !rad && !a.label && !a.charge && this.haptoChalcogenMiddle(atomId)) own += 1;
     return own + toMetal + rad;
   }
 
   /**
-   * Is the atom the middle of a three-atom chain bonded η³ to a metal, single bonds to both ends,
-   * one end of which is an O, S, Se or Te that takes no hydrogen there (haptoChalcogenEnd)?
+   * The Kekulé forms of the odd ligands bonded to a metal through their middle, as the molfile
+   * writer writes them (chem/hapto-kekule.ts). Worked out once for each version of the drawing.
    */
-  private haptoChalcogenMiddle(atomId: number): boolean {
-    const centres = this.centresOf.get(atomId);
-    if (!centres) return false;
-    return centres.some((cid) => {
-      const c = this.atoms.get(cid);
-      if (!c?.multi || c.variable || c.multi.length !== 3) return false;
-      const ends = c.multi.filter((m) => m !== atomId);
-      const toEnds = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b) && ends.includes(b.a1 === atomId ? b.a2 : b.a1));
-      return toEnds.length === 2 && toEnds.every((b) => b.order === 1) && ends.some((e) => this.haptoChalcogenEnd(e));
-    });
+  private haptoWritten(): HaptoKekule | null {
+    if (!this.centresOf.size) return null;
+    if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: drawnHaptoKekule(this) };
+    return this.haptoMemo.got;
   }
-
-  /**
-   * Is the atom an O, S, Se or Te with one single bond that ends a three-atom chain bonded η³ to a
-   * metal through its middle (valenceSum), one the molfile writer writes out with this atom as the
-   * anion or doubly bonded (toMolfile's solve)? Only where that can be done: no atom of the chain
-   * charged (the writer leaves such a chain as drawn), and the middle atom and the other end each
-   * with room for one more bond by ETA_LIGAND_VALENCE and no double bond out of the chain, so an
-   * O–S–O, O–P(CH3)–O or O–O–O chain keeps the hydrogens it had.
-   */
-  private haptoChalcogenEnd(atomId: number): boolean {
-    const a = this.atoms.get(atomId)!;
-    if (![8, 16, 34, 52].includes(a.z) || a.label || a.charge || a.radical) return false;
-    const centres = this.centresOf.get(atomId);
-    if (!centres) return false;
-    const own = (this.adj.get(atomId) ?? []).map((bid) => this.bonds.get(bid)!).filter((b) => !outsideValence(b));
-    if (own.length !== 1 || own[0].order !== 1) return false;
-    const next = own[0].a1 === atomId ? own[0].a2 : own[0].a1;
-    /** An uncharged atom of the chain, plain or its bare symbol, with room for one more bond (a double bond in the chain). */
-    const room = (id: number, members: number[]) => {
-      const x = this.atoms.get(id);
-      if (!x || x.charge || (x.label && x.label !== SYMBOLS[x.z]) || !Object.hasOwn(ETA_LIGAND_VALENCE, x.z)) return false;
-      let used = 0;
-      for (const bid of this.adj.get(id) ?? []) {
-        const b = this.bonds.get(bid)!;
-        const o = b.a1 === id ? b.a2 : b.a1;
-        if (outsideValence(b) || isMetalAtom(this.atoms.get(o))) continue;
-        if (members.includes(o)) { used += 1; continue; }
-        if (b.order >= 2) return false;
-        used += b.order === 1.5 ? 1 : b.order;
-      }
-      return used + 1 <= ETA_LIGAND_VALENCE[x.z];
-    };
-    return centres.some((cid) => {
-      const c = this.atoms.get(cid);
-      if (!c?.multi || c.variable || c.multi.length !== 3 || !c.multi.includes(next)) return false;
-      const members = c.multi;
-      // (the middle is the atom bonded to both ends: the one this atom is bonded to)
-      const other = members.find((m) => m !== atomId && m !== next)!;
-      if (!(this.adj.get(next) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return (b.a1 === next ? b.a2 : b.a1) === other && !outsideValence(b); })) return false;
-      if (members.some((m) => this.atoms.get(m)?.charge) || !room(next, members) || !room(other, members)) return false;
-      return (this.adj.get(cid) ?? []).some((bid) => { const b = this.bonds.get(bid)!; return isMetalAtom(this.atoms.get(b.a1 === cid ? b.a2 : b.a1)); });
-    });
-  }
+  private haptoMemo: { version: number; got: HaptoKekule | null } | null = null;
 
   /**
    * Does this unlabeled ring N (or P) between two aromatic bonds carry an H, as pyrrole's does and

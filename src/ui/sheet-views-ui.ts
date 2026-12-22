@@ -47,7 +47,7 @@ export class SheetViews {
     const s = this.view.sheet;
     if (!s) return;
     const shown = s.viewOpts?.[what] !== false;
-    this.set(what === 'gridlines' ? (shown ? 'Hide gridlines' : 'Show gridlines') : (shown ? 'Hide headings' : 'Show headings'), { [what]: shown ? false : undefined });
+    this.set(what === 'gridlines' ? (shown ? 'Hide Gridlines' : 'Show Gridlines') : (shown ? 'Hide Headings' : 'Show Headings'), { [what]: shown ? false : undefined });
   }
 
   toggleFormulaBar(): void {
@@ -61,6 +61,7 @@ export class SheetViews {
     const wb = this.view.wb, s = this.view.sheet;
     if (!wb || !s) return;
     const w = new ToolWindow('Custom Views', 'custom-views');
+    w.bind(() => this.view.wb, wb);
     const list = document.createElement('select');
     list.size = 8;
     list.className = 'cv-list';
@@ -72,7 +73,7 @@ export class SheetViews {
     };
     w.body.append(list);
     w.info('A view saves the visible sheet and view mode (Normal, Page Layout, Page Break Preview), and optionally hidden rows and columns, filters and print settings.');
-    const show = w.button('Show', () => {
+    const show = w.button('Show', w.guarded(() => {
       const v = wb.customViews[list.selectedIndex];
       if (!v) return;
       let to: Sheet | undefined;
@@ -84,11 +85,11 @@ export class SheetViews {
       if (a) this.view.selectCell(a[0], a[1]);
       this.view.refresh();
       this.view.focus();
-    }, 'primary');
+    }), 'primary');
     list.addEventListener('dblclick', () => show.click());
-    w.button('Add…', () => { w.close(); this.addView(); });
+    w.button('Add…', w.guarded(() => { w.close(); this.addView(); }));
     let asking = false;
-    const del = w.button('Delete', () => void (async () => {
+    const del = w.button('Delete', w.guarded(() => void (async () => {
       const v = wb.customViews[list.selectedIndex];
       if (!v || asking) return;
       asking = true;
@@ -99,7 +100,7 @@ export class SheetViews {
       if (this.view.wb !== wb || !wb.customViews.includes(v)) return;
       this.host.edit('Delete View', () => wb.setCustomViews(wb.customViews.filter((x) => x !== v)));
       fill();
-    })());
+    })()));
     w.button('Close', () => w.close());
     fill();
     w.show();
@@ -110,6 +111,7 @@ export class SheetViews {
     const wb = this.view.wb;
     if (!wb) return;
     const w = new ToolWindow('Add View');
+    w.bind(() => this.view.wb, wb);
     const name = w.text('Name', '');
     const g = w.group('Include in view');
     const print = w.check('Print settings', true, g);

@@ -62,6 +62,16 @@ describe('an η³ chain O–C(=O)–O saved as CDXML and CDX', () => {
     expect(before.match(/>OH</g)?.length).toBe(2);
     expect(formula(readCdxml(before).doc)).toBe('CClO3Pd');
   });
+
+  // Acetone C3H6O (PubChem CID 180) less two H on ClPd is C3H4ClOPd (oxyallyl)
+  it('keeps the hydrogens of oxyallyl drawn with its end carbons shown', () => {
+    const d = chain(6, [undefined, undefined]);
+    d.bulk(() => { for (const a of d.atoms.values()) if (a.z === 6) a.showCarbon = true; });
+    expect(formula(d)).toBe('C3H4ClOPd');
+    const xml = writeCdxml(d);
+    expect(xml.match(/NumHydrogens="2"/g)?.length).toBe(2);
+    expect(formula(readCdxml(xml).doc)).toBe('C3H4ClOPd');
+  });
 });
 
 /** The atom inside a label that its dative bond to the metal starts from: element and hydrogens as CDXML has them. */

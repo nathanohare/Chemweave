@@ -10,12 +10,12 @@ import { ToolWindow, absText } from './tool-window';
 import { ask } from './ask';
 import { addInfo } from './info-tip';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
+import { MAX_ROWS, MAX_COLS, rangeName, inRange, sameRange } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource, type PivotReport,
   filePivot,
-  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, hiddenList, hidesItem, itemNames, detailRecords, pivotChartSeries,
+  PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, valueNames, fieldItems, hiddenList, hidesItem, itemNames, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
 import { readSource, reportOf, reportRange, placeProblem, wouldCover, writePivot, removePivot, pivotAt, sourceText, sourceRange, writeDetails, withoutExcelFields, excelFieldsNote } from '../sheet/pivot-sheet';
 
@@ -113,6 +113,9 @@ export class SheetPivots {
     if (wouldCover(s, pt, R) && !quiet) {
       const ok = await ask('Replace the cells?', [], { ok: 'Replace', note: `The PivotTable report would overwrite existing cell data (${rangeName(R)}). Replace it?` });
       if (!ok) return false;
+      // (looked at again after the question: the sheet may change while it is open)
+      const now = placeProblem(s, pt, R);
+      if (now) { this.host.flash(now, 6000); return false; }
     }
     this.view.commitEdit();
     this.wb.edit(label, () => writePivot(s, pt), this.view.place());
@@ -124,6 +127,9 @@ export class SheetPivots {
   }
 
   private change(label: string, fn: (pt: PivotTable) => PivotTable): void {
+    const away = this.fieldsWin?.guard?.();
+    // (the window is made again from the PivotTable the next time its workbook shows)
+    if (away) { this.fieldsWin!.error(away); this.shown = null; return; }
     const c = this.current();
     // (a change that is refused or answered Cancel leaves the PivotTable as it was, so the window shows it so)
     if (c) void this.apply(c.sheet, fn(c.pt), label).then((ok) => { if (!ok && this.fieldsWin && ToolWindow.open === this.fieldsWin) this.renderFields(); });
@@ -212,7 +218,7 @@ export class SheetPivots {
     const series = typeof rep === 'string' ? [] : pivotChartSeries(rep, kept.at, s.name, kept);
     const R = kept.last ?? { r1: kept.at.row, c1: kept.at.col, r2: kept.at.row, c2: kept.at.col + 2 };
     const chart: Chart = {
-      id: newChartId(), kind: 'column', title: kept.values.length === 1 ? valueCaption(kept.values[0]) : '', series,
+      id: newChartId(), kind: 'column', title: kept.values.length === 1 ? (typeof rep === 'string' ? undefined : rep.valueNames?.[0]) ?? valueCaption(kept.values[0]) : '', series,
       x: { grid: false }, y: { grid: true }, legend: 'right', pivot: kept.id,
       at: { row: R.r1, col: R.c2 + 2, dx: 0, dy: 0 }, w: 460, h: 280,
     };
@@ -291,6 +297,7 @@ export class SheetPivots {
     if (old) { old.onClose = null; this.fieldsWin = null; }
     const w = new ToolWindow('PivotTable Fields', 'pivot-fields');
     w.home = s;
+    w.bind(() => this.view.wb, s.wb, s);
     this.fieldsWin = w;
     // Field List is off until asked for again only when the person closed the window (Close or
     // Escape), not when another window, or Clear PivotTable, took its place
@@ -301,10 +308,40 @@ export class SheetPivots {
     w.show();
   }
 
+  /** The Fields window made again from its PivotTable, scrolled where it was and with the focus where it was. */
   private renderFields(): void {
+    const back = this.fieldsPlace();
+    this.drawFields();
+    back();
+  }
+
+  /** Where the Fields window is scrolled to and what in it has the focus; the function puts them back once it is drawn again. */
+  private fieldsPlace(): () => void {
+    const w = this.fieldsWin, id = this.shown?.id;
+    if (!w || id === undefined) return () => {};
+    const list = () => w.body.querySelector('.pivot-field-list');
+    const down = [w.d.scrollTop, w.body.scrollTop, list()?.scrollTop ?? 0];
+    const nameOf = (e: HTMLElement) => e.closest<HTMLElement>('.pivot-field')?.dataset.field ?? `${e.tagName} ${e.getAttribute('aria-label') ?? ''} ${(e.closest('label')?.querySelector('span') ?? e).textContent}`;
+    const controls = () => [...w.body.querySelectorAll<HTMLElement>('input, select, button, [tabindex]')];
+    const at = document.activeElement;
+    const held = at instanceof HTMLElement && w.body.contains(at) ? nameOf(at) : null;
+    const nth = held === null ? 0 : controls().filter((e) => nameOf(e) === held).indexOf(at as HTMLElement);
+    return () => {
+      if (this.shown?.id !== id) return;
+      [w.d.scrollTop, w.body.scrollTop] = down;
+      const now = list();
+      if (now) now.scrollTop = down[2];
+      if (held === null) return;
+      const same = controls().filter((e) => nameOf(e) === held);
+      (same[nth] ?? same[0])?.focus({ preventScroll: true });
+    };
+  }
+
+  private drawFields(): void {
     const w = this.fieldsWin, c = this.current();
     if (!w) return;
     w.body.replaceChildren();
+    w.error(null);
     this.shown = c?.pt ?? null;
     if (!c) { w.note('This PivotTable no longer exists.'); return; }
     const { sheet, pt } = c;
@@ -319,6 +356,7 @@ export class SheetPivots {
     for (const f of src.fields) {
       const row = document.createElement('label');
       row.className = 'ask-check pivot-field';
+      row.dataset.field = f;
       row.draggable = true;
       row.addEventListener('dragstart', (e) => { e.dataTransfer?.setData('text/x-pivot-field', JSON.stringify({ field: f })); });
       const box = document.createElement('input');
@@ -392,7 +430,7 @@ export class SheetPivots {
     const legend = document.createElement('legend');
     legend.textContent = area === 'cols' ? 'Columns' : AREA_NAMES[area];
     box.append(legend);
-    const names = area === 'values' ? pt.values.map(valueCaption) : pt[area];
+    const names = area === 'values' ? valueNames(pt.values, src.fields) : pt[area];
     const drop = (e: DragEvent, at: number) => {
       const raw = e.dataTransfer?.getData('text/x-pivot-field');
       if (!raw) return;
@@ -481,20 +519,29 @@ export class SheetPivots {
     const c = this.current();
     const vf = c?.pt.values[i];
     if (!c || !vf) return;
+    // the names as the report writes them, made different where two would be the same ("Sum of Yield2")
+    const src = readSource(this.wb, c.pt, c.sheet);
+    const fields = typeof src === 'string' ? [] : src.fields;
+    const shown = valueNames(c.pt.values, fields)[i];
     const got = await ask('Value Field Settings', [
-      { name: 'name', label: 'Custom Name', value: valueCaption(vf) },
+      { name: 'name', label: 'Custom Name', value: shown },
       { name: 'fn', label: 'Summarize value field by', value: vf.fn, options: (Object.keys(PIVOT_FN_LABELS) as PivotFn[]).map((k) => ({ value: k, label: PIVOT_FN_LABELS[k] })) },
       { name: 'show', label: 'Show values as', value: vf.showAs ?? 'normal', options: (Object.keys(SHOW_AS_LABELS) as ShowAs[]).map((k) => ({ value: k, label: SHOW_AS_LABELS[k] })) },
       { name: 'fmt', label: 'Number Format', value: vf.numFmt ?? '', placeholder: 'General', suggestions: ['0', '0.0', '0.00', '#,##0', '0%', '0.0%', '0.00E+00'] },
     ], { note: `Source Name: ${vf.field}` });
     if (!got) return;
     const fn = got.fn as PivotFn;
-    const auto = valueCaption({ ...vf, name: undefined });
     const next: PivotValueField = { field: vf.field, fn, ...(got.show !== 'normal' ? { showAs: got.show as ShowAs } : {}), ...(got.fmt.trim() ? { numFmt: got.fmt.trim() } : {}) };
     // a caption left as it was follows the new summary ("Sum of" becomes "Average of")
     const name = got.name.trim();
-    if (name && name !== auto && name !== valueCaption({ ...next })) next.name = name;
-    if (c.sheet.pivots.find((p) => p.id === c.pt.id)?.values.some((v, k) => k !== i && valueCaption(v) === valueCaption(next))) { this.host.flash('That name is already used by another value field.'); return; }
+    if (name === shown) { if (vf.name) next.name = vf.name; } else if (name) {
+      // (a name typed must be its own, case aside: the report would put a number after it otherwise)
+      const others = valueNames(c.sheet.pivots.find((p) => p.id === c.pt.id)?.values ?? c.pt.values, fields).filter((_, k) => k !== i);
+      const same = (x: string) => x.toLowerCase() === name.toLowerCase();
+      if (others.some(same)) { this.host.flash('That name is already used by another value field.'); return; }
+      if (fields.some(same)) { this.host.flash('That name is already used by a field of the source data.'); return; }
+      if (name !== valueCaption(vf.name ? { ...vf, name: undefined } : vf) && name !== valueCaption(next)) next.name = name;
+    }
     this.change('Value Field Settings', (p) => ({ ...p, values: p.values.map((v, k) => (k === i ? next : v)) }));
   }
 
@@ -578,23 +625,50 @@ export class SheetPivots {
     if (pt?.last) this.view.select(pt.last);
   }
 
+  /** Says to refresh a report the sheet shows as it no longer would be written. */
+  private refreshFirst(): void {
+    this.host.flash('This PivotTable no longer matches its source data. Refresh it, then choose Show Details again.', 6000);
+  }
+
+  /** Is the active cell a number of the report on the sheet, which has another size now? */
+  private resized(s: Sheet, pt: PivotTable): boolean {
+    const rep = reportOf(this.wb, s, pt), was = pt.last, { r, c } = this.view.sel.active;
+    if (typeof rep === 'string' || !was || !inRange(was, r, c)) return false;
+    return !sameRange(was, reportRange(pt, rep)) && r >= pt.at.row + rep.body.row && c >= pt.at.col + rep.body.col;
+  }
+
+  /**
+   * Has the source changed since the report was written, so that body line `i` and column `j` are now
+   * for other items than the sheet shows (-1: no line, or no column, to compare)? (The headings down to that line and across to that column
+   * are compared, with those of the report as it would be written now.)
+   */
+  private behind(s: Sheet, pt: PivotTable, rep: PivotReport, i: number, j: number): boolean {
+    const text = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+    const same = (r: number, c: number) => text(s.value(pt.at.row + r, pt.at.col + c)) === text(rep.cells[r]?.[c]);
+    const { row, col } = rep.body;
+    for (let r = row; r <= row + i; r++) for (let c = 0; c < col; c++) if (!same(r, c)) return true;
+    for (let c = col; c <= col + j; c++) for (let r = rep.filterRows; r < row; r++) if (!same(r, c)) return true;
+    return false;
+  }
+
   /** Where a cell sits in its report: which body line and column, and the report. */
-  private bodyCell(): { sheet: Sheet; pt: PivotTable; i: number; j: number } | null {
+  private bodyCell(): { sheet: Sheet; pt: PivotTable; rep: PivotReport; i: number; j: number } | null {
     const c = this.focusHere();
     if (!c) return null;
     const rep = reportOf(this.wb, c.sheet, c.pt);
     if (typeof rep === 'string') return null;
     const i = this.view.sel.active.r - c.pt.at.row - rep.body.row, j = this.view.sel.active.c - c.pt.at.col - rep.body.col;
     if (i < 0 || j < 0 || i >= rep.body.rows || j >= rep.body.cols) return null;
-    return { ...c, i, j };
+    return { ...c, rep, i, j };
   }
 
   /** The value field a number in the body belongs to. */
   private valueIndexHere(): number | null {
     const b = this.bodyCell();
-    if (!b) return null;
-    const rep = reportOf(this.wb, b.sheet, b.pt);
-    if (typeof rep === 'string' || !b.pt.values.length) return null;
+    if (!b || !b.pt.values.length) return null;
+    // (which one can't be told by its place while the sheet shows an older report)
+    if (b.pt.values.length > 1 && (b.pt.valuesOnRows ? this.behind(b.sheet, b.pt, b.rep, b.i, -1) : this.behind(b.sheet, b.pt, b.rep, -1, b.j))) return null;
+    const rep = b.rep;
     return rep.rowLines[b.i]?.value ?? rep.colLines[b.j]?.value ?? 0;
   }
 
@@ -604,12 +678,17 @@ export class SheetPivots {
     if (!b) {
       // (a report that can't be laid out here has no records to show: why)
       const c = this.focusHere(), why = c ? reportOf(this.wb, c.sheet, c.pt) : null;
+      if (c && c.pt.values.length && this.resized(c.sheet, c.pt)) { this.refreshFirst(); return; }
       this.host.flash(typeof why === 'string' ? why : 'Click a number in the PivotTable to see the records behind it.', 6000);
       return;
     }
     const src = readSource(this.wb, b.pt, b.sheet);
-    const rep = reportOf(this.wb, b.sheet, b.pt);
-    if (typeof src === 'string' || typeof rep === 'string') return;
+    const rep = b.rep;
+    if (typeof src === 'string') return;
+    // (the records add up to the number clicked: more or fewer for the same items change it)
+    const { r, c } = this.view.sel.active, was = b.sheet.value(r, c), now = rep.cells[rep.body.row + b.i]?.[rep.body.col + b.j] ?? null;
+    const differs = typeof was === 'number' && typeof now === 'number' ? Math.abs(was - now) > 1e-9 * Math.max(Math.abs(was), Math.abs(now)) : typeof was === 'number' || typeof now === 'number';
+    if (differs || this.behind(b.sheet, b.pt, rep, b.i, b.j)) { this.refreshFirst(); return; }
     const rows = detailRecords(b.pt, src, rep, b.i, b.j);
     if (!rows) return;
     if (rows.length > MAX_ROWS || (rows[0]?.length ?? 0) > MAX_COLS) { this.host.flash('The detail records do not fit on a sheet.', 6000); return; }
@@ -635,12 +714,12 @@ export class SheetPivots {
     ];
     if (vi !== null) {
       items.push(
-        ['Summarize Values By ▸', () => popupMenu(x, y, (Object.keys(PIVOT_FN_LABELS) as PivotFn[]).map((k) => [PIVOT_FN_LABELS[k], () => this.change('Summarize Values By', (p) => ({ ...p, values: p.values.map((v, n) => (n === vi ? { ...v, fn: k, name: undefined } : v)) }))]))],
+        ['Summarize Values By ▸', () => popupMenu(x, y, (Object.keys(PIVOT_FN_LABELS) as PivotFn[]).map((k) => [PIVOT_FN_LABELS[k], () => this.change('Summarize Values By', (p) => ({ ...p, values: p.values.map((v, n) => (n === vi ? { ...v, fn: k, name: typedName(v) } : v)) }))]))],
         ['Show Values As ▸', () => popupMenu(x, y, (Object.keys(SHOW_AS_LABELS) as ShowAs[]).map((k) => [SHOW_AS_LABELS[k], () => this.change('Show Values As', (p) => ({ ...p, values: p.values.map((v, n) => (n === vi ? { ...v, showAs: k === 'normal' ? undefined : k } : v)) }))]))],
         ['Show Details', () => this.showDetails()],
         ['Value Field Settings…', () => void this.valueSettings(vi)],
       );
-    }
+    } else if (c.pt.values.length && (this.bodyCell() || this.resized(c.sheet, c.pt))) items.push(['Show Details', () => this.showDetails()]);
     items.push(
       ['PivotTable Options ▸', () => popupMenu(x, y, [
         ...(Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k): [string, () => void] => [`Show in ${LAYOUT_NAMES[k]}`, () => this.change('Report Layout', (p) => ({ ...p, layout: k }))]),
@@ -676,7 +755,8 @@ export class SheetPivots {
     const r = this.view.sel.active.r - pt.at.row, col = this.view.sel.active.c - pt.at.col;
     if (col < rep.body.col && r >= rep.body.row) {
       const line = rep.rowLines[r - rep.body.row];
-      if (!line) return undefined;
+      // (in compact form the field goes by the line, and an older report on the sheet has others there)
+      if (!line || (pt.layout === 'compact' && this.behind(s, pt, rep, r - rep.body.row, -1))) return undefined;
       return pt.layout === 'compact' ? pt.rows[Math.max(0, line.path.length - 1)] : pt.rows[col];
     }
     if (r < rep.body.row && col >= rep.body.col && pt.cols.length) {
@@ -685,6 +765,11 @@ export class SheetPivots {
     }
     return undefined;
   }
+}
+
+/** The name a person gave a value field (undefined when it is the automatic one, which follows its summary). */
+function typedName(v: PivotValueField): string | undefined {
+  return v.name === valueCaption({ ...v, name: undefined }) ? undefined : v.name;
 }
 
 /** Does a field hold numbers (so ticking it sums it)? */

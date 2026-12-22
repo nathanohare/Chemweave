@@ -368,6 +368,8 @@ export class SiPreview {
     // the caret's place, as where in which field it was, to put it back there
     const keep = same && this.file ? this.placeOf(this.file.ed.focus) : null;
     const anchorKeep = same && this.file ? this.placeOf(this.file.ed.anchor) : null;
+    // (the page chosen is in view now: it stays in view if this compile moves it to another page, but never while the preview itself is typed in)
+    const saw = same && !!this.focusNode && this.nodeInView(this.focusNode);
     const text = rt.plainText(s.compiled.doc.runs);
     this.file = new DocFile(s.compiled.doc as DocText);
     this.file.ed.guard = (before, after) => this.guard(rt.plainText(before.runs), rt.plainText(after.runs), before.runs, after.runs);
@@ -400,7 +402,7 @@ export class SiPreview {
       const f = this.whereIs(keep), a = anchorKeep !== null ? this.whereIs(anchorKeep) : f;
       this.file.ed.select(a, f);
     }
-    if (!same && this.focusNode) this.revealNode(this.focusNode);
+    if (this.focusNode && (!same || (saw && document.activeElement !== this.ta && !this.nodeInView(this.focusNode)))) this.revealNode(this.focusNode);
     // (the card looked at stays the same flag's: the comments are numbered again by each compile)
     const looked = this.activeFlag;
     this.flagCards = s.flags ?? { anchors: new Map(), labels: new Map() };
@@ -618,6 +620,13 @@ export class SiPreview {
     if (!b) return;
     const r = this.view.rangeRects(b.start, Math.min(b.end, b.start + 1))[0];
     if (r) this.view.revealTop(r, 24);
+  }
+
+  /** Is the start of this part of the SI in the window? */
+  private nodeInView(node: string): boolean {
+    const b = this.block(node);
+    const r = b && this.view.rangeRects(b.start, Math.min(b.end, b.start + 1))[0];
+    return !!r && this.view.shows(r);
   }
 
   /** Does a stretch's source belong to `lit` (a source, or a whole field "c:<id>|yield")? */
@@ -1371,7 +1380,8 @@ export class SiPreview {
       switch (e.key) {
         case 'Enter': return run(() => { this.offAnchor(); ed.enter(shift); });
         case 'Backspace': return run(() => ed.backspace(false));
-        case 'Delete': return run(() => ed.deleteForward(false));
+        // (Shift+Delete with text selected is Cut on Windows and Linux: left to the text field, whose cut event does it)
+        case 'Delete': if (shift && !/mac/i.test(navigator.platform) && !ed.collapsed) { e.stopPropagation(); return; } return run(() => ed.deleteForward(false));
         case 'Tab': return;
         case 'Escape': return run(() => this.ta.blur());
       }

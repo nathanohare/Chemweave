@@ -14,6 +14,7 @@ import { parseNoDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
+import { pushAll } from '../io/min-max';
 
 type Box = [number, number, number, number];   // left, top, right, bottom (pt, y down)
 
@@ -202,7 +203,7 @@ async function drawnStructures(objects: DocObject[], tools: StructureTools, note
         const frags = [...s.frags];
         for (const ion of [...ions].sort((a, b) => boxGap(a.box, s.box) - boxGap(b.box, s.box))) {
           if (!need || used.has(ion) || ion.charge * need > 0 || boxGap(ion.box, s.box) > 80) continue;
-          frags.push(...ion.frags);
+          pushAll(frags, ion.frags);
           used.add(ion);
           need += ion.charge;
           if (ion.listed) listed = true;   // (its counter-ion is a query: the salt is not taken, rather than its cation alone)
@@ -238,7 +239,7 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
   const objects = plan.objects;
   const notes = new ObjectNotes();
   const drawn = await drawnStructures(objects, tools, notes);
-  plan.warnings.push(...notes.texts('si'));
+  pushAll(plan.warnings, notes.texts('si'));
   if (!drawn.length) return;
   const byLabel = new Map<string, Drawn[]>();
   for (const d of drawn) if (d.label) { const k = d.label.trim(); byLabel.set(k, [...(byLabel.get(k) ?? []), d]); }

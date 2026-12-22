@@ -5,6 +5,7 @@ import { EmfBox, placed, type EmfPixels } from './emf';
 import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
 import { cssString } from './css-string';
+import { turnedSvgImage } from './upright';
 import { cropFraction } from './crop';
 import { visualText } from '../text/bidi';
 import { colorChannels } from './css-color';
@@ -45,7 +46,7 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
   const c = it.crop;
   const rx = it.radius ? ` rx="${n(it.radius)}"` : '';
   if ((!c || !(c.l || c.t || c.r || c.b)) && !rx) {
-    return `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+    return turnedSvgImage(it.src, it.x, it.y, it.w, it.h) ?? `<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
   }
   const k = c ?? { l: 0, t: 0, r: 0, b: 0 };
   const W = it.w / cropFraction(k.l, k.r), H = it.h / cropFraction(k.t, k.b);
@@ -54,8 +55,62 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
   // (a clip is written once, however many pictures use it)
   const clip = defined.has(id) ? '' : `<clipPath id="${id}">${rect}</clipPath>`;
   defined.add(id);
-  return clip +
-    `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`;
+  return clip + (turnedSvgImage(it.src, it.x - k.l * W, it.y - k.t * H, W, H, ` clip-path="url(#${id})"`) ??
+    `<image clip-path="url(#${id})" x="${n(it.x - k.l * W)}" y="${n(it.y - k.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none" href="${esc(it.src)}"/>`);
+}
+
+/** The most cut pictures CutPictures keeps, and the most characters of them (and of the pictures they were cut from). */
+const MOST_CUT = 128, MOST_CUT_CHARS = 64 * 1024 * 1024;
+/** How long (ms) cut pictures are kept after the last save that used them. */
+const CUT_KEPT_FOR = 5 * 60_000;
+
+/**
+ * Cut pictures (cropPicturesForSvg) kept from one save to the next, so that AutoSave doesn't read, cut and pack the same
+ * photo each time. Found by the whole picture, its crop, its size and the resolution: another of any of these is cut
+ * anew. The ones not used for longest go first, past MOST_CUT of them or MOST_CUT_CHARS; and all of them
+ * CUT_KEPT_FOR after the last use, so that a document closed leaves none behind.
+ */
+export class CutPictures {
+  private list: { key: string; src: string; cut: string }[] = [];
+  private chars = 0;
+  private letGo: ReturnType<typeof setTimeout> | undefined;
+  constructor(private most = MOST_CUT, private mostChars = MOST_CUT_CHARS) {}
+
+  /** Starts the wait to let them go again. */
+  private used(): void {
+    clearTimeout(this.letGo);
+    const wait = setTimeout(() => { this.list = []; this.chars = 0; }, CUT_KEPT_FOR);
+    // (the command line does not stay open for it)
+    if (typeof wait === 'object') (wait as { unref?: () => void }).unref?.();
+    this.letGo = wait;
+  }
+
+  get(key: string, src: string): string | null {
+    const i = this.list.findIndex((e) => e.key === key && e.src === src);
+    if (i < 0) return null;
+    this.used();
+    const [e] = this.list.splice(i, 1);
+    this.list.push(e);
+    return e.cut;
+  }
+
+  put(key: string, src: string, cut: string): void {
+    if (src.length + cut.length > this.mostChars) return;
+    this.used();
+    this.list.push({ key, src, cut });
+    this.chars += src.length + cut.length;
+    while (this.list.length > this.most || this.chars > this.mostChars) { const e = this.list.shift()!; this.chars -= e.src.length + e.cut.length; }
+  }
+}
+
+/** How cropPicturesForSvg cuts, when not as for a file to share. */
+export interface CutHow {
+  /** The most dots to the inch a cut picture keeps where it is placed (its own resolution when left out). */
+  dpi?: number;
+  /** A picture that can't be read or cut stays whole, under its crop, rather than left out (still counted in `missed`). */
+  keepMissed?: boolean;
+  /** Where cut pictures are kept from one time to the next. */
+  kept?: CutPictures;
 }
 
 /**
@@ -64,29 +119,32 @@ function svgImage(item: ImageItem, defined: Set<string>): string {
  * A cropped picture whose pixels can't be read, or that is too big to cut, is left out (`missed`), rather
  * than written whole.
  */
-export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told before each cropped picture is cut. */ each?: () => void): Promise<{ items: Item[]; missed: number }> {
+export async function cropPicturesForSvg(items: Item[], pixels: (src: string) => Promise<EmfPixels | null>, /** Told before each cropped picture is cut. */ each?: () => void, how: CutHow = {}): Promise<{ items: Item[]; missed: number }> {
   let missed = 0;
   const out: Item[] = [];
   for (const it of items) {
     const c = it.kind === 'image' ? it.crop : undefined;
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     each?.();
-    const px = await pixels(it.src).catch(() => null);
+    const dpi = how.dpi ?? Infinity;
+    const key = JSON.stringify([it.w, it.h, c.l, c.t, c.r, c.b, String(dpi)]);
+    let src = how.kept?.get(key, it.src) ?? null;
+    const px = src ? null : await pixels(it.src).catch(() => null);
     // (one too big to cut or to write as a PNG, past what the browser can hold, is left out too, never
     // the whole printout or file lost for it)
-    let src: string | null = null;
     try {
       // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
-      // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
-      const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
+      // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi, unless the caller asks for less)
+      const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, dpi) : null;
       if (got) {
         const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
         let bin = '';
         for (let i = 0; i < png.length; i += 0x8000) bin += String.fromCharCode(...png.subarray(i, i + 0x8000));
         src = `data:image/png;base64,${btoa(bin)}`;
+        how.kept?.put(key, it.src, src);
       }
     } catch { src = null; }
-    if (!src) { missed++; continue; }
+    if (!src) { missed++; if (how.keepMissed) out.push(it); continue; }
     const rest: ImageItem = { ...it, src };
     delete rest.crop;
     delete rest.px;
