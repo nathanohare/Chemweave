@@ -10815,7 +10815,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
 
 const pageSvgOf = (p: PdfPage) => {
   const x = p.origin?.x ?? 0, y = p.origin?.y ?? 0;
-  return itemsToSvg(p.items, { x1: x, y1: y, x2: x + p.w, y2: y + p.h });
+  return itemsToSvg(p.items, { x1: x, y1: y, x2: x + p.w, y2: y + p.h }, true);
 };
 
 const missedNote = (missed: number) => (missed ? `${missed === 1 ? 'one cropped picture could not be read or cut and is' : `${missed} cropped pictures could not be read or cut and are`} left out` : '');
@@ -10939,7 +10939,7 @@ function printSource(tab: Tab): PrintSource | null {
     // (each slide's picture, its keyframe k: those of a printout cut together, each picture read once)
     const slides = async (list: [number, number][]) => {
       const got = await cut(list.map(([i, k]) => { const p = pagesOf(i)[k]; return recordSlide(p.page, p.doc); }));
-      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h })), missed: got.missed };
+      return { svgs: got.lists.map((items) => itemsToSvg(items, { x1: 0, y1: 0, x2: deck.size.w, y2: deck.size.h }, true)), missed: got.missed };
     };
     const W = deck.size.w, H = deck.size.h;
     if (tab.mode === 'design') {
@@ -11039,10 +11039,10 @@ function printSource(tab: Tab): PrintSource | null {
         // the page in the middle of the window (Print Current Page)
         const v = renderer.visibleRect(0), at = pageKey(Math.floor((v.x1 + v.x2) / 2 / pg.w), Math.floor((v.y1 + v.y2) / 2 / pg.h));
         const current = Math.max(0, list.findIndex(({ c, r }) => pageKey(c, r) === at));
-        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }), w: pg.w, h: pg.h })), setupPaper, note: missedNote(missed) };
+        return { current, ownMargins: true, pages: list.map(({ c, r }) => ({ html: itemsToSvg(items, { x1: c * pg.w, y1: r * pg.h, x2: (c + 1) * pg.w, y2: (r + 1) * pg.h }, true), w: pg.w, h: pg.h })), setupPaper, note: missedNote(missed) };
       }
       const b = pic.box;
-      return { pages: [{ html: itemsToSvg(items, b), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed) };
+      return { pages: [{ html: itemsToSvg(items, b, true), w: b.x2 - b.x1, h: b.y2 - b.y1 }], setupPaper: PAPERS[defaultPaper(navigator.language)], note: missedNote(missed) };
     },
   };
 }
