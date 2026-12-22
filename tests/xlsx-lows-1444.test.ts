@@ -288,8 +288,9 @@ describe('Excel lows 1444 ▸ a chart of dates in a workbook counting from 1904'
       wb.sheets[1].dashboard = { ...newDashboard(), tiles: [{ id: 1, kind: 'chart', x: 0, y: 0, w: 6, h: 6, chart: chart('scatter', 11) }, { id: 2, kind: 'chart', x: 6, y: 0, w: 6, h: 6, chart: chart('column', 12) }] as ChartTile[] };
     });
     const f = await saved(wb);
-    for (const k of ['xl/charts/chart1.xml', 'xl/charts/chart2.xml']) {
-      expect(text(f, k)).toContain('<c:v>42369</c:v>');
+    // (a column chart's categories are the dates as the cells show them)
+    for (const [k, day] of [['xl/charts/chart1.xml', '42369'], ['xl/charts/chart2.xml', '2020-01-01']]) {
+      expect(text(f, k)).toContain(`<c:v>${day}</c:v>`);
       expect(text(f, k)).not.toContain('43831');
     }
     expect(text(f, 'xl/worksheets/sheet2.xml')).toContain('<v>42369</v>');
