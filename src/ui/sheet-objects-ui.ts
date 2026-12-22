@@ -37,6 +37,8 @@ export const takesText = (o: SheetObject): boolean => o.kind !== 'picture' && !i
 
 export class SheetObjects {
   private typing: HTMLTextAreaElement | null = null;
+  /** Puts what is being typed in a shape or text box into it, and closes the box. */
+  private finishText: (() => void) | null = null;
 
   constructor(private host: ObjectsHost) {}
 
@@ -124,6 +126,11 @@ export class SheetObjects {
     m.querySelector<HTMLButtonElement>('button')?.focus();
   }
 
+  /** What is still being typed in a shape or text box goes into it (before a save, or leaving the tab). */
+  commitTyping(): void {
+    this.finishText?.();
+  }
+
   /** Type in a shape or text box, in a box over it (Esc or a click elsewhere ends it). */
   editText(id: number): void {
     const sheet = this.sheet, wb = this.view.wb;
@@ -155,7 +162,7 @@ export class SheetObjects {
       if (done) return;
       done = true;
       ta.remove();
-      if (this.typing === ta) this.typing = null;
+      if (this.typing === ta) { this.typing = null; this.finishText = null; }
       // (on the sheet it was typed on, which may no longer show: another sheet's or workbook's object can have the same number)
       const here = this.view.sheet === sheet;
       const cur = here || wb?.sheets.includes(sheet) ? sheet.objects.find((x) => x.id === id) : undefined;
@@ -168,8 +175,11 @@ export class SheetObjects {
       }
       this.view.focus();
     };
+    this.finishText = () => finish(true);
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      // (Enter and Escape meant for an input method's word are its own)
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') { e.preventDefault(); finish(true); }
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true); }
     });

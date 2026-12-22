@@ -468,12 +468,13 @@ describe('Canvas UI redesign review fixes', () => {
     expect(rows[2].querySelector('.dp-struct-btn')).toBeNull();
   });
 
-  it('indenting a row with an attached structure into a sub-bullet with no shape of its own takes the structure out in one Undo step', () => {
+  it('does not indent a row with an attached structure into a sub-bullet with no shape of its own, which would lose the structure', () => {
     const doc = new Doc();
     doc.style = { ...ACS_1996 };
     const ed = makeEditor(doc);
     const id = ed.putDiagramAt(newDiagram('vertical-list', 'Heading\nSecond'), { x: 300, y: 150 }, undefined, undefined, { 2: makeChainDoc(2).contents() })!;
     expect(doc.atoms.size).toBe(2);
+    const told: string[] = [];
     const pane = new DiagramPane({
       doc: () => doc,
       shown: () => true,
@@ -488,17 +489,15 @@ describe('Canvas UI redesign review fixes', () => {
         const cur = doc.shapes.get(target)?.diagram;
         if (cur) ed.putDiagramAt({ ...cur, ...patch }, { x: 300, y: 150 }, target, undefined, structures);
       },
+      notice: (text) => told.push(text),
     });
     pane.refresh();
     const mark = doc.topStep;
     pane.el.querySelectorAll<HTMLElement>('.dp-outline-row')[1].querySelector<HTMLButtonElement>('[data-dp-act="indent"]')!.click();
 
-    expect(doc.shapes.get(id)!.diagram!.text).toBe('Heading\n\tSecond');
-    // not left behind the diagram with no button to reach it
-    expect(doc.atoms.size).toBe(0);
-    expect(doc.shapes.get(id)!.frame!.atoms).toEqual([]);
-    expect(doc.stepsSince(mark)).toBe(1);
-    expect(doc.undo()).toBe(true);
+    // (as the Diagram window does: the item stays, with nothing to undo)
+    expect(told).toHaveLength(1);
+    expect(doc.stepsSince(mark)).toBe(0);
     expect(doc.shapes.get(id)!.diagram!.text).toBe('Heading\nSecond');
     expect(doc.atoms.size).toBe(2);
   });

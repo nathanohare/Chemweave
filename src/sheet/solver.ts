@@ -8,9 +8,10 @@
 // The model is kept as Excel keeps it, in hidden names on the sheet (solver_opt, solver_adj,
 // solver_lhs1…), so a model set up in either program opens in the other.
 
+import { limitSizes, settle, slopesAt, type At } from './solver-settle';
 import type { DefinedName } from './names';
 import type { Sheet } from './workbook';
-import { quoteSheet } from './refs';
+import { quoteSheet, splitAreas } from './refs';
 
 export type SolverRel = '<=' | '=' | '>=' | 'int' | 'bin' | 'dif';
 export type SolverEngine = 'grg' | 'simplex' | 'evolutionary';
@@ -73,7 +74,7 @@ function withSheet(formula: string, sheet: string): string {
 function ownSheet(formula: string, sheet: string): string {
   const prefix = `${quoteSheet(sheet)}!`.toLowerCase();
   const body = formula.replace(/^=/, '');
-  const areas = body.split(',');
+  const areas = splitAreas(body);
   if (!areas.every((a) => a.trim().toLowerCase().startsWith(prefix) && AREA.test(a.trim().slice(prefix.length)))) return formula;
   return '=' + areas.map((a) => a.trim().slice(prefix.length)).join(',');
 }
@@ -325,10 +326,16 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
   const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi), true) : relax(p.lower, p.upper);
   if (res.status !== 'optimal' && res.status !== 'limit') return { ...res, x: x0, f: base.f, g: base.g };
   // the answer worked out on the sheet itself (and snapped to whole numbers where it should be)
-  const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.abs(v) < 1e-12 ? 0 : v));
+  const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.min(p.upper[j], Math.max(p.lower[j], Math.abs(v) < 1e-12 ? 0 : v))));
   const fin = ctr.eval(x);
+  if (!Number.isFinite(fin.f) || !fin.g.every(Number.isFinite)) return { status: 'error', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   // whole numbers snapped from the relaxation must still keep every limit
   if (p.integer.some(Boolean) && !(Number.isFinite(fin.f) && violation(p, x, fin.g) <= Math.max(p.precision * 10, 1e-6))) {
+    return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
+  }
+  // and so must any answer, worked out on the sheet: what a limit is missed by is rounding only when tiny beside that limit's own numbers
+  const missed = fin.g.map((v, i) => (Math.abs(v) <= 1e-7 * A[i].reduce((s, a, j) => s + Math.abs(a * x[j]), Math.abs(b[i])) ? 0 : v));
+  if (Number.isFinite(fin.f) && violation(p, x, missed) > Math.max(p.precision * 10, 1e-6)) {
     return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   }
   return { status: res.status, x, f: fin.f, g: fin.g, evaluations: ctr.evaluations };
@@ -368,8 +375,11 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
   const W = nv + nSlack + nArt;
   const T: number[][] = [];
   const basis: number[] = [];
+  /** Each artificial's own row. */
+  const artRow: number[] = [];
   let si = nv, ai = nv + nSlack;
   for (const r of rows) {
+    if (r.rel !== '<=') artRow.push(T.length);
     const row = new Array<number>(W + 1).fill(0);
     r.a.forEach((v, j) => (row[j] = v));
     if (r.rel === '<=') { row[si] = 1; basis.push(si++); }
@@ -424,9 +434,17 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
     const obj1 = new Array<number>(W).fill(0);
     for (let k = nv + nSlack; k < W; k++) obj1[k] = 1;
     run(obj1, () => true);
-    let infeas = 0;
-    for (let i = 0; i < m; i++) if (basis[i] >= nv + nSlack) infeas += T[i][W];
-    if (infeas > 1e-7 * Math.max(1e-300, ...rows.map((r) => Math.abs(r.b)))) return { status: 'infeasible', x: [], value: NaN };
+    // what a limit is still short by is rounding only when it is tiny beside that limit's own numbers
+    // (beside the largest limit of the model, a limit of 1e9 would hide one of 5 that is missed by 2)
+    const y = new Array<number>(W).fill(0);
+    for (let i = 0; i < m; i++) y[basis[i]] = T[i][W];
+    // (nor one that is rounding of the whole model's numbers: a limit of 0 on cells that come out 0 has no size of its own)
+    const big = 1e-12 * Math.max(...y.map(Math.abs), ...rows.map((q) => Math.abs(q.b)));
+    for (let k = nv + nSlack; k < W; k++) {
+      const r = rows[artRow[k - nv - nSlack]];
+      const size = r.a.reduce((s, a, j) => s + Math.abs(a * y[j]), Math.abs(r.b));
+      if (y[k] > Math.max(1e-7 * size, big * Math.max(...r.a.map(Math.abs)))) return { status: 'infeasible', x: [], value: NaN };
+    }
     // artificials left in the basis at zero: pivot them out where a real column can take their place
     for (let i = 0; i < m; i++) {
       if (basis[i] < nv + nSlack) continue;
@@ -456,7 +474,7 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
 function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: number[], start: number[]) => SolveResult, recheck = false): SolveResult {
   const ints = p.integer.map((v, j) => (v ? j : -1)).filter((j) => j >= 0);
   let best: SolveResult | null = null;
-  let hitLimit = false;
+  let hitLimit = false, unsettled = false;
   const stack: { lo: number[]; hi: number[]; start: number[] }[] = [{ lo: p.lower.slice(), hi: p.upper.slice(), start: p.x0.slice() }];
   let nodes = 0;
   while (stack.length) {
@@ -464,7 +482,12 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
     nodes++;
     const node = stack.pop()!;
     const r = relaxed(node.lo, node.hi, node.start);
-    if (r.status !== 'optimal' && r.status !== 'converged') {
+    if (r.status === 'limit') {
+      // a branch whose search never settled: what it found can still lead to an answer, but none
+      // found is then known to be the best
+      if (ctr.out) hitLimit = true; else unsettled = true;
+      if (!Number.isFinite(r.f) || violation(p, r.x, r.g) > Math.max(p.precision * 10, 1e-6)) continue;
+    } else if (r.status !== 'optimal' && r.status !== 'converged') {
       if (r.status === 'unbounded' && !best) return r;
       continue;
     }
@@ -491,7 +514,23 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
         const d = Math.abs(r.x[j] - Math.round(r.x[j]));
         if (d > far) { far = d; branch = j; }
       }
-      if (branch < 0) continue;
+      if (branch < 0) {
+        // every variable is on a whole number that together break a limit: take one still free to
+        // move, and try it held there (the others may give way), below it and above it
+        const j = ints.find((i) => node.lo[i] < node.hi[i]);
+        if (j === undefined) continue;
+        const at = x[j];
+        const part = (lo: number, hi: number) => {
+          if (lo > hi) return;
+          const q = { lo: node.lo.slice(), hi: node.hi.slice(), start: r.x.slice() };
+          q.lo[j] = lo; q.hi[j] = hi;
+          stack.push(q);
+        };
+        part(at + 1, node.hi[j]);
+        part(node.lo[j], at - 1);
+        part(at, at);
+        continue;
+      }
     }
     const v = r.x[branch];
     const down = { lo: node.lo.slice(), hi: node.hi.slice(), start: r.x.slice() };
@@ -501,16 +540,29 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
     // the nearer side first
     if (v - Math.floor(v) < 0.5) stack.push(up, down); else stack.push(down, up);
   }
-  if (!best) return { status: hitLimit ? 'limit' : 'infeasible', x: p.x0, f: NaN, g: [], evaluations: ctr.evaluations };
-  return { ...best, status: hitLimit ? 'limit' : best.status, evaluations: ctr.evaluations };
+  if (!best) return hitLimit || unsettled ? { status: 'limit', x: p.x0, f: NaN, g: [], evaluations: ctr.evaluations, message: NO_WHOLE } : { status: 'infeasible', x: p.x0, f: NaN, g: [], evaluations: ctr.evaluations };
+  if (!hitLimit && !unsettled) return { ...best, evaluations: ctr.evaluations };
+  return { ...best, status: 'limit', evaluations: ctr.evaluations, message: hitLimit ? undefined : UNCONVERGED };
 }
 
 // ---------------------------------------------------------------- GRG Nonlinear
 
+/** An objective below this many times its starting size (at least 1) has no least value. */
+const UNBOUNDED = 1e30;
+/** The rounds of multipliers GRG tries before it gives up on converging. */
+const GRG_ROUNDS = 30;
+
+/** Whole-number models only: nothing to keep. */
+const NO_WHOLE = 'Solver stopped before it found a solution with whole numbers. The variable cells keep the values they had.';
+
+const UNCONVERGED = 'Solver stopped before it converged, with the best solution it had found. Keep it and solve again to go on from there.';
+
 /**
  * Smooth models: an augmented Lagrangian (limits folded into the objective with multipliers
  * that are improved each round), each round minimised by a quasi-Newton (BFGS) search kept
- * inside the variables' bounds, with gradients from small steps (central differences).
+ * inside the variables' bounds, with gradients from small steps (central differences). What it ends
+ * on is then checked by itself, and taken on along the limits where it is no answer yet
+ * (solver-settle.ts): only an answer whose slopes balance there is called optimal.
  */
 function grg(p: Problem, ctr: Counter): SolveResult {
   const clamp = (x: number[]) => x.map((v, j) => Math.min(p.upper[j], Math.max(p.lower[j], v)));
@@ -518,113 +570,226 @@ function grg(p: Problem, ctr: Counter): SolveResult {
   const lambda = new Array<number>(p.limits.length).fill(0);
   let rho = 10;
   let cur = ctr.eval(x);
-  if (!Number.isFinite(cur.f)) return { status: 'error', x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
+  if (!Number.isFinite(cur.f) || !cur.g.every(Number.isFinite)) return { status: 'error', x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
   // the objective's size sets the penalty's scale
   const fScale = Math.max(1, Math.abs(cur.f));
-  const merit = (e: { f: number; g: number[] }) => {
-    let L = e.f / fScale;
-    p.limits.forEach((l, i) => {
-      const g = e.g[i];
-      if (!Number.isFinite(g)) { L = Infinity; return; }
-      if (l.rel === '=') L += lambda[i] * g + (rho / 2) * g * g;
-      else {
-        // ≤: g ≤ 0; ≥: −g ≤ 0
-        const h = l.rel === '<=' ? g : -g;
-        const t = Math.max(0, lambda[i] + rho * h);
-        L += (t * t - lambda[i] * lambda[i]) / (2 * rho);
-      }
-    });
-    return L;
+  const endless = (f: number) => f < -UNBOUNDED * fScale;
+  // (each limit in its own size too: one of 1e8 beside an objective scaled to 1 would drown it, one of 1e-5 be lost beside it)
+  const first = p.limits.length ? slopesAt(p, x, cur, ctr) : null;
+  const sizes = first?.dg.every((d) => d.every(Number.isFinite)) ? limitSizes(x, cur.g, first.dg) : p.limits.map(() => 1);
+  // how hard each limit pushes at g (in its size): the multiplier the next round would take (signed as g's slope is)
+  const push = (i: number, g: number) => {
+    const rel = p.limits[i].rel;
+    if (rel === '=') return lambda[i] + rho * g;
+    return rel === '<=' ? Math.max(0, lambda[i] + rho * g) : -Math.max(0, lambda[i] - rho * g);
   };
-  let lastViol = violation(p, x, cur.g);
-  let status: SolveStatus = 'converged';
-  for (let outer = 0; outer < 30; outer++) {
-    const inner = bfgs(x, (y) => merit(ctr.eval(y)), p, ctr);
+  const merit: Merit = {
+    value: (e) => {
+      let L = e.f / fScale;
+      for (let i = 0; i < p.limits.length; i++) {
+        const g = e.g[i] / sizes[i];
+        if (!Number.isFinite(g)) return Infinity;
+        if (p.limits[i].rel === '=') L += lambda[i] * g + (rho / 2) * g * g;
+        else {
+          const t = push(i, g);
+          L += (t * t - lambda[i] * lambda[i]) / (2 * rho);
+        }
+      }
+      return L;
+    },
+    // the slope put together from the objective's and each limit's own: a small step across the
+    // point where a limit starts to push would blur a slope read from the sum
+    slope: (e, df, dg) => dg.reduce((s, d, i) => s + (push(i, e.g[i] / sizes[i]) * d) / sizes[i], df / fScale),
+    endless: (e) => endless(e.f),
+  };
+  const done = (status: SolveStatus, message?: string): SolveResult => ({ status, x, f: cur.f, g: cur.g, evaluations: ctr.evaluations, ...(message ? { message } : {}) });
+  // broken by more than rounding, each limit judged in its own size: a far larger one beside it says nothing about it
+  const loose = Math.max(p.precision * 10, 1e-6);
+  const breaks = (x: number[], g: number[]) => violation({ ...p, limits: [] }, x, []) > loose
+    || p.limits.some((l, i) => !((l.rel === '=' ? Math.abs(g[i]) : l.rel === '<=' ? g[i] : -g[i]) <= Math.max(loose, 1e-12 * sizes[i])));
+  let lastMiss = Infinity, lastF = NaN;
+  for (let round = 0; round < GRG_ROUNDS; round++) {
+    const inner = bfgs(x, cur, merit, p, ctr);
+    // (the objective ran past any size: on from the last answer that kept the limits, along them)
+    if (inner.end === 'endless' && breaks(inner.x, inner.at.g)) break;
     x = inner.x;
-    cur = ctr.eval(x);
-    if (!Number.isFinite(cur.f) || inner.error) return { status: 'error', x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
-    const viol = violation(p, x, cur.g);
-    // multipliers from the limits at the new point
+    cur = inner.at;
+    if (inner.end === 'endless') break;
+    if (inner.end === 'error') return done('error');
+    // how far the limits are from settled: broken, or still pushing on an answer that keeps clear of them
+    let miss = 0;
     p.limits.forEach((l, i) => {
-      const g = cur.g[i];
-      if (l.rel === '=') lambda[i] += rho * g;
-      else lambda[i] = Math.max(0, lambda[i] + rho * (l.rel === '<=' ? g : -g));
+      const g = cur.g[i] / sizes[i];
+      miss = Math.max(miss, l.rel === '=' ? Math.abs(g) : l.rel === '<=' ? g : -g);
+      if (l.rel !== '=' && lambda[i] > 0) miss = Math.max(miss, Math.min(Math.abs(g), lambda[i] / rho));
+      lambda[i] = Math.abs(push(i, g)) * (l.rel === '=' ? Math.sign(push(i, g)) : 1);
     });
-    if (viol <= p.precision && (inner.converged || outer > 3) && (!p.limits.length || outer > 0)) { status = inner.converged ? 'optimal' : 'converged'; break; }
-    if (viol > 0.25 * lastViol) rho = Math.min(rho * 10, 1e12);
-    lastViol = viol;
-    if (ctr.out) { status = 'limit'; break; }
+    if (ctr.out) break;
+    if (inner.end === 'converged' && miss <= 1e-9) break;
+    // (the limits hold and more rounds no longer change the objective)
+    if (violation(p, x, cur.g) <= p.precision && Math.abs(cur.f - lastF) <= 1e-9 * Math.max(Math.abs(cur.f), Math.abs(lastF))) break;
+    lastF = cur.f;
+    if (miss > 0.25 * lastMiss) rho = Math.min(rho * 10, 1e12);
+    lastMiss = miss;
   }
-  const viol = violation(p, x, cur.g);
-  if (viol > Math.max(p.precision * 10, 1e-6)) return { status: ctr.out ? 'limit' : 'infeasible', x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
-  if (Math.abs(cur.f) > 1e30) status = 'unbounded';
-  return { status, x, f: cur.f, g: cur.g, evaluations: ctr.evaluations };
+  // an answer that breaks a limit: the nearest that keeps them all, the objective left aside
+  if (violation(p, x, cur.g) > p.precision && !ctr.out) {
+    const over = (g: number, i: number) => (p.limits[i].rel === '=' ? g : p.limits[i].rel === '<=' ? Math.max(0, g) : Math.min(0, g)) / sizes[i];
+    const kept = bfgs(x, cur, {
+      value: (e) => e.g.reduce((t, g, i) => t + over(g, i) ** 2, 0),
+      slope: (e, _df, dg) => dg.reduce((t, d, i) => t + (2 * over(e.g[i], i) * d) / sizes[i], 0),
+      endless: () => false,
+    }, p, ctr);
+    if (Number.isFinite(kept.at.f) && violation(p, kept.x, kept.at.g) <= violation(p, x, cur.g)) { x = kept.x; cur = kept.at; }
+  }
+  if (breaks(x, cur.g)) return done(ctr.out ? 'limit' : 'infeasible');
+  if (ctr.out) return done('limit');
+  const last = settle(p, x, cur, fScale, ctr);
+  x = last.x;
+  cur = last.at;
+  if (last.end === 'limit' && !ctr.out) return done('limit', UNCONVERGED);
+  return done(last.end);
 }
 
-/** Minimise a function inside bounds: BFGS steps, projected back inside, with a backtracking line search. */
-function bfgs(x0: number[], F: (x: number[]) => number, p: Problem, ctr: Counter): { x: number[]; converged: boolean; error?: boolean } {
+/** What the inner search makes as small as it can. */
+interface Merit {
+  value(e: At): number;
+  /** Its slope along one variable, from the objective's and each limit's there. */
+  slope(e: At, df: number, dg: number[]): number;
+  /** The objective has run away past any real answer. */
+  endless(e: At): boolean;
+}
+
+/** The steps slopes are read with, tried in turn when the search is stuck: a slope lost in rounding with one shows with another. */
+const SLOPE_STEPS: readonly ((v: number) => number)[] = [
+  (v) => 1e-6 * Math.max(1, Math.abs(v)),
+  (v) => (v === 0 ? 1e-9 : 1e-5 * Math.abs(v)),
+  (v) => 1e-4 * Math.max(1, Math.abs(v)),
+  (v) => 1e-2 * Math.max(1, Math.abs(v)),
+];
+
+/** How long, next to the variables, the first step downhill is at least, with each of those. */
+const FIRST_STEPS: readonly number[] = [1e-4, 1e-4, 1e-2, 1];
+
+/**
+ * Minimise a merit inside bounds: BFGS steps, projected back inside. The line search shortens a
+ * step that doesn't improve, and lengthens one for as long as the merit falls about as fast as its slope says
+ * (a straight line, or a first step far too short for the model's size). The search has converged
+ * only when it can't improve downhill from there with slopes read at any of the step sizes.
+ */
+function bfgs(x0: number[], at0: At, m: Merit, p: Problem, ctr: Counter): { x: number[]; at: At; end: 'converged' | 'limit' | 'error' | 'endless' } {
   const n = x0.length;
   const clamp = (x: number[]) => x.map((v, j) => Math.min(p.upper[j], Math.max(p.lower[j], v)));
-  let x = clamp(x0);
-  let fx = F(x);
-  if (!Number.isFinite(fx)) return { x, converged: false, error: true };
-  const grad = (x: number[], fx: number) => x.map((v, j) => {
-    const h = 1e-6 * Math.max(1, Math.abs(v));
+  const finite = (e: At) => Number.isFinite(e.f) && e.g.every(Number.isFinite);
+  let x = x0, at = at0, fx = m.value(at0);
+  const from = fx;
+  if (!Number.isFinite(fx)) return { x, at, end: 'error' };
+  // the slope step in use, and how many in a row have found nothing better
+  let stepAt = 0, stuck = 0;
+  const grad = (x: number[], at: At) => x.map((v, j) => {
+    const h = SLOPE_STEPS[stepAt](v);
     const up = Math.min(p.upper[j], v + h), dn = Math.max(p.lower[j], v - h);
-    const xu = [...x], xd = [...x];
-    xu[j] = up; xd[j] = dn;
     if (up - dn <= 0) return 0;
-    if (up === v) return (fx - F(xd)) / (v - dn);
-    if (dn === v) return (F(xu) - fx) / (up - v);
-    const fu = F(xu), fd = F(xd);
-    if (Number.isFinite(fu) && Number.isFinite(fd)) return (fu - fd) / (up - dn);
-    if (Number.isFinite(fu)) return (fu - fx) / (up - v);
-    if (Number.isFinite(fd)) return (fx - fd) / (v - dn);
-    return NaN;
+    const try1 = (w: number): At | null => {
+      if (w === v) return at;
+      const y = [...x];
+      y[j] = w;
+      const e = ctr.eval(y);
+      return finite(e) ? e : null;
+    };
+    // (one side only where the other is an error)
+    let a = try1(dn), b = try1(up), run = up - dn;
+    if (!a) { a = at; run = up - v; } else if (!b) { b = at; run = v - dn; }
+    if (!a || !b || run <= 0) return NaN;
+    const hi = b, lo = a;
+    return m.slope(at, (hi.f - lo.f) / run, hi.g.map((g, i) => (g - lo.g[i]) / run));
   });
-  let g = grad(x, fx);
-  if (!g.every(Number.isFinite)) return { x, converged: false, error: true };
-  let H: number[][] = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
-  const tol = p.convergence;
+  const unit = (): number[][] => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+  let g = grad(x, at);
+  if (!g.every(Number.isFinite)) return { x, at, end: 'error' };
+  let H = unit(), fresh = true;
   for (let iter = 0; iter < 500; iter++) {
-    if (ctr.out) return { x, converged: false };
+    if (ctr.out) return { x, at, end: 'limit' };
     // variables held at a bound with the slope pushing them out stay put
     const free = x.map((v, j) => !((v <= p.lower[j] && g[j] > 0) || (v >= p.upper[j] && g[j] < 0)));
-    let d = H.map((row) => -row.reduce((s, h, k) => s + (free[k] ? h * g[k] : 0), 0)).map((v, j) => (free[j] ? v : 0));
-    let slope = d.reduce((s, v, j) => s + v * g[j], 0);
-    if (!(slope < 0)) {
+    const along = (d: number[]) => d.reduce((s, v, j) => s + v * g[j], 0);
+    let d = H.map((row, j) => (free[j] ? -row.reduce((s, h, k) => s + (free[k] ? h * g[k] : 0), 0) : 0));
+    if (!(along(d) < 0)) {
       // not downhill: start the curvature again from steepest descent
-      H = H.map((row, i) => row.map((_, j) => (i === j ? 1 : 0)));
+      H = unit(); fresh = true;
       d = g.map((v, j) => (free[j] ? -v : 0));
-      slope = d.reduce((s, v, j) => s + v * g[j], 0);
     }
-    const gnorm = Math.sqrt(g.reduce((s, v, j) => s + (free[j] ? v * v : 0), 0));
-    if (gnorm < 1e-10 || slope === 0) return { x, converged: true };
-    let t = 1, xn = x, fn = fx;
-    for (let ls = 0; ls < 40; ls++) {
-      xn = clamp(x.map((v, j) => v + t * d[j]));
-      fn = F(xn);
-      if (Number.isFinite(fn) && fn <= fx + 1e-4 * t * slope) break;
-      t /= 2;
+    if (fresh) {
+      // a first step long enough to change the merit at all (the line search shortens it where that is too far)
+      const size = Math.sqrt(d.reduce((s, v) => s + v * v, 0));
+      const least = FIRST_STEPS[stepAt] * Math.max(1, Math.sqrt(x.reduce((s, v) => s + v * v, 0)));
+      if (size > 0 && size < least) d = d.map((v) => (v * least) / size);
     }
-    if (!(fn < fx)) return { x, converged: true };
-    const gn = grad(xn, fn);
-    if (!gn.every(Number.isFinite)) return { x: xn, converged: false, error: true };
+    const slope = along(d);
+    let xn = x, an = at, fn = fx;
+    if (slope < 0) {
+      const go = (t: number) => {
+        const y = clamp(x.map((v, j) => v + t * d[j]));
+        if (y.every((v, j) => v === x[j]) || !y.every(Number.isFinite)) return null;
+        const e = ctr.eval(y);
+        return { y, e, f: finite(e) ? m.value(e) : NaN };
+      };
+      let t = 1, got: ReturnType<typeof go> = null;
+      for (let ls = 0; ls < 60; ls++) {
+        got = go(t);
+        if (!got || got.f <= fx + 1e-4 * t * slope) break;
+        t /= 2;
+      }
+      if (got && got.f < fx) {
+        if (t === 1 && fx - got.f > -0.9 * slope) {
+          // (doubling reaches the largest number there is in about 1,100 steps, from the smallest in twice that)
+          for (let ls = 0; ls < 2200 && !m.endless(got.e) && !ctr.out; ls++) {
+            t *= 2;
+            const far = go(t);
+            if (!far || !(far.f < got.f)) break;
+            // (one that only comes ever nearer to a value has no more to give)
+            const gain = got.f - far.f, all = fx - far.f;
+            got = far;
+            if (gain <= 1e-9 * all) break;
+          }
+        }
+        xn = got.y; an = got.e; fn = got.f;
+      }
+    }
+    if (m.endless(an)) return { x: xn, at: an, end: 'endless' };
+    if (!(fn < fx)) {
+      // stuck: try again straight downhill, then with slopes read over other steps
+      if (!fresh) { H = unit(); fresh = true; continue; }
+      if (++stuck >= SLOPE_STEPS.length) return { x, at, end: 'converged' };
+      stepAt = (stepAt + 1) % SLOPE_STEPS.length;
+      g = grad(x, at);
+      if (!g.every(Number.isFinite)) return { x, at, end: 'error' };
+      continue;
+    }
+    // (progress too small to matter counts as stuck, so it is checked with the other steps too)
+    // (so does a variable that runs off while the merit only comes ever nearer to a value, as 1/x to 0)
+    const tiny = fx - fn <= 1e-15 * Math.abs(fx) || (fx - fn <= 1e-12 * (from - fn) && Math.max(...xn.map(Math.abs)) > 1e6 * Math.max(1, ...x0.map(Math.abs)));
+    if (!tiny) stuck = 0;
+    const gn = grad(xn, an);
+    if (!gn.every(Number.isFinite)) return { x: xn, at: an, end: 'error' };
     const s = xn.map((v, j) => v - x[j]), y = gn.map((v, j) => v - g[j]);
-    const sy = s.reduce((a, v, j) => a + v * y[j], 0);
-    const rel = Math.abs(fn - fx) / Math.max(1, Math.abs(fx));
-    x = xn; fx = fn; g = gn;
-    if (rel < tol * 1e-3 && Math.sqrt(s.reduce((a, v) => a + v * v, 0)) < 1e-9 * Math.max(1, Math.sqrt(x.reduce((a, v) => a + v * v, 0)))) return { x, converged: true };
-    if (sy > 1e-12) {
-      // BFGS update of the inverse curvature
-      const Hy = H.map((row) => row.reduce((a, h, k) => a + h * y[k], 0));
-      const yHy = y.reduce((a, v, j) => a + v * Hy[j], 0);
+    const dot = (a: number[], b: number[]) => a.reduce((t, v, j) => t + v * b[j], 0);
+    const sy = dot(s, y), yy = dot(y, y);
+    x = xn; fx = fn; g = gn; at = an;
+    if (tiny && ++stuck >= SLOPE_STEPS.length) return { x, at, end: 'converged' };
+    // the curvature, wherever it shows at all next to the sizes of the step and of the change in slope
+    if (sy > 1e-10 * Math.sqrt(dot(s, s)) * Math.sqrt(yy)) {
+      // (the first one sets the scale of the whole matrix)
+      if (fresh) { H = unit().map((row) => row.map((h) => (h * sy) / yy)); fresh = false; }
+      const Hy = H.map((row) => dot(row, y));
+      const yHy = dot(y, Hy);
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
         H[i][j] += ((sy + yHy) * s[i] * s[j]) / (sy * sy) - (Hy[i] * s[j] + s[i] * Hy[j]) / sy;
       }
     }
+    if (tiny) { stepAt = (stepAt + 1) % SLOPE_STEPS.length; H = unit(); fresh = true; g = grad(x, at); if (!g.every(Number.isFinite)) return { x, at, end: 'error' }; }
   }
-  return { x, converged: false };
+  return { x, at, end: 'limit' };
 }
 
 // ---------------------------------------------------------------- Evolutionary

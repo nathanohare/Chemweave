@@ -7,5 +7,4 @@ Fixed: Document: columns made even above a Continuous section break no longer le
 Fixed: Document: a new blank document opens at the top of its page, also when the document shown before it was scrolled down.
 Fixed: Document: in Outline view, the dot of body text is left of a list's bullet or number instead of on top of it.
 Fixed: Document and SI: the spelling check reads a word without the superscript letter against it, such as an author's affiliation mark, so correct words there are no longer underlined.
-Fixed: Document: in a narrow window, the Styles pane opened with Ctrl+Alt+Shift+S opens at the right instead of over the File button and the ribbon.
 Fixed: Document and text boxes: the wavy underlines of the spelling and formatting checks are under the words, not through them, on a line made tall by a structure or larger text.

@@ -14,6 +14,7 @@ const ALIASES: Record<string, string> = {
   CF3: 'CF3', CCL3: 'CCl3', F: 'F', CL: 'Cl', BR: 'Br', I: 'I',
   OH: 'OH', OME: 'OR', OCH3: 'OR', OET: 'OR', OR: 'OR', OPH: 'OAr', OAR: 'OAr', OAC: 'OCOR', OCOR: 'OCOR', OCOME: 'OCOR', OCOCH3: 'OCOR',
   NH2: 'NH2', NHME: 'NHR', NHR: 'NHR', NME2: 'NR2', NR2: 'NR2', NET2: 'NR2', NHAC: 'NHCOR', NHCOR: 'NHCOR', NHCOME: 'NHCOR',
+  N3: 'N3', NO: 'NO', NCO: 'NCO', NCS: 'NCS', NC: 'NC', NME3: 'NMe3', 'NME3+': 'NMe3', 'N(CH3)3': 'NMe3', 'N(CH3)3+': 'NMe3',
   NHSO2ME: 'NHSO2R', NHSO2R: 'NHSO2R', NO2: 'NO2', CN: 'CN', CHO: 'CHO',
   COME: 'COR', AC: 'COR', COCH3: 'COR', COR: 'COR', CO2ME: 'CO2R', COOME: 'CO2R', CO2ET: 'CO2R', COOET: 'CO2R', CO2R: 'CO2R',
   CO2H: 'CO2H', COOH: 'CO2H', CONH2: 'CONR2', CONME2: 'CONR2', CONR2: 'CONR2',

@@ -44,6 +44,7 @@ import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
+import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
@@ -370,6 +371,11 @@ let lastPart: Doc | null = null;
 
 /** Which copy made here the last one was (one more each time a drawing is copied), and the drawings read back from it. */
 let copyStamp = 0;
+/** One more each time a copy is begun, of a drawing or of anything else: one that had to wait then sees that another came after it. */
+let copyTurn = 0;
+/** Which copy is the newest, for one made after a wait (copySvg's `turn`): not put over something copied since. */
+export const copyTurnNow = (): number => copyTurn;
+const COPIED_SINCE = 'Not copied: something else was copied after it.';
 const ownRead = new WeakMap<Doc, number>();
 /** The last drawing copied as the NATIVE_FORMAT's text (what the desktop and web clipboards read back first). */
 let lastNative: string | null = null;
@@ -688,6 +694,7 @@ export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Arr
   // (a picture with effects, a mask or a removed background among them, is drawn from a decoded copy, and is the whole
   // original until its image has decoded: wait for it, as drawingSvgToShare does, so the picture Word shows is the one on screen)
   await fxDrawingReady(doc);
+  await stereoReady([doc]);
   const pic = recordPicture(doc);
   if (!pic) return new Uint8Array();
   const emf = await pictureEmfWithPictures(pic);
@@ -712,6 +719,8 @@ export async function embeddedForWord(doc: Doc, cdxml: string): Promise<{ cdxml:
 let lastPictureSize: { w: number; h: number } | null = null;
 /** And a small sample of what it shows (MARK × MARK pixels, on white), to tell it from another picture of the same size. */
 let lastPictureMark: Uint8ClampedArray | null = null;
+/** The size in points the last picture copied here is shown at (copyPictureItems): a browser hands its pixels back without their resolution. */
+let lastPictureShown: { w: number; h: number } | null = null;
 const MARK = 16;
 
 /** A picture shrunk to MARK × MARK pixels on white, or null where this browser can't do that. */
@@ -756,12 +765,18 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  * right after the user does something.
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
-  const part = extractDrawing(doc, sel);
+  const part = extractDrawing(doc, sel), turn = ++copyTurn;
+  // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
+  let labels = part.stereo?.settled !== false;
   // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
   // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
   // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
   const hiddenOut = !isEmpty(part) && holdsHidden(doc) ? embedDrawingOf(doc, sel) : null;
-  if (nativeClipboard) await fxDrawingReady(part);
+  if (nativeClipboard) {
+    await fxDrawingReady(part);
+    labels = await stereoReady([part]);
+    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
+  }
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic) { taken(false, true); return NOTHING_TO_COPY; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
@@ -799,6 +814,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
     // "SMILES" for chemistry programs, and plain text for an ELN, a search box or a text editor only
     // when no object for Word goes with it (below)
     const smiles = table ? null : await structureSmiles(part, !!sel);
+    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
     const mdlct = table ? null : mdlctOf(part, !!sel);
     lastText = smiles;
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
@@ -825,12 +841,14 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
       ['CF_DIB', canvasDib(canvas, dpi)],
       ...text,
     ]);
+    if (turn !== copyTurn) { taken(false); return COPIED_SINCE; }
     // (the app says when the object for Word couldn't be made and was left out)
     const left = await invoke<string | null>('clipboard_write', block);
     taken(true);
     // (the app's answer is the reason alone, as Windows words it: a sentence of its own, so its first letter goes small here)
     const why = left?.trim().replace(/\.$/, '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase());
     if (left != null) cdxNotes.push(`the object for Word and PowerPoint was left out${why ? `: ${why}` : ''}`);
+    if (!labels) cdxNotes.push(STEREO_LEFT_OUT.replace(/^Some/, 'some').replace(/\.$/, ''));
     const said = cdxNotes.length ? ` (${cdxNotes.join('; ')})` : '';
     return table ? `${what}${said}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
       : wordObjects && left == null ? `${what}${said}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${said}. Paste into Word or PowerPoint for a picture.`;
@@ -877,7 +895,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   } finally { ownWriting--; }
   writeRefused = false;
   taken(true);
-  return table ? `${what} as a table and a picture.` : `${what}. Paste here for the drawing, or elsewhere for a picture.`;
+  return `${table ? `${what} as a table and a picture.` : `${what}. Paste here for the drawing, or elsewhere for a picture.`}${labels ? '' : ` ${STEREO_LEFT_OUT}`}`;
 }
 
 /**
@@ -887,6 +905,8 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
  */
 export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLCanvasElement, dpi: number, saveCommand: string | null): Promise<string> {
   forgetCopy();
+  rememberCopiedPicture(canvas);
+  lastPictureShown = { w: box.x2 - box.x1, h: box.y2 - box.y1 };
   if (nativeClipboard) {
     await invoke('clipboard_write', packFormats([['CF_ENHMETAFILE', itemsToEmf(items, box)], ['CF_DIB', canvasDib(canvas, dpi)]]));
     return 'Copied as a picture. Paste into Word, PowerPoint or a slide here.';
@@ -907,7 +927,8 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
  * (Export Picture on a drawing, slide or design; a chart in a sheet and an SI crystal structure say
  * Save as Picture; null where there is none, as for a Document's figure or a sheet's cell).
  */
-export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture'): Promise<string> {
+export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture', turn = copyTurn): Promise<string> {
+  if (turn !== copyTurn) return COPIED_SINCE;
   forgetCopy();
   const bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
@@ -954,20 +975,24 @@ function partSvg(part: Doc, margin = 2): string | null {
   return pic ? pictureSvg(pic) : null;
 }
 
+/** `unlabeled`: some R/S and E/Z labels could not be worked out, so they are not in it. */
+interface SharedSvg { svg: string; cropped: boolean; missed: number; unlabeled?: true }
+
 /**
  * drawingSvg for an SVG that leaves the app (Copy as SVG): cropped pictures cut down to the part
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<SharedSvg | null> {
   const part = extractDrawing(doc, sel);
   // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
   // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
   // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
   const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   if (withFx.length) await fxPicturesReady(withFx);
+  const unlabeled = await stereoReady([part]) ? {} : { unlabeled: true as const };
   // (all from the drawing as it was taken out, not as it is after the wait: what was checked is what goes)
-  if (!holdsCroppedPicture(part)) { const svg = partSvg(part, margin); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  if (!holdsCroppedPicture(part)) { const svg = partSvg(part, margin); return svg ? { svg, cropped: false, missed: 0, ...unlabeled } : null; }
   // (one whose effects picture still isn't there, its image not decoded in time or not decodable,
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
   const unmade = dropUnreadFx(part);
@@ -978,7 +1003,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
   const { svg, missed, empty } = await pictureSvgToShare(pic);
   // (and when the pictures left were all cropped ones that couldn't be read: nothing is copied, and that is said)
   if (empty && missed + unmade) return { svg: '', cropped: true, missed: missed + unmade };
-  return { svg, missed: missed + unmade, cropped: true };
+  return { svg, missed: missed + unmade, cropped: true, ...unlabeled };
 }
 
 /** Said when Copy as SVG had nothing to copy but pictures it couldn't read (drawingSvgToShare's svg ''). */
@@ -992,6 +1017,9 @@ export const SVG_NOT_READ = 'Not copied: the picture could not be read. Try agai
 export function missedPicturesNote(n: number): string {
   return !n ? '' : n === 1 ? 'One picture could not be read in time, so it was left out.' : `${n} pictures could not be read in time, so they were left out.`;
 }
+
+/** Said after Copy as SVG when labels were left out of it, after a space ('' for none). */
+export const unlabeledNote = (got: { svg: string; unlabeled?: true }): string => (got.unlabeled ? ` ${STEREO_LEFT_OUT}` : '');
 
 /**
  * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
@@ -1028,6 +1056,7 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
  * drawing copied is forgotten, so a paste that finds nothing it can read doesn't bring it back.
  */
 export function forgetCopy(): void {
+  copyTurn++;
   writeRefused = false;
   lastCopy = null;
   lastPart = null;
@@ -1036,6 +1065,7 @@ export function forgetCopy(): void {
   lastTableText = null;
   lastPictureSize = null;
   lastPictureMark = null;
+  lastPictureShown = null;
 }
 
 /**
@@ -1140,7 +1170,12 @@ function webFormatOk(): boolean {
  * drawing. Where the picture can't be looked at, it is not taken for it.
  */
 export async function isOwnPicture(bytes: Uint8Array, mime: string): Promise<boolean> {
-  if (!lastCopy || !lastPictureSize || !lastPictureMark) return false;
+  return !!lastCopy && await isLastPicture(bytes, mime);
+}
+
+/** isOwnPicture, for the last picture copied here whether or not it was a drawing's. */
+async function isLastPicture(bytes: Uint8Array, mime: string): Promise<boolean> {
+  if (!lastPictureSize || !lastPictureMark) return false;
   const px = imageSize(bytes, mime);
   if (!px || px.w !== lastPictureSize.w || px.h !== lastPictureSize.h) return false;
   const want = lastPictureMark;
@@ -1215,6 +1250,9 @@ async function picturePasted(bytes: Uint8Array, mime: string): Promise<Pasted> {
   const copy = lastCopy;
   // (a picture of something copied here, shapes or text with no drawing inside it: pasted as what was copied, with no picture to offer instead)
   if (copy && await isOwnPicture(bytes, mime)) return { kind: 'drawing', doc: ownDrawing(copy) };
+  // (a chart or a crystal structure copied here as a picture: at the size it was copied at)
+  const size = lastPictureShown;
+  if (size && await isLastPicture(bytes, mime)) return { kind: 'picture', mime, bytes, size };
   return { kind: 'picture', mime, bytes };
 }
 
@@ -1223,7 +1261,8 @@ export type Pasted =
   /** `picture`: the picture the drawing was read from (one exported or copied from here), so a paste can offer to keep it as the picture. */
   | { kind: 'drawing'; doc: Doc; picture?: { mime: string; bytes: Uint8Array } }
   | { kind: 'text'; text: string; html?: string }
-  | { kind: 'picture'; mime: string; bytes: Uint8Array }
+  /** `size`: the size in points it was copied at here, when the picture itself no longer says. */
+  | { kind: 'picture'; mime: string; bytes: Uint8Array; size?: { w: number; h: number } }
   | { kind: 'table'; rows: PastedRows }
   /** `html`: HTML with no text in it (a mark of this program's own copy, say). */
   | { kind: 'nothing'; html?: string };

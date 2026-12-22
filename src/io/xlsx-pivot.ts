@@ -7,8 +7,9 @@
 
 import { xmlAttr, kids, kid } from './ooxml';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { cellName, parseRange, rangeName, type Range } from '../sheet/refs';
+import { cellName, parseRange, quoteSheet, rangeName, type Range } from '../sheet/refs';
 import { refersTo, nameTarget } from '../sheet/names';
+import { isoSerial } from '../sheet/dates';
 import type { Value } from '../sheet/values';
 import { isError, maxOf, minOf } from '../sheet/values';
 import type { DataTable } from '../sheet/what-if';
@@ -77,7 +78,7 @@ function sourceFor(wb: Workbook, s: Sheet, pt: PivotTable): { src: PivotSource; 
   if (typeof src === 'string') return null;
   const text = pt.source.trim().replace(/^=/, '');
   // a table's or defined name's name stays a name; a block is its cells and sheet
-  const isName = /^[A-Za-z_\\][\w.]*$/.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
+  const isName = /^[\p{L}_\\][\p{L}\p{M}\p{Nd}_.]*$/u.test(text) && !/^[A-Za-z]{1,3}\d+$/.test(text);
   const R: Range = { ...at.range, r2: at.range.r1 + src.records.length };
   const ws = isName ? `<worksheetSource name="${xmlAttr(text)}"/>` : `<worksheetSource ref="${rangeName(R)}" sheet="${xmlAttr(at.sheet.name)}"/>`;
   return { src, xml: `<cacheSource type="worksheet">${ws}</cacheSource>`, ...(isName ? {} : { end: R.r2 }) };
@@ -216,6 +217,12 @@ export function pivotParts(wb: Workbook, s: Sheet, pt: PivotTable, cacheId: numb
 const FNS: PivotFn[] = ['sum', 'count', 'average', 'max', 'min', 'product', 'countNums', 'stdDev', 'stdDevp', 'var', 'varp'];
 const SHOWS: ShowAs[] = ['normal', 'percentOfTotal', 'percentOfRow', 'percentOfCol'];
 
+/** The file a link to another workbook points at, by its name ("Inventory 2.xlsx"). */
+export function linkedName(target: string): string {
+  const name = target.split(/[\\/]/).pop() ?? '';
+  try { return decodeURIComponent(name); } catch { return name; }
+}
+
 /** A shared item's label. */
 function readItem(el: Element): string {
   const v = el.getAttribute('v');
@@ -223,15 +230,24 @@ function readItem(el: Element): string {
     case 'm': return '(blank)';
     case 'b': return v === '1' || v === 'true' ? 'TRUE' : 'FALSE';
     case 'n': return itemText(Number(v));
+    // a date (18.10.1.24 d, an xsd:dateTime): the day number its cells hold here, so a hidden date matches them. (Cells
+    // count from 1900 here in a workbook that counts from 1904 too, and an ISO date is the same date in both)
+    case 'd': { const n = isoSerial(v ?? ''); return Number.isFinite(n) ? itemText(n) : v ?? ''; }
     default: return v ?? '';
   }
+}
+
+/** A cache field's items: its groups (Jan, Feb, ...) when it is grouped (18.10.1.38 groupItems), else its shared items. */
+function itemsOf(f: Element): string[] {
+  const grouped = kid(f, 'fieldGroup', 'groupItems');
+  return [...((grouped ?? kid(f, 'sharedItems'))?.children ?? [])].map(readItem);
 }
 
 /**
  * A PivotTable from Excel's parts (its pivot table and cache definition), placed on its sheet.
  * Its report's cells are as Excel saved them. Null when the parts can't be read.
  */
-export function readPivot(table: Document, cache: Document | null, sheetName: string): PivotTable | null {
+export function readPivot(table: Document, cache: Document | null, sheetName: string, links?: ReadonlyMap<string, { target: string }>): PivotTable | null {
   const t = table.documentElement;
   if (t.localName !== 'pivotTableDefinition') return null;
   const loc = kid(t, 'location');
@@ -242,11 +258,14 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   if (!ws) return null;
   const sourceName = ws.getAttribute('name');
   const ref = ws.getAttribute('ref') ? parseRange(ws.getAttribute('ref')!) : null;
-  const source = sourceName ?? (ref ? refersTo(ws.getAttribute('sheet') ?? sheetName, ref) : null);
+  // (records in another workbook, 18.10.1.95 r:id: named as Excel names them, never taken for a sheet here)
+  const link = ws.getAttributeNS(RNS, 'id');
+  const other = link ? `[${linkedName(links?.get(link)?.target ?? '')}]` : '';
+  const source = sourceName !== null ? (other ? `${quoteSheet(other)}!${sourceName}` : sourceName) : ref ? refersTo(other + (ws.getAttribute('sheet') ?? sheetName), ref) : null;
   if (!source) return null;
   const cacheFields = kids(kid(c, 'cacheFields'), 'cacheField');
   const names = cacheFields.map((f) => f.getAttribute('name') ?? '');
-  const shared = cacheFields.map((f) => [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem));
+  const shared = cacheFields.map(itemsOf);
   const fields = kids(kid(t, 'pivotFields'), 'pivotField');
   const on = (v: string | null, dflt: boolean) => (v === null ? dflt : v === '1' || v === 'true');
   const list = (tag: string) => kids(kid(t, tag), 'field').map((f) => Number(f.getAttribute('x')));
@@ -373,7 +392,7 @@ export function pivotCacheItems(cache: Document | null): Record<string, string[]
   if (!cache) return out;
   for (const f of kids(kid(cache.documentElement, 'cacheFields'), 'cacheField')) {
     const name = f.getAttribute('name');
-    if (name) out[name] = [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem).filter((v): v is string => typeof v === 'string');
+    if (name) out[name] = itemsOf(f);
   }
   return out;
 }

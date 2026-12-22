@@ -15,6 +15,8 @@ import { fitParas, laidParas, listMarkers, paraCount } from './paragraphs';
 import { fallbackFonts, lineFactor } from './font-standins';
 import { bracketDirs, dirChunks, hasRtl, visualOrder, type Dir } from './bidi';
 import { wordLook, type WordLook } from './word-look';
+import { anyWithin } from '../sorted';
+import { charCount, charsBefore, charStarts } from './clusters';
 
 export const FONT_STACK = "Arial, 'Liberation Sans', Helvetica, sans-serif";
 
@@ -591,7 +593,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       }
     }
     const segWidth = (s: Seg, a: number, b: number): number =>
-      s.hide ? 0 : s.obj !== undefined || s.tab ? (b > a ? s.w ?? 0 : 0) : measure(unshy(s.text.slice(a, b)), s.size, s.family, f.boxes && s.fx?.noKern ? s.style + NO_KERN : s.style) + (s.spacing ? s.spacing * (b - a) : 0);
+      s.hide ? 0 : s.obj !== undefined || s.tab ? (b > a ? s.w ?? 0 : 0) : measure(unshy(s.text.slice(a, b)), s.size, s.family, f.boxes && s.fx?.noKern ? s.style + NO_KERN : s.style) + (s.spacing ? s.spacing * charCount(s.text.slice(a, b)) : 0);
 
     /** The first piece that ends after an offset (found by halving: a paragraph can have thousands, one for each tab or look). */
     const segFrom = (at: number): number => {
@@ -879,7 +881,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         if (b <= a) continue;
         const t = s.text.slice(a - s0, b - s0);
         // (text with right-to-left letters, or a bracket given a direction: a piece for each stretch of one direction)
-        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || bracketWithin(brackets.at, a, b))) {
+        if (s.obj === undefined && !s.tab && !s.hide && (ps.rtl || hasRtl(t) || anyWithin(brackets.at, a, b))) {
           for (const [ca, cb, rtl, paired] of dirChunks(t, (k) => brackets.dirs.get(a + k))) {
             const w = segWidth(s, a - s0 + ca, a - s0 + cb);
             const g: Glyphs = { text: t.slice(ca, cb), start: paraStart + a + ca, x, w, dy: s.dy, size: s.size, family: s.family, style: s.style, color: s.color, underline: s.underline };
@@ -1037,13 +1039,6 @@ function shownHasRtl(pSegs: readonly Seg[], paraStart: number, start: number, en
   return false;
 }
 
-/** Whether a sorted list of offsets has one from `a` up to (not with) `b`: found by halving, not by going through the list for each piece. */
-function bracketWithin(at: readonly number[], a: number, b: number): boolean {
-  let lo = 0, hi = at.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (at[m] < a) lo = m + 1; else hi = m; }
-  return lo < at.length && at[lo] < b;
-}
-
 /**
  * A line laid out from the left, as seen: a right-to-left paragraph's turned round in its box of
  * `boxWidth` (so its start, indents, alignment and bullet are on the right), and the pieces of each
@@ -1123,7 +1118,7 @@ export function pieceX(lay: TextLayout, g: Glyphs, k: number): number {
   const t = g.text.slice(0, k);
   // (soft hyphens have no width, as in the piece's own: segWidth)
   let w = lay.measure(unshy(t), g.size, g.family, g.style);
-  if (g.spacing) w += g.spacing * k;
+  if (g.spacing) w += g.spacing * charsBefore(g.text, k);
   if (g.spread) for (const ch of t) if (ch === ' ') w += g.spread;
   return w;
 }
@@ -1261,8 +1256,10 @@ export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const pieces = textPieces(l);
   if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
-    // (not between the two halves of a character outside the basic plane, an emoji or 𝑥, also where they are in two pieces)
-    for (let k = 0; k <= g.text.length; k++) if (!insideChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k));
+    // (never inside a character of several units, a letter and its accent or an emoji, nor between its halves where they are in two pieces)
+    const starts = charStarts(g.text);
+    if (starts) for (const k of [...starts, g.text.length]) { if (!insideChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k)); }
+    else for (let k = 0; k <= g.text.length; k++) if (!insideChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k));
   }
   return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }

@@ -115,7 +115,7 @@ describe('Chinese and Japanese text', () => {
   });
   it('wraps in a spreadsheet cell too', () => {
     const wrap = (SheetView.prototype as unknown as { wrapLines(t: string, font: string, w: number): string[] }).wrapLines;
-    const at = (t: string, w: number) => wrap.call({ textWidth: (s: string) => s.length * 5 }, t, '', w);
+    const at = (t: string, w: number) => wrap.call(Object.assign(Object.create(SheetView.prototype) as object, { textWidth: (s: string) => s.length * 5 }), t, '', w);
     expect(at('化学反应式。化学', 25)).toEqual(['化学反应', '式。化学']);
     expect(at('one two three', 40)).toEqual(['one two', 'three']);
   });

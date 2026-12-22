@@ -289,7 +289,7 @@ export function drawTable(ctx: CanvasRenderingContext2D, t: TableData, lay: Tabl
   const styled = !!slideCellLook(t, 0, 0);
   t.rows.forEach((row, r) => row.forEach((cell, c) => {
     if (isCovered(t, r, c)) return;
-    const fill = cell.fill ?? slideCellLook(t, r, c)?.fill;
+    const fill = cell.fill ?? (cell.noFill ? undefined : slideCellLook(t, r, c)?.fill);
     if (!fill) return;
     const b = cellRect(t, lay, r, c);
     ctx.fillStyle = fill;
@@ -686,6 +686,7 @@ export function shadeCells(t: TableData, chosen: (r: number, c: number) => boole
   return mapCells(t, (cell, r, c) => {
     if (!chosen(r, c)) return cell;
     const out = { ...cell, fill };
+    delete out.noFill;
     if (!fill) delete out.fill;
     return out;
   });
