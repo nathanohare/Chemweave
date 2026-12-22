@@ -240,7 +240,7 @@ const isOrNull = (v: unknown): v is string | null => v === null || isText(v);
 const areTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
 const isOptional = (v: unknown, is: (v: unknown) => boolean): boolean => v === undefined || is(v);
 /** What can be deleted as a whole, and with what. */
-const WHOLES: Partial<Record<Reg['type'], number>> = { in: 1, file: 2, value: 2, row: 3, col: 3, resolved: 4 };
+const WHOLES: Partial<Record<Reg['type'], number>> = { in: 1, file: 2, value: 2, row: 3, col: 3 };
 const WHO = /^[A-Za-z0-9][\w-]{0,63}$/;
 
 function readChange(c: unknown): Change | null {

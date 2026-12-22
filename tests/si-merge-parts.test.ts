@@ -65,12 +65,26 @@ describe('a thread or an ID table is one thing with parts', () => {
       expect([(got(b.files) ?? []).length, s.open.length]).toEqual([0, 0]);
     });
   }
-  it('a reply that was taken back does not open a resolved thread', () => {
+  it('an answer to a comment that was resolved meanwhile is to be looked at, once', () => {
+    const [a, b, s] = team('a', 'b', 's'), flag = { comment: 'Check', by: 'X', at: '1' };
+    a.compound(C, (o) => { o.flags = { yield: flag }; }); reply('first')(a); a.save(); sync(s, a, b);
+    a.json(FLAGS, (o) => { o.threads[ON].resolved = { by: 'A', at: '2', flag }; }).compound(C, (o) => { delete o.flags.yield; }).save();
+    reply('second')(b); b.save(); sync(s, a, b);
+    const t = () => JSON.parse(dec(shared(s).get(FLAGS))).threads[ON];
+    expect([kinds(s), t().replies.length, t().resolved.flag, read(shared(s), C).flags?.yield]).toEqual([['check'], 2, flag, undefined]);
+    s.decide(s.open[0], 'accept'); sync(s, a, b);
+    expect([kinds(s), t().resolved.flag]).toEqual([[], flag]);
+    // (one who knew that it was resolved just answered it)
+    reply('third')(b); b.save(); sync(s, a, b);
+    expect(kinds(s)).toEqual([]);
+  });
+  it('a reply that was taken back is nothing to look at', () => {
     const [a, b, s] = team('a', 'b', 's');
     reply('first')(a); a.save(); sync(s, a, b);
     a.json(FLAGS, (o) => { o.threads[ON].resolved = { by: 'A', at: '2' }; }).save();
     reply('second')(b); b.save(); undo(b); sync(s, a, b);
     expect(JSON.parse(dec(shared(s).get(FLAGS))).threads[ON]).toEqual({ replies: [{ text: 'first', by: 'a', at: 'first' }], resolved: { by: 'A', at: '2' } });
+    expect(s.open).toEqual([]);
   });
   it('two people resolving one thread agree', () => {
     const [a, b, s] = team('a', 'b', 's');

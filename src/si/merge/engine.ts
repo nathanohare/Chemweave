@@ -73,8 +73,9 @@ export interface Conflict {
   id: string;
   /**
    * value: a whole piece. part: a paragraph, or a table's row, column or cell. order: where
-   * things are in a list. deleted: one deleted what the other changed. check: a structure and
-   * data of one compound were changed apart; both are kept, to be checked against each other.
+   * things are in a list. deleted: one deleted what the other changed. check: both are kept, to be
+   * looked at together: a structure and data of one compound that were changed apart, or a
+   * comment that one resolved while the other answered it.
    */
   kind: 'value' | 'part' | 'order' | 'deleted' | 'check';
   /** The piece it is about (items.ts), and which part of it. */
@@ -100,8 +101,8 @@ export interface Conflict {
 
 /** One version of a register. */
 export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry | null; ord: number; over: Ver[]; undo?: Ver; weak: boolean; origin: Ver; on?: string[]; group?: Group }
-/** `since`: from when what it deleted was gone already (by the deletion it was made in place of), or its own place. `first`: the first change it had not seen. `wins`: a row that stays deleted for everyone while what was typed in it waits. `answered`: a resolved thread that someone answered, and that stays resolved all the same. */
-interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; answered?: boolean; kind: 'folder' | 'file' | 'row' | 'reopen' }
+/** `since`: from when what it deleted was gone already (by the deletion it was made in place of), or its own place. `first`: the first change it had not seen. `wins`: a row that stays deleted for everyone while what was typed in it waits. */
+interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; kind: 'folder' | 'file' | 'row' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
 const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
@@ -312,7 +313,7 @@ export class State {
     for (const d of e.deletions ?? []) {
       const of = d.of.flatMap((k) => mine.get(k) ?? []);
       if (!of.length) continue;
-      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, wins: false, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : t === 'resolved' ? 'reopen' : 'file' };
+      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, wins: false, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : 'file' };
       for (const v of of) v.group = g;
       this.#groups.push(g);
     }
@@ -331,14 +332,20 @@ export class State {
     const back = new Set<Ver>(), of = new Map<string, Group[]>();
     for (let i = this.entries.length - 1; i >= 0; i--) for (const c of this.entries[i].changes) { const v = c.undo === undefined ? undefined : this.version(c.key, this.entries[i].id); if (v?.undo && !back.has(v) && !this.isVoid(v)) back.add(v.undo); }
     for (const g of this.#groups) for (const v of g.of) add(of, v.key, g);
-    // (what resolving a thread took from its field, for the ones that someone answered)
-    const opened = new Set(this.#groups.flatMap((g) => (g.kind === 'reopen' && [...this.#touching(g)].some((v) => !back.has(v)) ? g.with : [])));
     for (const g of this.#groups) {
       const none = new Set([...back, ...g.of.flatMap((v) => of.get(v.key)!).flatMap((h) => (h === g ? [] : h.with))]);
       // (someone else who made it what it is now, and what was put in it as that)
       const alike = g.kind === 'file' ? g.of.flatMap((v) => (v.value === null ? [] : this.versions(v.key).filter((x) => x !== v && x.entry && !x.undo && !back.has(x) && x.value === v.value))) : [];
-      let touches = new Set([...this.#touching(g)].filter((v) => !none.has(v) && !alike.some((x) => hasSeen(v.entry!, x.entry!))));
-      if (g.kind === 'reopen' && g.of.some((v) => this.#staysPut(g, v, touches, none, (x) => !none.has(x) || (!back.has(x) && (!opened.has(x) || hasSeen(x.entry!, g.entry)))))) { g.answered = touches.size > 0; touches = new Set(); }
+      const counts = (v: Ver): boolean => !none.has(v) && !alike.some((x) => hasSeen(v.entry!, x.entry!));
+      let all = this.#touching(g);
+      const touches = new Set(all.filter(counts));
+      // (all of that was taken back: what someone did in it while it waited, who did not know, still counts)
+      for (let n = 0; !touches.size && all.length > n;) {
+        n = all.length;
+        const waited = (e: Entry): boolean => e.who !== g.entry.who && hasSeen(e, g.entry) && all.some((t) => hasSeen(e, t.entry!) && !this.versions(t.key).some((u) => u.undo === t && hasSeen(e, u.entry!)));
+        all = this.#touching(g, waited);
+        for (const v of all) if (counts(v)) touches.add(v);
+      }
       // (what they deleted before is still in it, if someone changed that)
       if (g.kind === 'folder') for (const h of this.#groups) if (h.ord < g.ord && h.contested && h.kind === 'folder' && hasSeen(g.entry, h.entry) && h.of.some((v) => v.over.some((o) => o.value !== null && g.d.ids.includes(placeOf(o.value).up)))) for (const v of h.touches) if (apart(v.entry, g.entry)) touches.add(v);
       g.touches = [...touches].sort((a, b) => a.ord - b.ord);
@@ -355,30 +362,16 @@ export class State {
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
     return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && x.value !== null && replaces(x, was) && !hasSeen(x.entry, v.entry!));
   }
-  /**
-   * Whether the comment of a resolved thread stays with it although someone answered: opening it
-   * puts the comment back in its place, which must be as it was. Not when it wasn't there, was
-   * taken back, taken off or flagged again, or what it was in was deleted (by who did not know it was open).
-   */
-  #staysPut(g: Group, v: Ver, touches: ReadonlySet<Ver>, none: ReadonlySet<Ver>, counts: (x: Ver) => boolean): boolean {
-    if (v.value === null || !flagIn(v.value)) return false;
-    const at = flagOf(v.reg.item), was = g.with.find((x) => x.key === at), { owner } = regOf(at)!;
-    if (!was?.over.some((o) => o.value !== null && !none.has(o))) return true;
-    const knew = (e: Entry): boolean => hasSeen(e, g.entry) && [...touches].some((x) => hasSeen(e, x.entry!));
-    // (changed there by someone who had it before them, or put away knowing it was open)
-    const from = (x: Ver): boolean => (x.value !== null || knew(x.entry!)) && x.over.some((o) => was.over.includes(o) || (o !== was && !!o.entry && !none.has(o) && from(o)));
-    return this.versions(at).some((x) => x !== was && !!x.entry && !x.undo && counts(x) && !replaces(was, x) && !from(x))
-      || this.#groups.some((h) => h.kind === 'folder' && h.d.ids.includes(owner) && !knew(h.entry));
-  }
-  #touching(g: Group): Iterable<Ver> {
+  /** What was changed in what a deletion was of by who had not seen it (or `also` did: had it all the same). */
+  #touching(g: Group, also: (e: Entry) => boolean = () => false): Ver[] {
     const out = new Set<Ver>(), ids = new Set(g.d.ids), of = new Set(g.of.map((v) => v.key));
     // (it was taken back, and that was too: then it is deleted again, for those who had not seen that either)
     let again: Entry | null = null;
     for (const d of g.of) for (const v of this.versions(d.key)) if (v.undo && v.ord > d.ord && (v.undo.undo === d || (!v.undo.undo && replaces(v.undo, d))) && (!again || v.entry!.n > again.n)) again = v.entry;
-    const unseen = (e: Entry | null): boolean => apart(e, g.entry) || apart(e, again);
+    const unseen = (e: Entry | null): boolean => apart(e, g.entry) || apart(e, again) || (!!e && also(e));
     // (taking back that something was taken out puts it there, as typing it does)
     const puts = (v: Ver): boolean => !!v.undo && !v.undo.undo && v.undo.value === null && v.undo.entry !== g.entry && v.reg.type !== 'in';
-    const look = (key: string, also: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && unseen(v.entry) && (v.undo ? puts(v) && v.undo.over.some((o) => o.value !== null && also(o)) : also(v))) out.add(v); };
+    const look = (key: string, which: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && unseen(v.entry) && (v.undo ? puts(v) && v.undo.over.some((o) => o.value !== null && which(o)) : which(v))) out.add(v); };
     for (const v of g.with) if (v.reg.type !== 'pos') look(v.key, (x) => x.value !== null);
     if (g.kind === 'folder') {
       for (const id of ids) for (const key of this.owned(id)) {
@@ -391,8 +384,7 @@ export class State {
       for (const id of ids) for (const v of this.#inside.get(id) ?? []) if (unseen(v.entry)) out.add(v);
     } else for (const v of g.of) {
       const { reg } = v, f = this.file(reg.file)!, p = f.parts.get(reg.item) ?? {};
-      if (g.kind === 'reopen') for (const k of p.reply ?? []) look(k, (x) => x.value !== null);
-      else if (g.kind === 'row') {
+      if (g.kind === 'row') {
         look(v.key, (x) => x.value !== null);
         for (const k of p.cell ?? []) { const c = regOf(k)!; if ((reg.type === 'row' ? c.part : c.col) === reg.part) look(k, (x) => !isBlank(x.value)); }
       } else {
@@ -518,8 +510,8 @@ export class View {
   isHidden(v: Ver): boolean { return this.#out.has(v); }
   /** Whether someone went back on it. */
   isTakenBack(v: Ver): boolean { return this.#back.has(v); }
-  /** A deletion that waits, of something that isn't there anyway (or of a comment that was answered): nothing to decide. */
-  isQuiet(g: Group): boolean { return g.kind === 'reopen' || !g.of.some((v) => this.has(v.reg)); }
+  /** A deletion that waits, of something that isn't there anyway: nothing to decide. */
+  isQuiet(g: Group): boolean { return !g.of.some((v) => this.has(v.reg)); }
   /** Whether what a deletion was of is there: its folder in the project, or its file. */
   has(r: Reg): boolean {
     if (r.owner && this.where(r.owner) !== 'live') return false;
@@ -553,12 +545,7 @@ export class View {
     if (r.type === 'in' && !all.some(isLive)) return all.find((v) => v.value !== null) ?? all[0];
     if (r.type === 'value' && kindAt(key) === 'quiet') return all.reduce((a, b) => (num(b) > num(a) ? b : a));
     if (r.type === 'resolved') { const own = this.#mine(all); if (own?.value === null) return own; }
-    if (FIRST.has(r.type)) {
-      const v = all.find((x) => x.value !== null);
-      // (of two who resolved one comment, the one that nobody answered)
-      if (r.type === 'resolved' && v?.group?.answered) { const flag = flagIn(v.value!), other = all.find((x) => x.value !== null && !x.group?.answered && flagIn(x.value) === flag); if (other) return other; }
-      return v ?? all[0];
-    }
+    if (FIRST.has(r.type)) return all.find((v) => v.value !== null) ?? all[0];
     return this.#mine(all) ?? all[0];
   }
   #mine(l: readonly Ver[]): Ver | undefined { return this.who === null ? undefined : l.filter((v) => v.entry?.who === this.who).at(-1); }
@@ -919,7 +906,7 @@ function conflictsOf(s: State): Conflict[] {
     push({ id: `${m.pairs[0]}|${m.list}|order`, kind: 'order', key: m.list, ...origin(m.v), base: ids && JSON.stringify(ids), other: JSON.stringify(theirs.get(spaceName(m.ids[0], m.list === TREE ? placeOf(s.view(m.v.entry?.who ?? null).shown(`${m.ids[0]}@in`)?.value ?? ':|').list : ownerOf(m.list))) ?? m.ids), ids: m.ids, accept: m.accept, reject: m.reject }, at[0].ord);
   }
   for (const g of s.groups) {
-    if (!g.contested || g.kind === 'reopen') continue;
+    if (!g.contested) continue;
     if (g.kind === 'row') {
       const d = g.of[0], there = keptIn(g);
       if (!there || all.isTakenBack(d) || all.val(d.reg.item) !== '@rows' || (d.reg.owner && all.where(d.reg.owner) === 'gone') || all.form(d.reg.file) === null) continue;
@@ -1030,6 +1017,15 @@ function checksOf(s: State, all: View, push: (c: Omit<Conflict, 'state' | 'decis
     if (!pairs.length) continue;
     const last = [m.origin, ...vers].reduce((a, b) => (b.ord > a.ord ? b : a));
     push({ id: `${id}|${hashText(stable(pairs))}|check`, kind: 'check', key: `${id}:structure.*`, ...origin(last), base: null, other: null, ids: [id], accept: [], reject: [], pairs }, last.ord);
+  }
+  // comments that were answered by someone who did not know that they were resolved
+  for (const [item, parts] of s.file(':chemweave-flags.json')?.parts ?? []) {
+    const closed = all.val(item) === '@thread' ? all.shown(`${item}@resolved`) : undefined;
+    if (!closed?.value || !closed.entry) continue;
+    const got = (parts.reply ?? []).flatMap((k) => { const v = all.shown(k); return v?.value && apart(v.entry, closed.entry) && !done.has(`${idOf(closed)}|${k} ${idOf(v)}`) ? [v] : []; });
+    if (!got.length) continue;
+    const pairs = got.map((v): [string, string] => [idOf(closed), `${v.key} ${idOf(v)}`]), last = [closed, ...got].reduce((a, b) => (b.ord > a.ord ? b : a));
+    push({ id: `${item}|${hashText(stable(pairs))}|check`, kind: 'check', key: item, ...origin(last), base: null, other: null, accept: [], reject: [], pairs }, last.ord);
   }
 }
 /** The registers of a compound's data that goes with its structure. */

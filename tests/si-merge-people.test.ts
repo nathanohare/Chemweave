@@ -137,15 +137,13 @@ describe('the conflict table', () => {
     merges((p) => p.json('project.json', (o) => { o.paste_dpi = 600; }), (p) => p.json('project.json', (o) => { o.title = 'T'; o.saved_by_version = '9'; }), (f) => expect(JSON.parse(dec(f.get('project.json')))).toMatchObject({ title: 'T', paste_dpi: 600, saved_by_version: '9', hrms_tolerance_ppm: 5 }));
     conflicts((p) => p.json('project.json', (o) => { o.title = '1'; }), (p) => p.json('project.json', (o) => { o.title = '2'; }), 'value', (f) => JSON.parse(dec(f.get('project.json'))).title, '1', '2');
   });
-  it('comments: every reply, and one made while the thread was resolved opens it again', () => {
+  it('comments: every reply', () => {
     const file = 'chemweave-flags.json', anchor = `c:${C}/yield`, flag = { comment: 'Check', by: 'X', at: '1' };
     const p0 = new Person('x', fixture());
     p0.compound(C, (o) => { o.flags = { yield: flag }; }); p0.files.set(file, enc(JSON.stringify({ version: 1, threads: { [anchor]: { replies: [{ text: '0', by: 'X', at: '0' }] } }, notes: {} }, null, 2) + '\n'));
     const reply = (t: string) => (p: Person) => p.json(file, (o) => { o.threads[anchor].replies.push({ text: t, by: t, at: t }); });
-    const resolve = (p: Person) => p.json(file, (o) => { o.threads[anchor].resolved = { by: 'Y', at: '2', flag }; }).compound(C, (o) => { delete o.flags.yield; });
     const thread = (f: Files) => JSON.parse(dec(f.get(file))).threads[anchor];
     merges(reply('1'), reply('2'), (f) => expect(thread(f).replies).toHaveLength(3), p0.files);
-    merges(reply('1'), resolve, (f) => { expect(thread(f).resolved).toBeUndefined(); expect(read(f, C).flags.yield).toEqual(flag); }, p0.files);
   });
 });
 

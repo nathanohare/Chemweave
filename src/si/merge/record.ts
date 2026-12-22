@@ -220,10 +220,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     keys.forEach((k, i) => { if (view.val(k) !== t.replies[i]) w.write(k, t.replies[i]); });
     for (const k of had) if (!keys.includes(k)) w.write(k, null);
     arrange(`${item}@y`, had, keys, (k) => refOf(view.shown(`${k}@pos`)), (k, ref, at) => w.write(`${k}@pos`, ref, { at }));
-    for (const part of ['resolved', 'rest'] as const) if (view.val(`${item}@${part}`) !== t[part]) {
-      w.write(`${item}@${part}`, t[part]);
-      if (part === 'resolved' && t.resolved !== null) w.deletions.push({ of: [`${item}@resolved`], with: [], ids: [] });
-    }
+    for (const part of ['resolved', 'rest'] as const) if (view.val(`${item}@${part}`) !== t[part]) w.write(`${item}@${part}`, t[part]);
   };
   const table = (item: string, t: string): void => {
     const g = gridOf(t)!, cur = view.grid(item);
@@ -363,7 +360,7 @@ function together(w: Writer, now: Items, view: View, gone: ReadonlySet<string>, 
   for (const { files, entry } of groups) w.deletions.push({ of: files.map((f) => `${f}@file`), with: [...(entry ? inEntry.get(entry)! : []), ...files.flatMap((f) => naming(w, view, f, (c) => c.after === null))], ids: [] });
   // (still waiting, as what they deleted of it before does)
   for (const d of w.deletions) if (d.of.some((k) => { const v = view.shown(k); return !!v?.group?.contested && v.group.entry.who === view.who; })) d.waits = true;
-  // a thread, or its being resolved, with the flag it is about
+  // a thread, with the flag it is about
   for (const d of w.deletions) {
     const r = regOf(d.of[0])!;
     if (!r.item.startsWith(':chemweave-flags.json#/threads/')) continue;
