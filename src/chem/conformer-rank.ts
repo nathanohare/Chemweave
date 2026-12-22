@@ -3,6 +3,7 @@
 // model3d-build.ts (which loads OpenChemLib) so the window and xTB code can use them cheaply.
 
 import type { Conformer } from './model3d-build';
+import { cross, type V3 } from './axial';
 
 /** Conformer Search settings. */
 export interface SearchOptions {
@@ -199,9 +200,8 @@ export function symmetryOps(mol: Graph, xyz: number[]): SymmetryOp[] | null {
   place(0);
   if (over) return null;
 
-  const at = (i: number): number[] => [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]];
-  const sub = (p: number[], q: number[]) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-  const cross = (p: number[], q: number[]) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const at = (i: number): V3 => [xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]];
+  const sub = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
   const dot = (p: number[], q: number[]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   // the hand of three neighbours round a centre, and which side of a double bond (or, across an allene, which hand) two groups are
   const hand = (c: number, n: number[]) => { const [p, q, r] = n.map((x) => sub(at(x), at(c))); return dot(cross(p, q), r); };

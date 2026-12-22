@@ -317,6 +317,7 @@ describe('pairing the atoms of a condensation', () => {
   });
 
   // The alcohol's oxygen, not the acid's, ends up in the ester: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391.
+  // (no source needed: the two esters are drawn as input, the products of the reaction the test pairs)
   it.each([
     ['methanol', 'CO', 'COC(=O)c1ccccc1', 11],
     ['ethanol', 'CCO', 'CCOC(=O)c1ccccc1', 12],
