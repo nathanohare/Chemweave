@@ -329,8 +329,18 @@ describe('drawing the set', () => {
     expect(signed(acyl(7, 0, 6))).toEqual(['1+', '2−']);
     expect(signed(acyl(8, 0, 6))).toEqual(['1+', '2−']);
     expect(signed(acyl(8, -1, 6))).toEqual(['2−', '3−']);
-    // a cation's + is really shared: both ends of a protonated imine keep it
-    expect(signed(build([[0, 0], [C30, 0.5, 7, { charge: 1 }], [2 * C30, 0]], [[0, 1, 2], [1, 2]]))).toEqual(['0+', '1+']);
+    // a cation's N and O stay the negative end too (guanidinium's C +0.26 and each N −0.22, an oxocarbenium ion's C +0.23 and
+    // O −0.08: GFN2-xTB charges, tblite 0.4, on MMFF geometries)
+    expect(signed(build([[0, 0], [C30, 0.5, 7, { charge: 1 }], [2 * C30, 0]], [[0, 1, 2], [1, 2]]))).toEqual(['0+', '1−']);
+    expect(signed(build([[0, 0], [-C30, 0.5, 7], [C30, 0.5, 7], [0, -1, 7, { charge: 1 }]], [[0, 1], [0, 2], [0, 3, 2]]))).toEqual(['0+', '1−', '2−', '3−']);
+    expect(signed(build([[0, 0], [1, 0], [2, 0, 8, { charge: 1 }]], [[0, 1], [1, 2, 3]]))).toEqual(['1+', '2−']);
+    // a cation of carbon alone is δ+ at both ends
+    expect(signed(build([[0, 0], [C30, 0.5], [2 * C30, 0, 6, { charge: 1 }]], [[0, 1, 2], [1, 2]]))).toEqual(['0+', '2+']);
+    // phenol and phenoxide: ortho and para δ−, the carbons between them δ+ (P. H. Scudder, Electron Flow in Organic Chemistry,
+    // 2nd ed., 2013: a donor puts its electrons ortho and para)
+    const ring = (charge: number) => build([[0, 1], [C30, 0.5], [C30, -0.5], [0, -1], [-C30, -0.5], [-C30, 0.5], [0, 2, 8, { charge }]], [[0, 1, 2], [1, 2], [2, 3, 2], [3, 4], [4, 5, 2], [5, 0], [0, 6]]);
+    expect(signed(ring(0))).toEqual(['0+', '1−', '2+', '3−', '4+', '5−']);
+    expect(signed(ring(-1))).toEqual(['0+', '1−', '2+', '3−', '4+', '5−', '6−']);
   });
 
   /** For each dashed line of a hybrid, which way it lies from its bond: the angle on the page, in whole degrees. */
