@@ -17,6 +17,7 @@ import { moveUnit, units, type Unit } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import { scaleOwnWidths } from '../style';
+import { scalePara, scaleSpacing } from '../io/fit-drawing';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
@@ -176,7 +177,9 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
       ...(scaled ? {
         ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}), ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}), ...(c.width !== undefined ? { width: c.width * k } : {}),
         // text as big as the window shows it (text without a size of its own follows the style's)
-        runs: c.runs.map((r) => (r.size !== undefined ? { ...r, size: r.size * k } : base !== undefined ? { ...r, size: base * k } : r)),
+        runs: c.runs.map((r) => ({ ...r, ...(r.size !== undefined ? { size: r.size * k } : base !== undefined ? { size: base * k } : {}), ...scaleSpacing(r, k) })),
+        // (its spacing, indents and tab stops, and the room between its columns, too)
+        ...(c.paras ? { paras: c.paras.map((p) => scalePara(p, k)) } : {}), ...(c.colGap !== undefined ? { colGap: c.colGap * k } : {}),
       } : {}),
     });
   }
@@ -196,11 +199,12 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
       x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
       ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
       ...(scaled && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
-      ...(scaled && s.text ? { text: { ...s.text, runs: s.text.runs.map((r) => ({ ...r, size: (r.size ?? shapeText) * k })) } } : {}),
+      ...(scaled && s.text ? { text: { ...s.text, runs: s.text.runs.map((r) => ({ ...r, size: (r.size ?? shapeText) * k, ...scaleSpacing(r, k) })), ...(s.text.paras ? { paras: s.text.paras.map((p) => scalePara(p, k)) } : {}) } } : {}),
       // (a rounded corner and a shadow as big as the window shows them)
       ...(scaled && s.radius !== undefined ? { radius: s.radius * k } : {}),
       ...(scaled && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
       ...(scaled && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
+      ...(scaled && s.repeatLook?.size !== undefined ? { repeatLook: { ...s.repeatLook, size: s.repeatLook.size * k } } : {}),
       ...(scaled && s.table ? { table: scaleTable(s.table, k) } : {}),
     });
   }
@@ -208,11 +212,11 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
 
 /** A table as big as the window shows it, by k: its columns, lines and the size of its text. */
 function scaleTable(t: TableData, k: number): TableData {
-  const runs = (rs: TextRun[]): TextRun[] => rs.map((r) => (r.size !== undefined ? { ...r, size: r.size * k } : r));
+  const runs = (rs: TextRun[]): TextRun[] => rs.map((r) => ({ ...r, ...(r.size !== undefined ? { size: r.size * k } : {}), ...scaleSpacing(r, k) }));
   const g = scaleTableGeometry(t, k);
   return {
     ...g,
-    rows: g.rows.map((row) => row.map((c) => ({ ...c, runs: runs(c.runs) }))),
+    rows: g.rows.map((row) => row.map((c) => ({ ...c, runs: runs(c.runs), ...(c.paras ? { paras: c.paras.map((p) => scalePara(p, k)) } : {}) }))),
     ...(t.size !== undefined ? { size: t.size * k } : {}),
     ...(t.title ? { title: runs(t.title) } : {}),
     ...(t.notes ? { notes: runs(t.notes) } : {}),

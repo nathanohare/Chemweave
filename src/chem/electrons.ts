@@ -233,6 +233,11 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
         if (h && h[1] && !(Number(h[1]) >= 1)) return null;
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
+    } else if (n === 1) {
+      // (one group in brackets is the same ligand as without them: Pd(CH2) a methylidene, as PdCH2 is. Several,
+      // as in Pd(CH2)4, may be the chain of a ring closed on the metal: left one bond each)
+      const chain = chainGroupAt(name);
+      if (chain?.name === name) order = chain.order;
     }
     // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
     // than one entry each for a typed count of millions; a count of 0, as in PdCl0, is no formula either,

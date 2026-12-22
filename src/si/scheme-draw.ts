@@ -152,7 +152,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   };
   // (a repeat bracket's n or number, by its lower end, is part of what it takes up)
   const shapeRoom = (sh: Shape): Rect => {
-    const b = paintedBox(sh);
+    const b = paintedBox(sh, doc.style.lineWidth);
     if (sh.kind !== 'bracket' || !sh.repeat) return b;
     const size = repeatSize(sh), w = arialWidth(sh.repeat, size), p = repeatLabelPlace(sh, size, w);
     return unionRect(b, { x1: p.x, y1: p.y - 0.72 * size, x2: p.x + w, y2: p.y + 0.21 * size });
