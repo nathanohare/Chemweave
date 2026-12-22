@@ -22,7 +22,7 @@ import { layoutText, ASCENT, FONT_STACK, PPT_SINGLE, type Measure } from '../tex
 import { fitParas, lineGroups, listInfo, autoNumLabel, splitParagraphs } from '../text/paragraphs';
 import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
-import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute } from '../objects';
+import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute, isElbow } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
 import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
@@ -2065,9 +2065,9 @@ class Writer {
     const sp = connectorSpPr(r, lw, this.clr);
     const { ln } = sp;
     let { frame, geom, curved } = sp;
-    let name = curved ? `${r.elbow ? 'Elbow Connector' : 'Curved Arrow'} ${id - 1}` : `Straight Arrow Connector ${id - 1}`;
+    let name = curved ? `${isElbow(r) ? 'Elbow Connector' : 'Curved Arrow'} ${id - 1}` : `Straight Arrow Connector ${id - 1}`;
     // an elbow as PowerPoint's bent connector (bentConnector2 to 5) when its route is one
-    const bent = r.elbow ? bentConnector(elbowRoute(r)) : null;
+    const bent = isElbow(r) ? bentConnector(elbowRoute(r)) : null;
     if (bent) { frame = bent.frame; geom = bent.geom; curved = false; name = `Elbow Connector ${id - 1}`; }
     // (its own name, where it was given one)
     if (typeof r.name === 'string' && r.name.trim()) name = r.name.trim();
@@ -2530,12 +2530,12 @@ export function savedTableLook(t: TableData): string {
  * them; `curved` when it is drawn along its path (a curve or an elbow) as a shape, not a connector.
  */
 export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): { frame: string; geom: string; ln: string; curved: boolean } {
-  const curved = !r.elbow && !!r.sweep;
-  const pts = r.elbow ? elbowRoute(r) : curved ? arrowPoints(r, 32) : [r.tail, r.head];
+  const curved = !isElbow(r) && !!r.sweep;
+  const pts = isElbow(r) ? elbowRoute(r) : curved ? arrowPoints(r, 32) : [r.tail, r.head];
   const b = boxOf(pts);
   const w = Math.max(b.x2 - b.x1, 0), h = Math.max(b.y2 - b.y1, 0);
   let geom: string, frame: string;
-  if (r.elbow || curved) {
+  if (isElbow(r) || curved) {
     const steps = pts.map((p, i) => [i ? 'L' : 'M', p.x - b.x1, p.y - b.y1] as GeoStep);
     geom = `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>${geoPath(steps, Math.max(w, 0.01), Math.max(h, 0.01), ' fill="none"')}</a:pathLst></a:custGeom>`;
     frame = xfrm(b);
@@ -2549,7 +2549,7 @@ export function connectorSpPr(r: Arrow, lw: number, clr: ColourXml = srgbXml): {
   const headEnd = end(r.tailStyle), tailEnd = end(r.headStyle);
   const ln = `<a:ln w="${emu(r.line === 'bold' ? width * 2.5 : width)}"><a:solidFill>${clr(r.color ?? '#000000')}</a:solidFill>${r.line === 'dashed' ? '<a:prstDash val="dash"/>' : ''}<a:miter lim="800000"/>` +
     `${headEnd ? `<a:headEnd type="${headEnd}"/>` : ''}${tailEnd ? `<a:tailEnd type="${tailEnd}"/>` : ''}</a:ln>`;
-  return { frame, geom, ln, curved: curved || !!r.elbow };
+  return { frame, geom, ln, curved: curved || isElbow(r) };
 }
 
 /** A library shape's outline `w` × `h` points big: PowerPoint's preset when it has one, else a custom shape with these outlines (as PowerPoint and Word both write them). */

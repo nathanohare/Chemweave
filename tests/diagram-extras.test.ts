@@ -9,7 +9,7 @@ import { POINTS } from '../src/editor/arrange';
 import { geoDef, HEX_CELL, sectorBox, sectorId } from '../src/design/geo';
 import { axisMarks, parseTaskLine, placeOnAxis } from '../src/design/timescale';
 import {
-  applyDiagramStructures, cleanDiagram, diagramContents, diagramParts, laneSplit, newDiagram, putDiagram,
+  applyDiagramStructures, cleanDiagram, diagramContents, diagramParts, heldLines, laneSplit, newDiagram, putDiagram,
   readDiagramStructures, refitDiagramStructures, refitDiagrams, renderDiagramDoc, textFromShapes,
 } from '../src/design/diagrams';
 
@@ -76,22 +76,22 @@ describe('swimlane flowchart', () => {
 
   it('puts each step in its lane, left to right, joined by glued arrows that bend between lanes', () => {
     const { shapes, lines } = diagramParts(newDiagram('swimlane', 'Me: Start\nMe: Weigh\nNMR: Clean?\nMe: End'));
-    const steps = shapes.filter((s) => s.name);
+    const steps = shapes.filter((s) => heldLines(s));
     expect(steps.map(said)).toEqual(['Start', 'Weigh', 'Clean?', 'End']);
     expect(steps.map((s) => s.geo)).toEqual(['fcTerminator', 'roundRect', 'fcDecision', 'fcTerminator']);
     const xs = steps.map((s) => middle(s).x);
     expect(xs).toEqual([...xs].sort((a, b) => a - b));
     expect(middle(steps[0]).y).toBeCloseTo(middle(steps[1]).y, 6);
     expect(middle(steps[2]).y).toBeGreaterThan(middle(steps[1]).y);
-    expect(shapes.filter((s) => !s.name && said(s)).map(said)).toEqual(['Me', 'NMR']);
+    expect(shapes.filter((s) => !heldLines(s) && said(s)).map(said)).toEqual(['Me', 'NMR']);
     expect(lines.map((l) => [l.headStyle, !!l.from, !!l.to, !!l.elbow])).toEqual([['full', true, true, false], ['full', true, true, true], ['full', true, true, true]]);
   });
 
   it('keeps lanes in the order first named, and makes one unnamed lane when none is', () => {
     const named = diagramParts(newDiagram('swimlane', 'A: x\nC:\nB: y\nC: z')).shapes;
-    expect(named.filter((s) => !s.name && said(s)).map(said)).toEqual(['A', 'C', 'B']);
+    expect(named.filter((s) => !heldLines(s) && said(s)).map(said)).toEqual(['A', 'C', 'B']);
     const plain = diagramParts(newDiagram('swimlane', 'x\ny\nz'));
-    expect(plain.shapes.filter((s) => !s.name && said(s))).toEqual([]);
+    expect(plain.shapes.filter((s) => !heldLines(s) && said(s))).toEqual([]);
     expect(plain.lines.some((l) => l.elbow)).toBe(false);
   });
 
@@ -116,7 +116,7 @@ describe('Gantt chart', () => {
     expect((bars[0].x2 - bars[0].x1) / (bars[1].x2 - bars[1].x1)).toBeCloseTo(90 / 61, 1);
     expect(bars[1].x1).toBeGreaterThan(bars[0].x1);
     expect(shapes.filter((s) => s.geo === 'diamond').length).toBe(1);
-    const marks = shapes.filter((s) => !s.name && said(s)).map(said);
+    const marks = shapes.filter((s) => !heldLines(s) && said(s)).map(said);
     expect(marks[0]).toBe('Jan 2026');
     expect(lines.length).toBe(marks.length);
   });
