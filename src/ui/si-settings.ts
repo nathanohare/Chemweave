@@ -31,6 +31,8 @@ export interface SiSettingsHost {
   chooseDrawingStyle(current: DocStyle, note: string): Promise<DocStyle | null>;
   /** The project's dictionary.txt was changed (the text boxes are checked again). */
   dictionaryChanged(): void;
+  /** Something to tell the person once a window is saved. */
+  say?(text: string): void;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
@@ -372,7 +374,10 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     { name: 'tolC', label: 'Match ¹³C within', value: tolC.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, step: 0.05, help: `Default ${DEFAULT_TOLERANCES[1].toFixed(3)} ppm.` },
   ], { ok: 'Save', body, note: 'A ¹H peak reported as a singlet, or any ¹³C peak, at one of these shifts (in the same solvent) gets a “check it isn’t a solvent or impurity peak” warning. The built-in values are from “NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist”, Organometallics 2010, 29, 2176. Uncheck a row to stop checking it; edit, add or remove rows. Changes apply to this project only.' });
   if (!got || p.readOnly) return;
-  const table2 = rows().map((tr) => impurityRowFrom(...cells(tr))).filter((r): r is ImpurityRow => !!r);
+  const typed = rows().map((tr) => ({ cells: cells(tr), row: impurityRowFrom(...cells(tr)) }));
+  const table2 = typed.map((x) => x.row).filter((r): r is ImpurityRow => !!r);
+  // (a row added and left blank is no loss; one with something typed in it is said)
+  const lost = typed.filter((x) => !x.row && (x.cells[3].trim() || x.cells[4].trim())).map((x) => x.cells[3].trim() || x.cells[4].trim());
   await host.save(() => {
     storeImpurityTable(s, table2);
     const h = Number(got.tolH), c = Number(got.tolC);
@@ -380,6 +385,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     const ok = (t: string | undefined, n: number): boolean => !!t?.trim() && Number.isFinite(n) && n >= 0;
     storeImpurityTolerances(s, ok(got.tolH, h) ? h : tolH, ok(got.tolC, c) ? c : tolC);
   });
+  if (lost.length) host.say?.(`${lost.length === 1 ? 'A row was' : `${lost.length} rows were`} left out of NMR Impurities, because ${lost.length === 1 ? 'its shift is' : 'their shifts are'} not a number: ${lost.slice(0, 5).map((x) => `“${x.slice(0, 40)}”`).join(', ')}${lost.length > 5 ? '…' : ''}.`);
 }
 
 // ---------------------------------------------------------------- dictionary

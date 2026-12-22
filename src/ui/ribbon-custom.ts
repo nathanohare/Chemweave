@@ -4,9 +4,11 @@
 // the ribbons in the page are rearranged to match when the program starts and on each change.
 
 import { cutAt } from '../feedback';
+import { RETIRED_COMMANDS } from '../retired';
 import { commandIcon } from './command-icons';
-import { topMenuEntry } from './context-menu';
-import { cmdSel, cssEscape } from './escape';
+import { showContextMenu, topMenuEntry } from './context-menu';
+import { cssEscape } from './escape';
+import { buttonFor } from './command-button';
 
 /** What is changed in one ribbon. Groups are named "g:<name>" (the ribbon's) or "own:<id>" (yours). */
 export interface RibbonPrefs {
@@ -51,6 +53,10 @@ export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_I
 export const OWN_GROUP_MAX = 60;
 /** Said when a command is added to a group of your own that is full. */
 export const OWN_GROUP_FULL = `This group is full: it holds ${OWN_GROUP_MAX} commands at most. Take one out first, or make a New Group.`;
+/** The most commands added to one of the ribbon's own groups, on it (more are dropped when the settings are read, so none can be added past it). */
+export const ADDED_ITEMS_MAX = 60;
+/** Said when a command is added to one of the ribbon's own groups that takes no more. */
+export const ADDED_ITEMS_FULL = `This group is full: it takes ${ADDED_ITEMS_MAX} added commands at most. Take one out first, or make a New Group in the Customize window.`;
 /** Whether a group of your own holding `items` has room for one more command. */
 export const ownGroupRoom = (items: readonly string[]): boolean => items.length < OWN_GROUP_MAX;
 
@@ -63,6 +69,9 @@ const names = (v: unknown, ok: RegExp): Record<string, string> => {
   if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, t] of Object.entries(v as Record<string, unknown>)) if (ok.test(k) && typeof t === 'string' && t.trim()) out[k] = cutAt(t.trim(), 40);
   return out;
 };
+
+/** A group's added buttons, without commands taken out of the program (retired.ts). */
+const buttons = (v: unknown, max: number): string[] => strings(Array.isArray(v) ? v.filter((x) => !(typeof x === 'string' && x.startsWith('cmd:') && RETIRED_COMMANDS.has(x.slice(4)))) : v, ITEM, max);
 
 /** Ribbon settings read from the settings file, keeping only what makes sense. */
 export function parseRibbons(raw: unknown): RibbonsPrefs {
@@ -98,7 +107,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       for (const [id, g] of Object.entries(v.own as Record<string, unknown>)) {
         if (!/^[a-z0-9]{1,16}$/.test(id) || !g || typeof g !== 'object') continue;
         const { title, items } = g as Record<string, unknown>;
-        own[id] = { title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 40) : 'My Commands', items: strings(items, ITEM, OWN_GROUP_MAX) };
+        own[id] = { title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 40) : 'My Commands', items: buttons(items, OWN_GROUP_MAX) };
       }
       if (Object.keys(own).length) p.own = own;
     }
@@ -108,7 +117,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       const extra: Record<string, string[]> = {};
       for (const [g, list] of Object.entries(v.extra as Record<string, unknown>)) {
         if (!/^g:[\w-]{1,60}$/.test(g)) continue;
-        const items = strings(list, ITEM, 30);
+        const items = buttons(list, ADDED_ITEMS_MAX);
         if (items.length) extra[g] = items;
       }
       if (Object.keys(extra).length) p.extra = extra;
@@ -348,13 +357,10 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
  * (a copy in a group of your own, which has no data-cmd, included), else under a button for it
  * that is showing, else under the tabs of the ribbon showing. Null when no ribbon is showing.
  */
-export function dropAnchorFor(cmd: string, pressed: Element | null, also = ''): HTMLElement | null {
-  const shows = (x: Element | null): x is HTMLElement => x instanceof HTMLElement && x.isConnected && !!x.offsetParent;
-  // (`also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
-  const sel = `${cmdSel(cmd)}, [data-own-cmd="${cssEscape(cmd)}"]${also ? `, ${also}` : ''}`;
-  if (shows(pressed) && pressed.matches(sel)) return pressed;
-  const b = [...document.querySelectorAll<HTMLElement>(sel)].find(shows);
-  return b ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find(shows) ?? null;
+export function dropAnchorFor(cmd: string, pressed?: Element | null, also = ''): HTMLElement | null {
+  // (`pressed`: the button pressed last when not given; `also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
+  return buttonFor(cmd, { pressed, also })
+    ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find((x) => x.isConnected && !!x.offsetParent) ?? null;
 }
 
 /** A group of your own, as the ribbon shows it: its buttons in columns of three, its name under them. */
@@ -476,4 +482,26 @@ function menuTick(cmd: string): boolean | null {
   const b = document.querySelector(`.menu-wrap [data-cmd="${cssEscape(cmd)}"]`);
   const role = b?.getAttribute('role');
   return role === 'menuitemcheckbox' || role === 'menuitemradio' ? b!.getAttribute('aria-checked') === 'true' : null;
+}
+
+/**
+ * A right-click that is for the ribbon itself (its tabs, a group's name): not one on a file tab or the
+ * Quick Access Toolbar, which sit in the ribbon's row of tabs with menus of their own. (Told by where
+ * it is, not by defaultPrevented: the desktop app sets that on every right-click, leaveOutWebviewMenu.)
+ */
+export function ribbonMenuWanted(e: MouseEvent): boolean {
+  const t = e.target as Element;
+  return !!t.closest('.rb-tabs, .rb-label, .rb-fold-btn') && !t.closest('.tab-strip .tab, .quick-bar');
+}
+
+/** Right-clicking a ribbon's tabs, or a group's name, shows the menu that customizes or collapses the ribbon. */
+export function ribbonContextMenu(el: HTMLElement, h: { collapsed(): boolean; key(cmd: string): string | undefined; customize(): void; run(cmd: string): void }): void {
+  el.addEventListener('contextmenu', (e) => {
+    if (!ribbonMenuWanted(e)) return;
+    e.preventDefault();
+    showContextMenu(e.clientX, e.clientY, [
+      { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
+      { cmd: 'collapse-ribbon', label: h.collapsed() ? 'Show the Whole Ribbon' : 'Collapse the Ribbon' },
+    ], { key: (c) => h.key(c), run: (c) => (c === 'customize-ribbon' ? h.customize() : h.run(c)) });
+  });
 }

@@ -6,6 +6,9 @@
 // top-left cell. Whatever else a cell or table holds is kept as it is. Nothing here is user
 // interface, so it is tested directly (tests/si-tables.test.ts).
 
+import type { SiFolder } from './folder';
+import { safeFilename } from './ids';
+import { parsePyJson } from './pyjson';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
 import { writeMarkup } from './markup';
@@ -32,7 +35,66 @@ export interface Span { r: number; c: number; rows: number; cols: number }
 /** Is a value read from a file an object (not a list)? */
 export const isJsonObject = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const dict = (v: unknown): Json => (isJsonObject(v) ? v : {});
+/** What `o` itself holds under an id from a text (undefined for "__proto__" or "constructor", which every object has). */
+export const ownValue = (o: Json, id: string): unknown => (Object.hasOwn(o, id) ? o[id] : undefined);
 const num = (v: unknown, d: number): number => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? n : d; };
+
+/** Where a new table's file goes, from the project folder (an owner's tables/<id>.json, its name one every system can make). */
+const tablePath = (ownerFolder: string, id: string): string => [ownerFolder, 'tables', `${safeFilename(id)}.json`].filter(Boolean).join('/');
+
+/** The most files looked at for one table's, among those whose IDs give one name. */
+const MOST_ALIKE = 50;
+
+/**
+ * Where a table's file is: every reader and writer of one asks here. An ID typed by hand that is
+ * no file name (CON, "t.") is kept under a changed one (con_.json), which can be another table's
+ * too ("con_"): a file that says it is another's, by an ID kept under that same name, is passed
+ * over for the next name (con_~2.json), so no table is read as another or written over it. Its own
+ * file is looked for under every such name before a free one is given: the one before it may have
+ * been deleted since. One made elsewhere, or by an earlier version, may be under the ID itself:
+ * that file is the table's own.
+ */
+export async function tableFile(folder: Pick<SiFolder, 'exists' | 'readText' | 'entries'>, ownerFolder: string, id: string): Promise<string> {
+  const path = tablePath(ownerFolder, id);
+  const raw = [ownerFolder, 'tables', `${id}.json`].filter(Boolean).join('/');
+  /** Whose a file there is: this table's, another's, one that can't be read, or no table's yet (it isn't there). */
+  const whose = async (at: string): Promise<'own' | 'other' | 'unread' | 'free'> => {
+    let of: unknown;
+    try {
+      const text = await folder.readText(at);
+      if (text === null) return 'free';
+      of = dict(parsePyJson(text)).id;
+    } catch { return 'unread'; /* (locked or damaged: whose it is can't be told) */ }
+    if (of === id) return 'own';
+    // (under its own ID a table is this one whatever ID the file says, as in one copied by hand,
+    // unless that ID is the one that is kept under this name)
+    // (only there, not under the next names, which are given to one that says it is this table's)
+    return at === path && raw === path && !(typeof of === 'string' && tablePath(ownerFolder, of) === path) ? 'own' : 'other';
+  };
+  const first = await whose(path);
+  if (first === 'own') return path;
+  // (not one whose ID has a slash that leaves nothing between: "/t" would find the file of "t")
+  if (raw !== path && !id.split(/[\\/]/).slice(0, -1).some((x) => /^\.{0,2}$/.test(x.trim())) && (await folder.exists(raw).catch(() => false))) return raw;
+  const stem = path.slice(0, -'.json'.length);
+  const there = new Set((await folder.entries(path.slice(0, path.lastIndexOf('/')))).map((e) => e.name.toLowerCase()));
+  // (a file that can't be read may be this table's: when none says it is, its reader says it can't be read, and nothing is made beside it)
+  let unread = first === 'unread' ? path : '', free = first === 'free' ? path : '';
+  for (let n = 2; n < MOST_ALIKE; n++) {
+    const at = `${stem}~${n}.json`;
+    const is = there.has(at.slice(at.lastIndexOf('/') + 1).toLowerCase()) ? await whose(at) : 'free';
+    if (is === 'own') return at;
+    if (is === 'unread') unread ||= at;
+    if (is === 'free') free ||= at;
+  }
+  if (unread || free) return unread || free;
+  throw new Error(`The table “${id.slice(0, 40)}” could not be given a file of its own: too many tables have IDs alike. Give it another ID.`);
+}
+
+/** The same, from the owner's folder, as a message names it ("tables/con_.json"). */
+export async function tableFileName(folder: Pick<SiFolder, 'exists' | 'readText' | 'entries'>, ownerFolder: string, id: string): Promise<string> {
+  const path = await tableFile(folder, ownerFolder, id);
+  return ownerFolder ? path.slice(ownerFolder.length + 1) : path;
+}
 
 /** A new table: `rows` × `cols` empty cells, the first row its header, every column centred. */
 export function newTable(id: string, rows = 3, cols = 3): Json {
@@ -200,7 +262,9 @@ export function merge(t: Json, b: Span): void {
   }
   const first = cellAt(t, b.r, b.c) ?? {};
   // (its look is the first cell's, with the lines of the block's bottom and right edges from the cells there)
-  const bottom = cellAt(t, b.r + b.rows - 1, b.c), right = cellAt(t, b.r, b.c + b.cols - 1);
+  // (a cell there a merged one covers: that merged one's, whose edge it is)
+  const showing = (r: number, c: number): Json | null => { const o = ownerOf(t, r, c); return o ? cellAt(t, o.r, o.c) : null; };
+  const bottom = showing(b.r + b.rows - 1, b.c), right = showing(b.r, b.c + b.cols - 1);
   const look = formatOn(first, ['top', 'left']) ?? {};
   const edges: Json = { ...dict(look.borders) };
   for (const [side, from] of [['bottom', b.rows > 1 ? bottom : first], ['right', b.cols > 1 ? right : first]] as const) {
@@ -259,6 +323,14 @@ export function footnotesOf(t: Json): string[] {
   return Array.isArray(t.footnotes) ? (t.footnotes as unknown[]).map((x) => (typeof x === 'string' ? x : '')) : [];
 }
 
+/** A paragraph without the spaces at its start and end. */
+function trimmed(p: Paragraph): Paragraph {
+  const runs = p.runs.map((r) => ({ ...r }));
+  while (runs.length && !(runs[0].text = runs[0].text.trimStart())) runs.shift();
+  while (runs.length && !(runs[runs.length - 1].text = runs[runs.length - 1].text.trimEnd())) runs.pop();
+  return { ...p, runs };
+}
+
 /**
  * Pasted cells (from Excel, Word or a sheet) as SI cells: their bold, italics, sub- and
  * superscripts kept, and their merges across and down (a cell a merge covers is null).
@@ -271,7 +343,8 @@ export function pastedCells(rows: { runs: { text: string; bold?: boolean; italic
       if (cell.covered) { out.push(null as unknown as Json); continue; }
       const runs: Run[] = cell.runs.map((x) => ({ text: x.text.replace(/\s*\n\s*/g, ' '), ...(x.bold ? { bold: true } : {}), ...(x.italic ? { italic: true } : {}), ...(x.underline ? { underline: true } : {}), ...(x.sub ? { valign: 'sub' as const } : x.sup ? { valign: 'super' as const } : {}) }));
       const p: Paragraph = { runs };
-      const text = writeMarkup([p]).trim();
+      // (its spaces at either end go before it is written: "  ## x" is text, which writeMarkup escapes only where a heading would start)
+      const text = writeMarkup([trimmed(p)]).trim();
       const span = Math.max(1, Math.round(cell.span ?? 1)), down = Math.max(1, Math.round(cell.rowSpan ?? 1));
       out.push({ text, ...(span > 1 ? { colspan: span } : {}), ...(down > 1 ? { rowspan: down } : {}) });
       // (the cells a span covers: marked covered where the paste gave them, else made here)

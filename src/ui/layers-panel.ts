@@ -171,11 +171,7 @@ export class LayersPanel {
     const key = `${doc.version}|${sel.join(',')}|${now ? JSON.stringify(now) : ''}`;
     if (key === this.key) return;
     this.key = key;
-    // a figure's own lines are part of it, not layers of their own
-    const parts = new Set<number>();
-    for (const x of doc.shapes.values()) for (const id of figureShapes(doc, x)) parts.add(id);
-    // ring fills, lone pairs and charges belong to their structures
-    const order = shapeOrder([...doc.shapes.values()].filter((x) => !parts.has(x.id) && !(this.pane && (x.kind === 'ring' || x.pin)))).reverse();
+    const order = this.shapeRows(doc);
     const picked = new Set(sel);
     const top = this.pane ? this.topRows(doc, now) : [];
     if (!order.length && !top.length) {
@@ -186,6 +182,15 @@ export class LayersPanel {
       return;
     }
     this.list.replaceChildren(...top, ...order.map((s, i) => this.row(s, i, order, picked)));
+  }
+
+  /** The pictures and shapes listed, front first. */
+  private shapeRows(doc: Doc): Shape[] {
+    // a figure's own lines are part of it, not layers of their own
+    const parts = new Set<number>();
+    for (const x of doc.shapes.values()) for (const id of figureShapes(doc, x)) parts.add(id);
+    // ring fills, lone pairs and charges belong to their structures
+    return shapeOrder([...doc.shapes.values()].filter((x) => !parts.has(x.id) && !(this.pane && (x.kind === 'ring' || x.pin)))).reverse();
   }
 
   /**
@@ -393,6 +398,7 @@ export class LayersPanel {
     e.preventDefault();
     // (the shapes' rows only: the Selection Pane's text, structure and arrow rows above them are not in `order`)
     const rows = [...this.list.querySelectorAll<HTMLElement>('.layer[data-id]')];
+    const at = this.shown, contents = this.doc?.contentsKey;
     const startY = e.clientY;
     let to = from;
     let moved = false;
@@ -418,6 +424,11 @@ export class LayersPanel {
       row.style.transform = '';
       // a drag the system cancelled (a touch gesture took over) is dropped, not carried out where it was last
       if (ev?.type === 'pointercancel' || !moved || to === from || to === from + 1) return;
+      // nor is one carried out on another drawing or slide brought up from the keyboard meanwhile (its
+      // objects may have the same numbers), or once the order is another (Bring Forward or Undo from the
+      // keyboard, an object added or gone): the drop's place is one in the order the drag began on
+      const now = this.doc;
+      if (at !== this.shown || !now || now.contentsKey !== contents || this.shapeRows(now).map((x) => x.id).join() !== order.map((x) => x.id).join()) { this.key = ''; this.refresh(); return; }
       const sel = this.hooks.selected();
       const ids = sel.includes(s.id) ? sel : [s.id];
       const next = reorderLayers(order.map((x) => x.id), ids, to);

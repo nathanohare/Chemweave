@@ -9,13 +9,14 @@
 // interprets chemistry; it is lines, text and a depth per element.
 
 import type { Atom, Bond, BondDisplay, DoublePos, Doc } from '../model';
+import { ownInk, type Ink } from '../chem/label-ink';
 import { labelSpec, type GlyphRun } from '../chem/labels';
 import { kindIn } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
 import type { Rect, Vec } from '../geom';
-import type { Renderer } from '../render/renderer';
+import { carbonCharge, type Renderer } from '../render/renderer';
 import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
 
 export type RGB = [number, number, number];
@@ -34,8 +35,11 @@ export interface MLabel {
   /** The element the bonds meet ("O" for OMe), or "" when it can't be told. */
   attach: string;
   glyphs: Glyph[];
-  /** Where bonds stop, relative to the atom, margin included. */
+  /** The room each run takes, relative to the atom, margin included. */
   boxes: Rect[];
+  /** The letters on the atom, relative to it: bonds stop `margin` short of them. */
+  ink: Ink[];
+  margin: number;
   color: RGB;
 }
 
@@ -317,6 +321,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const m = atomMargin(doc.style, a);
     const runs = lay.runs.filter((_, i) => i !== lay.charge);
     const boxes = lay.boxes.filter((_, i) => i !== lay.charge).map((b) => ({ x1: b.x1 - m, y1: b.y1 - m, x2: b.x2 + m, y2: b.y2 + m }));
+    const ink = ownInk(lay, m);
     // the glyph the bonds meet sits on the atom: the run across x = 0 on the label's own line
     const main = runs.length ? runs[0].dy : 0;
     let at = runs.findIndex((g) => Math.abs(g.dy - main) < 0.01 && g.dx <= 0.01 && g.dx + r.measure(g.text, g.size) >= -0.01);
@@ -326,19 +331,14 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), false, !!a.showCarbon);
     const canon = spec ? spec.tokens.map((t) => t.text + (t.count > 1 ? t.count : '')).join('') + (spec.hCount ? 'H' + (spec.hCount > 1 ? spec.hCount : '') : '') : shown;
     const head = spec?.tokens[0]?.text ?? '';
-    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, color };
+    label = { shown, canon, attach: ELEMENT.test(head) ? head : '', glyphs, boxes, ink, margin: m, color };
     if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
   } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
-    let sx = 0, sy = 0;
-    for (const n of doc.neighbors(a.id)) { const l = Math.hypot(n.x - a.x, n.y - a.y) || 1; sx += (n.x - a.x) / l; sy += (n.y - a.y) / l; }
-    const l = Math.hypot(sx, sy);
-    const away = l > 0.1 ? { x: -sx / l, y: -sy / l } : { x: 0.7, y: -0.7 };
-    chargeWay = away;
-    const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
-    const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
-    const w = r.measure(text, size);
-    charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
+    const { text, size, at } = carbonCharge(doc, a);
+    const out = { x: at.x - a.x, y: at.y - a.y }, l = Math.hypot(out.x, out.y) || 1;
+    chargeWay = { x: out.x / l, y: out.y / l };
+    charge = { value: a.charge, glyph: { text, dx: out.x - r.measure(text, size) / 2, dy: out.y + size * 0.35, size }, color };
   }
   // a radical-ion sign (•+, •−) keeps its dot in front of the sign: a sign that starts where a label
   // ends (at or past the right edge of the label's letters) has the dot start there and follows it

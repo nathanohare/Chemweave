@@ -471,7 +471,11 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const shown = vr.subs.some((x) => {
       if (x.at !== at || (faces.get(x.first) ?? 0) === 0) return false;
       const sb = doc.bonds.get(x.bond)!;
-      return (sb.order === 1 || (fromShape && !sb.faceGuessed)) && !outsideValence(sb);
+      // (on a chair or boat the shape shows the =O's face, which the depths keep, and a saved file
+      // wedges a single bond of the atom for it as for any centre, drawnDepthWedges: the ring bond's
+      // stereo bond, drawn for the flat ring, can read the other way at the shape's places, a boat's
+      // bow S-oxide; coordinators #1172)
+      return (sb.order === 1 || (fromShape && !sb.faceGuessed) || (view !== 'flat' && !sb.faceGuessed)) && !outsideValence(sb);
     });
     if (shown) { bonds.set(bid, { display: 'solid', a1: b.a1, a2: b.a2 }); redrawn.add(bid); }
   }
@@ -1114,6 +1118,54 @@ export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number,
 }
 
 /**
+ * A file's wedges that stand for plain bonds of rings drawn in perspective (`want`, by bond id, from
+ * their narrow end `a1`; written for other programs by drawnDepthWedges), put on a drawing read with
+ * those bonds plain: they stay plain where the drawing, as read, still shows that configuration (its
+ * depths back, or its chair's shape), and where a chair whose depths were dropped reads as its mirror
+ * image it gets the depths the wedges show; where neither can be done (the structure changed in
+ * another program, or fused rings whose depths the file doesn't keep), the file's wedge is drawn, so
+ * the configuration is not lost (#321 on #1148). A damaged structure the reading fails on keeps every wedge.
+ */
+export function keepShapeWedges(doc: Doc, want: ReadonlyMap<number, { display: BondDisplay; a1: number }>): void {
+  // (each structure once, by any of its atoms)
+  const byFrag = new Map<number, { atoms: Set<number>; want: Map<number, { display: BondDisplay; a1: number }> }>();
+  const home = new Map<number, number>();
+  for (const [id, w] of want) {
+    const bd = doc.bonds.get(id);
+    if (!bd) continue;
+    let key = home.get(bd.a1);
+    if (key === undefined) {
+      const f = doc.fragmentOf(bd.a1);
+      key = bd.a1;
+      for (const x of f) home.set(x, key);
+      byFrag.set(key, { atoms: f, want: new Map() });
+    }
+    byFrag.get(key)!.want.set(id, w);
+  }
+  for (const { atoms, want: here } of byFrag.values()) {
+    // (shown by its shape: a wedge from the shape at the same centre with the same handedness, on
+    // whichever of its bonds)
+    let shown = new Set<number>();
+    const read = () => {
+      const byCentre = new Map([...drawnDepthWedges(doc, atoms)].map(([id, g]) => [g.a1, { id, g }]));
+      return new Set([...here].filter(([id, w]) => {
+        const h = byCentre.get(w.a1);
+        return h && drawnHand(doc, w.a1, h.id, h.g.display === 'wedge') === drawnHand(doc, w.a1, id, w.display === 'wedge');
+      }).map(([id]) => id));
+    };
+    try {
+      shown = read();
+      if (shown.size < here.size) { depthsFromWedges(doc, atoms, here); shown = read(); }
+    } catch { shown = new Set(); }
+    for (const [id, w] of here) {
+      const bd = doc.bonds.get(id)!;
+      if (shown.has(id)) continue;
+      doc.updateBond(id, { display: w.display, ...(w.a1 === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
+    }
+  }
+}
+
+/**
  * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
  * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
  * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
@@ -1147,11 +1199,14 @@ export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { di
   };
   const unit = (p: { x: number; y: number }, q: { x: number; y: number }) => { const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
   const wedges = [...st.bonds.entries()].filter(([, w]) => w.display === 'wedge' || w.display === 'hashWedge').sort(([x], [y]) => x - y);
+  const choices: { c: number; opts: { bond: Bond; to: number; sign: number }[] }[] = [];
   for (const [bid, w] of wedges) {
     const c = w.a1;
     if (wedged.has(c)) continue;
     const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x));
-    if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
+    // (a centre with a double bond, a thiane S-oxide's S=O, as the engine reads one: wedged on one
+    // of its single bonds; coordinators #1172)
+    if (nbrs.length < 3 || nbrs.length > 4 || !centreBonds(nbrs)) continue;
     // (a centre the drawing already shows by a stereo bond of its own keeps only that one)
     if (nbrs.some((x) => stereoAnchor(doc, x) === c)) continue;
     const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
@@ -1162,22 +1217,70 @@ export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { di
     if (!want) continue;
     const here = doc.atoms.get(c)!;
     const flat = nbrs.map((x) => unit(here, doc.atoms.get(other(x))!));
-    let best: { bond: Bond; sign: number; size: number } | null = null;
+    const opts: { bond: Bond; to: number; sign: number; size: number }[] = [];
     nbrs.forEach((x, k) => {
-      if (x.display !== 'solid' || used.has(x.id)) return;
+      if (x.display !== 'solid' || x.order !== 1 || used.has(x.id)) return;
       for (const sign of [1, -1]) {
         const h = hand(flat.map((v, j) => [v[0], v[1], j === k ? sign : 0]));
-        if (h.sign === want && (!best || h.size > best.size)) best = { bond: x, sign, size: h.size };
+        if (h.sign === want) opts.push({ bond: x, to: other(x), sign, size: h.size });
       }
     });
-    const b = best as { bond: Bond; sign: number; size: number } | null;
-    if (!b) continue;
-    used.add(b.bond.id);
+    if (!opts.length) continue;
     wedged.add(c);
-    out.set(b.bond.id, { display: b.sign > 0 ? 'wedge' : 'hashWedge', a1: c, a2: other(b.bond) });
+    opts.sort(clearest);
+    choices.push({ c, opts });
   }
+  // (one wedge to a bond, tried as depthWedges tries them: a centre whose clearest bond an earlier
+  // one took gets another; coordinators #1172)
+  for (const [bid, w] of placeWedges(choices, used)) out.set(bid, w);
   return out;
 }
+
+/**
+ * The clearest bond to wedge first; two as clear as each other, but for the rounding of a saved
+ * file's coordinates, stay in their order, so a drawing saved again wedges the same bonds.
+ */
+const clearest = (u: { size: number }, w: { size: number }): number => (Math.abs(w.size - u.size) < 1e-3 ? 0 : w.size - u.size);
+
+/**
+ * One wedge to a bond for each centre (`choices`: its bonds, wedged or hashed, clearest first), no
+ * bond in `used`: the centres with fewest choices first, and where two would want one bond, the
+ * other ways tried (a cage's centres share their bonds: twistane); when none fits them all, as
+ * many as one at a time can.
+ */
+function placeWedges(choices: { c: number; opts: { bond: Bond; to: number; sign: number }[] }[], taken: ReadonlySet<number> = new Set()): Map<number, { display: BondDisplay; a1: number; a2: number }> {
+  const out = new Map<number, { display: BondDisplay; a1: number; a2: number }>();
+  const order = [...choices].sort((u, w) => u.opts.length - w.opts.length);
+  const used = new Set(taken);
+  const pick: ({ bond: Bond; to: number; sign: number } | null)[] = [];
+  let budget = 2000;
+  const place = (k: number): boolean => {
+    if (k === order.length) return true;
+    if (--budget < 0) return false;
+    for (const o of order[k].opts) {
+      if (used.has(o.bond.id)) continue;
+      used.add(o.bond.id);
+      pick[k] = o;
+      if (place(k + 1)) return true;
+      used.delete(o.bond.id);
+    }
+    return false;
+  };
+  if (!place(0)) {
+    used.clear();
+    for (const id of taken) used.add(id);
+    order.forEach((ch, k) => { pick[k] = ch.opts.find((o) => !used.has(o.bond.id)) ?? null; if (pick[k]) used.add(pick[k]!.bond.id); });
+  }
+  order.forEach((ch, k) => { const o = pick[k]; if (o) out.set(o.bond.id, { display: o.sign > 0 ? 'wedge' : 'hashWedge', a1: ch.c, a2: o.to }); });
+  return out;
+}
+
+/**
+ * Bonds a centre wedged for its ring's shape may have: single bonds, and at most one double bond
+ * (the S=O of a sulfoxide, the P=O of a phosphine oxide), the wedge going on a single one.
+ */
+const centreBonds = (nbrs: readonly Bond[]): boolean =>
+  nbrs.every((x) => x.order === 1 || x.order === 2) && nbrs.filter((x) => x.order === 2).length <= 1 && nbrs.some((x) => x.order === 1);
 
 /** Was this bond drawn wavy by a chair or boat (and is it still as it drew it)? */
 export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && !!b.shapeWavy;
@@ -1225,8 +1328,11 @@ function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null, flatRi
     const ca = doc.atoms.get(c)!;
     if (ca.xyz || ca.hDot) continue;
     const nbrs = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
-    if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
+    if (nbrs.length < 3 || nbrs.length > 4 || !centreBonds(nbrs)) continue;
     if (nbrs.some((x) => stereoAnchor(doc, x) === c) || nbrs.some((x) => lay?.bonds.has(x.id))) continue;
+    // (nor one whose group the chair or boat placed with no face given, an S=O whose sulfur was never
+    // drawn with a configuration: its place says nothing, Bond.faceGuessed)
+    if (nbrs.some((x) => x.faceGuessed)) continue;
     const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
     nbrs.sort((u, w) => other(u) - other(w));
     const p = at(c);
@@ -1250,39 +1356,17 @@ function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null, flatRi
     const flat = nbrs.map((x) => { const q = at(other(x)), dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; });
     const opts: { bond: Bond; to: number; sign: number; size: number }[] = [];
     nbrs.forEach((x, k) => {
-      if (x.display !== 'solid') return;
+      if (x.display !== 'solid' || x.order !== 1) return;
       for (const sign of [1, -1]) {
         const h = hand(flat.map((v, j) => [v[0], v[1], j === k ? sign : 0]));
         if (h.sign === want) opts.push({ bond: x, to: other(x), sign, size: h.size });
       }
     });
-    opts.sort((u, w) => w.size - u.size);
+    opts.sort(clearest);
     if (opts.length) choices.push({ c, opts });
   }
-  // one wedge to a bond: the centres with fewest choices first, and where two centres would want
-  // one bond, the other ways tried (a cage's centres share their bonds: twistane)
-  choices.sort((u, w) => u.opts.length - w.opts.length);
-  const used = new Set<number>();
-  const pick: ({ bond: Bond; to: number; sign: number } | null)[] = [];
-  let budget = 2000;
-  const place = (k: number): boolean => {
-    if (k === choices.length) return true;
-    if (--budget < 0) return false;
-    for (const o of choices[k].opts) {
-      if (used.has(o.bond.id)) continue;
-      used.add(o.bond.id);
-      pick[k] = o;
-      if (place(k + 1)) return true;
-      used.delete(o.bond.id);
-    }
-    return false;
-  };
-  if (!place(0)) {
-    // (none fits them all: as many as one at a time can)
-    used.clear();
-    choices.forEach((ch, k) => { pick[k] = ch.opts.find((o) => !used.has(o.bond.id)) ?? null; if (pick[k]) used.add(pick[k]!.bond.id); });
-  }
-  choices.forEach((ch, k) => { const o = pick[k]; if (o) out.set(o.bond.id, { display: o.sign > 0 ? 'wedge' : 'hashWedge', a1: ch.c, a2: o.to }); });
+  // one wedge to a bond (placeWedges)
+  for (const [bid, w] of placeWedges(choices)) out.set(bid, w);
   return out;
 }
 

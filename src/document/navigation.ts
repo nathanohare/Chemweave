@@ -4,11 +4,12 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
+import { continuesLine, fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
-import { cellHolding, objectOffsets, styleOf, type DocText } from './document';
-import { subtreeEnd } from './doc-views';
+import { cellHolding, objectOffsets, type DocText } from './document';
+import { levelsOf, subtreeEnd } from './doc-views';
 import { sectionsInPlace } from './sections';
+import { isInkObject } from './ink-objects';
 import { findIn, type FindOptions } from './find';
 
 export interface NavHeading {
@@ -23,18 +24,16 @@ function allParas(t: Pick<DocText, 'runs' | 'paras'>): ParaStyle[] {
   return fitParas(t.paras, paraCount(rt.plainText(t.runs)));
 }
 
-/** Each paragraph's outline level (0 for body text). */
-export function levelsOf(t: DocText): number[] {
-  return allParas(t).map((ps) => styleOf(t, ps).outline ?? 0);
-}
-
 /** Every heading, in order, as plain text (figures and fields left out; an empty heading as Word shows it). */
 export function headingsOf(t: DocText): NavHeading[] {
   const parts = splitParagraphs(t.runs);
+  const paras = allParas(t);
   const out: NavHeading[] = [];
   levelsOf(t).forEach((level, p) => {
     if (!level) return;
-    const text = (parts[p] ?? []).filter((r) => r.obj === undefined && !r.rev?.startsWith('del')).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
+    const lines = [...(parts[p] ?? [])];
+    for (let q = p + 1; q < paras.length && continuesLine(paras[q - 1], paras[q]); q++) lines.push({ text: ' ' }, ...(parts[q] ?? []));
+    const text = lines.filter((r) => r.obj === undefined && !r.rev?.startsWith('del')).map((r) => r.text).join('').replace(/\s+/g, ' ').trim();
     out.push({ para: p, level, text });
   });
   return out;
@@ -140,7 +139,7 @@ export function searchDocument(t: DocText, query: string, opts: FindOptions = {}
   const text = rt.plainText(t.runs);
   const offs = objectOffsets(t.runs);
   const keyed: { key: number; sub: number; hit: NavHit }[] = [];
-  for (const [a, b] of findIn(t.runs, text, query, opts)) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
+  for (const [a, b] of findIn(t.runs, text, query, opts, (r) => r.obj !== undefined && isInkObject(t.objects[r.obj]))) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
   // a cell's finds come where its table is in the text (a table in a cell, where the outer one is)
   const placeOf = (id: number, seen = new Set<number>()): number => {
     const at = offs.get(id);

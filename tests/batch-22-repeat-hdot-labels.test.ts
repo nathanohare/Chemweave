@@ -40,7 +40,7 @@ import { chiralPrefs } from '../src/chem/chiral-flag';
 import { toMolfile } from '../src/chem/molfile';
 import { addMolfile } from '../src/io/chem-formats';
 import { labelGraph } from '../src/chem/labels';
-import { repeatGroups, expandNumbered } from '../src/chem/polymer';
+import { repeatGroups, expandNumbered, movedCuts } from '../src/chem/polymer';
 import { withLeftUnits, withRepeats } from '../src/ui/analysis-panel';
 import type { FragmentResult } from '../src/worker/chem-worker';
 
@@ -180,8 +180,13 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     empty.edit('e', () => { const [l, r] = bracketsAround({ x1: 500, y1: 84, x2: 525, y2: 108 }, 'square'); empty.addShape(l); empty.addShape({ ...r, repeat: '4' }); });
     expect((await writeDrawing({ name: 'Long', doc: empty }, 'mrv')).notes.join('\n')).toMatch(/^1 numbered repeat group written/m);
   }, 30000);
-  it('leaves a count of 1 and a polymer\'s n as drawn', async () => {
-    for (const label of ['1', 'n']) expect((await structures(butane(label)))[0].formula, label).toBe('C4H10');
+  it('leaves a count of 1 as drawn, and gives a polymer\'s n as its repeat unit, not drawn out', async () => {
+    // n-butane, C4H10 (PubChem CID 7843)
+    expect((await structures(butane('1')))[0].formula).toBe('C4H10');
+    // (a polymer, as the Analysis panel gives it: the end groups and the unit with its letter, never
+    // butane, the one unit drawn; changed with the coordinators' structure-chemistry batch of 2026-12-21)
+    // polyethylene with methyl ends: C2H6 end groups, C2H4 unit (no source needed: CH3 + CH3 and CH2CH2 as drawn)
+    expect((await structures(butane('n')))[0].formula).toBe('C2H6(C2H4)n');
   }, 30000);
 });
 
@@ -195,9 +200,7 @@ async function panelNumbers(doc: Doc, props = true) {
   const ids = [...doc.atoms.keys()];
   const x = expandNumbered(doc, ids, groups);
   const raw = x ? toMolfile(x.doc, x.ids) : toMolfile(doc, ids);
-  const at = new Map(raw.map.map((id, k) => [id, k]));
-  const moved = new Map<number, [number, number]>();
-  for (const [bond, [p, q]] of x?.moved ?? []) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
+  const moved = movedCuts(x, raw);
   const ex = { ...raw, map: x ? raw.map.map((id) => (x.copies.has(id) ? -1 : id)) : raw.map, moved, left: x ? x.left : groups };
   const [r] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
   return withLeftUnits(doc, groups, ex, props ? r : { ...r, props: undefined }, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);

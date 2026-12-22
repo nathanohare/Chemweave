@@ -3,7 +3,7 @@
 // Enter, the Font and Size boxes, the preview after an empty Spectra page, the HRMS fill and Undo,
 // a save that fails, 2-D spectra of compounds numbered ...1d, a table named twice in a text, an
 // Attachment section's caption on Save, the crystal structure's CCDC number, and Move Up on spectra.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { MemoryFolder } from '../src/si/folder';
@@ -86,8 +86,12 @@ describe('SI text: Enter on a figure caption line', () => {
     getSelection()!.collapse(atStart ? line : copy, 0);
     box.el.dispatchEvent(new InputEvent('input', { inputType: 'insertParagraph' }));
   };
+  // (the save each box still waits to make goes with it)
+  const made: SiRichBox[] = [];
+  const boxOf = (text: string): SiRichBox => { const box = new SiRichBox(text, host, true); made.push(box); return box; };
+  afterEach(() => { for (const b of made.splice(0)) b.dispose(); });
   it('leaves one paragraph holding the figure, not a copy of it (Enter at the end of the line)', () => {
-    const box = new SiRichBox('Some text.\n!figure{f-1} The caption.', host, true);
+    const box = boxOf('Some text.\n!figure{f-1} The caption.');
     document.body.replaceChildren(box.el);
     split(box, box.el.querySelector<HTMLElement>('[data-figure]')!, false);
     expect(box.el.querySelectorAll('[data-figure]')).toHaveLength(1);
@@ -95,7 +99,7 @@ describe('SI text: Enter on a figure caption line', () => {
     expect(box.text).toContain('!figure{f-1} The caption.');
   });
   it('keeps the figure with its caption (Enter at the start of the line)', () => {
-    const box = new SiRichBox('!table{t-1} The caption.', host, true);
+    const box = boxOf('!table{t-1} The caption.');
     document.body.replaceChildren(box.el);
     split(box, box.el.querySelector<HTMLElement>('[data-table]')!, true);
     expect(box.text.match(/!table\{/g) ?? []).toHaveLength(1);
@@ -105,7 +109,7 @@ describe('SI text: Enter on a figure caption line', () => {
     for (const k of ['table', 'figure', 'image']) {
       const id = k === 'image' ? 'images/a.png' : `${k[0]}-1`;
       const text = `!${k}{${id}} First.\nText.\n!${k}{${id}} Second.`;
-      const box = new SiRichBox(text, host, true);
+      const box = boxOf(text);
       document.body.replaceChildren(box.el);
       // an edit elsewhere: a new line after "Text."
       const mid = [...box.el.children][1] as HTMLElement;

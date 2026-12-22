@@ -81,17 +81,29 @@ export function pagesPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOpt
 
 /** The sheet's objects on any page printed (the print area, the selected cells or the whole sheet), in order. */
 export function objectsPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): SheetObject[] {
-  const L = sheetLayout(s, deps, opts);
-  if (!L) return [];
-  return s.objects.filter((o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos)));
+  return s.objects.filter(onPrintedPage(s, deps, opts));
 }
 
-/** Where a float sits in a page's block of cells, or null when it is off the block. */
-function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
+/** Whether an object (or a piece of one placed on its own, as cropSheetPictures may) is on any page printed. */
+export function onPrintedPage(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): (o: Floating) => boolean {
+  const L = sheetLayout(s, deps, opts);
+  if (!L) return () => false;
+  return (o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos));
+}
+
+/** Where a chart, picture or shape is on the sheet: its box, turned by `rot` degrees about its middle. */
+interface Floating { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number; rot?: number }
+
+/** Where a float's box (not turned) sits in a page's block of cells, or null when what shows of it, turned, is off the block. */
+function onBlock(f: Floating, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const x = colPos.at(f.at.col) + f.at.dx - bx, y = rowPos.at(f.at.row) + f.at.dy - by;
-  return x + f.w <= 0 || y + f.h <= 0 || x >= bw || y >= bh ? null : { x, y };
+  // (the upright box round the turned one, about the same middle; an angle that is no number is drawn unturned)
+  const a = Number.isFinite(f.rot) && f.rot! % 360 !== 0 ? (f.rot! * Math.PI) / 180 : 0;
+  const cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+  const gx = (f.w * cos + f.h * sin - f.w) / 2, gy = (f.w * sin + f.h * cos - f.h) / 2;
+  return x + f.w + gx <= 0 || y + f.h + gy <= 0 || x - gx >= bw || y - gy >= bh ? null : { x, y };
 }
 
 /**
@@ -103,8 +115,10 @@ function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; 
  * kept as an inset of the cut picture. A cropped picture that can't be read or cut is left out
  * (`missed`). Each picture is read once, however many copies of it there are. The objects
  * themselves are not changed; `sheet` is the sheet they are of, so they are printed with no other.
+ * `printed` says whether a piece placed on its own is on a page printed (onPrintedPage): a turned
+ * part kept that lands off every page is not drawn, so it is counted in `missed` too.
  */
-export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void): Promise<CutObjects> {
+export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
   let missed = 0;
   const out: SheetObject[] = [];
   const hides = (o: SheetObject) => {
@@ -142,14 +156,23 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (inset.l || inset.t || inset.r || inset.b) {
       next.crop = inset;
       // (an inset past what a picture may have, once made relative to the part kept, on either
-      // side: the cut picture drawn where the part kept is in the box, with no inset, when the box
-      // is not turned; a turned one is left out, never drawn at another size or about another middle)
+      // side: the cut picture drawn where the part kept is in the box, with no inset, never drawn at
+      // another size; a turned box turns the smaller one by as much, about the whole box's middle)
       const k = pictureCrop(next);
       if (!k || k.l !== inset.l || k.t !== inset.t || k.r !== inset.r || k.b !== inset.b) {
-        if ((o.rot ?? 0) % 360 !== 0) { missed++; continue; }
         const d = cropDrawRect(c, 1, 1, o.w, o.h);
         // (a flipped box mirrors where the part kept sits in it)
-        const dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        let dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        // (a box is turned about its own middle, flipped first: the smaller box's middle is turned about the whole one's, and
+        // the smaller box placed round it, turned by as much about its own)
+        // (an angle that is no number, NaN or Infinity from a damaged file, is drawn unturned: sheet-objects.ts objectSvg)
+        const rot = Number.isFinite(o.rot) ? o.rot! : 0;
+        if (rot % 360 !== 0) {
+          const a = (rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+          const ox = dx + d.dw / 2 - o.w / 2, oy = dy + d.dh / 2 - o.h / 2;
+          dx = o.w / 2 + ox * cos - oy * sin - d.dw / 2;
+          dy = o.h / 2 + ox * sin + oy * cos - d.dh / 2;
+        }
         const moved: SheetObject = { ...next, at: { ...o.at, dx: o.at.dx + dx, dy: o.at.dy + dy }, w: d.dw, h: d.dh };
         // (its Crop to Shape is already worked into the cut picture, in the whole box, and its outline is the whole box's: neither is drawn
         // again round the smaller one, but the outline is drawn where it was, round the whole box and its shape, on its own)
@@ -158,7 +181,8 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
         delete moved.clipAdj;
         delete moved.line;
         delete moved.lineW;
-        out.push(moved);
+        if (printed && !printed(moved)) missed++;
+        else out.push(moved);
         if (objectLook(o).line !== 'none') {
           const frame: SheetObject = { ...o };
           delete frame.src;
@@ -280,7 +304,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const floats: string[] = [];
-  const place = (f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => onBlock(f, p, colPos, rowPos);
+  const place = (f: Floating) => onBlock(f, p, colPos, rowPos);
   for (const ch of s.charts) {
     const at = place(ch);
     if (!at) continue;

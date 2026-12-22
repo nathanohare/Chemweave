@@ -233,7 +233,7 @@ The keys that work during the show are listed under [Giving the show](slides.md#
 |---|---|
 | Ctrl+L, Ctrl+E, Ctrl+R, Ctrl+J | Align left, center, right, justify |
 | Ctrl+1, Ctrl+5, Ctrl+2 | Single, 1.5 and double line spacing |
-| Ctrl+], Ctrl+[ | Bigger text, smaller text |
+| Ctrl+Shift+> or Ctrl+], Ctrl+Shift+< or Ctrl+[ | Bigger text, smaller text |
 | Ctrl+Shift+K, Ctrl+Shift+A | Small caps, all caps |
 | Shift+F3 | Change case |
 | Ctrl+Space | Clear the character formatting |
@@ -333,25 +333,16 @@ Boxes, ovals, frames and pictures have square handles on their corners and sides
 
 On a tablet or touch screen (an iPad with Apple Pencil, a Surface pen), **View ▸ Window and Colors ▸ Touch Mode** makes the buttons, menus and toolboxes big enough for a fingertip. It is **Automatic** to start with: it comes on automatically on a touch screen, or the first time a pen or finger touches the window.
 
-- **The pen** works like the mouse with every tool, except that with a curved arrow tool it draws the arrow freehand.
+- **The pen** works like the mouse with every tool, except that with a curved arrow tool it draws the arrow freehand. To write and mark up, pick **Pen** or **Highlighter** on the **Draw** tab ([Drawing and highlighting by hand](drawing.md#drawing-and-highlighting-by-hand)).
 - **Two fingers** pan and pinch-zoom the drawing. Once you have used the pen, **one finger** pans too, so a resting palm never draws.
-- **Hold** the pen or a finger still for half a second for the right-click menu. **Two quick taps** are a double-click.
+- **Hold** the pen or a finger still for half a second for the right-click menu (not while drawing ink). **Two quick taps** are a double-click.
 - **The atom keypad** along the bottom of the drawing gives the keys a keyboard would: element labels, charges, a new bond, double and triple bonds, wedges, rings, Undo and Redo. A key acts on the atom or bond you last drew, or the one selected. Hide it with its ×, or show it again with **View ▸ Window and Colors ▸ Touch Mode ▸ Atom Keypad**.
 
-### Sketching with the pen
+If writing with the pen feels slow, **View ▸ Developer Tools** shows a **Pen stroke** line after each stroke: how often the pen reported, how often the screen caught up, and how long the app took for each.
 
-Pick the **Sketch** tool (the pen and squiggle in the toolbox, or ✎ on the keypad) and draw freehand. When the pen lifts:
-
-- a **line** becomes a bond, and a **zig-zag** a chain (one bond for each straight stretch). Lines start and end on atoms they touch; a line drawn **along a bond** makes it double (again: triple);
-- a **loop with corners** becomes a ring with that many atoms, and a **circle** a benzene ring. Drawn over a bond, the ring is fused there. A **circle inside a ring** makes it aromatic;
-- a **scribble** (back and forth) erases the atoms and bonds under it;
-- **letters** label the atom they are written on (C, N, O, S, P, F, Cl, Br, I, H, B), or make a new atom in empty space; **+** and **−** charge the nearest atom. Write a letter centered on the atom, up to about a bond high; in empty space keep it smaller than a bond, or it is read as a bond or ring.
-
-To sketch with the pen whatever tool is selected (a finger or mouse still uses the tool), turn on **View ▸ Window and Colors ▸ Touch Mode ▸ Pen Always Sketches**.
+### Writing in text boxes
 
 In a text box, Apple Pencil's **Scribble** works in Touch Mode: write over the text box (or just to its right or below it) and your handwriting is typed where the pencil first touched. A tap with the pencil puts the cursor there.
-
-If writing with the pen feels slow, **View ▸ Developer Tools** shows a **Pen stroke** line after each stroke: how often the pen reported, how often the screen caught up, and how long the app took for each.
 
 ## What the mouse pointer means
 

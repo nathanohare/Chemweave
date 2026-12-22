@@ -14,6 +14,7 @@ import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
 import { arcBetweenBoxes, crowdedLinks, layoutNet, readNet, type Net, type NetLink } from './cycle-net';
 import { layoutTree, readTree, type Tree } from './scheme-tree';
+import { structureMover } from './move-structure';
 
 /**
  * `fan`: a scheme that branches, its branches fanning out in columns (a Smart Scheme's Tree layout).
@@ -887,11 +888,13 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
   doc.edit(label, () => {
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
+    // (each structure with its repeat brackets)
+    const move = structureMover(doc);
     for (const [ref, d] of plan.shifts) {
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
-      if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
+      if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));
     }

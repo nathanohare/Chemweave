@@ -19,6 +19,7 @@ import { ShowActions } from './show-actions';
 import { ShowInk, type Stroke } from './show-ink';
 import { askKeepInk, systemShortcut, type ShowOptions } from './present';
 import { shownDeck, type ShownDeck } from '../deck/shown-deck';
+import { modalWindowOpen } from './window-drop';
 
 /** Where the audience's slides went. */
 type Audience = 'other-screen' | 'window' | 'none';
@@ -340,6 +341,9 @@ export class PresenterView {
 
   private onKey(e: KeyboardEvent): void {
     if (!this.root || systemShortcut(e)) return;
+    // (but a question over the show, whether to open a link's file, has the keys until it is answered;
+    // a tool window left open behind the show has none of them)
+    if (modalWindowOpen()) return;
     e.preventDefault();
     e.stopPropagation();
     if (this.ink?.key(e)) return;

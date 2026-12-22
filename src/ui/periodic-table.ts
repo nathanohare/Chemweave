@@ -3,6 +3,7 @@
 
 import { foldIntoInfo } from './info-tip';
 import { windowOpened } from './window-open';
+import { keepAboveFoot } from './float-box';
 import { SYMBOLS, tablePosition } from '../chem/elements';
 
 export class PeriodicTable {
@@ -78,6 +79,7 @@ export class PeriodicTable {
     document.body.append(d);
     this.d = d;
     d.show();
+    keepAboveFoot(d);
     // (a window like any other: what sits over the drawing, the welcome card or Start view, is put away)
     windowOpened(d);
     this.mark();

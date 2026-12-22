@@ -180,7 +180,7 @@ describe('Newman projection of the drawing as drawn', () => {
     const drawn = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
       model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
       depthCues: () => [], srcDoc: { style: { bondLength: 14.4 } }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
-      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1],
+      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], conformerRuns: { want: () => {} },
       newmanView: (m: { atoms: { charge: number }[] }) => { seen = m; return {}; }, drawn: () => null,
     }).drawn;
     await drawn(false);
@@ -189,7 +189,7 @@ describe('Newman projection of the drawing as drawn', () => {
     const refused = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
       model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
       depthCues: () => [], srcDoc: { style: {} }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
-      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], newmanView: () => ({}), drawn: () => null,
+      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], conformerRuns: { want: () => {} }, newmanView: () => ({}), drawn: () => null,
     }).drawn;
     expect(await refused(false)).toBe('mismatch');
   });
@@ -424,6 +424,7 @@ describe('Settings that change how labels are drawn', () => {
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
     'arrowGaps', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
     'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
@@ -434,7 +435,7 @@ describe('Settings that change how labels are drawn', () => {
     'setMotion', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
-    'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
+    'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
     'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
     'slidePanes', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
     'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'
@@ -451,7 +452,7 @@ describe('Settings that change how labels are drawn', () => {
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
       renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
-      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, depthShadePrefs: { on: false }, chemText: {},
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
     answer.haptoDeloc = 'false';
@@ -491,7 +492,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const mapLookPrefs = { look: 'plain', custom: {} };
     const run = runWithStandIns<(s: unknown) => void>(mainBody('function applySettings('), 'applySettings', {
-      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, depthShadePrefs: {}, focalPrefs: {},
+      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, chargePrefs: {}, depthShadePrefs: {}, focalPrefs: {},
     }, APPLY_STAND_INS);
     doc.allDirty = false;
     // (every other setting is whatever the stand-in gives)
@@ -678,7 +679,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
       chem: { ready: true }, editor: { hasSelection: () => true }, WHY: { copySelect: 'Select something to copy.' }, engineDownText: () => '', flash: (m: string) => said.push(m), pickedStep: () => ({ step: {}, items: [], m: {} }), stepSpecies,
-      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
+      reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, molNoteSentences: (await import('../src/io/chem-formats')).molNoteSentences, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
     return { text: copied[0], said, reaction, v3000Builds };
@@ -751,7 +752,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
       placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {}, keepPasteInsideTold: async () => null,
       pastedReactionNote: (await later('editor/can-run')).pastedReactionNote,
-      moveWithBrackets: runnable(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape: (await later('chem/reaction')).moveItemShape }),
+      moveStructure: (await later('chem/move-structure')).moveStructure,
     });
     expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);

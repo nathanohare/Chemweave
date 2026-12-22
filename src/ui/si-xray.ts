@@ -5,6 +5,7 @@
 // Crystal Structure tab chooses the CIF, opens the window, and copies or saves the picture.
 
 import type { Json, SiProject, SiSection } from '../si/project';
+import { copyFloats } from '../si/pyjson';
 import type { CifBlock } from '../chem/cif';
 import type { CrystalSpec } from '../design/xray';
 import { SiRichBox } from './si-rich';
@@ -28,7 +29,7 @@ export interface SiXrayHost {
   /** Put text on the clipboard as plain text and HTML (the crystal data table); false when the clipboard couldn't be used (the app has said so). */
   copyRich(text: string, html: string): Promise<boolean | void>;
   /** A change to the project's files, run with the project's other changes in order (when the host keeps them in order). */
-  change?<T>(f: () => Promise<T>): Promise<T>;
+  change?<T>(f: () => Promise<T>, label?: string): Promise<T>;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -72,11 +73,11 @@ export class SiXrayPage {
 
   /**
    * Save a change to the section; false when it could not be (said to the person). The page is
-   * drawn again after it when `redraw` is true, and after a change refused or put back unless it is
+   * drawn again after it (and after `first`, a new CIF put in place in the same step of Undo) when `redraw` is true, and after a change refused or put back unless it is
    * 'kept' (a caption box, which keeps its typing to try again), so no control shows a value that
    * isn't saved.
    */
-  private async save(change: Json, redraw: boolean | 'kept' = false): Promise<boolean> {
+  private async save(change: Json, redraw: boolean | 'kept' = false, first?: () => Promise<unknown>): Promise<boolean> {
     // (nothing is changed in a project open read-only, not even the section as it is held here)
     if (this.readOnly()) { if (redraw !== 'kept') this.host.redraw(); return false; }
     const data = this.data;
@@ -85,31 +86,46 @@ export class SiXrayPage {
     // (what is saved of each key, kept while saves overlap: a failed save goes back to it, not to
     // a value an earlier save still being written set, which may fail too)
     for (const k of keys) if (!this.saved.has(k)) this.saved.set(k, now(k));
-    this.saving++;
+    this.waiting.push(change);
     const set = (to: Json): void => { for (const [k, v] of Object.entries(to)) { if (v === undefined) delete data[k]; else data[k] = v; } };
     set(change);
     const s = this.s;
+    let failed = 'The change could not be saved';
     const write = async (): Promise<void> => {
-      // (the section is written as it is when the save starts: saveSection reads it at once)
-      const wrote = keys.map((k) => [k, now(k)] as const);
-      await this.host.project.saveSection(s);
-      for (const [k, v] of wrote) this.saved.set(k, v);
+      if (first) {
+        failed = 'The CIF could not be used';
+        await first();
+        failed = 'The change could not be saved';
+        // (a new CIF starts with its own first block and view: saved so, then with this change)
+        for (const k of keys) this.saved.set(k, now(k));
+        set(change);
+      }
+      // (this change alone: one made since, waiting for its own save, isn't written with it, so each is a step of Undo)
+      const later = new Set(this.waiting.slice(this.waiting.indexOf(change) + 1).flatMap((c) => Object.keys(c)));
+      const to: Json = { ...data };
+      copyFloats(data, to);
+      const put = (k: string, v: unknown): void => { if (v === undefined) delete to[k]; else to[k] = v; };
+      for (const k of later) put(k, this.saved.get(k));
+      for (const k of keys) put(k, change[k]);
+      await this.host.project.saveSection(s, to);
+      for (const k of keys) this.saved.set(k, change[k]);
     };
     let ok = true;
-    try { await (this.host.change ? this.host.change(write) : write()); } catch (e) {
+    try { await (this.host.change ? this.host.change(write, first ? 'Choose CIF' : undefined) : write()); } catch (e) {
       ok = false;
       // (as it is saved, so the page shows that; a key changed again since, by a later change
       // still being saved, keeps that one)
       set(Object.fromEntries(keys.filter((k) => data[k] === change[k]).map((k) => [k, this.saved.get(k)])));
-      this.host.flash(`The change could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
+      this.host.flash(`${failed}: ${e instanceof Error ? e.message : String(e)}`, 8000);
     } finally {
-      if (--this.saving === 0) this.saved.clear();
+      this.waiting.splice(this.waiting.indexOf(change), 1);
+      if (!this.waiting.length) this.saved.clear();
     }
     if (redraw === true || (!ok && redraw !== 'kept')) this.host.redraw();
     return ok;
   }
-  /** Saves still being written, and what is saved of the keys they change (see save). */
-  private saving = 0;
+  /** Changes still being saved, in order, and what is saved of the keys they change (see save). */
+  private readonly waiting: Json[] = [];
   private readonly saved = new Map<string, unknown>();
 
   /** Whether the project is open read-only (said to the person when it is). */
@@ -339,7 +355,9 @@ export class SiXrayPage {
     const [f] = await this.host.pickFiles('The structure’s CIF file', ['cif']);
     if (!f) return;
     try {
-      const name = await this.host.project.attachSectionFile(this.s, f.name, f.bytes);
+      // (in the project's queue, after the saves on their way)
+      const attach = (): Promise<string> => this.host.project.attachSectionFile(this.s, f.name, f.bytes);
+      const name = await (this.host.change ? this.host.change(attach, 'Choose CIF') : attach());
       this.host.flash(`${name} is the structure’s CIF now (a copy is kept in the project folder).`);
     } catch (e) {
       this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000);
@@ -378,13 +396,15 @@ export class SiXrayPage {
     if (this.readOnly()) return;
     const c = got.crystal;
     let block: string | undefined;
+    let attach: (() => Promise<unknown>) | undefined;
     if (picked) {
       const file = picked as { name: string; text: string; bytes: Uint8Array };
-      try { await this.host.project.attachSectionFile(this.s, file.name, file.bytes); } catch (e) { this.host.flash(`The CIF could not be used: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
+      // (with the view, as one step of Undo)
+      attach = () => this.host.project.attachSectionFile(this.s, file.name, file.bytes);
       const first = readCif(file.text).filter((b) => b.rows('_atom_site_label').length)[0]?.name ?? '';
       if (c.name !== first) block = c.name;
     } else if (c.name && c.name !== (this.block.name ?? '')) block = c.name;
-    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true);
+    await this.save({ view: storedView(c.view, fittingZoom(c, c.view, got.w, got.h)), ...(block !== undefined ? { block } : {}) }, true, attach);
   }
 }
 

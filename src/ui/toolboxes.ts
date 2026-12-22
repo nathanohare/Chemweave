@@ -144,7 +144,7 @@ export function withSideFolded(st: ToolboxState, mode: string, folded: boolean):
  * Smart Schemes, Diagrams, Tables and Charts, Biopolymers and Perspective and 3-D are context
  * toolboxes: hidden until opened, and brought out while their kind of object is selected.
  */
-export const TOOLBOX_IDS = ['main', 'structure', 'arrange', 'templates', 'colours', 'highlight', 'text', 'guides', 'custom', 'smart', 'schemes', 'diagrams', 'tables', 'biopolymers', 'perspective', 'details'] as const;
+export const TOOLBOX_IDS = ['main', 'structure', 'arrange', 'templates', 'colours', 'highlight', 'text', 'guides', 'custom', 'smart', 'schemes', 'diagrams', 'tables', 'biopolymers', 'perspective', 'ink', 'details'] as const;
 export type ToolboxId = (typeof TOOLBOX_IDS)[number];
 /** The context toolboxes (see TOOLBOX_IDS). */
 /**
@@ -160,11 +160,18 @@ function webToolboxes(): boolean {
   try { return !isTauri(); } catch { return true; }
 }
 
+/** Whether this is a tablet: a finger or a pen is what points here first (a laptop with a touch screen has its touchpad). */
+const tablet = (): boolean => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
 export function defaultToolboxes(): ToolboxState {
   const places: Record<string, BoxPlace> = {};
   TOOLBOX_IDS.forEach((id, i) => { places[id] = { shown: id === 'main', dock: id === 'main' ? 'left' : 'float', x: 110 + i * 24, y: 90 + i * 64 }; });
   // the web app's Drawing Tools float at the top left of the drawing, with no dock beside it (maintainer, 2026-11-25)
   if (webToolboxes()) places.main = { ...places.main, dock: 'float', x: 70, y: 90, corner: 'left' };
+  // the Ink toolbox floats near the foot of the window, free to drag; on a tablet, where the ribbon is a
+  // reach away from the pen, it shows from the start, above the atom keypad
+  const pad = tablet(), [wide, high] = typeof innerWidth === 'number' ? [innerWidth, innerHeight] : [1280, 800];
+  places.ink = { ...places.ink, shown: pad, x: Math.max(8, Math.round(wide / 2) - (pad ? 390 : 330)), y: Math.max(90, high - (pad ? 200 : 90)), locked: false };
   // the side panel (Style, Warnings, Analysis) is always shown, floating at the top right of the drawing to start with
   places.details = { shown: true, dock: 'float', x: 900, y: 90, corner: true };
   // the Smart Scheme species list floats beside its scheme until docked (then it is a toolbox, at the right to start with)
@@ -183,6 +190,16 @@ export function withLayoutReset(st: ToolboxState): ToolboxState {
   for (const id of st.removed ?? []) places[id] = { ...places[id], shown: false };
   const { sideByMode: _, sideLayout: _2, ...rest } = st;
   return { ...rest, locked: d.locked, places, sideCollapsed: d.sideCollapsed };
+}
+
+/**
+ * The toolboxes as the settings keep them: those that came out by themselves for what is selected
+ * (`auto`) are kept as put away, so they don't stay out for good when the program stops meanwhile.
+ */
+export function withoutAuto(st: ToolboxState, auto: Iterable<string>): ToolboxState {
+  const places = { ...st.places };
+  for (const id of auto) if (places[id]?.shown) places[id] = { ...places[id], shown: false };
+  return { ...st, places };
 }
 
 /** Toolbox settings read from the settings file, keeping only what makes sense. */
@@ -600,7 +617,7 @@ export class Toolboxes {
   /** Watch the drawing's area, docked panes inside it, and the rows above it (ribbons are made as their kind of tab first opens). */
   private watchRows(): void {
     if (!this.rowWatch) return;
-    for (const el of [this.hooks.work(), ...document.querySelectorAll('body > header, #tabs, .ribbon, #canvas-host, #slide-list, #slide-outline, #design-lib, #master-panel, #chart-pane')]) {
+    for (const el of [this.hooks.work(), ...document.querySelectorAll('body > header, #tabs, .ribbon, #canvas-host, #slide-list, #slide-outline, #design-lib, #master-panel, #chart-pane, #split-pane'), this.frames.get('details')]) {
       if (el && !this.watched.has(el)) { this.watched.add(el); this.rowWatch.observe(el); }
     }
   }
@@ -680,19 +697,47 @@ export class Toolboxes {
     if (!p) return;
     const shown = show ?? !p.shown;
     this.change({ ...st, places: { ...st.places, [id]: { ...p, shown } } });
-    if (shown && !p.shown && p.dock === 'float') this.findRoom(id);
+    this.found.delete(id);
+    // (the Ink toolbox comes back where it was left: it goes by the hand that draws)
+    if (shown && !p.shown && p.dock === 'float' && id !== 'ink') { this.findRoom(id); this.found.add(id); }
     // a toolbox opened fades in
     if (shown && !p.shown) enter(this.frames.get(id), 'fade');
   }
 
+  /** The toolboxes put in free space as they came out, and not moved by hand since. */
+  private found = new Set<string>();
+
+  /**
+   * A toolbox put in free space is given a new one when a pane or the Side Panel has come up over it
+   * since (the Side Panel fills in just after a selection; the Chart Data pane opens on a double-click).
+   */
+  private clearFound(): void {
+    // (placing one renders the toolboxes, which ends here again: once is enough, wherever it then stands)
+    if (this.clearing) return;
+    this.clearing = true;
+    for (const id of [...this.found]) {
+      const f = this.frames.get(id);
+      if (!f?.isConnected || !f.offsetWidth || this.hooks.get().places[id]?.dock !== 'float') continue;
+      const r = f.getBoundingClientRect();
+      const over = [this.frames.get('details'), ...['chart-pane', 'master-panel'].map((x) => document.getElementById(x))]
+        .some((el) => { const b = el?.offsetWidth ? el.getBoundingClientRect() : null; return !!b && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top; });
+      if (over) this.findRoom(id);
+    }
+    this.clearing = false;
+  }
+
+  private clearing = false;
+
   /** Move a floating toolbox just shown to free space over the drawing, clear of the other toolboxes. */
   private findRoom(id: string): void {
     const f = this.frames.get(id);
-    if (!f?.isConnected) return;
+    // (one kept at a corner of the drawing goes back to its corner whenever it is drawn)
+    if (!f?.isConnected || this.hooks.get().places[id]?.corner) return;
     const r = f.getBoundingClientRect();
     const taken = [...this.frames.entries()].filter(([k, g]) => k !== id && g.isConnected && g.classList.contains('floating')).map(([, g]) => g.getBoundingClientRect());
     const { x, y } = freeSpot(r.width, r.height, this.workRect(f), taken);
-    this.place(id, { x, y });
+    // (no room anywhere: left where it is, not placed again and again)
+    if (Math.abs(x - r.left) >= 1 || Math.abs(y - r.top) >= 1) this.place(id, { x, y });
   }
 
   isShown(id: string): boolean {
@@ -945,6 +990,7 @@ export class Toolboxes {
       // a drag the system cancelled: the toolbox goes back where it was
       if (ev?.type === 'pointercancel') { this.render(); return; }
       const fr = f.getBoundingClientRect();
+      this.found.delete(id);
       this.place(id, target === 'float' ? { dock: 'float', x: Math.round(fr.left), y: Math.round(fr.top), corner: undefined } : { dock: target, corner: undefined });
     };
     window.addEventListener('pointermove', move);
@@ -958,13 +1004,27 @@ export class Toolboxes {
    * small for that toolbox's title and a row of its tools.
    */
   private workRect(f?: HTMLElement): DOMRect {
-    const w = this.hooks.work().getBoundingClientRect();
+    // (split screen: the side with the drawing, never the other tab's; the canvas beside a document or
+    // sheet is inside the split's own pane)
+    const split = document.getElementById('split-pane'), splitShown = !!split && !split.hidden && split.offsetWidth > 0;
+    const canvas = document.getElementById('canvas-host');
+    const inSplit = splitShown && !!canvas && split.contains(canvas);
+    let w = (inSplit ? canvas : this.hooks.work()).getBoundingClientRect();
+    if (inSplit) return w;
+    // (in a narrow window the other side is below the drawing, or above it)
+    const other = splitShown ? split.getBoundingClientRect() : null;
+    if (other && other.width >= w.width * 0.8) {
+      if (other.top > w.top + 4 && other.top < w.bottom) w = new DOMRect(w.left, w.top, w.width, other.top - w.top);
+      else if (other.bottom < w.bottom - 4 && other.bottom > w.top) w = new DOMRect(w.left, other.bottom, w.width, w.bottom - other.bottom);
+    }
     const boxes = (ids: readonly string[]): Box[] => ids.flatMap((id) => {
       const el = document.getElementById(id);
       return el && !el.hidden && el.offsetWidth && el.offsetHeight ? [el.getBoundingClientRect()] : [];
     });
-    const left = boxes(['slide-list', 'slide-outline', 'design-lib']);
-    const right = boxes(['chart-pane', 'master-panel']);
+    const aside = splitShown ? ['split-pane'] : [];
+    const flip = document.body.classList.contains('split-flip');
+    const left = boxes([...(flip ? aside : []), 'slide-list', 'slide-outline', 'design-lib']);
+    const right = boxes(['chart-pane', 'master-panel', ...(flip ? [] : aside)]);
     if (!left.length && !right.length) return w;
     // (the toolbox's own header, to drag it by, and a row of its tools at their size now, Touch Mode and
     // Toolbox Button Size included; its own width, so it goes beside a pane it fits beside)
@@ -996,7 +1056,7 @@ export class Toolboxes {
       // (a toolbox hidden for now, in another kind of tab, has no size to place by: it keeps its place)
       if (!f.offsetWidth) continue;
       // (at least its title shows above the status bar, to drag it by: a big one in Touch Mode)
-      const least = Math.max(40, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 8);
+      const least = Math.max(40, titleHeight(f) + 8);
       if (st.places[id]?.corner) {
         this.toCorner(f);
         // (a drawing area shorter than the title, in a short window in Touch Mode: the title moves up
@@ -1012,7 +1072,13 @@ export class Toolboxes {
       const room = `${Math.max(least, Math.floor(bottom - f.getBoundingClientRect().top))}px`;
       if (f.style.maxHeight !== room) f.style.maxHeight = room;
     }
+    this.clearFound();
   }
+}
+
+/** How tall a toolbox's title is: its title bar's height, or the row's where the title is an end of the row (the Ink toolbox). */
+function titleHeight(f: HTMLElement): number {
+  return f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight || f.querySelector<HTMLElement>(':scope > .tb-head > .tb-grip')?.offsetHeight || 0;
 }
 
 /** A padlock, shut or open, for the lock buttons (in the text colour). */

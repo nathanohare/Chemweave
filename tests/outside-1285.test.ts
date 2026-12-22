@@ -16,7 +16,8 @@ import { speciesMolfiles } from '../src/chem/molfile';
 import { rxnBlock, parseRxn, isRxn, rxnWrittenHere, reactionGroupNames, splitReactionSmiles } from '../src/chem/reaction-io';
 import { bracketsAround } from '../src/objects';
 import { repeatGroups, expandNumbered } from '../src/chem/polymer';
-import { moveItemShape, plainMeasure } from '../src/chem/reaction';
+import { plainMeasure } from '../src/chem/reaction';
+import { moveStructure } from '../src/chem/move-structure';
 import { atomsBox } from '../src/editor/arrange';
 import { applySchemePlan } from '../src/chem/scheme-layout';
 import { pastedReactionNote } from '../src/editor/can-run';
@@ -62,10 +63,9 @@ describe('Paste Reaction keeps a pasted species\' repeat brackets round its atom
     doc.style = { ...ACS_1996 };
     const m = plainMeasure(doc);
     let selected: number[] = [];
-    const moveWithBrackets = runnable<(a: number[], s: number[], dx: number, dy: number) => void>(mainBody('function moveWithBrackets('), 'moveWithBrackets', { doc, moveItemShape });
     const editor = { measure: () => m, cleanUpReaction: () => false, placeClear: () => {}, structuresLocked: false, sel: null as unknown };
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
-      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveWithBrackets, rxnWrittenHere, reactionGroupNames,
+      isRxn, parseRxn, splitReactionSmiles, readMolfile, countQueries, queryNotes, addMolfile, doc, moveStructure, rxnWrittenHere, reactionGroupNames,
       usedStereoGroups, enhancedGroupsFor, enhancedGroupsFrom, atomsBox, pastedReactionNote, isReactionSmiles: () => false,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: () => {},
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) }, editor, placingPage: () => null,

@@ -9,6 +9,7 @@ import type { TextFormat } from '../text/format';
 import type { TextBoxChange } from '../editor/editor';
 import { ask } from './ask';
 import { FontBox } from './font-box';
+import { FIRST_HIGHLIGHT, showHighlightMenu } from './highlight-menu';
 
 
 export interface TextLook {
@@ -71,6 +72,7 @@ export class SlideTextRibbon {
   private cols: HTMLSelectElement;
   private fit: HTMLSelectElement;
   private fontBox: FontBox | null = null;
+  private highlighter = FIRST_HIGHLIGHT;
   /** The controls marked unavailable here while no text is selected (and only those are unmarked again). */
   private idleOff = new WeakSet<HTMLElement>();
   /** The Font or Size box that Esc was pressed in, until it is typed in or entered again. */
@@ -127,6 +129,21 @@ export class SlideTextRibbon {
       const base = this.hooks.look()?.defaultColor;
       const black = this.colour.value.toLowerCase() === '#000000';
       run({ kind: 'style', patch: { color: black && (!base || base.toLowerCase() === '#000000') ? undefined : this.colour.value } });
+    });
+    // Text Highlight Color: the color under the letters, or off again; ▾ picks another (heard on the ribbon too)
+    const hlButton = (e: Event) => (e.target as Element | null)?.closest?.<HTMLElement>('button[data-tx="highlight"], button[data-tx="highlight-menu"]') ?? null;
+    const highlight = (c: string | undefined) => {
+      if (c) {
+        this.highlighter = c;
+        for (const bar of root.querySelectorAll<HTMLElement>('[data-tx="highlight"] .hl-bar')) bar.style.background = c;
+      }
+      run({ kind: 'style', patch: { highlight: c } });
+    };
+    root.addEventListener('mousedown', (e) => { if (hlButton(e)) e.preventDefault(); });
+    root.addEventListener('click', (e) => {
+      const b = hlButton(e), now = hooks.look()?.style.highlight;
+      if (b?.dataset.tx === 'highlight') highlight(now === this.highlighter ? undefined : this.highlighter);
+      else if (b) showHighlightMenu(b, { now, other: this.highlighter }, highlight);
     });
     this.line.addEventListener('change', () => { const v = parseFloat(this.line.value); if (v > 0) run({ kind: 'line', v }); });
     // the Font group's corner button: Change Case, spacing and kerning, and text effects
@@ -199,6 +216,7 @@ export class SlideTextRibbon {
     for (const k of ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike'] as const) press(k, !!look && !!s[k]);
     for (const j of ['left', 'center', 'right'] as const) press(`align-${j}`, look?.align === j);
     press('justify', look?.align === 'justify');
+    for (const b of this.root.querySelectorAll('[data-tx="highlight"]')) b.setAttribute('aria-pressed', String(!!s.highlight));
     press('bullets', look?.list === 'bullet');
     press('numbering', look?.list === 'number');
     const active = this.root.ownerDocument.activeElement;

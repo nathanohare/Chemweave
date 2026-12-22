@@ -453,7 +453,7 @@ export class AnimationUI {
     const added = chosen.map((p, k) => ({ ...newAnim(targetOf(p), effect), ...extra, ...(k ? { start: 'with' as const } : {}) }));
     anims = [...anims, ...added];
     this.picked = anims.length - added.length;
-    this.setAnims(anims, `${animName(added[0])} animation`);
+    this.setAnims(anims, `${animName(added[0])} Animation`);
   }
 
   /** The slide's highlights as buttons: one selects that highlight, ready for an effect. */
@@ -696,7 +696,7 @@ export class AnimationUI {
         // what sets it off and (for text) whether it comes in a paragraph at a time stay as they were
         ...(picked.trigger ? { trigger: picked.trigger } : {}), ...(picked.byPara && picked.target.kind === 'caption' ? { byPara: true } : {}),
       };
-      this.setAnims(anims, `${animName(anims[this.picked!])} animation`);
+      this.setAnims(anims, `${animName(anims[this.picked!])} Animation`);
       return;
     }
     if (!chosen.length) {
@@ -707,7 +707,7 @@ export class AnimationUI {
     const added = chosen.map((p, k) => ({ ...newAnim(targetOf(p), effect, exit), ...(k ? { start: 'with' as const } : {}) }));
     anims = [...anims, ...added];
     this.picked = anims.length - added.length;
-    this.setAnims(anims, `${animName(added[0])} animation`);
+    this.setAnims(anims, `${animName(added[0])} Animation`);
   }
 
   /**
@@ -746,7 +746,7 @@ export class AnimationUI {
     const cur = this.current();
     if (!cur.some((i) => this.anims()[i]?.effect === 'path')) return;
     const anims = this.anims().map((a, i) => (cur.includes(i) && a.effect === 'path' ? { ...a, path: reversePath(a.path ?? 'M 0 0 E') } : a));
-    this.setAnims(anims, 'Reverse path direction');
+    this.setAnims(anims, 'Reverse Path Direction');
   }
 
   private changePicked(change: Partial<Anim>, label: string): void {
@@ -787,7 +787,7 @@ export class AnimationUI {
     const [a] = anims.splice(from, 1);
     anims.splice(to, 0, a);
     this.picked = to;
-    this.setAnims(anims, 'Reorder animations');
+    this.setAnims(anims, 'Reorder Animations');
   }
 
   private pick(i: number): void {
