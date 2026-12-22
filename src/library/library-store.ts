@@ -184,17 +184,16 @@ export class DamagedPlaceError extends Error {}
 /**
  * Where this computer keeps its library. No choice kept (or one that isn't a choice) is the app's
  * own folder; a choice that is there but can't be read (locked, a disk error) or read as JSON (cut
- * short) throws, so the library is never taken to be kept in the app's own folder when it is in a
+ * short, or left blank) throws, so the library is never taken to be kept in the app's own folder when it is in a
  * folder chosen.
  */
 export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
   const b = await getChecked(store, PLACE_KEY);
-  const text = b ? new TextDecoder().decode(b) : '';
-  if (!text.trim()) return { folder: null };
-  // (a choice cut short, as by a power cut while it was written, is not read: it may have named a
-  // folder, so it is taken as one that can't be read, never as the app's own folder)
+  if (!b) return { folder: null };
+  // (a choice cut short or blank, as by a power cut while it was written, is not read: it may have named
+  // a folder, so it is taken as one that can't be read, never as the app's own folder)
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw new DamagedPlaceError('damaged, cut short'); }
+  try { raw = JSON.parse(new TextDecoder().decode(b)); } catch { throw new DamagedPlaceError('damaged, cut short'); }
   const folder = raw && typeof raw === 'object' ? (raw as { folder?: unknown }).folder : undefined;
   return { folder: typeof folder === 'string' && folder.trim() ? folder : null };
 }
@@ -284,9 +283,9 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData): Promise<{ me
 /**
  * Library Location: move the library to `place` and keep that choice for the next start, as part of
  * the move (closing the app waits for both). The choice is only kept once the library is there; one
- * that then can't be kept is said (this rejects).
+ * that then can't be kept is said (this rejects). Gives what else to say of the move, or '' (moveTo).
  */
-export function moveLibrary(lib: Pick<Library, 'moveTo'>, store: KeepStore, place: LibraryPlace, choice: PlaceChoice): Promise<void> {
+export function moveLibrary(lib: Pick<Library, 'moveTo'>, store: KeepStore, place: LibraryPlace, choice: PlaceChoice): Promise<string> {
   return lib.moveTo(place, () => writePlaceChoice(store, choice));
 }
 
@@ -318,7 +317,7 @@ export class Library {
   problem = '';
   /** Whether the library in its place was read (or saved over, merged) since the app started: everything in it is known here. */
   private wasRead = false;
-  /** Why it could not be read, the last time it couldn't. */
+  /** Why it could not be read, when the last read failed and no save has read it since, or ''. */
   private readWhy = '';
   /** A save failed: changes here are still to be written (tried again a while later, and on closing). */
   private unsaved = false;
@@ -333,6 +332,9 @@ export class Library {
 
   /** Why changes made here aren't saved, while they aren't and the last read or save failed, or ''. */
   get unsavedWhy(): string { return this.unsaved || this.timer ? this.problem : ''; }
+
+  /** Why the library couldn't be read, when the last read of it failed (whatever became of a save since, unless it worked), or ''. */
+  get unreadWhy(): string { return this.readWhy && `Your library could not be read: ${this.readWhy}`; }
 
   /** Whether the library's file is there with nothing in it. */
   async isBlank(): Promise<boolean> {
@@ -357,6 +359,7 @@ export class Library {
       const problem = text?.trim() ? libraryTextProblem(text) : null;
       if (problem) throw new Error(problem);
       this.wasRead = true;
+      this.readWhy = '';
       return parseLibrary(text);
     } catch (e) {
       this.readWhy = e instanceof Error ? e.message : String(e);
@@ -402,9 +405,10 @@ export class Library {
    * reference shows that; the one there stays for whoever refers to it. If a PDF
    * here can't be read, one there can't be read, or one can't be written, the library stays where
    * it was and this rejects, saying which. `remember` keeps the choice of place: it is part of the
-   * move, so closing the app waits for it too.
+   * move, so closing the app waits for it too. Gives a sentence to add to the message that it was
+   * moved, when its file could not be read at the old place any more, or ''.
    */
-  moveTo(place: LibraryPlace, remember: () => Promise<void> = async () => {}): Promise<void> {
+  moveTo(place: LibraryPlace, remember: () => Promise<void> = async () => {}): Promise<string> {
     // (one move at a time: a second waits for the first. Neither that wait nor the one for PDFs being
     // written is for ever: a drive that stopped answering never ends one, and it is said then)
     const before = this.move;
@@ -414,11 +418,13 @@ export class Library {
       };
       if (before) await wait(before, 'it is still being moved from before');
       if (this.attaching.size) await wait(Promise.all(this.attaching), 'a PDF is still being written to it');
-      await this.moveNow(place);
+      const unread = await this.moveNow(place);
+      const note = unread && `Its file in the old place could not be read any more (${unread.replace(/\.$/, '')}), so what was last read from it, with the changes made here since, was moved.`;
       try { await remember(); } catch (e) {
         // (the next start would open the library where it was before, without what is changed from here on)
-        throw new Error(`Your library was moved, but the Library Location setting could not be saved (${e instanceof Error ? e.message : String(e)}), so the next start would open the library where it was before. Choose Library Location again before you close Chemweave.`);
+        throw new Error(`Your library was moved, but the Library Location setting could not be saved (${e instanceof Error ? e.message : String(e)}), so the next start would open the library where it was before. Choose Library Location again before you close Chemweave.${note && ` ${note}`}`);
       }
+      return note;
     })();
     // (one that gave up waiting is over only when the move it waited for is)
     const settled: Promise<void> = Promise.allSettled([before, run]).then(() => { if (this.move === settled) this.move = null; });
@@ -485,14 +491,15 @@ export class Library {
     return work;
   }
 
-  private async moveNow(place: LibraryPlace): Promise<void> {
+  /** The move itself. Gives why the library's file at the old place couldn't be read any more, or ''. */
+  private async moveNow(place: LibraryPlace): Promise<string> {
     await this.flush();
-    await this.load();
-    // (a library that couldn't be read is read again first: moved as it is, it would be an empty one,
-    // merged into the new place, and the one that couldn't be read left behind. One read before, whose
-    // file was damaged since, can be moved: everything in it is here)
-    if (this.problem) {
-      await this.reload();
+    // (it is read again first, in its turn after any save: what another computer wrote since goes with it. One
+    // that couldn't be read, moved as it is, would be an empty one, merged into the new place, and the one that
+    // couldn't be read left behind. One read before, whose file was damaged since, can be moved: what was read
+    // of it is here, and the person is told that this is what was moved)
+    await (this.saving = this.saving.then(() => this.reload()));
+    if (this.readWhy) {
       if (!this.wasRead) throw new Error(`Your library was not moved, because it could not be read where it is kept now (${this.readWhy.replace(/\.$/, '')}). It is still kept there.`);
     }
     const from = this.place;
@@ -565,15 +572,17 @@ export class Library {
     // The library is written there in its turn after any save under way, and is kept there only once
     // that has worked: until then it stays as it is, in its old place, so a write that fails leaves
     // nothing of the new place's in it, whatever was changed meanwhile.
-    let why: string | null = null;
+    let why: string | null = null, unread = '';
     await (this.saving = this.saving.then(async () => {
       try {
         const mine = this.data;
+        unread = this.readWhy;
         const { merged } = await writeMerged(place, asMoved(mine));
         this.place = place;
         this.problem = '';
         this.unsaved = false;
         this.wasRead = true;
+        this.readWhy = '';
         // (changes made while it was written, whose own save waits its turn, go there with it)
         this.data = this.data === mine ? merged : mergeLibraries(asMoved(this.data), merged);
       } catch (e) {
@@ -583,6 +592,7 @@ export class Library {
     // the library couldn't be written there (a folder that can't be written, a full drive): it stays where it was
     if (why !== null) throw new Error(`Your library was not moved, because it could not be saved in the new place (${why}). It is still kept where it was.`);
     this.tell();
+    return unread;
   }
 
   onChange(f: () => void): () => void {
@@ -625,6 +635,7 @@ export class Library {
         this.problem = '';
         this.unsaved = false;
         this.wasRead = true;
+        this.readWhy = '';
         if (came || hadProblem) this.tell();
       } catch (e) {
         const was = this.problem;

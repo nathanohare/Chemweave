@@ -443,6 +443,7 @@ import type { RestartHooks } from './keep/restart';
 import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
+import { measuredReports } from './library/saved-reports';
 import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
 import { fetchPubmed, type ZoteroLink } from './library/online';
 import { libraryPart, numberedLeft, saltMolfile, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type Spot, type FileReaders } from './library/structures';
@@ -3889,11 +3890,7 @@ const nmrPanel = new NmrPanel({
   savedReports: async (molblock) => {
     const [w] = await weighMolfiles([molblock]);
     if (!w) return [];
-    const lib = await useLibrary();
-    const c = compoundBySmiles(lib.now, w.smiles);
-    // (a library that couldn't be read may hold it: said, not taken for none saved)
-    if (!c && lib.problem) throw new Error(lib.problem);
-    return (c?.spectra ?? []).filter((x) => x.kind === 'measured').sort((a, b) => b.saved - a.saved).map((x) => x.text);
+    return measuredReports(await useLibrary(), w.smiles);
   },
   openSettings: () => command('nmr-settings'),
   showPanel: () => showAnalysisList(),
@@ -8864,14 +8861,17 @@ async function libraryLocation(): Promise<void> {
   if (!got) return;
   if (got.place === 'here') {
     if (!choice.folder) return;
-    try { await moveLibrary(lib, keepStore(), storePlace(keepStore()), { folder: null }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-    flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
+    let note: string;
+    try { note = await moveLibrary(lib, keepStore(), storePlace(keepStore()), { folder: null }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+    // (what was last read of it, when the folder's file can't be read any more)
+    flash(note ? `Your library is kept on this computer now. ${note}` : 'Your library is kept on this computer now (what was in the folder came with it).', note ? 15000 : 6000);
     return;
   }
   const folder = await pickFolder(choice.folder ?? '');
   if (!folder) return;
-  try { await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-  flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`, 8000);
+  let note: string;
+  try { note = await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
+  flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.${note && ` ${note}`}`, note ? 15000 : 8000);
   referencesWindow.fill();
   compoundWindow.now()?.fill();
 }

@@ -190,9 +190,9 @@ export class RefsBox {
       h.textContent = 'In your library';
       list.append(h, ...lib.map((r) => row(r, true)));
     }
-    // (a library with nothing in it because it couldn't be read isn't an empty one)
+    // (a library with nothing in it because it couldn't be read isn't an empty one: said below the file's own references too)
     const problem = this.hooks.library().length ? '' : this.hooks.libraryProblem?.() ?? '';
-    if (problem && (q || !list.children.length)) {
+    if (problem) {
       const why = document.createElement('div');
       why.className = 'rfb-none';
       why.textContent = problem;
