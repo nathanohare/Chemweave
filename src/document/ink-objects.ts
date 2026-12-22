@@ -124,14 +124,15 @@ function put(d: WithCaret, lay: DocLayout, items: { id: number; o: InkObject | E
   let added = false;
   const pageOf = (box: Rect) => pageAt(lay, (box.y1 + box.y2) / 2);
   // (the lines of one ink object of Word's go in one place in the text while they are on one page, so they stay that object)
+  const keyOf = (o: (typeof items)[number]['o']) => (o.kind === 'drawing' ? undefined : inkTag(o.geo)?.key);
   const together = new Map<string, { page: PageBox; top: number } | null>();
   for (const { o, box } of items) {
-    const key = inkTag(o.geo)?.key, page = pageOf(box), had = key === undefined ? null : together.get(key);
+    const key = keyOf(o), page = pageOf(box), had = key === undefined ? null : together.get(key);
     if (key !== undefined && had !== null) together.set(key, had && had.page !== page ? null : { page, top: Math.min(had?.top ?? Infinity, box.y1) });
   }
   for (const { id, o, box, float } of items) {
     const w = rd(box.x2 - box.x1), h = rd(box.y2 - box.y1), page = pageOf(box);
-    let { at: place, page: on } = anchorOf(page.index, together.get(inkTag(o.geo)?.key ?? '')?.top ?? box.y1), y = box.y1 - page.top;
+    let { at: place, page: on } = anchorOf(page.index, together.get(keyOf(o) ?? '')?.top ?? box.y1), y = box.y1 - page.top;
     if (on < 0) {
       // (nothing but tables: an empty paragraph after them)
       if (!added) t = { ...t, runs: [...t.runs, { text: '\n' }], paras: [...t.paras, {}] };
