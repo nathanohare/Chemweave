@@ -11,7 +11,7 @@ import {
 } from '../src/design/diagrams';
 import {
   fromRows, mirrorDiagramRows, moveDiagramBlock, rowDate, rowFlowKind, rowIcon, rowLane, rowsOf,
-  setRowDate, setRowFlowKind, setRowIcon, setRowLane, usesHierarchy, type DiagramRow,
+  rowWithParts, setRowFlowKind, setRowIcon, usesHierarchy, type DiagramRow,
 } from '../src/design/diagram-rows';
 import { askDiagram } from '../src/ui/diagram-dialog';
 
@@ -42,26 +42,21 @@ function makeChain(nAtoms: number): Contents {
 }
 
 describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
-  it('flags usesHierarchy(layout) true ONLY for hierarchical/sub-list layouts and false for linear/flat layouts', () => {
+  it('flags usesHierarchy(layout) true for every layout that draws the lines under an item, which is all of them', () => {
     const hierarchical = DIAGRAM_LAYOUTS.filter((l) => usesHierarchy(l.id)).map((l) => l.id).sort();
     expect(hierarchical).toEqual([
-      'blocks',
-      'gantt',
-      'horizontal-list',
-      'matrix',
-      'org',
-      'radial',
-      'ring',
-      'tree-h',
-      'vertical-list',
+      'arch', 'arrow-circles', 'blocks', 'chevrons', 'cycle', 'dated-timeline', 'equation', 'funnel',
+      'gantt', 'honeycomb', 'horizontal-list', 'icon-list', 'matrix', 'org', 'process', 'pyramid',
+      'radial', 'ring', 'steps', 'swimlane', 'target', 'timeline', 'tree-h', 'venn', 'vertical-list',
+      'vertical-process',
     ]);
-    for (const flat of [
-      'process', 'chevrons', 'vertical-process', 'steps', 'arch', 'arrow-circles',
-      'timeline', 'dated-timeline', 'swimlane', 'flowchart', 'equation',
-      'cycle', 'honeycomb', 'icon-list', 'venn', 'target', 'pyramid', 'funnel',
-    ]) {
-      expect(usesHierarchy(flat), flat).toBe(false);
+    // each one draws a line indented under its second item
+    for (const l of DIAGRAM_LAYOUTS) {
+      const drawn = diagramParts(newDiagram(l.id, 'First\nSecond\n\tUnderneath\nThird')).shapes;
+      expect(JSON.stringify(drawn), l.id).toContain('Underneath');
     }
+    // a layout this version doesn't know
+    expect(usesHierarchy('no-such-layout')).toBe(false);
   });
 
   it('sets and clears [icon] tags on icon-list rows while preserving rich formatting alignment', () => {
@@ -104,7 +99,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
       wordsRich: [{ text: 'Submit', italic: true }, { text: ' sample' }],
     });
 
-    const moved = setRowLane(r0, 'Analytical Lab');
+    const moved = rowWithParts(r0, { lane: 'Analytical Lab' }, 'swimlane');
     expect(moved.label).toBe('Analytical Lab: Submit sample');
     expect(rowLane(moved)).toEqual({
       lane: 'Analytical Lab',
@@ -112,7 +107,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
       wordsRich: [{ text: 'Submit', italic: true }, { text: ' sample' }],
     });
 
-    const unlaned = setRowLane(moved, '');
+    const unlaned = rowWithParts(moved, { lane: '' }, 'swimlane');
     expect(unlaned.label).toBe('Submit sample');
     expect(fromRows([unlaned], 'swimlane').rich).toEqual({
       1: [{ text: 'Submit', italic: true }, { text: ' sample' }],
@@ -134,7 +129,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
     // In a non-dated layout, colons are kept as plain text
     expect(rowDate(r0, 'process').date).toBe('');
 
-    const reDated = setRowDate(r0, 'gantt', 'Apr – Jun 2026');
+    const reDated = rowWithParts(r0, { date: 'Apr – Jun 2026' }, 'gantt');
     expect(reDated.label).toBe('Mix at 2:1: Apr – Jun 2026');
     expect(rowDate(reDated, 'gantt')).toEqual({
       date: 'Apr – Jun 2026',
@@ -142,7 +137,7 @@ describe('diagram-rows contextual chip, hierarchy & block helpers', () => {
       wordsRich: [{ text: 'Mix at 2:1', bold: true }],
     });
 
-    const undated = setRowDate(reDated, 'gantt', '');
+    const undated = rowWithParts(reDated, { date: '' }, 'gantt');
     expect(undated.label).toBe('Mix at 2:1');
     expect(undated.rich).toEqual([{ text: 'Mix at 2:1', bold: true }]);
   });
@@ -237,19 +232,31 @@ describe('SmartArt Diagram Studio UI', () => {
     expect(await editPending).toBeNull();
   });
 
-  it('shows indent/outdent controls ONLY for hierarchical layouts and moves focus on Tab in linear layouts', async () => {
+  it('shows indent/outdent controls in process layouts as in hierarchical ones, and lets Tab move on from an item that can go no further down', async () => {
     const pending = askDiagram(null, { preview: renderPreview, scale: 1 });
     const dlg = document.querySelector<HTMLDialogElement>('dialog.diagram-studio')!;
 
-    // Default `process` is linear -> no `.dg-indent-btns`, 0 indent margin, and Tab moves to next row's RichField
+    // `process` draws the lines under an item -> indent buttons, and Tab indents the second item
     dlg.querySelector<HTMLButtonElement>('.dg-layout[data-layout="process"]')!.click();
-    expect(dlg.querySelectorAll('.dg-indent-btns')).toHaveLength(0);
     const procRows = [...dlg.querySelectorAll<HTMLElement>('.dg-row')];
     expect(procRows[0].style.marginLeft).toBe('0px');
-    procRows[0].focus();
-    procRows[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
-    expect(document.activeElement).toBe(procRows[1]);
-    expect(dlg.querySelectorAll<HTMLElement>('.dg-card')[0].dataset.level).toBe('0');
+    expect(dlg.querySelectorAll('.dg-indent-btns')).toHaveLength(procRows.length);
+    const tab = (i: number, shiftKey = false) => {
+      const el = dlg.querySelectorAll<HTMLElement>('.dg-row')[i];
+      const e = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      el.focus();
+      el.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const levels = () => [...dlg.querySelectorAll<HTMLElement>('.dg-card')].map((c) => c.dataset.level).join('');
+    // (the first item can't go under anything: Tab is the browser's, so the keyboard isn't held in the list)
+    expect(tab(0)).toBe(false);
+    expect(tab(0, true)).toBe(false);
+    expect(tab(1)).toBe(true);
+    expect(levels()).toBe('01000');
+    expect(tab(1)).toBe(false);
+    expect(tab(1, true)).toBe(true);
+    expect(levels()).toBe('00000');
 
     // Switch to `org` (Hierarchy) -> `.dg-indent-btns` appear and Tab indents item 2!
     dlg.querySelector<HTMLButtonElement>('.dg-layout[data-layout="org"]')!.click();

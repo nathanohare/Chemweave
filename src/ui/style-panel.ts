@@ -173,9 +173,9 @@ export class StylePanel {
   /** Reaction step commands (set up by the app). */
   reaction: ReactionHooks | null = null;
   /** Energy diagrams (set up by the app): open the window, or redraw with some settings changed. */
-  energy: { edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<EnergyData>): void } | null = null;
+  energy: { edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<EnergyData>, onto?: object): void } | null = null;
   plate: {
-    edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<PlateData>): void;
+    edit(shapeId: number): void; restyle(shapeId: number, patch: Partial<PlateData>, onto?: object): void;
     /** An MO diagram's level last pressed on the page (its place in the levels), to show its settings. */
     moLevel?(shapeId: number): number | null;
     moRename?(shapeId: number, level: number): void;

@@ -154,7 +154,8 @@ export interface DiagramItem {
 
 const LEAD = /^[\t ]*/;
 const BULLET = /^[•\-*–·▪◦]\s+/;
-const ICON = /^\[([a-z0-9-]+)\]\s*/i;
+/** An icon's name in brackets. A metal or a formula there ([Pd], [M], [PdCl2]: a capital with at most one more letter, or a capital after a small one) is words. */
+const ICON = /^\[(?![A-Z].?\]|[^\]]*[a-z][A-Z])([A-Za-z0-9-]+)\]\s*/;
 
 /** Whether a layout reads "[name]" in front of a line as its icon (only the icon list draws icons). */
 export const readsIcons = (layout: string | undefined): boolean => layout === undefined || layout === 'icon-list';

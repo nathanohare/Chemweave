@@ -99,7 +99,7 @@ Insert a PNG or JPEG (a logo, say), select it, and click **Remove White…** in 
 
 ## Diagrams
 
-**Insert** ▸ **Diagram…** (a **Diagram** button on the Design, Presentation and Document ribbons) draws a diagram from lines of text, as PowerPoint's SmartArt does. Type one item in each box (<kbd>Enter</kbd> starts the next); press <kbd>Tab</kbd> to move an item a level down (under the one above it) and <kbd>Shift+Tab</kbd> to move it back up. The boxes show the text as it will be drawn: formulas are subscripted as you type, and the bar above them (or <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd>, <kbd>Ctrl+=</kbd>, <kbd>Ctrl+Shift+=</kbd>) makes text bold, italic, underlined, subscript or superscript. The picture on the right shows how it will look as you type.
+**Insert** ▸ **Diagram…** (a **Diagram** button on the Design, Presentation and Document ribbons) draws a diagram from lines of text, as PowerPoint's SmartArt does. Type one item in each box (<kbd>Enter</kbd> starts the next); press <kbd>Tab</kbd> to move an item a level down (under the one above it) and <kbd>Shift+Tab</kbd> to move it back up (where an item can go no further, or would lose its structure, the key goes on to the next control). The boxes show the text as it will be drawn: formulas are subscripted as you type, and the bar above them (or <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd>, <kbd>Ctrl+=</kbd>, <kbd>Ctrl+Shift+=</kbd>) makes text bold, italic, underlined, subscript or superscript. The picture on the right shows how it will look as you type.
 
 The 26 layouts come in eight kinds:
 
@@ -114,11 +114,11 @@ The 26 layouts come in eight kinds:
 | Matrix | Matrix (four quarters, with an item in the middle if you indent four under it) |
 | Pyramid | Pyramid, funnel |
 
-Lines under an item show as bullets in its shape (or under it, in the list and chevron layouts). Formulas get their subscripts as you type them (CO2, ArB(OH)2), and `_` and `^` make other sub- and superscripts. In the icon list each item gets an icon that matches its words; put an icon's name in square brackets in front to choose it yourself, for example `[flask-round-bottom] Synthesis`.
+Lines under an item show as bullets in its shape (or under it, in the list and chevron layouts). Formulas get their subscripts as you type them (CO2, ArB(OH)2), and `_` and `^` make other sub- and superscripts. In the icon list each item gets an icon that matches its words; put an icon's name in square brackets in front to choose it yourself, for example `[flask-round-bottom] Synthesis`. A metal or formula in brackets there, such as `[Pd]`, stays as words.
 
 Each layout takes as many items as you type. In the bending process and circles on an arrow, the lines under an item caption its circle from outside. A line holding only `[]` is an item without words: an empty place for a structure.
 
-Three layouts read more than words from each line:
+Three layouts read more than words from each line. In the Diagram window each item has its own box for the lane or the date and a button for the shape. Type them there, or in front of or after the words as below, and they go to their box when you leave the words. An item that has its lane or date keeps any other colon as part of its words. Enter at the start of an item puts a blank one above it to type in (an item still blank when you click **Insert** or **Apply** is left out), and Backspace there joins it to the one above, which takes its lane, date or icon if it has none.
 
 - **Swimlane flowchart** (cross-functional flowchart): start each line with its lane and a colon, for example `Facility: Run HRMS`. Every lane is a band across the diagram with its name in a cell at the left; the steps go left to right in the order written, each in its own lane, joined by arrows that bend where they move to another lane. A line with no lane stays in the last lane named, and a line of just `Lane:` fixes where a lane goes before it has any steps. A step ending in `?` becomes a decision diamond, and **Start** or **End** a terminator.
 - **Gantt chart:** end each line with a colon and its dates, `Coupling: Apr – May 2026`, or a single date for a milestone. Every line is a row; tasks get a bar across their dates under a time scale, milestones a diamond. A heading with no dates and tasks indented under it gets a thinner summary bar spanning them. A line whose date has no place on the time scale (a counted step among calendar dates) shows its words and date together.
