@@ -24,8 +24,9 @@ import { formulaPartsIn, plainText } from '../richtext';
 import { officeTarget, slideOfLink } from '../links';
 import { arrowPoints, shapeBox, boxOf, shapeOrder, elbowRoute, isElbow } from '../objects';
 import { geoDef, textArea, type GeoStep } from '../design/geo';
-import { inkLine, plainInk } from '../design/ink';
+import { inkLine, isPenInk, plainInk } from '../design/ink';
 import { inkGeomXml, inkLnXml } from './ink-xml';
+import { addInkPart, inkAlt, inkXfrmXml, keptInksInOrder, type KeptInk } from './inkml';
 import { layoutTable, cellAlign, spanOf, rowSpanOf, coveringCell, tableText, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, lookOf, slideCellLook, styledRuns, type CellLine, type Side } from '../deck/table-styles';
 import { savedBorders } from './cdxml-table';
@@ -1299,8 +1300,8 @@ class Writer {
     // then connectors, diagrams, tables, structures and text on top.
     const rank = stackRanks(doc);
     // (each with the group what it writes is in, if any)
-    const jobs: { rank: number; run: () => Promise<void>; grp?: number }[] = [];
-    const job = (r: number, run: () => Promise<void>, grp?: number) => jobs.push({ rank: r, run, grp });
+    const jobs: { rank: number; run: () => Promise<void>; grp?: number; shape?: Shape }[] = [];
+    const job = (r: number, run: () => Promise<void>, grp?: number, shape?: Shape) => jobs.push({ rank: r, run, grp, shape });
     const videos: MediaTiming[] = [];
     // the PowerPoint id each shape went into, for the connectors stuck to them
     const spOf = new Map<number, number>();
@@ -1344,7 +1345,7 @@ class Writer {
       const key = `shape ${p.id}`;
       const left = (spids.get(key) ?? []).filter((x) => x !== sid);
       if (left.length) spids.set(key, left); else spids.delete(key);
-    }, p.grp));
+    }, p.grp, p));
     // (a connector goes after the shapes it is stuck to, which give it their ids)
     parts.connectors.forEach((r, k) => job(rank ? Math.max(rank.of('arrow', r.id), maxOf([r.from, r.to].map((g) => (g ? rank.of('shape', g.shape) + 0.5 : -Infinity)))) : 2e6 + k, async () => {
       mark({ arrows: new Set([r.id]) }, id);
@@ -1378,9 +1379,18 @@ class Writer {
     }, c.ph ? undefined : c.grp));
     jobs.sort((a, b) => a.rank - b.rank);
     const first = out.length, grpOf: (number | undefined)[] = [];
-    for (const j of jobs) {
-      const n = out.length;
-      await j.run();
+    // (an animation plays a line of ink here, and an ink object there as a whole)
+    const moves = new Set((s.anims ?? []).flatMap((a) => [a.target, a.trigger]).flatMap((x) => (x?.kind === 'shape' ? [x.id] : [])));
+    const inks = s.part ? null : keptInksInOrder(jobs.map(({ shape: p }) => (p && !moves.has(p.id) && inkOnly(p) ? { geo: p.geo!, x: p.x1, y: p.y1, w: p.x2 - p.x1, h: p.y2 - p.y1, color: p.fillColor ?? p.color ?? '#000000', transparency: p.transparency ?? 0 } : null)));
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i], n = out.length, ink = inks?.get(i);
+      if (ink && ink.lines.every((k) => jobs[k].grp === j.grp)) {
+        // an ink object of PowerPoint's, still as it was read
+        const lines = jobs.slice(i, i + ink.lines.length).map((x) => x.shape!), own = id++;
+        mark({ shapes: new Set(lines.map((p) => p.id)) }, own);
+        out.push(inkPartXml(own, addInkPart(this.pkg, 'ppt', path, ink.ink), ink, lines.map((p) => this.geo(path, p, id++, doc, doc.style.captionSize)).join('')));
+        i += ink.lines.length - 1;
+      } else await j.run();
       for (let k = n; k < out.length; k++) grpOf[k - first] = j.grp;
     }
     // groups as PowerPoint's: what is in one group and stacked together goes in a group (not
@@ -2512,6 +2522,15 @@ export function groupXml(id: number, name: string, box: Rect, kids: string, nvPr
   const off = `<a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/>`, ext = `<a:ext cx="${Math.max(0, emu(box.x2 - box.x1))}" cy="${Math.max(0, emu(box.y2 - box.y1))}"/>`;
   return `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${xml(name)}"/><p:cNvGrpSpPr/><p:nvPr>${nvPr}</p:nvPr></p:nvGrpSpPr>` +
     `<p:grpSpPr><a:xfrm>${off}${ext}<a:chOff x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:chExt cx="${Math.max(0, emu(box.x2 - box.x1))}" cy="${Math.max(0, emu(box.y2 - box.y1))}"/></a:xfrm></p:grpSpPr>${kids}</p:grpSp>`;
+}
+
+/** Whether a line of ink has nothing PowerPoint's own ink has no place for. */
+const inkOnly = (s: Shape): boolean => isPenInk(s) && plainInk(s) && s.x1 <= s.x2 && s.y1 <= s.y2 && !(['rot', 'flipH', 'flipV', 'link', 'alt', 'hidden', 'locked', 'text'] as const).some((k) => s[k]);
+
+/** An ink object as its file had it (p:contentPart, ECMA-376 Part 1, 19.3.1.14, with [MS-PPTX]'s p14 properties), with its `lines` as shapes for programs that don't know ink (LibreOffice takes a choice that asks only for p14, and shows nothing of it: aink, Office 2016's ink, it leaves alone). */
+function inkPartXml(id: number, rid: string, { ink, x, y }: KeptInk, lines: string): string {
+  return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:p14="${NS_P14}" xmlns:aink="http://schemas.microsoft.com/office/drawing/2016/ink" Requires="p14 aink"><p:contentPart p14:bwMode="auto" r:id="${rid}"><p14:nvContentPartPr><p14:cNvPr id="${id}" name="${xmlAttr(ink.box.name ?? `Ink ${id - 1}`)}"${inkAlt(ink.box)}/><p14:cNvContentPartPr/><p14:nvPr/></p14:nvContentPartPr>` +
+    `${inkXfrmXml('p14:xfrm', ink.box, x, y)}</p:contentPart></mc:Choice><mc:Fallback>${lines}</mc:Fallback></mc:AlternateContent>`;
 }
 
 function decorXml(sh: DecorShape, id: number): string {
