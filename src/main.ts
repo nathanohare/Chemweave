@@ -71,6 +71,7 @@ import { ChemClient } from './chem/client';
 import type { FragmentResult } from './worker/chem-worker';
 import { COMMON_ADDUCTS } from './chem/hrms';
 import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCas } from './chem/pubchem';
+import { unreadPart } from './chem/name-error';
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
@@ -81,7 +82,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, holdPageKeys, keyNotForPage, mayBePicture, modalWindowOpen, fieldPasteNeedsText, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, stopRefusedPaste, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -139,7 +140,7 @@ import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, masterLabelsReady, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
-import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
+import { LiveLink, siTabProblem, tabNamed, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
 import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { edgeTargets, paintedObjects, rightOfEverything } from './live/painted';
@@ -198,7 +199,7 @@ import type { PresenterView } from './ui/presenter-view';
 import { editDrawingStyle } from './ui/style-dialog';
 import { usedObjects, type DocText, type SiLink } from './document/document';
 import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
-import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
+import { STYLE_PRESETS, applyStyle, chooseStyle, isNewTabStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
 import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
@@ -1620,7 +1621,8 @@ window.addEventListener('drop', (e) => {
   // a drop zone on the page used the files already (the SI Project's report boxes, manuscript
   // and attachments): not opened or placed a second time (review F018)
   if (filesTaken(e)) return;
-  void dropFiles([...(e.dataTransfer?.files ?? [])].map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), { x: e.clientX, y: e.clientY });
+  const files = [...(e.dataTransfer?.files ?? [])], at = { x: e.clientX, y: e.clientY };
+  void workOnSideDropped(at).then(() => dropFiles(files.map((f) => ({ name: f.name, read: async () => new Uint8Array(await f.arrayBuffer()) })), at));
 });
 
 // On Linux, WebKitGTK gives the page a dropped file only as a link it may not read (no files,
@@ -1661,6 +1663,7 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
     try {
       // (files no zone took, or whose zone went meanwhile, are left to the window, which says itself what it couldn't open)
       if (await drag.drop(at, paths.map((path) => ({ name: baseName(path), path, read: () => file(path) })))) return;
+      await workOnSideDropped(at);
       await dropFiles(paths.map((path) => ({ name: baseName(path), path, read: () => readPath(path) })), at);
     } catch (err) { flash(`Could not open the dropped file: ${dropFailureReason(err)}.`); }
   })).catch((err) => console.error('file drops:', err));
@@ -1668,6 +1671,25 @@ if (isTauri() && /Linux/.test(navigator.platform)) {
 
 /** A dropped file: its name, its bytes when asked for, and on the desktop where it is. */
 interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string }
+
+/** In a split screen, files dropped on a side go to that side: it is worked on first, as after a click on it. */
+async function workOnSideDropped(at: { x: number; y: number }): Promise<void> {
+  const st = splitState();
+  // (while a structure for a figure or cell is drawn, the sides stay as they are)
+  if (!st || cellEdit || modalWindowOpen()) return;
+  const beside = !!pointIn(splitBody, at);
+  if (st.live) {
+    if (beside) setSplitSide(true);
+    else if (pointIn($(st.main.mode === 'sheet' ? '#sheet-pane' : '#doc-pane'), at)) setSplitSide(false);
+    return;
+  }
+  if (!beside) return;
+  ws.activate(st.other);
+  if (ws.active.mode === 'document') await loadDocMode().catch(modeFailed);
+  else if (ws.active.mode === 'sheet') await loadSheetMode().catch(modeFailed);
+  // (its drawing takes up its place on the screen before the point dropped on is read in it)
+  await nextFrame();
+}
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
@@ -1808,7 +1830,7 @@ stopRefusedPaste(copyWasRefused, (text) => { if (topModalWindow()) sayInTopWindo
 window.addEventListener('paste', (e) => {
   // (pasted already by the part of the page it went to, or the SI Project, which pastes for
   // itself: not into the drawing hidden behind it as well, review F019)
-  const to = pasteTarget({ typing: isTyping(e.target), inDialog: !!(e.target as HTMLElement | null)?.closest?.('dialog'), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
+  const to = pasteTarget({ typing: isTyping(e.target), inDialog: keyNotForPage(e), taken: e.defaultPrevented, si: siActive(), sheet: sheetActive(), document: docActive() });
   if (to === 'none') {
     // (after a copied drawing the browser would not put on the clipboard, the text still there is older than that copy: not pasted in its place)
     if (!e.defaultPrevented && isTyping(e.target) && copyWasRefused()) {
@@ -1843,8 +1865,8 @@ async function typeClipboardText(field: HTMLElement): Promise<void> {
   const at = document.activeElement;
   if (!text || !box || at !== box || !(at === field || at.contains(field) || field.contains(at)) || !isTyping(at)) return;
   putCaret(box, caret);
-  // (as typed, so the box's own Undo takes it back)
-  document.execCommand('insertText', false, text);
+  // (as typed, so the box's own Undo takes it back; a one-line rich field has no lines of its own to keep them on, as an input hasn't)
+  document.execCommand('insertText', false, at.closest('[data-paste-text-only]') ? text.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(' ') : text);
 }
 
 /** Where the caret (or selection) is in a text box: an input's or text area's offsets, else the page's selection. */
@@ -3783,6 +3805,7 @@ function placeWithPointer(preview: { doc: Doc; box: { x1: number; y1: number; x2
     };
     const up = (e: PointerEvent) => { if (gone()) { done(null); return; } if (drag) { e.stopPropagation(); done(inside(e) ? e : null); } };
     const key = (e: KeyboardEvent) => {
+      if (modalWindowOpen()) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
       else onZoomAfterFrame();
     };
@@ -4065,7 +4088,7 @@ function startBondPick(chartFirst: boolean): void {
   };
   const onKey = (e: KeyboardEvent) => {
     if (ws.active !== tab0) { close(false); return; }
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !modalWindowOpen()) {
       e.preventDefault();
       e.stopPropagation();
       close(true);
@@ -4333,9 +4356,7 @@ interface NameError { error: string; bad?: string; details?: string }
 
 /** A short message for a name that couldn't be read, with the part the name reader stopped at. */
 function unreadableName(name: string, parser: string): NameError {
-  const ctx = /not understandable in the context it was used:\s*(.+?)\s*\.?$/m.exec(parser)?.[1];
-  const sect = /following section of the name:\s*(.+?)\s*(?:The following|$)/m.exec(parser)?.[1];
-  const bad = [ctx, sect].find((x) => x && name.includes(x.trim()))?.trim();
+  const bad = unreadPart(name, parser);
   return { error: `Couldn't read "${name.trim()}". Check the spelling, or try a CAS number, SMILES or a simpler name.`, bad };
 }
 
@@ -4801,7 +4822,7 @@ function liveDoc(t: Tab): Doc | null {
 
 function liveTab(which: string | number | null): Tab {
   if (which === null) return focusTab();
-  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : ws.tabs.find((x) => x.name === which) ?? ws.tabs.find((x) => x.name.toLowerCase() === which.toLowerCase());
+  const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : tabNamed(which, ws.tabs, focusTab());
   if (!t) throw new Error(`No tab ${typeof which === 'number' ? `number ${which}` : `named "${which}"`} is open. Open tabs: ${ws.tabs.map((x, i) => `${i + 1}. ${x.name}`).join('; ')}.`);
   return t;
 }
@@ -6884,8 +6905,8 @@ const ws: Workspace = new Workspace(doc, {
   chemdrawObjects: (program) => (program === 'Word' ? officeStructures.docx : officeStructures.pptx) === 'chemdraw',
   opened: (tab) => { keeper.opened(tab); void noteFileCompounds(tab).catch(() => {}); },
   styleSheet: (tab, style) => void offerStyleSheet(tab, style),
-  dropped: (tab) => {
-    keeper.dropped(tab);
+  dropped: (tab, heir) => {
+    keeper.dropped(tab, heir);
     // an SI project: Chem SI Assistant can open it for editing again
     // (once what was being typed in it has been written: the history and the lock go after the last save)
     // (and its Word snapshot saved, if it changed since the last one, while the lock is still held)
@@ -9793,7 +9814,8 @@ function fileRefHolders(): RefHolder[] {
   const out: RefHolder[] = [];
   for (const t of [here, ...ws.fileTabs.filter((x) => x !== here)]) {
     const changed = () => ws.noteChange(t);
-    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, changed));
+    // (a table cell, note or header typed into starts again from the text as changed: it holds a copy of its own)
+    if (t.document) out.push(docHolder(String(t.id), t.name, t.document, () => { docMode?.typingAgain(t.document); changed(); }));
     else if (t.deck) out.push(deckHolder(String(t.id), t.name, t.deck, t.mode === 'design', changed));
   }
   return out;
@@ -10261,7 +10283,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   const { found: drawings, pages, leftOut } = found;
   const missed = leftOut.length ? ` A picture on page${leftOut.length > 1 ? 's' : ''} ${leftOut.join(', ')} could not be read and wasn’t searched.` : '';
   if (!drawings.length) { flash(`No drawings were found in this PDF.${missed} If its pages are scans, try Import Structures from Picture on a screenshot.`, 8000); return; }
-  flash(`Found ${drawings.length} drawings.${missed}`, missed ? 8000 : undefined);
+  flash(`Found ${drawings.length} ${drawings.length === 1 ? 'drawing' : 'drawings'}.${missed}`, missed ? 8000 : undefined);
   await importPdfDrawings({ ...importHost, place: placeReadIn(from, importHost.place) }, drawings, pages, {
     file: f.name,
     title: 'Import Structures from PDF',
@@ -10432,32 +10454,26 @@ async function drawingStyleDialog(): Promise<void> {
   const hasStructures = deck ? deck.slides.some((_, i) => deck.docOf(i).atoms.size > 0)
     : file ? Object.values(file.t.objects).some((o) => o.kind === 'drawing' && o.contents.atoms.length > 0)
     : book ? book.sheets.some((s) => [...s.cells.values()].some((c) => !!c.structure)) : doc.atoms.size > 0 || doc.captions.size > 0;
+  const isDefault = isNewTabStyle(current, modeStyleFor(mode), ownStyles);
   const got = await editDrawingStyle({
     current, own: ownStyles, kindPlural: STYLE_KINDS[mode].plural, where: STYLE_KINDS[mode].where,
-    isDefault: modeStyleFor(mode) === current.name, hasStructures,
+    isDefault, hasStructures,
     preview: (st, focus) => stylePreview(st, undefined, undefined, focus),
     // a style saved in the window is kept even when the window is cancelled
     saveOwn: (own) => { ownStyles = own; storeSettings(); },
     onOpenSchemes: () => settingsWindow.open('schemes'),
   });
   if (!got || focusTab() !== tab) return;
-  ownStyles = got.own;
   // Set as Default: new files start in it too
   if (settingsWindow.mode === 'default') got.forNew = true;
-  if (got.forNew) modeStyles[mode] = got.style.name;
-  else if (modeStyleFor(mode) === current.name) {
-    // the box was ticked and is now not: no longer the default for new tabs, back to the standard
-    // one (or, where that is this style, plain ACS). A box never ticked changes no default, even
-    // when the style picked is the default already (review F024).
-    delete modeStyles[mode];
-    if (modeStyleFor(mode) === got.style.name) modeStyles[mode] = 'ACS Document 1996';
-  }
-  if (modeStyles[mode] && !styleNamed(modeStyles[mode]!, ownStyles)) {
-    // a default that isn't a built-in style is kept as one of your own, so new tabs can find it
-    ownStyles = [...ownStyles, { ...got.style }];
-  }
+  // (another window of this same file is not another tab in the style)
+  const others = ws.tabs.filter((t) => t !== tab && !(deck && t.deck === deck) && !(book && t.book === book) && !(file && t.document === file));
+  const openStyles = others.flatMap((t) => (t.si ? siStyleOf(t.si) : t.deck?.master.drawing ?? t.book?.drawingStyle ?? t.document?.t.drawingStyle ?? liveDoc(t)?.style)?.name ?? []);
+  const kept = chooseStyle({ own: got.own, modeStyles }, mode, MODE_STYLE_DEFAULTS[mode], got, isDefault, openStyles);
+  ownStyles = kept.own;
+  modeStyles = kept.modeStyles;
   storeSettings();
-  const next = got.style;
+  const next = kept.style;
   if (deck) deck.setDrawingStyle(next, got.how);
   else if (book) {
     book.setDrawingStyle(next, (c, old) => restyleContents(c, old, next, got.how));
@@ -12249,7 +12265,7 @@ host.addEventListener('pointerdown', (e) => {
 // last drawn, text being typed); then Cancel, asking first when something was drawn (ui/in-place.ts)
 let askingDiscard = false;
 window.addEventListener('keydown', (e) => {
-  if (!cellEdit || e.key !== 'Escape' || e.defaultPrevented || isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
+  if (!cellEdit || e.key !== 'Escape' || e.defaultPrevented || isTyping(e.target) || keyNotForPage(e, '.menu, #backstage')) return;
   const act = escapeAction({ toolsBusy: editor.escapeHasWork(), changed: doc.canUndo() });
   if (act === 'tools') return;
   e.preventDefault();
@@ -12267,7 +12283,7 @@ window.addEventListener('keydown', (e) => {
 }, true);
 window.addEventListener('keydown', (e) => {
   // Ctrl+Enter: Done
-  if (cellEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !isTyping(e.target)) {
+  if (cellEdit && e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !isTyping(e.target) && !modalWindowOpen()) {
     e.preventDefault();
     e.stopPropagation();
     void doneCellStructure();
@@ -12277,7 +12293,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (!sheetActive() || e.defaultPrevented) return;
   const t = e.target as HTMLElement | null;
-  if (isTyping(t) || t?.closest?.('dialog, .menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
+  if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, #sheet-pane, select')) return;
   if (sheetKey(e)) { e.preventDefault(); return; }
   if (!t || t === document.body) sheetMode.focus();
 });
@@ -12291,6 +12307,9 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'ink-snap': () => COMMANDS['ink-snap'](),
   'ink-convert': () => COMMANDS['ink-convert'](),
   'sheet-new-window': () => { sheetMode.view.commitEdit(); ws.newWindow(); },
@@ -12833,6 +12852,8 @@ interface SiFileState {
   autoPack?: string;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /**
    * Recovered with no stamp of the file it saves to (the copy was set aside before one was taken):
    * the file may have changed since, so the first save asks, as for a file changed elsewhere.
@@ -13205,7 +13226,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
     // (a stamp that couldn't be read after the save: the next save asks, as at open)
     st.stampUnknown = !st.stamp;
@@ -13360,8 +13381,8 @@ async function toggleSiAutoSave(t: Tab): Promise<void> {
   }
   t.autoSave = on;
   const st = siFileStates.get(t.si) ?? siWebStates.get(t.si)!;
-  if (on) st.autoPaused = false;
-  flash(on ? `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
+  if (on && !st.untilSaved) st.autoPaused = false;
+  flash(on ? st.untilSaved ? `AutoSave on for ${t.name}: it starts once you save the project (Ctrl+S).` : `AutoSave on for ${t.name}: it saves itself a few seconds after each change.` : `AutoSave off for ${t.name}: press Ctrl+S to save.`, 5000);
   renderTabs();
 }
 
@@ -13395,7 +13416,10 @@ async function recoverSiCopies(): Promise<void> {
   for (const o of offer) {
     const file = o.src.file && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, o.src.file!)) ? o.src.file : null;
     // (the stamp kept with the copy, null when none could be taken then: never one taken now, after the file may have changed)
-    await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    const p = await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    // (as for every file reopened after a crash, src/keep/keeper.ts: AutoSave waits for a Save by hand)
+    const st = p && siFileStates.get(p);
+    if (st) st.autoPaused = st.untilSaved = true;
   }
 }
 
@@ -13434,6 +13458,8 @@ interface SiWebState {
   saving: Promise<boolean> | null;
   discarded: boolean;
   autoPaused: boolean;
+  /** Only a save by hand lets AutoSave go on (reopened from a recovery copy), not AutoSave switched off and on. */
+  untilSaved?: boolean;
   /** Its recovery copy in the browser's storage is under this name (si-recovery/<id>). */
   recoveryId: string;
   /** The change count the recovery copy has (to copy only what changed). */
@@ -13636,7 +13662,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
-    st.autoPaused = false;
+    st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
     if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
     st.counter.saved = changes;
@@ -14263,6 +14289,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'ink-highlighter': () => COMMANDS['ink-highlighter'](),
   'ink-eraser': () => COMMANDS['ink-eraser'](),
   'pen-draws-ink': () => COMMANDS['pen-draws-ink'](),
+  'save-format-favorite': () => void saveFavorite(),
+  'format-favorites': () => favoritesMenu(),
+  'zoom-selection': () => flash('Go to Selection works on a drawing, a slide or a design.'),
   'ink-snap': () => COMMANDS['ink-snap'](),
   'ink-convert': () => COMMANDS['ink-convert'](),
   'insert-shapes': () => {
@@ -14362,7 +14391,7 @@ const DOC_ANY = new Set(['export-pdf', 'print']);
 window.addEventListener('keydown', (e) => {
   if (!docActive() || e.defaultPrevented) return;
   const t = e.target as HTMLElement | null;
-  if (isTyping(t) || t?.closest?.('dialog, .menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
+  if (isTyping(t) || keyNotForPage(e, '.menu, .menu-wrap, #backstage, select, aside, .ribbon')) return;
   if (docKey(e)) { e.preventDefault(); return; }
   if (!t || t === document.body) docMode.focus();
 });
@@ -15681,9 +15710,9 @@ const COMMANDS: Record<string, () => unknown> = {
     flash(names.length ? 'On the clipboard: ' + names.join(', ') : 'The clipboard is empty.', 15000);
   },
 };
+// Format ▸ Favorites on the right-click menu: the first twenty by number, in every kind of tab with formatting to keep
+for (let i = 0; i < 20; i++) for (const c of [COMMANDS, SHEET_COMMANDS, DOC_COMMANDS]) c[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 for (const p of PICTURE_STYLES) COMMANDS[`picture-style-${p.id}`] = () => setPictureStyle(p.look);
-// the right-click menu's Format Favorites (the first twenty)
-for (let i = 0; i < 20; i++) COMMANDS[`format-favorite-${i}`] = () => { const f = favorites[i]; if (f) applyFavorite(f); };
 // Developer > Stress Test (shown with View > Developer Tools)
 for (const n of STRESS_SIZES) COMMANDS[`stress-${n}`] = () => { void stressTest(n); };
 COMMANDS['command-log'] = () => {
@@ -16059,7 +16088,7 @@ function focusWork(): void {
  * it (null when that part isn't showing).
  */
 const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
-  { inside: 'header', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
+  { inside: 'header, #quick-bar', first: () => (menusInFile ? $('#quick-bar').querySelector<HTMLElement>('button') : menus[0].btn) },
   { inside: '#tabs', first: () => $('#tabs').querySelector<HTMLElement>('[aria-selected="true"]') ?? $('#tabs').querySelector<HTMLElement>('[role="tab"], button') },
   { inside: '.ribbon', first: () => [...document.querySelectorAll<HTMLElement>('.ribbon')].find(onScreenEl)?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button:not([disabled])') ?? null },
   { inside: '#tools', first: () => onScreenEl($('#tools')) ? $('#tools').querySelector<HTMLElement>('button.tool.active') ?? $('#tools').querySelector<HTMLElement>('button.tool') : null },
@@ -16068,11 +16097,24 @@ const REGIONS: { inside: string; first: () => HTMLElement | null }[] = [
 ];
 function onScreenEl(el: Element): boolean { return el.getClientRects().length > 0; }
 
+/**
+ * Which of the window's parts holds this (-1: none). Parts are one inside another (the file tabs in
+ * the header or the ribbon's row, Quick Access in that row), so it is the innermost one.
+ */
+function regionOf(a: Element): number {
+  let at = -1, box: Element | null = null;
+  REGIONS.forEach((r, i) => {
+    const el = a.closest(r.inside);
+    if (el && (!box || (box !== el && box.contains(el)))) { at = i; box = el; }
+  });
+  return at;
+}
+
 /** Move the keys to the next (or previous) part of the window. */
 function cycleRegion(step: 1 | -1): void {
   showMenu(null);
   const a = document.activeElement as HTMLElement | null;
-  let at = a ? REGIONS.findIndex((r) => a.closest(r.inside)) : -1;
+  let at = a ? regionOf(a) : -1;
   if (at < 0) at = step > 0 ? -1 : REGIONS.length;
   for (let k = 1; k <= REGIONS.length; k++) {
     const r = REGIONS[(at + step * k + REGIONS.length * 2) % REGIONS.length];
@@ -16091,22 +16133,22 @@ window.addEventListener('keydown', (e) => {
   altAlone = false;
   // Ctrl+F6 works from anywhere, a text box too
   const chord = chordOf(e);
-  const region = chord && !(e.target as HTMLElement | null)?.closest?.('dialog') ? keymap.lookup('command', chord, e) : null;
+  const region = chord && !keyNotForPage(e) ? keymap.lookup('command', chord, e) : null;
   const step = region === 'command next-region' ? 1 : region === 'command prev-region' ? -1 : 0;
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
-  if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
+  if (e.key === 'Escape' && backstage?.isOpen && !keyNotForPage(e)
     && !showingBeside(null) && !showingBeside(null, '.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
   }
-  if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null)) {
+  if (e.key === 'Escape' && openMenu && !openMenu.list.contains(e.target as Node | null) && !modalWindowOpen()) {
     e.preventDefault(); e.stopImmediatePropagation();
     showMenu(null);
     return;
   }
-  if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) return;
+  if (isTyping(e.target) || keyNotForPage(e)) return;
   if (e.key === 'F10' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
     e.preventDefault();
     if (backstage?.isOpen) backstage.close();
@@ -16121,6 +16163,8 @@ window.addEventListener('keydown', (e) => {
     else if (m) { e.preventDefault(); e.stopImmediatePropagation(); if (!inMenuBar()) beforeMenus = document.activeElement as HTMLElement | null; showMenu(m); }
   }
 }, true);
+// F5, Ctrl+R, Ctrl+P and Ctrl+S behind a modal window: not the browser's either
+window.addEventListener('keydown', (e) => holdPageKeys(e), true);
 // Escape ends a pending Cut or Copy in a sheet wherever the keys are (the ribbon, the formula bar), as it does in the grid;
 // in a window or an open menu it only closes that
 window.addEventListener('keydown', (e) => {
@@ -16138,13 +16182,13 @@ historyKeys.of = (e) => {
 };
 const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
 const inDocFind = (e: KeyboardEvent) => docActive() && !!(e.target as HTMLElement | null)?.closest?.('.doc-find');
-window.addEventListener('keydown', historyKeyHandler({ active: (e) => ws.active.mode === 'si' || inDocFind(e) || slidesCovered(), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
+window.addEventListener('keydown', historyKeyHandler({ active: (e) => !keyNotForPage(e, '.menu, #backstage') && (ws.active.mode === 'si' || inDocFind(e) || slidesCovered()), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
   altAlone = false;
   if (!alone || pointerHeld) { if (!inMenuBar()) document.body.classList.remove('show-mnemonics'); return; }
-  if (isTyping(e.target) || (e.target as HTMLElement | null)?.closest?.('dialog')) { document.body.classList.remove('show-mnemonics'); return; }
+  if (isTyping(e.target) || keyNotForPage(e)) { document.body.classList.remove('show-mnemonics'); return; }
   e.preventDefault();
   if (backstage?.isOpen) { backstage.close(); document.body.classList.remove('show-mnemonics'); }
   else if (inMenuBar() || openMenu) leaveMenuBar();
@@ -17100,7 +17144,7 @@ const restartHooks: RestartHooks = {
   // (an SI project's AutoSave is held off by its own state)
   // (a project open from the browser's files as well as the desktop's)
   paused: (t) => keeper.isPaused(t) || !!(t.si && (siFileStates.get(t.si) ?? siWebStates.get(t.si))?.autoPaused),
-  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = st.untilSaved = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
   adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),
@@ -18465,6 +18509,8 @@ function applySettings(s: Settings): void {
     replacements: s.replacements,
     dictionary: s.dictionary,
   });
+  // (one the settings being applied don't have is taken away, as Delete Abbreviation does)
+  for (const name of Object.keys(ownNicknames)) if (!Object.keys(s.nicknames).includes(name)) removeNickname(name);
   ownNicknames = s.nicknames;
   addNicknames(ownNicknames);
   useOwnTemplates(s.templates);
@@ -21074,7 +21120,7 @@ brush.onChange = () => {
 
 // Escape puts the brush down (before anything else sees the key; a window's own Escape comes first)
 window.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !brush.held || (e.target as Element | null)?.closest?.('dialog')) return;
+  if (e.key !== 'Escape' || !brush.held || keyNotForPage(e)) return;
   e.preventDefault();
   e.stopPropagation();
   brush.drop();
@@ -21121,7 +21167,7 @@ function selectionLook(): FavoriteLook | null {
 async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
   const look = selectionLook();
   if (!look) {
-    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : WHY.favorite);
+    flash(sheetActive() ? 'Select the cells or the shape with the style you want to keep first.' : docActive() ? 'Click in the text, or select a shape or picture, with the style you want to keep first.' : WHY.favorite);
     return;
   }
   let name = replacing?.name;

@@ -636,7 +636,8 @@ async function reopenList(ws: Workspace, store: KeepStore, hooks: RestartHooks, 
           if (e.v3000) t.v3000 = true;
           if (e.ketJson) t.ketJson = true;
           if (!e.clean && bytes) copies.push({ tab: t, file: e.copy, data: bytes, token: hooks.adopt ? ws.token(t) : 0 });
-          if (e.paused) hooks.pause?.(t);
+          // (one kept from an earlier start, where it was open already: it may have been saved as another file since)
+          if (e.paused || e.unsecured) hooks.pause?.(t);
           // its file moved, deleted or changed since: AutoSave doesn't write it by itself
           if (t.ref.kind === 'path') await guard(t, t.ref.path, e.stamp, e.name);
         } else if (e.path) {

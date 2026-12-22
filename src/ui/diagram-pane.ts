@@ -28,6 +28,7 @@ import {
   type DGeometry, type DSplit,
 } from '../design/dsplit';
 import { popupHost } from './popup-host';
+import { keyForWindowOver } from './window-drop';
 import { windowFoot } from './float-box';
 
 export interface DiagramPaneHooks {
@@ -443,7 +444,7 @@ export class DiagramPane {
       }
     };
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !keyForWindowOver(e, fly)) {
         e.preventDefault();
         e.stopPropagation();
         this.closeSettingsFly();

@@ -2,7 +2,7 @@
 // colors, No Color, and any other color.
 
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
-import { popupHost } from './popup-host';
+import { popTop, popupHost } from './popup-host';
 
 /** The color the button gives to start with, as in Word. */
 export const FIRST_HIGHLIGHT = '#ffff00';
@@ -70,7 +70,7 @@ export function showHighlightMenu(anchor: HTMLElement, colors: { now?: string; o
   popupHost().append(menu);
   const r = anchor.getBoundingClientRect();
   menu.style.left = `${Math.max(4, Math.min(r.left - 60, window.innerWidth - menu.offsetWidth - 4))}px`;
-  menu.style.top = `${Math.max(4, Math.min(r.bottom + 4, window.innerHeight - menu.offsetHeight - 4))}px`;
+  menu.style.top = `${popTop(r, menu.offsetHeight)}px`;
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', esc, true);
 }
