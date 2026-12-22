@@ -82,5 +82,8 @@ export function formatWhole<T extends Partial<RichText> & Pick<RichText, 'runs'>
     const runs = ed.t.runs.map((r) => ({ ...r, size: stepSize(r.size ?? defaultSize, f.by) }));
     ed.update({ ...ed.t, runs }, 'style');
   } else applyFormat(ed, f);
-  return { ...t, ...ed.result() };
+  // (what the change took out of the text, such as its box width or fixed line height, stays out: only
+  // what isn't the text's own formatting is kept from `t`)
+  const { runs: _r, paras: _p, justify: _j, wrap: _w, width: _d, lineHeight: _h, lineSpacing: _l, ...rest } = t;
+  return { ...rest, ...ed.result() } as T & ReturnType<TextEditing['result']>;
 }
