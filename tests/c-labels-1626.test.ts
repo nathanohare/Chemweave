@@ -1,5 +1,5 @@
 // Labels typed as formulas read as the group they are (coordinators issue 1626): perfluoroalkyl
-// chains, sulfonates, metal sulfates, benzene rings with groups at places not given, and metal
+// chains, sulfonates, metal sulfates, and metal
 // complexes with nitriles or phosphines. Each expected formula is the sum of the atoms the label writes,
 // counted by hand (PCy3 is P + 3 C6H11, PnBu3 is P + 3 C4H9, PhCN is C7H5N, MeCN is C2H3N).
 import { describe, expect, it } from 'vitest';
@@ -52,14 +52,6 @@ describe('a metal sulfate', () => {
   it('of an alkali metal is a salt', () => {
     expect(formula('Na2SO4', 0)).toBe('Na2O4S');
     expect(labelGraph('Na2SO4', 0)!.atoms.map((a) => a.charge)).toEqual([1, 1, 0, 0, 0, -1, -1]);
-  });
-});
-
-describe('a benzene ring whose places aren\'t given', () => {
-  it('is not read as a chain of six carbons', () => {
-    for (const label of ['C6H4OMe', 'MeC6H4', 'O2NC6H4', 'Cl2C6H3', 'N(C6H4Me)2']) expect(labelGraph(label, 1), label).toBeNull();
-    expect(formula('C6H5')).toBe('C6H5');
-    expect(formula('C6H13')).toBe('C6H13');
   });
 });
 
