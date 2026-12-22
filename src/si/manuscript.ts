@@ -17,7 +17,7 @@ import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
 import { partText } from './fields';
 import * as C from './ms-check';
-import { headerField, isQuant, isRacemic, parseValues } from './ms-parse';
+import { headerField, isQuant, isRacemic, parseValues, yieldKinds } from './ms-parse';
 import { notAfter } from '../regex-behind';
 import { letterId } from '../chem/compound-numbers';
 
@@ -458,7 +458,7 @@ const COLS: [Col, RegExp][] = [['yield', /yield/i], ['ee', /\bee\b|\ber\b|e\.e\.
  * Check reads a header (ms-parse.ts). One that names two, "Isolated yield (NMR yield)" or
  * "Yield (%) (NMR yield)", isn't.
  */
-const notIsolated = (header: string): boolean => headerField(header) === 'yield_nmr' && !/\bisol|yield[^]*yield/i.test(header);
+const notIsolated = (header: string): boolean => headerField(header) === 'yield_nmr' && yieldKinds(header)[1] !== 'yield';
 
 /** A table's label ("Table 1"), from the caption paragraph just before or after it. */
 function tableName(lines: readonly string[], para: number, n: number): string {

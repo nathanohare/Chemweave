@@ -476,7 +476,7 @@ function yieldMethodEnd(h: string): number {
  * it ("85 (90)" under "Isolated yield (NMR yield)"), '' for none. An NMR, GC or HPLC yield is not
  * the isolated yield, which is the one compared with the SI's.
  */
-function yieldKinds(h0: string): ['yield' | 'yield_nmr', 'yield' | 'yield_nmr' | ''] {
+export function yieldKinds(h0: string): ['yield' | 'yield_nmr', 'yield' | 'yield_nmr' | ''] {
   const h = normalize(h0);
   if (METHOD_ISOLATED.test(h)) return ['yield_nmr', 'yield'];
   if (ISOLATED_METHOD.test(h)) return ['yield', 'yield_nmr'];
@@ -644,7 +644,8 @@ export function rowFields(cells: Record<string, string>): Values {
         if (own) parsed.er = own;
       }
       // (a third number left of "97:3:1" is no ee either; the ee of "dr 10:1: 92% ee" is)
-      vv = vv.replace(ANY_RATIO, ' ').replace(/:\d{1,3}(?:\.\d{1,3})?(?![\d.]|\s?%)/g, ' ').trim();
+      // (but not the number of a label's own colon: "ee:76 (97:3)")
+      vv = vv.replace(ANY_RATIO, ' ').replace(/([A-Za-z.]\s?)?:\d{1,3}(?:\.\d{1,3})?(?![\d.]|\s?%)/g, (m, label?: string) => (label ? m : ' ')).trim();
       if (!/\d/.test(vv)) { if (notes.length) ((parsed.footnotes ??= []) as string[]).push(...notes); continue; }
     }
     // (a header naming two yields, "Isolated yield (NMR yield)": the second kept as what it is, never in place of a column of its own)

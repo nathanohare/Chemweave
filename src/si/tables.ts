@@ -68,11 +68,13 @@ export async function tableFile(folder: Pick<SiFolder, 'exists' | 'readText' | '
     if (of === id) return 'own';
     // (under its own ID a table is this one whatever ID the file says, as in one copied by hand,
     // unless that ID is the one that is kept under this name)
-    return raw === path && !(typeof of === 'string' && tablePath(ownerFolder, of) === path) ? 'own' : 'other';
+    // (only there, not under the next names, which are given to one that says it is this table's)
+    return at === path && raw === path && !(typeof of === 'string' && tablePath(ownerFolder, of) === path) ? 'own' : 'other';
   };
   const first = await whose(path);
   if (first === 'own') return path;
-  if (raw !== path && (await folder.exists(raw).catch(() => false))) return raw;
+  // (not one whose ID has a slash that leaves nothing between: "/t" would find the file of "t")
+  if (raw !== path && !id.split(/[\\/]/).slice(0, -1).some((x) => /^\.{0,2}$/.test(x.trim())) && (await folder.exists(raw).catch(() => false))) return raw;
   const stem = path.slice(0, -'.json'.length);
   const there = new Set((await folder.entries(path.slice(0, path.lastIndexOf('/')))).map((e) => e.name.toLowerCase()));
   // (a file that can't be read may be this table's: when none says it is, its reader says it can't be read, and nothing is made beside it)

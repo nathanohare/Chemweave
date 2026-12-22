@@ -13,7 +13,7 @@
 // goes to the Trash. Removed boxes go to the Trash as SI Assistant's "scheme_box" items, which
 // it restores into their step. The scheme's compounds are kept in the order of their boxes.
 
-import { isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
+import { bareName, isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 
 const valuesOfCompound = (c: SiCompound): Json => (isObj(c.data.values) ? c.data.values : (c.data.values = {}));
 import { newId } from './ids';
@@ -159,7 +159,7 @@ export async function moveStep(p: SiProject, k: SiScheme, id: string, delta: num
 async function ownFiles(p: SiProject, k: SiScheme, box: Json): Promise<{ picture: string[]; structure: string[] }> {
   const out = { picture: [] as string[], structure: [] as string[] };
   // (never a folder or scheme.json itself, which a hand-edited or damaged box can name)
-  const named = (rel: string): string => (isFileName(rel) && rel.toLowerCase() !== SCHEME_FILE ? rel : '');
+  const named = (rel: string): string => (isFileName(rel) && bareName(rel.trim().toLowerCase()) !== SCHEME_FILE ? rel : '');
   const pic = named(text(box.picture));
   if (pic && (await p.folder.exists(join(k.folder, pic)))) {
     out.picture.push(join(k.folder, pic));

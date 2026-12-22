@@ -48,6 +48,8 @@ export async function pdfTask(bytes: Uint8Array, more: Options = {}) {
   });
   const task = open(more);
   let strict: ReturnType<typeof open> | null = null;
+  /** Whether it can lose a stencil: looked for once, not for each page. */
+  let stencils: boolean | undefined;
   const destroy = task.destroy.bind(task);
   task.destroy = async () => { await Promise.all([strict?.destroy(), destroy()]); };
 
@@ -59,7 +61,7 @@ export async function pdfTask(bytes: Uint8Array, more: Options = {}) {
    */
   async function leftOut(page: PDFPageProxy): Promise<boolean> {
     if (await picturesLost(page)) return true;
-    if (!mayLoseStencil(bytes)) return false;
+    if (!(stencils ??= mayLoseStencil(bytes))) return false;
     strict ??= open({ ...more, stopAtErrors: true });
     const all = await page.getOperatorList();
     try {
@@ -78,10 +80,15 @@ export async function pdfTask(bytes: Uint8Array, more: Options = {}) {
 function mayLoseStencil(b: Uint8Array): boolean {
   return holds(b, '/ImageMask') && ['/JBIG2Decode', '/JPXDecode', '/CCITTFaxDecode'].some((f) => holds(b, f));
 }
+/** Whether a name is in the file, its letters as they are or as their codes ("/Image#4Dask", ISO 32000-1, 7.3.5). */
 function holds(b: Uint8Array, word: string): boolean {
   for (let i = b.indexOf(0x2f); i >= 0; i = b.indexOf(0x2f, i + 1)) {
-    let k = 1;
-    while (k < word.length && b[i + k] === word.charCodeAt(k)) k++;
+    let k = 1, at = i + 1;
+    for (; k < word.length; k++) {
+      const code = b[at] === 0x23 ? parseInt(String.fromCharCode(b[at + 1] ?? 0, b[at + 2] ?? 0), 16) : -1;
+      if ((code >= 0 ? code : b[at]) !== word.charCodeAt(k)) break;
+      at += code >= 0 ? 3 : 1;
+    }
     if (k === word.length) return true;
   }
   return false;
