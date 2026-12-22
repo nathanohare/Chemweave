@@ -12,6 +12,7 @@ import { pdfSpectra } from '../src/si/si-import-spectra';
 import type { PdfPages } from '../src/si/si-import-pdf';
 import { applyPlan } from '../src/si/si-import-apply';
 import { MemoryFolder } from '../src/si/folder';
+import { negativeIonization } from '../src/si/fields';
 import { SiProject, compoundsOf, fieldKeys, valuesOf, type Json } from '../src/si/project';
 
 const SIZE = 10;
@@ -58,6 +59,12 @@ describe('Import SI: which PDF pages are spectra', () => {
     // (an axis taken off as a running foot, on every page of full-page spectra; and a spectrum that is a picture)
     expect(isSpectrumPage(page([list]), { all: page([list], ['10  8  6  4  2  0', true]) })).toBe(true);
     expect(isSpectrumPage(page([list], ['2a']), { drawn: true })).toBe(true);
+    // (peak labels alone, with no header, above such an axis)
+    const labels = page(...Array.from({ length: 4 }, (_, i): [string, boolean] => [`${198 - i}.1  ${137 - i}.1  ${133 - i}.1  ${28 - i}.6`, true]));
+    expect(isSpectrumPage(labels, { all: [...labels, ...page(['200  150  100  50  0', true], ['ppm'])], drawn: true })).toBe(true);
+    // (a drawn chromatogram's peak table can have a caption; a table with none drawn is one)
+    const areas = page(['HPLC of rac-4'], ['Table S1. Peak areas'], ...peaks.slice(0, 6));
+    expect([isSpectrumPage(areas, { drawn: true }), isSpectrumPage(areas)]).toEqual([true, false]);
     // (one that is a picture, with a table of its peaks)
     expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3)'], ...peaks), { drawn: true })).toBe(true);
     expect(isSpectrumPage(page(['1H NMR (500 MHz, CDCl3)'], ...peaks))).toBe(false);
@@ -228,6 +235,13 @@ describe('Import SI: reference lists', () => {
   });
 });
 
+describe('Import SI: reference lists numbered [1].', () => {
+  it('each "[1]." paragraph is an entry', () => {
+    expect(splitEntries(['[1]. Smith, J. J. Org. Chem. 2010, 75, 1.', '[2]. Poe, E. Org. Lett. 2011, 13, 2.', '[3]. Doe, J. Synthesis 2012, 3.']))
+      .toEqual([['1', 'Smith, J. J. Org. Chem. 2010, 75, 1.'], ['2', 'Poe, E. Org. Lett. 2011, 13, 2.'], ['3', 'Doe, J. Synthesis 2012, 3.']]);
+  });
+});
+
 describe('Import SI: a literature sentence’s citations', () => {
   it('keeps a year, a volume and pages', () => {
     const said = 'Spectral data matched those reported in J. Org. Chem. 2010, 75, 1234-1240.';
@@ -393,6 +407,29 @@ describe('Import SI: headings and values', () => {
     expect(c.values.ee).toMatchObject({ value: '97:3 er', t_major: '8.2' });
     expect(c.unrecognised.join(' ')).toContain('er not determined');
     expect(read('Colorless oil (45 mg, 90%, e.e. not determined).').unrecognised).toEqual(['e.e. not determined']);
+  });
+  it('a second er, of the other diastereomer, is shown with the unrecognized text', () => {
+    const c = read('dr 4:1. 97:3 er (major), 80:20 er (minor).');
+    expect(c.values).toMatchObject({ dr: { value: '4:1' }, ee: { value: '97:3 er' } });
+    expect(c.unrecognised.join(' ')).toContain('80:20 er (minor)');
+    expect(read('Colorless oil (45 mg, 90%, 97:3 er major, 80:20 er minor).').unrecognised.join(' ')).toContain('80:20 er minor');
+    expect(read('92% ee (99% ee after recrystallization).').unrecognised.join(' ')).toContain('99% ee');
+    // (an ee beside the er it comes from is one value)
+    expect(read('97:3 er (94% ee).').unrecognised).toEqual([]);
+  });
+  it('the er beside a yield is read, and an ee is no yield', () => {
+    const c = read('Yield: 45 mg (90%, 97:3 er).');
+    expect(c.values).toMatchObject({ yield: { mass: '45', percent: '90' }, ee: { value: '97:3 er' } });
+    const d = read('Colorless oil (45 mg, ee 97%, 90% yield).');
+    expect(d.values).toMatchObject({ yield: { mass: '45', percent: '90' }, ee: { value: '97% ee' } });
+  });
+  it('a sign in brackets after EI is the ion’s', () => {
+    // C6F6: 6 × 12 + 6 × 18.998403 = 185.990419 (AME2020 atomic masses), the electron's 0.000549 added for the anion
+    const c = read('HRMS-EI (−) m/z: calcd for C6F6 185.9910, found 185.9910.');
+    expect(c.values.hrms).toMatchObject({ ionization: 'EI (−)', adduct: '[M]−•' });
+    expect(['EI, −', 'EI, (−)', 'EI (−)', 'EI−'].map(negativeIonization)).toEqual([true, true, true, true]);
+    expect(['EI, 70 eV', 'EI, -70 eV', 'EI-70 eV', 'EI (+)'].map(negativeIonization)).toEqual([false, false, false, false]);
+    expect(parseHrms('HRMS (m/z: [M+H]+ = 137.0597) calcd for C8H9O2 137.0597, found 137.0599')[0].ionization).toBeUndefined();
   });
   it('m/z is no ionization method', () => {
     // (no source needed: the numbers only have to be read as they stand)

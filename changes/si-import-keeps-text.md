@@ -14,3 +14,6 @@ Fixed: Import SI gives an imported compound's name its Name box when the section
 Fixed: Import SI reads the nucleus of a PDF spectrum without a header from its ppm axis.
 Fixed: Import SI no longer reads the m/z of "HRMS (m/z)" as the ionization method, reads the method of "HRMS-ESI", and finds the mass after "found,".
 Fixed: Import SI no longer links a compound to General Procedure C because its text says "purified by GPC".
+Fixed: Import SI shows a second ee or er, such as the minor diastereomer's in "97:3 er (major), 80:20 er (minor)", with the unrecognized text. It was left out without a word.
+Fixed: Import SI no longer takes the ee for the yield in "(45 mg, ee 97%, 90% yield)", and reads an er in the brackets after "Yield:".
+Fixed: Import SI reads "HRMS-EI (−)" as a negative ion, so its adduct is [M]−• rather than [M]+•.

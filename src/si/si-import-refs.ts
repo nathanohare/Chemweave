@@ -71,7 +71,8 @@ export function splitEntries(textsIn: string[]): [string, string][] {
     const all = (markers.get(n) ?? []).filter((m) => m.index >= pos);
     const m = n === first ? all[0] : nextMarker(kind, joined, all, (at) => !!markers.get(n + 1)?.some((x) => x.index >= at));
     if (!m) break;
-    starts.push([n, m.index, m.end]);
+    // (the full stop of "[2]." is part of the number)
+    starts.push([n, m.index, kind === 'bracket' && /^\.\s/.test(joined.slice(m.end, m.end + 2)) ? m.end + 2 : m.end]);
     pos = m.end;
   }
   if (!starts.length) return texts.map((t, i) => [String(i + 1), t]);
@@ -86,7 +87,8 @@ function nextMarker(kind: string, list: string, all: Marker[], goesOn: (from: nu
   const after = (m: Marker): boolean => /[.)\]\d/a-z]\s?$/.test(list.slice(Math.max(0, m.index - 2), m.index));
   if (kind === 'plain') return all.find(after);
   // (an issue number, "75 (2), 123": punctuation follows it, at a paragraph's start too when the line broke there)
-  const open = all.filter((m) => !/[,;:.)]/.test(list.charAt(m.end)) && (kind !== 'dot' || after(m)));
+  // (but "[2]. Smith" at a paragraph's start is an entry, its full stop part of the number)
+  const open = all.filter((m) => (!/[,;:.)]/.test(list.charAt(m.end)) || (kind === 'bracket' && m.para && /^\.\s/.test(list.slice(m.end, m.end + 2)))) && (kind !== 'dot' || after(m)));
   // (one that starts a paragraph before one inside a paragraph, and one with no volume before it and no page after it
   // before "75 (2) 123"; that one only when it is the one there is and the list goes on after it)
   const issue = (m: Marker): boolean => /\d\s?$/.test(list.slice(Math.max(0, m.index - 2), m.index)) && /\d/.test(list.charAt(m.end));

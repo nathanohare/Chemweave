@@ -652,10 +652,11 @@ const DATA_TEXT = rx('δ\\s?[HCFPN]?\\s?:?\\s?[-−–]?\\d+\\.\\d|\\bJ\\s?=\\s?
 // a chromatogram's page, which can have a long table of its peaks
 const CHROMATOGRAM = rx('\\bHPLC\\b|\\bSFC\\b|\\bGC\\b|chromatogram|retention\\s+time|\\bpeak\\s+(?:area|table)|\\barea\\s*%', 'i');
 
-/** A table's page: its caption, or rows of numbers in the same number of columns (which a `spectrum`, one with an axis or drawn on the page, or a chromatogram, can have as its list of peaks). */
-function isTablePage(lines: Line[], spectrum: boolean): boolean {
-  if (lines.some((L) => match(TABLE_CAPTION, linePlain(L)))) return true;
-  if (spectrum || lines.some((L) => search(CHROMATOGRAM, linePlain(L)))) return false;
+/** A table's page: its caption (but that of the peak table under a chromatogram `drawn` on the page), or rows of numbers in the same number of columns (which a spectrum, with an `axis` or drawn on the page, or a chromatogram, can have as its list of peaks). */
+function isTablePage(lines: Line[], axis: boolean, drawn: boolean): boolean {
+  const chromatogram = lines.some((L) => search(CHROMATOGRAM, linePlain(L)));
+  if (!(drawn && chromatogram) && lines.some((L) => match(TABLE_CAPTION, linePlain(L)))) return true;
+  if (axis || drawn || chromatogram) return false;
   const rows = new Map<number, number>();
   for (const L of lines) {
     const words = linePlain(L).split(/\s+/).filter(Boolean);
@@ -675,11 +676,13 @@ export function isSpectrumPage(lines: Line[], { all = lines, drawn = false }: { 
   const numbers = words.filter((w) => NUMBERISH.test(strip(w, '()[],;'))).length;
   const text = lines.map(linePlain).join(' ');
   const axis = all.some((L) => isAxis(linePlain(L)));
-  if (isTablePage(lines, axis || drawn) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
+  if (isTablePage(lines, axis, drawn) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
   // (a page with lines of body text is text, whatever it mentions)
   const bodyLines = lines.filter((L) => linePlain(L).length > 90).length;
   const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b', 'i'), text);
-  if (numbers >= 0.5 * words.length && words.length >= 12 && bodyLines <= 1 && (header || search(rx('\\bppm\\b|\\bf1\\b'), text))) return true;
+  if (numbers >= 0.5 * words.length && words.length >= 12 && bodyLines <= 1 && (header || search(rx('\\bppm\\b|\\bf1\\b'), text)
+    // (its axis can be taken off as a running foot, the same on each full-page spectrum)
+    || (axis && all.some((L) => search(rx('\\bppm\\b|\\bf1\\b'), linePlain(L)))))) return true;
   return lines.length <= 8 && !!header && bodyLines === 0;
 }
 
@@ -698,6 +701,11 @@ function drawsSpectrum(list: { fnArray: number[]; argsArray: unknown[] }, OPS: R
     if (op === OPS.save) saved.push(scale);
     else if (op === OPS.restore) scale = saved.pop() ?? 1;
     else if (op === OPS.transform) scale *= Math.abs(args[0] * args[3] - args[1] * args[2]);
+    else if (op === OPS.paintFormXObjectBegin) {
+      saved.push(scale);
+      const m = args[0] as unknown as ArrayLike<number> | null;
+      if (m) scale *= Math.abs(m[0] * m[3] - m[1] * m[2]);
+    } else if (op === OPS.paintFormXObjectEnd) scale = saved.pop() ?? 1;
     else if (op === OPS.constructPath) { if (((args[1] as unknown as ArrayLike<ArrayLike<number>>)?.[0]?.length ?? 0) >= CURVE) return true; }
     else if ((op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject || op === OPS.paintImageMaskXObject) && scale >= page / 4) return true;
   }

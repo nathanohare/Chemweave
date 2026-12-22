@@ -902,13 +902,13 @@ export function readNetcdf(content: Uint8Array): ReportData {
 
 // (nor after a comma or colon, but one right after a mass's name: "Found m/z,137.0599", "Found [M+H]+:137.0599"; not after
 // another setting's or sample's, "Capillary Temperature:275.000", nor the thousands of a quoted number, "1,137.0599")
-const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bM\s?[+−-]/i;
+const MASS_WORD = /m\/z|\bmass\b|\bfound\b|\bcalc|\bmeas|\bobs|\btheor|\bexpected\b|\bpredicted\b|\bexp\.|\bM\s?[+−-]/i;
 const MZ_TEXT = guarded(/(\d{2,4}\.\d{3,7})(?!\d|\.\d|\s*%)/g, (m, s) => m.index === 0 || (/[,:]/.test(s[m.index - 1])
   ? /[A-Za-z)\]"+⁺⁻−-]\d{0,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)) && !(s[m.index - 1] === ',' && /"\d{1,3}$/.test(s.slice(Math.max(0, m.index - 5), m.index - 1)))
     && MASS_WORD.test(s.slice(Math.max(0, m.index - 60), m.index - 1).split(/[,;\t|]|\s{2,}/).pop()!)
   : !/[\w./+-]/.test(s[m.index - 1])));
-const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|\.)?|theo\.?|expected|exact\s+mass|required|requires|target)(?![A-Za-z])`;
-const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|detected|accurate\s+mass)(?![A-Za-z])`;
+const CALC_WORDS = String.raw`(?:calc(?:ulated|d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|exact\s+mass|required|requires|target)(?![A-Za-z])`;
+const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl\.?|exp\.?|detected|accurate\s+mass)(?![A-Za-z])`;
 // (a keyword does not start inside a word, nor "m/z" or "mass" after a slash)
 const KEYWORD = notAfter(new RegExp(`(?<calc>${CALC_WORDS})|(?<found>${FOUND_WORDS})`, 'gi'), /[A-Za-z]/);
 const HEADER_MASS = guarded(new RegExp(
@@ -1246,6 +1246,11 @@ export function readTableText(text: string): ReportData {
     const named = rows.filter((r) => MASS_WORD.test(r[0]));
     const list = parseReportText(named.map((r) => r.map((c) => (cellNumber(c, comma) === null ? c : comma ? c.replace(/\.(?=.*,)/g, '').replace(',', '.') : c.replace(/,/g, ''))).join('  ')).join('\n'), 'text report');
     if (list.mz.length || (list.calculated.length && !asText.calculated.length)) return list;
+  }
+  // (and beside masses read as they stand, those of 1000 or more in quotes, "1,137.0590")
+  if (delimited && !comma) {
+    const big = rows.filter((r) => MASS_WORD.test(r[0]) && r.some((c) => /^\s*\d{1,3}(?:,\d{3})+\.\d+\s*$/.test(c)));
+    if (big.length) return mergedText([asText, parseReportText(big.map((r) => r.map((c) => (cellNumber(c, false) === null ? c : c.replace(/,/g, ''))).join('  ')).join('\n'), 'text report')], 'text report');
   }
   return asText;
 }

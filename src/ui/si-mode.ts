@@ -5533,10 +5533,10 @@ export class SiMode {
     // (not when one could not be saved: the reason is on the screen)
     if (!done) return;
     // (one message: the window shows one at a time; and only a value these reports filled in)
-    const now = found(), v = valuesOf(c).hrms as Json | undefined;
+    const now = found();
     const said = [
       ...(failed.length ? [notAdded(failed)] : []),
-      ...(now && now !== before ? [`Found m/z ${now}${v && foundIsFromReport(v) ? ` filled from ${String((v[FOUND_FROM_KEY] as Json).file)}` : ''}.`] : []),
+      ...(now && now !== before ? [`Found m/z ${now}.`] : []),
     ];
     if (said.length) this.host.flash(said.join(' '), failed.length ? 10000 : undefined);
   }

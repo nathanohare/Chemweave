@@ -516,7 +516,8 @@ export function eeValue(textIn: string): [string, number, boolean] | null {
     return [sign, Math.round((Math.abs(a - b) / (a + b)) * 1000) / 10, true];
   }
   const n = numberOf(text);
-  return n ? [n[0], n[1], false] : null;
+  // (an ee below 0, "−95", is of the other enantiomer: never the same as 95)
+  return n ? [n[0] || (/^\s?([<>≥≤])/.exec(text)?.[1] ?? ''), /^\s?[<>≥≤]?\s?[-−–]\s?\d/.test(text) ? -n[1] : n[1], false] : null;
 }
 
 export function sameEe(a: [string, number, boolean], b: [string, number, boolean]): boolean {

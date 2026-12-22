@@ -690,7 +690,12 @@ export function rowFields(cells: Record<string, string>): Values {
       if (other && !parsed[second]) parsed[second] = other;
       vv = a;
     }
-    if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) { const m = /[<>≥≤]?\s*\d+(?:\.\d+)?/.exec(vv); vv = m ? m[0].replace(/\s+/g, '') : vv; }
+    if (['yield', 'yield_nmr', 'ee', 'conversion'].includes(f)) {
+      // (with a decimal comma, "95,6", and an ee's minus, "−95", for the other enantiomer: a dash inside the cell is no sign)
+      const m = (f === 'ee' ? /[<>≥≤]?\s*\d+(?:,\d{1,2}(?!\d)|\.\d+)?/ : /[<>≥≤]?\s*\d+(?:,\d(?!\d)|\.\d+)?/).exec(vv);
+      const minus = f === 'ee' && m && /^[<>≥≤]?[-−–]$/.test(vv.slice(0, m.index).replace(/\s/g, ''));
+      if (m) vv = (minus ? (/^[<>≥≤]/.exec(vv.trim())?.[0] ?? '') + '−' : '') + m[0].replace(/\s+/g, '').replace(',', '.');
+    }
     if (['er', 'dr'].includes(f)) vv = ratio ? ratio[0].replace(/\s+/g, '') : vv;
     if (['product_id', 'substrate_id'].includes(f)) { const ids = rankIds(findIds(vv)); vv = ids.length ? ids[0] : vv; }
     parsed[f] = vv;

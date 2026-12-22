@@ -5,8 +5,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { annotateText, columnBlocks, findTables, headerField, reactionPart, sentenceRecords, tableRecords, type Line } from '../src/si/ms-parse';
 import { readFile, wordTable } from '../src/si/ms-read';
-import { addManuscriptFile, cachedSources, forget, readAll, MANUSCRIPT_DIR } from '../src/si/ms-check';
-import { readTableText, splitRows } from '../src/si/ms-reports';
+import { addManuscriptFile, cachedSources, eeValue, forget, readAll, sameEe, MANUSCRIPT_DIR } from '../src/si/ms-check';
+import { chooseMatch, readTableText, splitRows } from '../src/si/ms-reports';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { listTrash, restoreFromTrash } from '../src/si/trash';
@@ -25,6 +25,14 @@ describe('Manuscript Check: tables', () => {
     for (const t of ['% ee', '%ee', '(%) ee', '% eeb']) expect(headerField(t), t).toBe('ee');
     const table = wordTable([['Entry', 'Product', 'Yield (%)', '% ee'], ['1', '3a', '92', '95']])!;
     expect(tableRecords(table)[0]).toMatchObject({ ids: ['3a'], ee: '95' });
+  });
+
+  it('an ee keeps its minus and its decimal comma', () => {
+    const ee = (cell: string): string => String(tableRecords(wordTable([['Entry', 'Product', 'Yield (%)', '% ee'], ['1', '3a', '92,5', cell]])!)[0].ee);
+    expect(['−95', '-95', '+95', '95,6', '95.6', '>99', '95'].map(ee)).toEqual(['−95', '−95', '95', '95.6', '95.6', '>99', '95']);
+    const same = (a: string, b: string): boolean => sameEe(eeValue(a)!, eeValue(b)!);
+    expect([same(ee('−95'), '95% ee'), same(ee('95,6'), '95% ee'), same(ee('95,6'), '95.6% ee'), same(ee('+95'), '95% ee'), same(ee('−95'), '-95% ee')]).toEqual([false, false, true, true, true]);
+    expect(tableRecords(wordTable([['Entry', 'Product', 'Yield (%)', '% ee'], ['1', '3a', '92,5', '95']])!)[0].yield).toBe('92.5');
   });
 
   const halves = [['Entry', 'Product', 'Yield (%)', 'Entry', 'Product', 'Yield (%)'], ['1', '3a', '92', '5', '3e', '81'], ['2', '3b', '88', '', '', '']];
@@ -182,6 +190,19 @@ describe('Mass spectrometry reports', () => {
     expect(readTableText('Compound;1a\nFound m/z;1.137,0590\nCalculated m/z;1.137,0597\nFormula;C8H8O2\n').mz).toEqual([1137.059]);
     for (const minus of ['−', '⁻', '-']) expect(readTableText(`Compound: 1a\nFound [M-H]${minus}:135.0443\n`).mz, minus).toEqual([135.0443]);
     expect(readTableText('Sample,Area\nfoo,245.3456\nbar,300.1234\n').mz).toEqual([]);
+  });
+  it('a mass named theory or predicted is calculated, one named exp. is found', () => {
+    // C8H9O2+, [M+H]+ of methyl benzoate: 137.0597 (AME2020 atomic masses); the readings are made up
+    const both = readTableText('Compound,1a\nm/z (theory),137.0597\nm/z (exp.),137.0600\n');
+    expect([both.calculated, both.mz]).toEqual([[137.0597], [137.06]]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(chooseMatch([both], [{ mz: 137.0597, mono: true } as any], 5)).toMatchObject({ mz: 137.06, measured: true });
+    for (const name of ['Predicted m/z', 'm/z (theory)', 'Theory', 'm/z (predicted)']) expect(readTableText(`Compound,1a\n${name},137.0597\n`).mz, name).toEqual([]);
+    expect(readTableText('m/z (theory),m/z (exp.),ppm\n137.0597,137.0600,2.2\n').mz).toEqual([137.06]);
+  });
+  it('a quoted m/z over 1000 is read beside another mass', () => {
+    // (no source needed: made-up readings that only have to be read as they stand)
+    expect(readTableText('Compound,1a\nFound m/z,"1,137.0590"\nFragment m/z,321.1234\n').mz.sort()).toEqual([1137.059, 321.1234]);
   });
   it('a quoted cell with a comma is one cell', () => {
     // (no source needed: made-up readings that only have to be read as they stand)

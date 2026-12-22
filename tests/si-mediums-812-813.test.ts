@@ -318,7 +318,7 @@ describe('#1139 outside review: HRMS report files', () => {
   });
   it('raises the reader version, so manuscripts checked before the turned-page reading are read again', async () => {
     const { READER_VERSION } = await import('../src/si/ms-read');
-    expect(READER_VERSION).toBeGreaterThanOrEqual(5);
+    expect(READER_VERSION).toBeGreaterThanOrEqual(9);
   });
 });
 

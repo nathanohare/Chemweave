@@ -240,7 +240,9 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
-const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
+const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
+  // (nor one after its own "ee", "ee 97%", or the end of such a number)
+  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.)\s?[=:]?\s?[<>≤≥]?\s?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -376,16 +378,17 @@ export function parseHrms(textIn: string): [Values, string, string] {
   for (let left = after ? rest.slice(after.end) : rest, k = 0; !brackets && k < 3; k++) {
     const m = match(rx('\\s*\\((?P<ion>[^()]{1,60})\\)'), left);
     if (!m) break;
-    brackets = strip(sub(rx('\\bm\\s?/\\s?z\\b\\s?[:=]?|\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?|\\b\\d+\\.\\d{3,}', 'i'), '', m.group('ion')!), ' ,;');
+    brackets = strip(sub(rx('\\bm\\s?/\\s?z\\b\\s?[:=]?|\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?|\\b\\d+\\.\\d{3,}', 'i'), '', m.group('ion')!), ' ,;=:');
     left = left.slice(m.end);
   }
   if (after) {
     const method = after.group('method')!;
-    value.ionization = !brackets || brackets === method.replace(/[+−-]$/, '') ? method : brackets.includes(method) ? brackets : `${method}, ${brackets}`;
+    // (a sign alone is the method's: "HRMS-EI (−)")
+    value.ionization = /^[+⁺\-−–⁻]$/.test(brackets) && !/[+−-]$/.test(method) ? `${method} (${brackets})` : !brackets || brackets === method.replace(/[+−-]$/, '') ? method : brackets.includes(method) ? brackets : `${method}, ${brackets}`;
   } else if (brackets) {
     value.ionization = brackets;
     // (a head that says EI, with only the voltage or the like in brackets, "HREIMS (70 eV)": EI kept with it)
-    if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = `EI, ${value.ionization}`;
+    if (head && eiIonization(head[0]) && !eiIonization(value.ionization)) value.ionization = /^[+⁺\-−–⁻]$/.test(brackets) ? `EI (${brackets})` : `EI, ${value.ionization}`;
   } else if (head) {
     const inline = search(rx('(ESI|EI|APCI|CI|FAB|MALDI|DART|APPI)'), head[0]);
     if (inline) value.ionization = inline.group(1);
@@ -725,6 +728,17 @@ const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', notFollowing(WORD_POINT));
 
+/** Whether a text gives more than one ee or er that differ, "97:3 er (major), 80:20 er (minor)": there is one box. (An ee beside the er it comes from is one.) */
+export function eeDiffer(textIn: string): boolean {
+  const text = oneSpace(textIn), ers: number[] = [], ees: number[] = [];
+  const ratio = (v: string): void => { const [a, b] = v.replace(/[<≤>≥\s]/g, '').split(':').map(Number); if (a + b > 0) ers.push((Math.abs(a - b) / (a + b)) * 100); };
+  for (const m of finditer(RATIO_ER, text)) ratio(m.group('v')!);
+  for (const m of finditer(rx('\\b(?:er|e\\.\\s?r\\.)\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<v>\\d+(?:\\.\\d+)?\\s*:\\s*\\d+(?:\\.\\d+)?)'), text)) ratio(m.group('v')!);
+  for (const m of finditer(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*%\\s*ee\\b|\\bee\\s*[=:]?\\s*[<≤>≥]?\\s*(?P<w>\\d+(?:\\.\\d+)?)\\s*%'), text)) ees.push(Number(m.group('v') ?? m.group('w')));
+  // (an ee is worked from an er rounded to the last figure printed)
+  return ers.some((v) => Math.abs(v - ers[0]) > 0.01) || ees.some((v) => v !== ees[0]) || (ers.length > 0 && ees.length > 0 && Math.abs(ers[0] - ees[0]) > 1);
+}
+
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -872,7 +886,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     if (sm) {
       setState(values, sm.group('state')!, sm.group('inside') ?? '');
       // (an ee or er there that couldn't be read is shown, not lost: "(45 mg, 90%, er not determined)")
-      const unread = values.ee ? undefined : (sm.group('inside') ?? '').split(/[,;]/).find((t) => search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.'), t));
+      const unread = values.ee ? (eeDiffer(sm.group('inside') ?? '') ? sm.group('inside') : undefined) : (sm.group('inside') ?? '').split(/[,;]/).find((t) => search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.'), t));
       if (unread) into.unrecognised.push(strip(unread));
       rest = strip(rest.slice(sm.end));
     } else if (ym) {
@@ -927,7 +941,10 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       for (const [k, v] of Object.entries(got)) if (!(k in y)) y[k] = v;
     }
     if (state && !('physical_state' in values)) values.physical_state = { text: cleanState(state) };
-    if (more) into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');   // (kept, to print by hand)
+    // (the ee or er printed with it: "Yield: 45 mg (90%, 97:3 er)")
+    const ee = parseEe(piece).value;
+    if (ee && !('ee' in values)) values.ee = { value: ee };
+    if (more || (ee && eeDiffer(piece))) into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');   // (kept, to print by hand)
     return true;
   }
   if (kind === 'nmr') {
@@ -1017,7 +1034,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const value = PARSERS[kind](piece);
     if (!Object.keys(value).length) return false;
     // (an ee or er that couldn't be read is shown with the unrecognized text)
-    const unread = kind === 'ee' && !value.value && !!search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece);
+    // (and so is one with a second ee or er, of the other diastereomer)
+    const unread = kind === 'ee' && (eeDiffer(piece) || (!value.value && !!search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece)));
     if (kind in values) {
       // (the ee or er printed with the yield, then how it was measured: the HPLC line fills in the rest)
       const had = values[kind];
