@@ -14,8 +14,7 @@ import { arrowRules, bendSide, isLonePair, pairOwner, pushArrow, pushPins, type 
 import { pairCount } from '../src/chem/lone-pairs';
 import { atomWarnings } from '../src/chem/warnings';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
-import { plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
-import { interpretArrow } from '../src/chem/reaction';
+import { interpretArrow, plainMeasure, reactionSteps, schemeItems } from '../src/chem/reaction';
 import { arrowEllipse } from '../src/objects';
 import { readCdxml } from '../src/io/cdxml';
 import type { Vec } from '../src/geom';
@@ -157,20 +156,22 @@ describe('Draw Next Intermediate', () => {
     expect(pairsOf(out, br)).toBe(4);
   });
 
-  it('keeps both lone pairs of a methoxy radical that joins a methyl radical', () => {
-    const doc = new Doc();
-    const [o, c] = doc.edit('x', () => {
-      const p = doc.addAtom(100, 100, 8, { radical: 'doublet' }).id;
-      doc.addBond(p, doc.addAtom(100 - L, 100, 6).id, 1);
-      return [p, doc.addAtom(100 + 2.5 * L, 100, 6, { radical: 'doublet' }).id];
-    });
-    pairsBy(doc, o, 2);
-    const gap: PushEnd = { kind: 'gap', a1: o, a2: c };
-    push(doc, atomEnd(o), gap, true); push(doc, atomEnd(c), gap, true);
-    const { out, errors } = next(doc);
-    expect(errors).toEqual([]);
-    expect(out.bondBetween(o, c)?.order).toBe(1);
-    expect(pairsOf(out, o)).toBe(2);
+  it('keeps the lone pairs drawn on a methoxy radical that joins a methyl radical', () => {
+    for (const n of [1, 2]) {
+      const doc = new Doc();
+      const [o, c] = doc.edit('x', () => {
+        const p = doc.addAtom(100, 100, 8, { radical: 'doublet' }).id;
+        doc.addBond(p, doc.addAtom(100 - L, 100, 6).id, 1);
+        return [p, doc.addAtom(100 + 2.5 * L, 100, 6, { radical: 'doublet' }).id];
+      });
+      pairsBy(doc, o, n);
+      const gap: PushEnd = { kind: 'gap', a1: o, a2: c };
+      push(doc, atomEnd(o), gap, true); push(doc, atomEnd(c), gap, true);
+      const { out, errors } = next(doc);
+      expect(errors).toEqual([]);
+      expect(out.bondBetween(o, c)?.order).toBe(1);
+      expect(pairsOf(out, o)).toBe(n);
+    }
   });
 });
 
@@ -189,18 +190,20 @@ describe('a curved arrow being drawn', () => {
     expect(pairsOf(s.doc, s.a)).toBe(1);
   });
 
-  it.each([1, -1])('onto a hydrogen of a carbon rested on, it bends to the side the pointer swung out to on its way there (%s)', (side) => {
-    const s = scene(6, null, 0, [30, 330]), from = s.at(s.o);
-    s.send('pointermove', from); s.send('pointerdown', from);
-    for (let i = 1; i <= 10; i++) s.send('pointermove', { x: from.x + (3 * L * i) / 10, y: 100 - side * 1.2 * L * Math.sin((Math.PI * i) / 10) });
-    vi.advanceTimersByTime(1000);
-    s.send('pointermove', { x: 99.5, y: 100 });
-    const way = (s.ed as unknown as { hydrogenKept: { ways: Vec[] } }).hydrogenKept.ways[0], to = { x: 100 + way.x * L, y: 100 + way.y * L };
-    s.send('pointermove', to); s.send('pointerup', to);
-    const r = theArrow(s.doc);
-    expect(r.pin!.head!.ref[0]).toBe(theH(s.doc)!.id);
-    // (perp of a line to the right points down the page, so an arrow bulging up has side −1)
-    expect(bendSide(r)).toBe(-side);
+  it('onto a hydrogen of a carbon rested on, it bends to the side the pointer swung out to on its way there', () => {
+    for (const side of [1, -1]) {
+      const s = scene(6, null, 0, [30, 330]), from = s.at(s.o);
+      s.send('pointermove', from); s.send('pointerdown', from);
+      for (let i = 1; i <= 10; i++) s.send('pointermove', { x: from.x + (3 * L * i) / 10, y: 100 - side * 1.2 * L * Math.sin((Math.PI * i) / 10) });
+      vi.advanceTimersByTime(1000);
+      s.send('pointermove', { x: 99.5, y: 100 });
+      const way = (s.ed as unknown as { hydrogenKept: { ways: Vec[] } }).hydrogenKept.ways[0], to = { x: 100 + way.x * L, y: 100 + way.y * L };
+      s.send('pointermove', to); s.send('pointerup', to);
+      const r = theArrow(s.doc);
+      expect(r.pin!.head!.ref[0]).toBe(theH(s.doc)!.id);
+      // (perp of a line to the right points down the page, so an arrow bulging up has side −1)
+      expect(bendSide(r)).toBe(-side);
+    }
   });
 
   it('started at a B–H bond of BH4− and given up with Esc, it leaves what can be redone', () => {
