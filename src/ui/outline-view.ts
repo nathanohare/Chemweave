@@ -115,6 +115,8 @@ export class OutlineView {
 
   /** The slides the outline was last built from (to tell a change to one slide from a change to the list). */
   private built: readonly object[] = [];
+  /** The presentation the rows were made from: what is typed in them goes only into it, whichever tab shows by then. */
+  private builtFrom: Deck | null = null;
 
   /** The row typed in and not yet written onto its slide (written after a moment's pause, or when it is left). */
   private pending: { slide: Deck['slides'][number]; title: OutlineBox; body: OutlineBox } | null = null;
@@ -138,11 +140,12 @@ export class OutlineView {
     this.pending = null;
     clearTimeout(this.typing);
     if (was) {
-      const k = d.slides.indexOf(was.slide);
+      const k = this.builtFrom?.slides.indexOf(was.slide) ?? -1;
       if (k >= 0) this.commit(k, was.title, was.body);
     }
     const scroll = this.el.scrollTop;
     this.built = d.slides.slice();
+    this.builtFrom = d;
     this.el.replaceChildren(...d.slides.map((_s, i) => this.row(d, i)));
     this.mark(d.index);
     this.el.scrollTop = scroll;
@@ -224,7 +227,7 @@ export class OutlineView {
   }
 
   private commit(i: number, title: OutlineBox, body: OutlineBox): void {
-    const d = this.hooks.deck();
+    const d = this.builtFrom;
     if (!d || !d.slides[i]) return;
     const o = slideOutline(d.docOf(i));
     // (a title is one line: a line break pasted in is a space)

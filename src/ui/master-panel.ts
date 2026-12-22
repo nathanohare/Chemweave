@@ -33,6 +33,8 @@ const inBox = (i: HTMLInputElement, n: number) => Number.isFinite(n) && n >= Num
 export class MasterPanel {
   /** What the panel shows now (its controls are made again only when this changes). */
   private shown = '';
+  /** The presentation its controls were made for (each writes into that one). */
+  private shownFor: Deck | null = null;
   /** Each control's way of showing the current value. */
   private fills: (() => void)[] = [];
 
@@ -43,12 +45,14 @@ export class MasterPanel {
     const deck = this.hooks.deck();
     const on = !!deck?.inMasterView;
     this.el.hidden = !on;
-    if (!deck || !on) { this.shown = ''; return; }
+    if (!deck || !on) { this.shown = ''; this.shownFor = null; return; }
     const caps = this.hooks.picked();
     const page = deck.current?.layout ?? '';
     const key = caps.length ? `ph:${page}:${caps.map((c) => c.id).join(',')}` : page === MASTER_PAGE ? 'master' : `layout:${page}`;
-    if (key !== this.shown) {
+    // (another presentation's Slide Master view, on the same page, needs controls of its own)
+    if (key !== this.shown || deck !== this.shownFor) {
       this.shown = key;
+      this.shownFor = deck;
       this.fills = [];
       this.el.replaceChildren();
       if (caps.length) this.placeholder(deck, caps);

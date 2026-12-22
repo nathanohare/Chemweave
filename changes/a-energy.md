@@ -1,0 +1,2 @@
+Fixed: Energy Diagram: an energy, position or name typed for one state now stays with that state when another is picked with the cursor still in the box (a level clicked on the plot, a table cell, the arrows, a state added or removed), instead of also going to the state picked.
+Fixed: Energy Diagram: a name typed for a pathway now stays with that pathway when a level of another pathway is clicked with the cursor still in the box, instead of also renaming the other one.

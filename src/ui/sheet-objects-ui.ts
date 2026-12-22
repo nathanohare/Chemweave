@@ -121,7 +121,8 @@ export class SheetObjects {
 
   /** Type in a shape or text box, in a box over it (Esc or a click elsewhere ends it). */
   editText(id: number): void {
-    const o = this.sheet.objects.find((x) => x.id === id);
+    const sheet = this.sheet;
+    const o = sheet.objects.find((x) => x.id === id);
     if (!o || o.kind === 'picture' || isLine(o)) return;
     this.typing?.remove();
     const b = this.view.chartBox(o);
@@ -149,7 +150,8 @@ export class SheetObjects {
       done = true;
       ta.remove();
       if (this.typing === ta) this.typing = null;
-      const cur = this.view.sheet?.objects.find((x) => x.id === id);
+      // (only on the sheet it was typed on: another sheet's or workbook's object can have the same number)
+      const cur = this.view.sheet === sheet ? sheet.objects.find((x) => x.id === id) : undefined;
       const text = ta.value.trimEnd();
       if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape');
       this.view.focus();
