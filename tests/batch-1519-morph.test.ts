@@ -74,6 +74,9 @@ describe('bonds in the animation look as drawn', () => {
   it('an aromatic bond drawn as one line', () => expect(differences(1.5, DISPLAYS, { plain: true })).toEqual([]), 60000);
   it('an aromatic bond with a dashed line', () => expect(differences(1.5, DISPLAYS)).toEqual([]), 60000);
   it('a triple bond, bold in its middle line only', () => expect(differences(3, DISPLAYS)).toEqual([]), 60000);
+  it('a triple bond with a dashed third line, on either side', () => {
+    for (const dpos of ['auto', 'left', 'right'] as const) expect(differences(3, ['solid', 'bold'], { line2: 'dash', dpos }), dpos).toEqual([]);
+  }, 60000);
   it('a quadruple bond', () => expect(differences(4, DISPLAYS)).toEqual([]), 60000);
   it('bonds with a size or widths of their own', () => {
     for (const extra of [{ s: 2 }, { boldWidth: 4, hashSpacing: 4 }]) for (const o of [1, 2]) expect(differences(o, DISPLAYS, extra, ['in a chain']), JSON.stringify(extra)).toEqual([]);
@@ -142,7 +145,7 @@ describe('a step starts from the first drawing and ends in the second without a 
   const KINDS: Kind[] = [
     [0.5, 'dash'], [1, 'solid'], [1, 'wedge'], [1, 'bold'], [1.5, 'solid'], [1.5, 'dash'], [2, 'solid', { dpos: 'left' }], [2, 'solid', { dpos: 'right' }],
     [2, 'solid', { dpos: 'center' }], [2, 'dash'], [2, 'dash', { dpos: 'center' }], [2, 'bold', { dpos: 'center' }], [2, 'hash', { dpos: 'center' }], [2, 'wavy'],
-    [2, 'solid', { line2: 'dash' }], [2, 'solid', { line2: 'bold', dpos: 'center' }], [3, 'solid'], [3, 'bold'], [4, 'solid'],
+    [2, 'solid', { line2: 'dash' }], [2, 'solid', { line2: 'bold', dpos: 'center' }], [3, 'solid'], [3, 'bold'], [3, 'solid', { line2: 'dash' }], [4, 'solid'],
   ];
   const other = { left: 'right', right: 'left' } as Record<string, Bond['dpos']>;
 

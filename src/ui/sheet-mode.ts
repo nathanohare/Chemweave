@@ -25,7 +25,7 @@ import { fillReagentTable } from '../sheet/reagents';
 import { unitPrefs } from '../sheet/template-units';
 import { smilesCandidate, smilesPrefs, writtenAsSmiles } from '../sheet/smiles-cells';
 import { shiftFormula } from '../sheet/formula';
-import { MAX_CELLS, cutShort, deleteCount, lastLine, usedPart } from './sheet-lines';
+import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
@@ -263,6 +263,7 @@ export class SheetMode {
       editStructure: (r, c) => this.drawStructure(r, c),
       key: (e) => this.outlineKey(e) || this.host.key(e),
       headerFooter: () => void this.page.headerFooter(),
+      fileName: () => this.tab?.name ?? '',
       f3: (e) => this.f3(e),
       changed: () => this.selectionChanged(),
       contextMenu: (x, y, where) => (where === 'chart' ? this.charts.contextMenu(x, y) : where === 'tile' ? this.dashUi.contextMenu(x, y) : where === 'object' ? this.objects.contextMenu(x, y) : this.contextMenu(x, y, where)),
@@ -1662,13 +1663,20 @@ export class SheetMode {
 
   private hide(kind: 'row' | 'col', hide: boolean): void {
     const v = this.view;
-    this.edit(hide ? (kind === 'row' ? 'Hide rows' : 'Hide columns') : (kind === 'row' ? 'Show rows' : 'Show columns'), (sh) => {
+    this.edit(hide ? (kind === 'row' ? 'Hide Rows' : 'Hide Columns') : (kind === 'row' ? 'Show Hidden Rows' : 'Show Hidden Columns'), (sh) => {
       for (const R of v.areas()) if (kind === 'row') {
         if (hide) for (let r = R.r1, end = this.reachOf(R, 'row'); r <= end; r++) sh.setRowHidden(r, true);
-        else for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
+        else {
+          for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
+          // (a row made 0 pixels high is out of sight too: it has the standard height again)
+          for (const [r, px] of [...sh.rowHeights]) if (px === 0 && r >= R.r1 && r <= R.r2) sh.setRowHeight(r, undefined);
+        }
       } else {
         if (hide) for (let c = R.c1, end = this.reachOf(R, 'col'); c <= end; c++) sh.setColHidden(c, true);
-        else for (const c of [...sh.hiddenCols.keys()]) if (c >= R.c1 && c <= R.c2) sh.setColHidden(c, false);
+        else {
+          for (const c of [...sh.hiddenCols.keys()]) if (c >= R.c1 && c <= R.c2) sh.setColHidden(c, false);
+          for (const [c, px] of [...sh.colWidths]) if (px === 0 && c >= R.c1 && c <= R.c2) sh.setColWidth(c, undefined);
+        }
       }
     });
   }
@@ -3181,6 +3189,7 @@ export class SheetMode {
     if (i >= 0) this.view.select(p.sel, { r: p.sel.r1, c: p.sel.c1 });
     // (the Fields window shows the PivotTable as Undo or Redo left it)
     this.pivots.workbookChanged();
+    this.queries.workbookChanged();
   }
 
   selectAll(): void {
@@ -3286,13 +3295,8 @@ export class SheetMode {
     // (a cleared box is no size, not a size of nothing)
     const n = ans && ans.px.trim() !== '' ? Number(ans.px) : NaN;
     if (!ans || !Number.isFinite(n) || n < 0) return;
-    this.edit(kind === 'row' ? 'Row Height' : 'Column Width', (sh) => {
-      for (const a of areas) {
-        const end = this.reachOf(a, kind);
-        if (kind === 'row') for (let r = a.r1; r <= end; r++) sh.setRowHeight(r, Math.min(2000, n));
-        else for (let c = a.c1; c <= end; c++) sh.setColWidth(c, Math.min(2000, n));
-      }
-    });
+    const shut = Math.round(n) === 0 && (kind === 'row' ? 'Hide Rows' : 'Hide Columns');
+    this.edit(shut || (kind === 'row' ? 'Row Height' : 'Column Width'), (sh) => sizeLines(sh, kind, areas.map((a) => [kind === 'row' ? a.r1 : a.c1, this.reachOf(a, kind)]), Math.min(2000, n)));
     v.focus();
   }
 

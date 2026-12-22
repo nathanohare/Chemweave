@@ -91,7 +91,7 @@ import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { boxKeepsKey } from './field-keys';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
-import { NO_TEXT_IN_DRAWING, copyWasRefused, extractDrawing, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, copiedDrawing, copyWasRefused, insertDrawing, nativeText, pasteLacksText } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role, isShownStep } from '../chem/reaction';
 import { applySchemePlan, planCleanUp, type PlanExtra } from '../chem/scheme-layout';
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
@@ -140,6 +140,7 @@ import { shownFragments, isHidden } from '../live/visible';
 import { atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
 import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
+import { refitHybridBrackets } from './hybrid-brackets';
 import { relaidWithBrackets, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
@@ -241,6 +242,7 @@ export const TOOLS: Record<string, Tool> = {
   'bond-single': { kind: 'bond', order: 1, display: 'solid' },
   'bond-double': { kind: 'bond', order: 2, display: 'solid' },
   'bond-double-dash': { kind: 'bond', order: 2, display: 'solid', line2: 'dash' },
+  'bond-triple-dash': { kind: 'bond', order: 3, display: 'solid', line2: 'dash' },
   'bond-double-bold': { kind: 'bond', order: 2, display: 'solid', line2: 'bold' },
   'bond-double-hash': { kind: 'bond', order: 2, display: 'solid', line2: 'hash' },
   'bond-either': { kind: 'bond', order: 2, display: 'wavy' },
@@ -933,6 +935,7 @@ export class Editor {
     // frames that follow what they surround are refitted as each change finishes
     doc.beforeCommit = (before) => {
       dropStaleHMarks(this.doc, before);
+      refitHybridBrackets(this.doc, before);
       let frames = false, rings = false, tied = false, energy = false, tables = false, diagrams = false, plates = false, smart = false, newman = false, torsion = false;
       for (const s of this.doc.shapes.values()) { if (s.frame?.fit) frames = true; if (s.kind === 'ring') rings = true; if (s.energy) energy = true; if (s.plate) plates = true; if (s.kind === 'table') tables = true; if (s.diagram) diagrams = true; if (s.smart) smart = true; if (s.newman?.link) newman = true; if (s.torsion) torsion = true; }
       // a linked Newman projection's viewing mark follows its bond; a changed structure is worked out again after
@@ -2232,7 +2235,7 @@ export class Editor {
           const ids = copiedIds(doc, what), pinned = pinnedTo(doc, ids.atoms);
           for (const id of pinned.shapes) ids.shapes.add(id);
           for (const id of pinned.arrows) ids.arrows.add(id);
-          const part = extractDrawing(this.doc, withTiedText(doc, ids));
+          const part = copiedDrawing(this.doc, withTiedText(doc, ids));
           const pb = part.bounds();
           if (pb) this.sel = insertDrawing(this.doc, part, { x: (pb.x1 + pb.x2) / 2, y: (pb.y1 + pb.y2) / 2 }, 'Copy');
         }
@@ -2331,7 +2334,7 @@ export class Editor {
       // nothing goes past a fixed edge of the page grid
       const walls = this.walls?.();
       if (walls) {
-        if (!d.wallBox) { const b = this.selBox(); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
+        if (!d.wallBox) { const b = this.movingBox(d.brackets); if (b) d.wallBox = { x1: b.x1 - done.x, y1: b.y1 - done.y, x2: b.x2 - done.x, y2: b.y2 - done.y }; }
         if (d.wallBox) to = clampMove(d.wallBox, to, walls);
       }
       this.moveSelection(to.x - done.x, to.y - done.y, d.stay, d);
@@ -3115,9 +3118,9 @@ export class Editor {
    * drawn over again is plain.
    */
   private secondLine(t: Extract<Tool, { kind: 'bond' }>, a: number, b: number): void {
-    if (t.order !== 2) return;
+    if (t.order !== 2 && t.order !== 3) return;
     const bond = this.doc.bondBetween(a, b);
-    if (bond && bond.order === 2 && bond.line2 !== t.line2) this.doc.updateBond(bond.id, { line2: t.line2 });
+    if (bond && bond.order === t.order && bond.line2 !== t.line2) this.doc.updateBond(bond.id, { line2: t.line2 });
   }
 
   /** Whether a bold bond is the front edge of a ring in perspective: in a ring, with a wedge running into it at an end. */
@@ -3129,6 +3132,8 @@ export class Editor {
     const doc = this.doc;
     const b = doc.bonds.get(id)!;
     this.lastEdited = b.a1;
+    // (a resonance hybrid's partial bond becomes a bond of the tool's own kind)
+    if (b.hybrid) { doc.updateBond(id, { order: t.order, display: t.display, line2: t.line2 }); return; }
     if (t.display === 'solid' && t.order === 1) {
       // single → double → triple → single
       if (b.display !== 'solid') doc.updateBond(id, { display: 'solid', order: 1 });
@@ -3147,7 +3152,9 @@ export class Editor {
         doc.updateBond(id, { dpos: next[b.dpos] });
       }
     } else if (t.order === 3) {
-      doc.updateBond(id, { order: 3, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
+      // (used on a bond with a dashed third line, that tool moves the line to the other side)
+      if (t.line2 && b.order === 3 && b.line2 === t.line2 && !b.fileOrder) doc.updateBond(id, { dpos: b.dpos === 'right' ? 'left' : 'right' });
+      else doc.updateBond(id, { order: 3, display: 'solid', line2: t.line2, ...(b.order !== 3 ? { dpos: 'auto' as const } : {}), ...(b.fileOrder ? { fileOrder: undefined } : {}) });
     } else if (t.order === 4) {
       // (a 4.5 to 6 shown as quadruple: the first click makes it a plain quadruple bond)
       doc.updateBond(id, { order: b.order === 4 && !b.fileOrder ? 1 : 4, display: 'solid', ...(b.fileOrder ? { fileOrder: undefined } : {}) });
@@ -3827,7 +3834,7 @@ export class Editor {
           // (drawn from one end to the other of a bond it would change, a double, triple or aromatic bond tool changes it as
           // a click on it does: clickBond. One that is already as the tool makes it is left as it is: a click
           // would turn its second line to another side)
-          else if ((t.order === 2 || t.order === 3 || t.order === 1.5) && (ex.fileOrder || ex.order !== t.order || ex.display !== t.display || (t.order === 1.5 && ex.plain) || (t.order === 2 && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
+          else if ((t.order === 2 || t.order === 3 || t.order === 1.5) && (ex.fileOrder || ex.order !== t.order || ex.display !== t.display || (t.order === 1.5 && ex.plain) || ((t.order === 2 || t.order === 3) && ex.line2 !== t.line2))) this.clickBond(ex.id, t, p);
         }
         this.secondLine(t, a.id, to.id);
         this.lastEdited = to.id;
@@ -5772,7 +5779,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return extractDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
   }
   /** The existing 2-D structure held on step k (above or below) of Smart Scheme `id` (null when text-only or empty). */
   smartStepContents(id: number, k: number, part: 'above' | 'below'): Contents | null {
@@ -5783,7 +5790,7 @@ export class Editor {
     if (!atoms.size) return null;
     const bonds = new Set([...this.doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id));
     const captions = new Set([...this.doc.captions.values()].filter((c) => c.attach?.atoms.some((a) => atoms.has(a))).map((c) => c.id));
-    return extractDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
+    return copiedDrawing(this.doc, { atoms, bonds, captions, arrows: new Set(), shapes: new Set() }).contents();
   }
   /** Place a drawn 2-D structure directly into species k of Smart Scheme `id` in one atomic step (no placeholder box left on canvas). */
   smartPutSlotStructure(id: number, k: number, drawing: Doc): boolean {
@@ -7233,6 +7240,11 @@ export class Editor {
     }
   }
 
+  /** The box of what moves with the selection: with the repeat brackets that go with its structures (`brackets`, or those round them now), picked or not. */
+  private movingBox(brackets: readonly number[] = this.bracketsMoving(withFrameContents(this.doc, this.sel).atoms)): Rect | null {
+    return brackets.some((id) => !this.sel.shapes.has(id)) ? selectionBox(this.doc, { ...this.sel, shapes: new Set([...this.sel.shapes, ...brackets]) }, this.measure()) : this.selBox();
+  }
+
   private movedLast: { doc: Doc; at: number[]; brackets: number[] } | null = null;
 
   /**
@@ -7263,7 +7275,9 @@ export class Editor {
       const now = sit(last.brackets);
       if (now.length === last.at.length && now.every((v, i) => Math.abs(v - last.at[i]) < 1e-3)) return last.brackets;
     }
-    const brackets = repeatBracketsOf(doc)(atoms);
+    // (empty brackets that were there before structures just put down inside them stay where they are)
+    const fresh = ids.every((id) => doc.addedNow('a', id));
+    const brackets = repeatBracketsOf(doc)(atoms).filter((id) => !fresh || doc.addedNow('s', id));
     this.movedLast = { doc, at: sit(brackets), brackets };
     return brackets;
   }
@@ -7448,14 +7462,20 @@ export class Editor {
     }
   }
 
-  /** Remove a bond and any bare carbon left on its own. */
+  /**
+   * Remove a bond and any bare carbon left on its own. The bond to a multicentre point selected
+   * alone, as a Variable Attachment drag leaves it, takes the point and keeps the atom it was
+   * dragged from, as the Delete key does (goesWithSelection; coordinators #1628).
+   */
   private removeBondAndOrphans(id: number): void {
     const doc = this.doc;
     const b = doc.bonds.get(id);
     if (!b) return;
+    const point = this.goesWithSelection({ kind: 'bond', id });
     doc.removeBond(id);
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
+      if (point && !a?.multi) continue;
       if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
     }
   }
@@ -7981,8 +8001,9 @@ export class Editor {
       if (m.mirror) for (const id of bonds) { const b = doc.bonds.get(id)!; const to = rule(b); if (to !== b.display) turned.push([id, to]); }
       return { m, atoms, bonds, turned };
     });
-    // (each as it is before any is turned, with its own repeat brackets round it)
-    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure()));
+    // (each as it is before any is turned, with its own repeat brackets round it, those read once for all of them)
+    const bracketsOf = repeatBracketsOf(doc);
+    const snaps = plans.map(({ atoms, bonds }) => snapshot(doc, { atoms, bonds, captions: new Set(), arrows: new Set(), shapes: new Set() }, this.measure(), bracketsOf));
     doc.edit(name, () => {
       for (const [k, { m, atoms, turned }] of plans.entries()) {
         const snap = snaps[k];
@@ -8074,6 +8095,7 @@ export class Editor {
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
+    this.bracketsHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
     if (!options.length) return false;
     const cycle = { version: -1, key, options, k: 0 };
@@ -8111,10 +8133,12 @@ export class Editor {
     if (of < 2) return false;
     // (a layout that can't keep the repeat brackets round the same atoms is passed over)
     // (with every other one passed over, the one on the page stays the one the next turn starts from)
+    const was = this.bracketsHeld, from = c.k;
     for (let n = 1; n < of; n++) {
-      const k = (c.k + n) % of;
+      const k = (from + n) % of;
       if (this.applyCleanUp(c.options[k]) || !this.bracketsHeld) { c.k = k; break; }
     }
+    if (c.k === from) this.bracketsHeld = was;
     c.version = this.doc.version;
     return { k: c.k, of, label: c.options[c.k][0].label };
   }
@@ -8487,6 +8511,7 @@ export class Editor {
   smartCleanScheme(seeds: Map<number, Vec>[] = []): 'tidied' | 'matched' | 'fitted' | false {
     const key = this.stepsKey(this.selectedSteps());
     const c = this.reactionCycle;
+    this.bracketsHeld = false;
     if (c && c.version === this.doc.version && c.key === key) return this.cleanUpReaction();
     const tidied = this.cleanUp(seeds);
     if (!tidied || tidied === 'kept' || tidied === 'brackets') return this.cleanUpReaction();
@@ -9265,7 +9290,7 @@ export class Editor {
       this.changed();
       return true;
     }
-    const walls = this.walls?.(), b = walls && this.selBox();
+    const walls = this.walls?.(), b = walls && this.movingBox();
     if (walls && b) ({ x: dx, y: dy } = clampMove(b, { x: dx, y: dy }, walls));
     if (!dx && !dy) return true;
     this.doc.edit('Nudge', () => this.moveSelection(dx, dy));
@@ -9468,7 +9493,7 @@ export class Editor {
     const head = add(tail, mul(v, LENGTH));
     const shift = sub(add(head, mul(v, GAP + reach)), c);
     // (a bond Shift+clicked out of the selection is not copied past the arrow, as Copy leaves it)
-    const part = extractDrawing(this.doc, this.copySelection());
+    const part = copiedDrawing(this.doc, this.copySelection());
     const pb = part.bounds();
     this.doc.edit('Reaction Step', () => {
       this.addArrow(tail, head);
@@ -9964,7 +9989,7 @@ export class Editor {
     const b = doc.bonds.get(id);
     if (!b) return false;
     const SET: Record<string, Partial<Bond>> = {
-      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid' },
+      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid', line2: undefined },
       dashed: { order: 1, display: 'dash' }, partial: { order: PARTIAL, display: 'dash' }, 'dashed-double': { order: 1.5, display: 'solid' }, bold: { order: 1, display: 'bold' },
       'bold-double': { order: 2, display: 'bold', line2: undefined }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
       left: { dpos: 'left' }, center: { dpos: 'center' }, right: { dpos: 'right' },
@@ -10109,7 +10134,9 @@ export class Editor {
     // with them, #253): the label typed now says what the atom is, without it (a radical
     // cation's or anion's •+ or •− shows the charge too)
     const was = doc.atoms.get(id);
-    if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
+    // (a hybrid's is beside its brackets, and stays)
+    if (was?.hybrid) { /* its charge is still shown */ }
+    else if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
     // (signs left that show only part of the charge, one ⊖ for a −2: the label shows the charge; #797 review)
     else if (was?.hideCharge && was.charge && signsShown(doc, was) !== was.charge) {
       doc.updateAtom(id, { hideCharge: undefined });
