@@ -1201,6 +1201,8 @@ export type ArrowHead = 'none' | 'full' | 'halfLeft' | 'halfRight';
 export interface Arrow {
   /** Slides: its name in PowerPoint's Selection Pane, where it was given one (not PowerPoint's own "Straight Arrow Connector 3"). */
   name?: string;
+  /** Hidden (Selection Pane): not drawn, printed or picked, but kept and saved (figureHeld lists it with a hidden figure's arrows). */
+  hidden?: boolean;
   /** Auto-Animate Steps: things with the same piece number move as one piece in the slide show (and are one picture in PowerPoint). */
   piece?: number;
   /** Part of a ChemDraw object from PowerPoint: saved back to PowerPoint as that object, which opens in ChemDraw (OleMark). */
@@ -1455,6 +1457,8 @@ export interface Shape {
   lineWidth?: number;
   /** See-through amount of the fill, 0 (solid) to 1 (clear). */
   transparency?: number;
+  /** See-through amount of the outline of a box, oval, line or design shape, 0 (solid) to 1 (clear). */
+  lineTransparency?: number;
 
   /** x1, y1 is the top left corner; for a table x2, y2 follow from its layout and are kept up to date when it changes. */
   x1: number;
@@ -1681,6 +1685,9 @@ export function dataFrameKind(s: Pick<Shape, DataFrameKind>): DataFrameKind | nu
 
 /** Is this shape the invisible frame of a drawing kept as data (its fill and outline aren't its own)? */
 export const isDataFrame = (s: Pick<Shape, DataFrameKind>): boolean => dataFrameKind(s) !== null;
+
+/** Can a click on this shape do something in the slide show (Action Settings)? A design shape, an action button, or a plain box or oval; not a diagram, a table, or a frame round other things. */
+export const takesAction = (s: Shape): boolean => (s.kind === 'geo' || ((s.kind === 'rect' || s.kind === 'oval') && !s.picture && !s.frame)) && !isDataFrame(s);
 
 /**
  * Can this shape be turned to any angle (Slides and Design, and an orbital's lobes anywhere),
