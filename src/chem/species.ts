@@ -847,9 +847,10 @@ export function loneIon(label: string, charge: number): MiniGraph | null {
  * with a metal's neutral ligands, drawn out from its text.
  */
 export function aloneGraph(a: Pick<Atom, 'label' | 'charge' | 'group' | 'isotope' | 'radical'>, bonds: number): MiniGraph | null {
-  if (!a.label || a.group || a.isotope || a.radical || isGenericLabel(a.label)) return null;
+  if (!a.label || a.group || isGenericLabel(a.label)) return null;
+  // (superoxide with its electron drawn too, or an O-18 one, is that ion still)
   const ion = chargedDiatomic(a.label, 0, a.charge);
-  if (ion || bonds) return ion ?? null;
+  if (ion || bonds || a.isotope || a.radical) return ion ?? null;
   const read = a.charge ? null : readSpecies(a.label, { fragments: true });
   const g = a.charge ? loneIon(a.label, a.charge) : read && !read.expected && !read.drawn && read.kind !== 'radical' ? read.graph : null;
   return g && g.atoms.length > 1 && !g.atoms.some((x) => x.dummy || x.z === 6) && !g.bonds.some((b) => b.order === 9) ? g : null;

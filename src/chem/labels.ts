@@ -3440,14 +3440,17 @@ export function diatomicOrder(label: string): number | undefined {
  */
 export const readingBonds = (label: string, ext: number, charge: number): number => (ext === 0 && charge !== 0 && diatomicOrder(label) ? 1 : ext);
 
-/** The labels chargedDiatomic reads besides N2 and O2: an element's letters and count, with the charge. */
-const CHAIN_IONS = /^(?:(S|Se|Te)([2-8])(-[12])|(O3)-1|(C2)-2|(Hg2)2|(NO)1)$/;
+/** The labels chargedDiatomic reads besides N2 and O2, each with the charges it reads them with. */
+const PAIR_IONS: Record<string, { charge: number; atoms: [number, number][]; order: number }> = {
+  C2: { charge: -2, atoms: [[6, -1], [6, -1]], order: 3 }, Hg2: { charge: 2, atoms: [[80, 1], [80, 1]], order: 1 }, NO: { charge: 1, atoms: [[7, 0], [8, 1]], order: 3 },
+};
+const CHAIN_IONS = /^(?:(S|Se|Te)([2-9]|1\d)|(O)(3))$/;
 
 /**
  * The structure of an N2 or O2 label with a charge of its own that takes no bond from the structure (on a dative
  * bond, or alone), its atoms as they are, with no hydrogens: superoxide [O⁻]–[O•] and peroxide [O⁻]–[O⁻] (IUPAC Red
  * Book 2005, table IX), dinitrogen's [N⁻]=[N•] and [N⁻]=[N⁻], and the cations with their bond kept, the unpaired
- * electron on the far atom. So too the ions of table IX that are a chain of one element, S2 to S8 with 2− or − and
+ * electron on the far atom. So too the ions of table IX that are a chain of one element, S2 to S19 with 2− or − and
  * those of Se and Te, O3− (ozonide), C2 2− (acetylide) and Hg2 2+, and NO+ (nitrosonium). Undefined for any other
  * label or charge, read as readingBonds says.
  */
@@ -3458,16 +3461,18 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
   if (typed) return chargedDiatomic(typed[1], ext, 1);
   if (ext !== 0 || !charge) return undefined;
   const at = (z: number, q: number, rad = 0): MiniAtom => ({ z, charge: q, aromatic: false, dummy: false, hCount: 0, ...(rad ? { rad } : {}) });
-  const m = CHAIN_IONS.exec(`${name}${charge}`);
-  if (m?.[7]) return { atoms: [at(7, 0), at(8, 1)], bonds: [{ a: 0, b: 1, order: 3 }] };
-  if (m?.[6]) return { atoms: [at(80, 1), at(80, 1)], bonds: [{ a: 0, b: 1, order: 1 }] };
-  if (m?.[5]) return { atoms: [at(6, -1), at(6, -1)], bonds: [{ a: 0, b: 1, order: 3 }] };
+  // (an abbreviation someone defined, or a file brought, under one of these names is that group)
+  if (NICKNAMES[name]) return undefined;
+  const pair = Object.prototype.hasOwnProperty.call(PAIR_IONS, name) ? PAIR_IONS[name] : undefined;
+  if (pair) return pair.charge === charge ? { atoms: pair.atoms.map(([z, q]) => at(z, q)), bonds: [{ a: 0, b: 1, order: pair.order }] } : undefined;
+  const m = CHAIN_IONS.exec(name);
   if (m) {
-    const z = m[4] ? 8 : elementNumber(m[1])!, n = m[4] ? 3 : Number(m[2]);
+    if (charge !== -1 && (charge !== -2 || m[3])) return undefined;
+    const z = elementNumber(m[1] ?? m[3])!, n = Number(m[2] ?? m[4]);
     const atoms = Array.from({ length: n }, (_, i) => (i === 0 ? at(z, -1) : i < n - 1 ? at(z, 0) : charge === -2 ? at(z, -1) : at(z, 0, 2)));
     return { atoms, bonds: atoms.slice(1).map((_, i) => ({ a: i, b: i + 1, order: 1 })) };
   }
-  const order = !NICKNAMES[name] ? diatomicOrder(label) : undefined;
+  const order = diatomicOrder(label);
   if (!order || (charge !== 1 && charge !== -1 && charge !== -2)) return undefined;
   const z = name[0] === 'N' ? 7 : 8;
   // (the atom that gives the metal its pair is the first: the + is on the other)
@@ -3476,10 +3481,13 @@ export function chargedDiatomic(label: string, ext: number, charge: number): Min
 }
 
 /**
- * Whether a label with a charge that takes no bond is an ion with no structure of ordinary bonds: a dihalogen's
- * radical anion, Cl2 − (the − typed or beside it), whose two atoms share three electrons. Left unread, not read as HCl beside Cl⁻.
+ * Whether a label with a charge, typed or beside it, that takes no bond is an ion with no structure of ordinary bonds:
+ * a dihalogen's, Cl2 −, whose two atoms share three electrons, or Cl2 +. Left unread, not read as HCl beside Cl⁻.
  */
-export const unreadIon = (label: string, ext: number, charge: number): boolean => ext === 0 && (charge === -1 ? /^(?:F|Cl|Br|I)2$/ : charge ? /^$/ : /^(?:F|Cl|Br|I)2[-−]$/).test(label.trim());
+export const unreadIon = (label: string, ext: number, charge: number): boolean => {
+  const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
+  return !!m && !NICKNAMES[m[1]] && (!!charge || !!m[2]);
+};
 
 /** Group 13 metals, which take a fourth bond as an acceptor (an ate complex). */
 const ATE_METALS = new Set(['Al', 'Ga', 'In', 'Tl']);

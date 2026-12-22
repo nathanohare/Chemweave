@@ -152,7 +152,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   const deg = doc.degree(a.id);
   const alone = aloneOf(doc, a);
   if (alone) return miniSmiles(alone);
-  if (a.label && !a.group && unreadIon(a.label, deg, a.charge)) return null;
+  if (a.label && !a.group && unreadIon(a.label, (doc.adj.get(a.id) ?? []).every((id) => outsideValence(doc.bonds.get(id)!)) ? 0 : deg, a.charge)) return null;
   const b = deg === 1 ? doc.bonds.get((doc.adj.get(a.id) ?? [])[0]) : undefined;
   // (N2 on a double bond, a diazo group: the one label whose double bond changes what it is)
   const double = !!b && joinValence(b) === 2 && a.label?.trim() === 'N2';
@@ -646,6 +646,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   // negative one on the atom the molfile writer gives it (CO2 − is the carboxylate's O⁻; review F398)
   // (none to add where its SMILES has it already, [N+]#N, a carboxylate's [O-] or a borate's [B-]: labelSmiles)
   const alone = aloneOf(doc, a);
+  // (its unpaired electron is one of the drawn atoms' already)
+  const from = alone && a.radical ? { ...a, radical: undefined } : a;
   const q = alone || (isChargedN2(a, 1) && raw.atoms[f]?.chg === 1) || (a.charge === -1 && !a.group && !!a.label && !labelCharge(a.label) && raw.atoms.reduce((t, p) => t + p.chg, 0) === -1) ? 0 : a.charge ?? 0;
   const site = labelChargeSite(raw, f, q, dummy);
   raw.atoms.forEach((p, i) => {
@@ -699,7 +701,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     void _id;
     // (the label's atom-atom map number and atom number go to the atom that takes its place, as the
     // in-place expansion below keeps them on the atom it keeps)
-    passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
+    passNumbers(doc, from, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
     // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
     // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)
@@ -730,7 +732,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     }
   } else {
     // (or, when that atom isn't drawn, the first that is)
-    passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
+    passNumbers(doc, from, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
   }
   return drawn;
