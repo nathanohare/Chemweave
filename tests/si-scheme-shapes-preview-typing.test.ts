@@ -5,10 +5,12 @@ import { drawScheme, SCHEME_DEFAULTS, type DrawBox } from '../src/si/scheme-draw
 import { drawingMolfileToKeep, keptMolfileDoc } from '../src/io/chem-formats';
 import { repeatGroups } from '../src/chem/polymer';
 import { chiralPrefs, flagOwners } from '../src/chem/chiral-flag';
-import { applyPrintedChange, applyToRaw, hiddenObjects, printedOf, takeOut } from '../src/si/preview-edit';
+import { applyPrintedChange, applyToRaw, hiddenObjects, keptCaptionsOf, printedOf, takeOut } from '../src/si/preview-edit';
+import { captionSrc, frontSrc, sectionSrc } from '../src/si/source-map';
+import { bracketPath, bracketReach } from '../src/objects';
 import { markupFormat } from '../src/si/preview-format';
 import { ACS_1996 } from '../src/style';
-import { Doc, flagTextSize, type Contents } from '../src/model';
+import { Doc, flagTextSize, type Contents, type Shape } from '../src/model';
 
 const line = (n: number, w = 3): string => String(n).padStart(w);
 const atom = (x: number, y: number, sym: string): string => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}    0.0000 ${sym.padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`;
@@ -92,6 +94,20 @@ describe('a compiled scheme keeps what is drawn round its structures', () => {
     expect(Math.min(groups[1].label.y1, groups[1].label.y2)).toBeGreaterThan(y);
   });
 
+  it('draws a repeat bracket’s lines and lips in proportion to a structure made small', () => {
+    const at = (pct: number): Shape[] => drawScheme([box(BUTANOL)], [{ top: [], bottom: [], products: [], topStructures: [of(HEXANE)] }], { ...SCHEME_DEFAULTS, cond_structure_pct: pct }, 2000)!.contents.shapes.filter((s) => s.kind === 'bracket');
+    const lip = (s: Shape): number => { const [m, l] = bracketPath({ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }, s.bracket, s.lineWidth) as ['M' | 'L', { x: number; y: number }][]; return Math.hypot(m[1].x - l[1].x, m[1].y - l[1].y); };
+    const full = at(100), small = at(20);
+    expect(small).toHaveLength(2);
+    small.forEach((s, i) => {
+      expect(s.lineWidth).toBeCloseTo(ACS_1996.lineWidth * 0.2, 6);
+      expect(lip(s)).toBeCloseTo(lip(full[i]) * 0.2, 6);
+      expect(bracketReach(s)).toBeCloseTo(lip(s), 6);
+    });
+    // (one at its full size keeps the drawing's line width as its own)
+    expect(full.every((s) => s.lineWidth === undefined)).toBe(true);
+  });
+
   it('ties a variable attachment to its own ring, and a crossing to its own bonds', () => {
     const d = new Doc(), L = ACS_1996.bondLength;
     d.style = { ...ACS_1996 };
@@ -135,6 +151,25 @@ describe('a compiled scheme lays out a structure with a flag', () => {
     const full = flagTextSize(of(BUTANOL).shapes.find((s) => s.symbol === 'Absolute')!);
     const got = drawScheme([box(HEXANE)], [{ top: [{ text: 'heat' }], bottom: [], products: [box(HEXANE)], topStructures: [of(BUTANOL)] }], { ...SCHEME_DEFAULTS, cond_structure_pct: 70 }, 2000)!;
     expect(flagTextSize(got.contents.shapes.find((s) => s.symbol === 'Absolute')!)).toBeCloseTo(0.7 * full, 4);
+  });
+
+  it('keeps a flag clear of a structure made very small', () => {
+    const c = of(BUTANOL), full = c.shapes.find((s) => s.symbol === 'Absolute')!;
+    const lowest = (atoms: readonly { y: number }[]): number => Math.max(...atoms.map((a) => a.y));
+    const gap = full.y1 - lowest(c.atoms);
+    expect(gap).toBeGreaterThan(0);
+    const got = drawScheme([box(HEXANE)], [{ top: [], bottom: [], products: [], topStructures: [c] }], { ...SCHEME_DEFAULTS, cond_structure_pct: 10 }, 2000)!;
+    const flag = got.contents.shapes.find((s) => s.symbol === 'Absolute')!, own = got.contents.atoms.slice(-5);
+    expect(flag.y1 - lowest(own)).toBeCloseTo(gap * 0.1, 6);
+    // (its pin holds it there: it isn't taken for one moved by hand)
+    expect(flag.pin!.was.y).toBeCloseTo((flag.y1 + flag.y2) / 2, 6);
+    const a = own.find((x) => x.id === flag.pin!.ref[0])!;
+    expect(a.y + flag.pin!.at.y).toBeCloseTo((flag.y1 + flag.y2) / 2, 6);
+    // above the structure, it grows upward
+    const over: Contents = { ...c, shapes: [{ ...full, pin: undefined, y1: -60, y2: -60 + (full.y2 - full.y1) }] };
+    const high = drawScheme([box(HEXANE)], [{ top: [], bottom: [], products: [], topStructures: [over] }], { ...SCHEME_DEFAULTS, cond_structure_pct: 10 }, 2000)!;
+    const up = high.contents.shapes.find((s) => s.symbol === 'Absolute')!, top = Math.min(...high.contents.atoms.slice(-5).map((x) => x.y));
+    expect(top - up.y2).toBeCloseTo((Math.min(...c.atoms.map((x) => x.y)) - over.shapes[0].y2) * 0.1, 6);
   });
 
   it('centers the ID and yield under the structure, not under it and its flag', () => {
@@ -325,6 +360,22 @@ describe('deleting beside a figure or table in the Live Preview', () => {
     // (two captions, one hidden: the hidden one names a compound)
     expect(lines('!figure{f-1} Plot of @{c-1}\n!figure{f-2} Other\nEnd', 'Other', 'End')).toEqual([0]);
     expect(lines('!figure{f-1} Plot of @{c-1}\n!figure{f-2} Other\nEnd', 'Plot of ', 'End')).toEqual([1]);
+  });
+  it('tells two captions that read the same apart by which one its figure keeps', () => {
+    const raw = 'Intro.\n!figure{f-1} Plot\n!table{t-1} Plot\nEnd', printed = 'Intro.\nPlot\nEnd';
+    const own = (...srcs: string[]) => keptCaptionsOf(sectionSrc('s-1'), new Set(srcs));
+    const first = own(captionSrc('s-1', 'figure', 'f-1')), second = own(captionSrc('s-1', 'table', 't-1'));
+    expect(hiddenObjects(raw, printed, first).map((l) => l.line)).toEqual([1]);
+    expect(hiddenObjects(raw, printed, second).map((l) => l.line)).toEqual([2]);
+    const big = marked('Intro.', 'Big Plot', 'End'), was = marked('Intro.', 'Plot', 'End');
+    expect(applyPrintedChange(raw, was, big, true, null, first)).toBe('Intro.\n!figure{f-1} Plot\n!table{t-1} Big Plot\nEnd');
+    expect(applyPrintedChange(raw, was, big, true, null, second)).toBe('Intro.\n!figure{f-1} Big Plot\n!table{t-1} Plot\nEnd');
+    expect(applyToRaw(raw, printed, 7, 11, 'Graph', true, false, first)).toBe('Intro.\n!figure{f-1} Plot\n!table{t-1} Graph\nEnd');
+    expect(markupFormat(raw, printed, 7, 11, { bold: true }, first).raw).toBe('Intro.\n!figure{f-1} Plot\n!table{t-1} **Plot**\nEnd');
+    // (another section's, or none known: as before)
+    expect(own(captionSrc('s-2', 'figure', 'f-1'))!('figure', 'f-1')).toBe(false);
+    expect(keptCaptionsOf(sectionSrc('s-1'), new Set())).toBeUndefined();
+    expect(keptCaptionsOf(frontSrc('general'), new Set([captionSrc('general', 'figure', 'f-1')]))!('figure', 'f-1')).toBe(true);
   });
   it('reads a pasted U+FFFF as a character, not a line break', () => {
     const got = printedOf('a\uffffb', [{ start: 0, end: 3, src }], src);

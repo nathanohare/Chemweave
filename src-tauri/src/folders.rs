@@ -557,7 +557,9 @@ fn really_inside(project: &Path, p: &Path) -> bool {
 /// SI projects (Chem SI Assistant's folders): move a file or folder, such as a deleted compound
 /// into the project's trash folder. Never writes over anything: `to` must not be there yet. Both
 /// must be inside the same project folder: nothing is ever moved into or out of a project here.
-#[tauri::command]
+/// (Off the main thread, `async`, as the file commands in lib.rs are: a rename tried again on a
+/// slow or network disk would freeze the window. The page waits for each before the next.)
+#[tauri::command(async)]
 pub fn si_move(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
     crate::test_copy::may_change(&from)?;
     crate::test_copy::may_change(&to)?;
@@ -657,8 +659,8 @@ pub fn si_remove_lock(path: String) -> Result<(), String> {
 /// SI projects: the files and folders directly inside a folder of a project (its Trash, listed
 /// in the Trash window), by name, each marked as a folder or not, with its size in bytes and
 /// when it was last changed (milliseconds since 1970; 0 when not known), so a file need not be
-/// read to know whether it changed or is too large.
-#[tauri::command]
+/// read to know whether it changed or is too large. (Off the main thread, as si_move.)
+#[tauri::command(async)]
 pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
     si_list_dir_entries(Path::new(&path), cfg!(windows))
 }
@@ -740,8 +742,9 @@ fn in_place(x: &Path) -> bool {
 }
 
 /// SI projects: Empty Trash, or remove one item from it, in the Trash window. Only the
-/// project's trash folder or an entry directly inside it is ever deleted here.
-#[tauri::command]
+/// project's trash folder or an entry directly inside it is ever deleted here. (Off the main
+/// thread, as si_move: a large Trash takes a while to delete.)
+#[tauri::command(async)]
 pub fn si_remove_trash(path: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
