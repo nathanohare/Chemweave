@@ -1234,6 +1234,9 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     const n = Math.min(v.getUint16(0, true), Math.floor((d.length - 2) / 10));
     const body = d.subarray(2 + n * 10);
     const runs = Array.from({ length: n }, (_, i) => ({ start: v.getUint16(2 + i * 10, true), style: readFontStyle(d.subarray(4 + i * 10, 12 + i * 10))! }));
+    // (a damaged file's that go back: each goes on from the one before, so the text is read once and not again for each run)
+    let from = 0;
+    for (const run of runs) run.start = from = Math.max(from, run.start);
     if (!runs.length) runs.push({ start: 0, style: { font: 0xffff, face: 0, size: 0xffff, color: 0xffff } });
     // single-byte runs start at character offsets (one byte each), UTF-8 runs at byte offsets
     // (a single-byte text is in its font's character set: Cyrillic in a Windows-1251 font)

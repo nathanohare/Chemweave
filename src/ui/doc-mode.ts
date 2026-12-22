@@ -8,6 +8,7 @@ import { SCALE_MOST, pictureScale } from '../document/picture-scale';
 import { sameThumb } from '../io/picture-thumb';
 import { samePath } from '../io/same-path';
 import { cssEscape, tickMenuItems } from './escape';
+import { buttonsFor, buttonFor } from './command-button';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
 import { installFontGroups } from './font-group';
@@ -29,7 +30,7 @@ import type { ObjectLook, TextLook } from '../format-painter';
 import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import type { Rect } from '../geom';
-import { hasOwnText, htmlToRich, richToHtml, richToPlain } from '../text/html';
+import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
@@ -87,7 +88,7 @@ import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
 import { shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
-import { checkChartPaneNow, flushChartPaneNow } from './chart-pane-hub';
+import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
 import { loadImage } from '../render/images';
 import { PICTURE_SHAPES } from '../render/picture-fx';
@@ -775,9 +776,9 @@ export class DocumentMode {
     return ed.text.slice(ed.start, ed.end);
   }
 
-  /** The Assistant: the document's body text, cut at `max` characters. */
-  documentText(max = 20000): string {
-    return this.file ? this.file.ed.text.slice(0, max) : '';
+  /** The Assistant: the document's body text, whole (what is sent is cut, and said to be, by cappedText). */
+  documentText(): string {
+    return this.file ? this.file.ed.text : '';
   }
 
   /** The last step of Undo in what is being typed in now, to tell whether anything was done since (the Assistant's Undo). */
@@ -1253,6 +1254,12 @@ export class DocumentMode {
     // one step and it can't land after the Undo and take Redo away (Ctrl+Z here and the History
     // list don't pass through the app's own Undo, which does the same)
     flushChartPaneNow();
+    this.undoStep(redo);
+    // (and what the pane shows is the chart as it is now)
+    reloadChartPaneNow();
+  }
+
+  private undoStep(redo: boolean): void {
     const f = this.file!;
     const b = f.box;
     // Redo after Undo closed a header or footer opened for typing: it is opened again
@@ -2157,10 +2164,15 @@ export class DocumentMode {
   private lastTableKind = 'grid';
   private keepTableTab = false;
 
+  /** The ribbon button for a command: the one just pressed or showing (a copy in a group of your own too), else the ribbon's own. */
+  private ribbonButton(cmd: string): HTMLElement | null {
+    return buttonFor(cmd, { kind: 'doc' }) ?? this.ribbon.querySelector<HTMLElement>(buttonsFor(cmd, '', 'doc'));
+  }
+
   /** Word's highlighter colours, then no colour and any other colour. */
   private highlightMenu(): void {
     // the text being typed in (a table cell, a text box or a note too), as the Text Highlight Color button
-    showHighlightMenu(this.ribbon.querySelector<HTMLElement>('[data-doc="doc-highlight-menu"]')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter, word: true }, (c) => {
+    showHighlightMenu(this.ribbonButton('doc-highlight-menu')!, { now: this.file?.textEd.currentStyle().highlight, other: this.highlighter, word: true }, (c) => {
       if (c) this.highlighter = c;
       this.paintHighlighter();
       if (this.file) this.setTextStyle({ highlight: c });
@@ -2223,12 +2235,12 @@ export class DocumentMode {
     const chord = chordOf(e);
     // Word's keys first, then the text styling keys, both from the key map (Edit > Hotkeys)
     if (chord) {
-      const docAction = keymap.lookup('document' as KeyContext, chord);
+      const docAction = keymap.lookup('document' as KeyContext, chord, e);
       if (docAction) {
         const cmd = parseAction(docAction).arg;
         if (this.run(cmd) || this.host.command(cmd)) { e.preventDefault(); return; }
       }
-      const action = keymap.lookup('text', chord);
+      const action = keymap.lookup('text', chord, e);
       if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
       if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
     }
@@ -2436,7 +2448,7 @@ export class DocumentMode {
       const flat = { runs: shown.runs.map(asText), paras: shown.paras };
       const plain = richToPlain(flat);
       e.clipboardData.setData('text/plain', plain);
-      const html = richToHtml(flat, { defaultSize: 11, ownParas: sel.paras });
+      const html = markLeftOut(richToHtml(flat, { defaultSize: 11, ownParas: sel.paras }), leftOutOf(f.t.objects, sel.runs));
       // a logo, page number, equation or citation in it: this window's own copy too, so Paste here
       // puts it back (a cut header keeps its picture); as the markup view shows it, as the text is
       if (texts) {
@@ -2516,8 +2528,10 @@ export class DocumentMode {
     e.clipboardData.setData('text/plain', plain);
     // tables among the text go to Word as tables
     const htmlRuns = visible.map((r, i) => (tableOf(r.obj) ? r : plainRuns[i]));
+    const copied = table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } });
     this.keepOwnCopy(f, sel, plain, e.clipboardData);
-    this.stampCopy(e.clipboardData, table ? tableHtml(table, { document: true }) : richToHtml({ runs: htmlRuns, paras: visParas }, { defaultSize: 11, ownParas, objectHtml: (r) => { const t = tableOf(r.obj); return t ? tableHtml(t, { document: true }) : null; } }));
+    // (with a count of the structures, equations and pictures it can't bring, for a paste on a slide or a canvas to say)
+    this.stampCopy(e.clipboardData, lone && !table ? copied : markLeftOut(copied, leftOutOf(f.t.objects, visible)));
     // a picture on its own also goes as a PNG, for other programs and the other modes (which takes
     // the clipboard over: pasted back here, it is known by its size and comes back as copied)
     if (lone?.kind === 'picture' && this.host.copyPicture) {
@@ -2711,6 +2725,8 @@ export class DocumentMode {
       const style = styleOf(f.t, ed.currentPara());
       const paras = rich.paras.length > 1 ? rich.paras.map((p) => ({ ...p, align: p.align ?? (style.align === 'left' ? undefined : style.align), spaceAfter: p.spaceAfter ?? style.spaceAfter })) : undefined;
       ed.replaceSelection(rt.normalizeRuns(runs), paras);
+      const left = leftOutNote(h);
+      if (left) this.host.flash(left, 8000);
       return;
     }
     const text = text0 || got.text || '';
@@ -4740,9 +4756,9 @@ export class DocumentMode {
       case 'style-h3': style('Heading3'); break;
       case 'style-caption': style('Caption'); break;
       case 'style-h4': case 'style-h5': case 'style-h6': case 'style-h7': case 'style-h8': case 'style-h9': style(`Heading${cmd.slice(7)}`); break;
-      case 'styles-pane': this.stylesPane.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]')); return true;
+      case 'styles-pane': this.stylesPane.toggle(this.ribbonButton('styles-pane')); return true;
       // the Styles group's corner button opens the Styles pane, as Word's does (not the Style box)
-      case 'styles-launcher': this.stylesPane.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="styles-launcher"]')); return true;
+      case 'styles-launcher': this.stylesPane.toggle(this.ribbonButton('styles-launcher')); return true;
       case 'doc-strike': ed.toggle('strike'); break;
       case 'doc-small-caps': ed.toggle('smallCaps'); break;
       case 'doc-all-caps': ed.toggle('allCaps'); break;
@@ -4758,13 +4774,12 @@ export class DocumentMode {
       case 'clear-formatting': case 'clear-char-formatting': {
         if (f.box) {
           // as in the body (clearFormatting): a formula stays a formula, and a link keeps its link look
-          const plain: Partial<rt.RunStyle> = Object.fromEntries(rt.CLEARED.filter((k) => k !== 'formula').map((k) => [k, undefined]));
           // (the runs in the selection, in the order setStyleEach visits them)
           const hit: TextRun[] = [];
           let at = 0;
           for (const r of ed.t.runs) { if (Math.min(ed.end, at + r.text.length) > Math.max(ed.start, at)) hit.push(r); at += r.text.length; }
           let k = 0;
-          ed.setStyleEach(() => { const r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
+          ed.setStyleEach((s) => { const { formula: _f, ...plain } = rt.clearPatch(s), r = ed.collapsed ? undefined : hit[k++]; return r?.link ? { ...plain, color: r.color, underline: r.underline } : plain; });
           break;
         }
         const [a, b] = ed.selectedParas();
@@ -4889,14 +4904,14 @@ export class DocumentMode {
       case 'borders-shading': void this.paragraphs.bordersDialog(); return true;
       case 'shading-none': this.paragraphs.shade(undefined); break;
       case 'para-sort': void this.paragraphs.sortDialog(); return true;
-      case 'spelling-grammar': this.proofing.spelling(this.ribbon.querySelector<HTMLElement>('[data-doc="spelling-grammar"]')); return true;
-      case 'thesaurus': void this.proofing.lookUp(this.ribbon.querySelector<HTMLElement>('[data-doc="thesaurus"]')); return true;
-      case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbon.querySelector<HTMLElement>('[data-doc="word-count"]')); return true; }
+      case 'spelling-grammar': this.proofing.spelling(this.ribbonButton('spelling-grammar')); return true;
+      case 'thesaurus': void this.proofing.lookUp(this.ribbonButton('thesaurus')); return true;
+      case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
       case 'track-changes': void this.toggleTracking(); break;
       case 'review-name': void this.askReviewName(); break;
       case 'design-default': void this.designDefault(); return true;
-      case 'selection-pane': this.arranging.selectionPane(this.ribbon.querySelector<HTMLElement>('[data-doc="selection-pane"]')); return true;
+      case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {
         const f = this.file;
         if (!f) return true;
@@ -4938,7 +4953,7 @@ export class DocumentMode {
           changeCase: (mode) => { if (this.file) this.ed.changeCase(mode); },
           allCaps: () => { if (this.file) this.ed.toggle('allCaps'); },
         });
-        this.fontBox.toggle(this.ribbon.querySelector<HTMLElement>('[data-doc="font-box"]'));
+        this.fontBox.toggle(this.ribbonButton('font-box'));
         return true;
       }
       case 'box-para': case 'box-style': case 'box-page': case 'box-hf':
@@ -6915,7 +6930,7 @@ export class DocumentMode {
       const at = cur ? -1 : paras.findIndex((p) => (p.style ?? 'Normal') === id);
       if (!cur && at < 0) { this.host.flash('Apply this style to a paragraph first (click it in the list), then use Modify to change its formatting.'); return; }
       if (at >= 0) f.ed.setCaret(paraRange(f.ed.text, at).start);
-      this.panel.open('style', this.ribbon.querySelector<HTMLElement>('[data-doc="styles-pane"]'));
+      this.panel.open('style', this.ribbonButton('styles-pane'));
       return;
     }
     const s: CharStyle = charStylesOf(f.t)[id];
@@ -7431,6 +7446,22 @@ export class DocumentMode {
   }
 }
 
+
+/** The structures, equations and pictures in copied text (also in its tables' cells), which go to other programs and the other modes as nothing. */
+export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[]): LeftOutCounts {
+  const n: LeftOutCounts = { structure: 0, equation: 0, picture: 0 };
+  const count = (ids: number[], deep: number) => {
+    for (const id of ids) {
+      const o = objects[id];
+      if (o?.kind === 'drawing') n.structure++;
+      else if (o?.kind === 'math') n.equation++;
+      else if (o?.kind === 'picture') n.picture++;
+      else if (o?.kind === 'table' && deep < 8) count(innerObjects(o), deep + 1);
+    }
+  };
+  count(objectsInText(runs), 0);
+  return n;
+}
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {

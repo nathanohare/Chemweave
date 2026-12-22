@@ -13,7 +13,7 @@ import { drawnAxes } from './axis-keep';
 import { v2000Counts, v2000Lines } from './engine-guard';
 import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
-import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
+import { Vec, Rect, norm, sub, len, lerp, distToSegment, inPolygon } from '../geom';
 import { atomLabelGraph, kekulize as labelKekule, labelBonds, labelGraph, labelJoinAt, labelSpec, layoutLabel, labelLook, NICKNAMES, readAsWritten, type MiniGraph } from './labels';
 import { labelMarksGoTo, placeLabelCharge } from './label-own-marks';
 import { labelCharge } from '../label-charge';
@@ -889,15 +889,6 @@ function segmentHitsRect(p: Vec, q: Vec, b: Rect): boolean {
   return true;
 }
 
-function insidePolygon(p: Vec, pts: Vec[]): boolean {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const a = pts[i], b = pts[j];
-    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
-}
-
 /** Distance between two boxes (negative = overlapping, by how far they reach into each other). */
 function boxDistance(a: Rect, b: Rect): number {
   const dx = Math.max(b.x1 - a.x2, a.x1 - b.x2), dy = Math.max(b.y1 - a.y2, a.y1 - b.y2);
@@ -1059,7 +1050,7 @@ export class StereoPlacer {
       if (room < -1e-6) continue;
       const open = dirs.length ? Math.min(...dirs.map((d) => apart(d, slot.dir))) : 180;
       const c = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
-      const inRing = rings.some((r) => insidePolygon(c, r.pts));
+      const inRing = rings.some((r) => inPolygon(c, r.pts));
       const score = open - (inRing ? 20 : 0) - 0.01 * apart(slot.dir, 120);
       if (!best || score > best.score) best = { p: slot.p, score };
     }
@@ -1081,7 +1072,7 @@ export class StereoPlacer {
       const c = { x: a.x + ring * L * Math.cos(ang), y: a.y + ring * L * Math.sin(ang) };
       const p = centred(c, w, size);
       const room = this.room(labelBox(p, w), obs, 0.2 * size);
-      const inRing = rings.find((r) => insidePolygon(c, r.pts));
+      const inRing = rings.find((r) => inPolygon(c, r.pts));
       const bonus = inRing ? (inRing.saturated ? 0.06 : -0.06) * L : 0;
       return { p, room, score: room + bonus - 0.03 * L * Math.sin(ang) - 1e-3 * L * Math.cos(ang) };
     };

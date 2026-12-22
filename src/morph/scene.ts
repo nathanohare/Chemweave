@@ -16,7 +16,7 @@ import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
 import type { Rect, Vec } from '../geom';
-import type { Renderer } from '../render/renderer';
+import { carbonCharge, type Renderer } from '../render/renderer';
 import { radicalDotSpots, RADICAL_DOT } from '../render/radical-dots';
 
 export type RGB = [number, number, number];
@@ -335,15 +335,10 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     if (lay.charge !== undefined) charge = { value: a.charge, glyph: { ...lay.runs[lay.charge] }, color };
   } else if (a.charge) {
     // a charge beside a bare carbon, placed as the renderer places it
-    let sx = 0, sy = 0;
-    for (const n of doc.neighbors(a.id)) { const l = Math.hypot(n.x - a.x, n.y - a.y) || 1; sx += (n.x - a.x) / l; sy += (n.y - a.y) / l; }
-    const l = Math.hypot(sx, sy);
-    const away = l > 0.1 ? { x: -sx / l, y: -sy / l } : { x: 0.7, y: -0.7 };
-    chargeWay = away;
-    const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
-    const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
-    const w = r.measure(text, size);
-    charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
+    const { text, size, at } = carbonCharge(doc, a);
+    const out = { x: at.x - a.x, y: at.y - a.y }, l = Math.hypot(out.x, out.y) || 1;
+    chargeWay = { x: out.x / l, y: out.y / l };
+    charge = { value: a.charge, glyph: { text, dx: out.x - r.measure(text, size) / 2, dy: out.y + size * 0.35, size }, color };
   }
   // a radical-ion sign (•+, •−) keeps its dot in front of the sign: a sign that starts where a label
   // ends (at or past the right edge of the label's letters) has the dot start there and follows it

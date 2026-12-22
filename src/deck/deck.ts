@@ -16,10 +16,12 @@ import type { HandoutSetup, NotesPageSetup } from './notes-pages';
 import type { DeckPrint } from './print-settings';
 import { copyPinned, type PinnedComment } from '../document/comments';
 import type { EnergyData } from '../design/energy';
+import { scaleTableGeometry } from '../table';
 import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge } from '../model';
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { shapeOrder } from '../objects';
 import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
@@ -500,6 +502,31 @@ export function masterGraphics(size: SlideSize, m: Master, layout: LayoutId, z: 
   const logo = decorFrames(size, m).logo;
   if (m.logo && logo) out.push({ kind: 'picture', ...logo, src: m.logo.src, px: { ...m.logo.px }, name: 'Logo', ...lock });
   return out;
+}
+
+/**
+ * The filled shapes a slide's template draws behind the slide's own things, back to front as
+ * deck/slide-view.ts drawScreen draws them: its artwork from PowerPoint, the things put on the
+ * master and the layout in Slide Master view, and its bands and corners. For the accessibility
+ * check, which needs to know what is behind text. None on a canvas slide, where they stay on the
+ * screen while the canvas moves.
+ */
+export function pageFills(p: { size: SlideSize; master: Master; layout: LayoutId; hideGraphics?: boolean; ownItems?: boolean; view?: Rect }): Shape[] {
+  if (p.hideGraphics || p.view) return [];
+  const out: Shape[] = [];
+  const inOrder = (c: Contents) => shapeOrder(c.shapes);
+  const art = p.master.art;
+  if (art) {
+    const kx = p.size.w / (art.size?.w || p.size.w), ky = p.size.h / (art.size?.h || p.size.h);
+    const own = art.layouts?.[p.layout];
+    for (const l of [own?.hideMaster ? undefined : art.master, own]) {
+      if (l?.xml.length) out.push(...inOrder(l.contents).map((s) => ({ ...s, x1: s.x1 * kx, y1: s.y1 * ky, x2: s.x2 * kx, y2: s.y2 * ky, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x * kx, y: q.y * ky })) } : {}) })));
+    }
+  }
+  if (!p.ownItems) for (const c of [p.master.items, layoutDef(p.master, p.layout).items]) if (c) out.push(...inOrder(c));
+  out.push(...masterGraphics(p.size, p.master, p.layout, 0).map((s) => ({ ...s, id: 0 }) as Shape));
+  // (a picture's colors aren't known: its shape's own color, under it, never shows)
+  return out.filter((s) => s.filled && !s.hidden && !s.picFill);
 }
 
 /** ACS Document 1996 at twice the size: structures that read well on a projector. */
@@ -1074,18 +1101,6 @@ function scaleEnergy(e: EnergyData, k: number): EnergyData {
     ...e, w: e.w * k, h: e.h * k,
     ...(mg ? { margins: { l: mg.l * k, t: mg.t * k, r: mg.r * k, b: mg.b * k } } : {}),
     paths: e.paths.map((pa) => ({ ...pa, points: pa.points.map((q) => (q.drawn ? { ...q, drawn: scaled(q.drawn) } : q)) })),
-  };
-}
-
-/** A table with its columns, row heights, line widths and drawn structures scaled by k (the size of its text is kept). */
-function scaleTableGeometry(t: TableData, k: number): TableData {
-  return {
-    ...t,
-    cols: t.cols.map((w) => w * k),
-    rows: t.rows.map((row) => row.map((c) => (c.fig ? { ...c, fig: { w: c.fig.w * k, h: c.fig.h * k } } : c))),
-    ...(t.rowH ? { rowH: t.rowH.map((r) => (r ? { ...r, h: r.h * k } : r)) } : {}),
-    ...(t.lineW !== undefined ? { lineW: t.lineW * k } : {}),
-    ...(t.edges ? { edges: t.edges.map((row) => row.map((e) => ({ left: e.left * k, top: e.top * k, bottom: e.bottom * k, right: e.right * k }))) } : {}),
   };
 }
 
