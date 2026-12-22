@@ -40,6 +40,12 @@ describe('An address shown without its user name and password', () => {
     ['https://[::1]:pa/ss@example.org/x', 'https://example.org/x'],
     ['https://jdoe@example.com:12/ss@example.org/x', 'https://example.com:12'],
     ['https://jdoe:12/ss@example.org/x', 'https://jdoe:12'],
+    ['https://jdoe:12/s?s@example.org/x', 'https://jdoe:12'],
+    ['https://jdoe:/ss#@example.org/x', 'https://example.org/x'],
+    ['https://jdoe:?ss@example.org/x', 'https://example.org/x'],
+    ['https://jdoe:12#ss@example.org/x', 'https://jdoe:12'],
+    ['https://jdoe:SECRET@example.org/x?mail=a@b', 'https://example.org/x'],
+    ['http://localhost:8000/data/@a.csv', 'http://localhost:8000/data/@a.csv'],
     ['https:///jdoe:SECRET@example.org/x', 'https://example.org/x'],
     ['https://', 'https://'],
     ['C:\\data\\a.csv', 'C:\\data\\a.csv'],
@@ -90,9 +96,23 @@ describe('Other messages that name an address', () => {
     expect(said).toEqual(['Couldn\'t open https://example.org/x: Error: Not allowed to open url https://example.org/x']);
   });
 
+  it('a link that isn\'t followed is named without them', async () => {
+    const said: string[] = [];
+    setLinkHost({ goTo: () => false, flash: (m) => { said.push(m); } });
+    await followLink('sftp://jdoe:SECRET@example.org/x');
+    expect(said.join()).toContain('sftp://example.org/x');
+    expect(said.join()).not.toContain('SECRET');
+  });
+
   it('the error log keeps an address without them, and a script\'s place as it is', () => {
     expect(redact('Could not read https://jdoe:SECRET@example.org/x, twice')).toBe('Could not read https://example.org/x, twice');
     expect(redact('at "https://jdoe:pa/ss@example.org/x"')).toBe('at "https://example.org/x"');
+    // a password with a quote, digits or a question mark first, and two addresses with no space between
+    for (const pw of ["'SECRET", "12'SECRET", 'a"SECRET', '12/SECRET', '?SECRET', '2024#SECRET', '/SECRET#']) expect(redact(`Failed: https://jdoe:${pw}@example.org/x`), pw).not.toContain('SECRET');
+    expect(redact('https://a.example.org,https://jdoe:SECRET@example.org/x')).toBe('https://a.example.org,https://example.org/x');
+    expect(redact('wss://jdoe:SECRET@example.org/x')).toBe('wss://example.org/x');
+    // punctuation after an address, and its port, stay
+    for (const line of ['Nothing answers at http://localhost:11434. Check that it runs', '(see http://localhost:8080), then', 'https://example.org:8443/a: Network error']) expect(redact(line)).toBe(line);
     const frame = 'at f (http://localhost:1420/node_modules/@tauri-apps/api/core.js:12:5)';
     expect(redact(frame)).toBe(frame);
     // a long line of addresses is read in one pass

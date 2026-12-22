@@ -9,7 +9,7 @@ import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
-import { shownUrl } from '../web-error';
+import { shownUrl, withoutPassword } from '../web-error';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -82,7 +82,7 @@ export async function followLink(given: string): Promise<void> {
   if (kind === 'file') {
     // another program's address (ms-msdt:, search-ms: and the like) is not a file: links like
     // these have been used to start programs from a document
-    const refuse = () => host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
+    const refuse = () => host.flash(`This link (${withoutPassword(link).slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
     if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) { refuse(); return; }
     // (file:ms-msdt:… is ms-msdt:… once read as a path: tested before the document's folder goes in front)
     if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(BLANK_START, ''))) { refuse(); return; }

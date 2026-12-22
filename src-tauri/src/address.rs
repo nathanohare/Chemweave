@@ -5,7 +5,7 @@
 /// Whether a text can be a host with its port, if it names one: not empty, and nothing but digits
 /// after the colon (after the "]" of an IPv6 address).
 fn is_host(s: &str) -> bool {
-    let digits = |p: &str| p.chars().all(|c| c.is_ascii_digit());
+    let digits = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
     if s.starts_with('[') {
         return s.split_once(']').is_some_and(|(_, p)| p.is_empty() || p.strip_prefix(':').is_some_and(digits));
     }
@@ -47,8 +47,11 @@ pub(crate) fn shown_url(url: &str) -> String {
     let (host, after) = (&rest[from..to], &rest[path..]);
     let shown = &after[..after.find(['?', '#']).unwrap_or(after.len())];
     let user = rest[..from].contains('@');
-    let port = !host.ends_with(']') && host.contains(':');
-    let doubt = (user || port) && shown.contains('@');
+    let name = host.split(':').next().unwrap_or(host);
+    let port = !host.ends_with(']') && host.contains(':') && !name.eq_ignore_ascii_case("localhost");
+    // ("jdoe:12/..." reads more like a user name and the start of a password than a host and its port)
+    let maybe_user = port && !host.starts_with('[') && !name.contains('.');
+    let doubt = ((user || port) && shown.contains('@')) || (maybe_user && after.contains('@'));
     format!("{}{host}{}", &url[..i + 3], if doubt { "" } else { shown })
 }
 
@@ -124,6 +127,14 @@ mod tests {
         // a second @ further on: the path could be the rest of a password, so it is left out
         assert_eq!(shown_url("https://jdoe@example.com:12/ss@example.org/x"), "https://example.com:12");
         assert_eq!(shown_url("https://jdoe:12/ss@example.org/x"), "https://jdoe:12");
+        assert_eq!(shown_url("https://jdoe:12/s?s@example.org/x"), "https://jdoe:12");
+        // a password that starts with / or ?, and one with digits before its #
+        assert_eq!(shown_url("https://jdoe:/ss#@example.org/x"), "https://example.org/x");
+        assert_eq!(shown_url("https://jdoe:?ss@example.org/x"), "https://example.org/x");
+        assert_eq!(shown_url("https://jdoe:12#ss@example.org/x"), "https://jdoe:12");
+        // an @ in the query is no password, and this computer's own name with a port is a host
+        assert_eq!(shown_url("https://jdoe:SECRET@example.org/x?mail=a@b"), "https://example.org/x");
+        assert_eq!(shown_url("http://localhost:8000/data/@a.csv"), "http://localhost:8000/data/@a.csv");
         // slashes too many after the scheme are passed over
         assert_eq!(shown_url("https:///jdoe:SECRET@example.org/x"), "https://example.org/x");
         // an address cut short, or with letters of more than one byte, is still read
