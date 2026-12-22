@@ -144,7 +144,9 @@ jobs:
       # (also when the duplicate check failed, so one run shows both)
       - if: (success() || steps.duplicates.outcome == 'failure') && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.head_ref == 'staging')
         run: node scripts/frozen-check.mjs HEAD^1
-      - run: npx vite build
+      # with the memory limit every machine's build has (package.json), so a build that outgrows it
+      # fails here and not first on the Mac, whose own limit is half of this machine's
+      - run: npm run build:web
       # the built scripts must be readable by the oldest engine the app runs on (docs/developers.md)
       - run: node scripts/check-old-webkit.mjs
       # the command line's packages, as each release makes them (desktop.yml), so a change that
@@ -230,7 +232,7 @@ jobs:
       - if: steps.changed.outputs.layout == 'true'
         run: npm ci
       - if: steps.changed.outputs.layout == 'true'
-        run: npx vite build
+        run: npm run build:web
       - if: steps.changed.outputs.layout == 'true'
         run: npx playwright install --with-deps --only-shell chromium
       - if: steps.changed.outputs.layout == 'true'
@@ -329,7 +331,7 @@ jobs:
       # start-up: both versions built and served, then started in turns in a real browser
       # (scripts/startup-gate.mjs fails when this pull request's app takes 25% and 100 ms longer to be up)
       - if: steps.changed.outputs.code == 'true'
-        run: (cd head && npx vite build > /dev/null) && (cd base && npx vite build > /dev/null)
+        run: (cd head && npm run build:web > /dev/null) && (cd base && npx vite build > /dev/null)
       - if: steps.changed.outputs.code == 'true'
         run: cd head && npx playwright install --with-deps --only-shell chromium
       - if: steps.changed.outputs.code == 'true'

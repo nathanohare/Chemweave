@@ -14,7 +14,7 @@ import { cdxmlToCdx, chemDrawText } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { isDeviceName } from '../si/ids';
 import { pathKey } from './same-path';
-import { cxLeftOutNote } from '../chem/reaction-io';
+import { cxLeftOutNote, cxMatch } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, drawingSpecies, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
@@ -86,7 +86,15 @@ export const fileLines = (text: string): string[] => text.split(/\r\n?|\n/);
 export function splitSmilesList(text: string): { name: string; smiles: string }[] {
   return fileLines(text).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
     // (a CXSMILES's |…| block, after a space, is part of the SMILES, as RDKit's SMILES reader takes it)
-    .map((l) => { const m = /^(\S+)(?:\s+(\|[^|]*\|))?(?:\s+(\S[^]*))?$/.exec(l)!; return { smiles: m[2] ? `${m[1]} ${m[2]}` : m[1], name: (m[3] ?? '').trim() }; })
+    .map((l) => {
+      const cx = cxMatch(l);
+      // (a field of a block has a colon, or is $atom labels$, (coordinates), r or abs: ChemAxon Extended SMILES: bars round
+      // anything else, "| 5 g |", are a remark, kept with the name)
+      const block = cx && (!cx[2].trim() || /:|(?:^|,)\s*(?:\(|\$[^$]*\$|(?:r|abs)\s*(?:,|$))/.test(cx[2]));
+      if (cx && block && !/^\S/.test(cx[3])) return { smiles: `${cx[1]} |${cx[2]}|`, name: cx[3].trim() };
+      const m = /^(\S+)(?:\s+(\S[^]*))?$/.exec(l)!;
+      return { smiles: m[1], name: (m[2] ?? '').trim() };
+    })
     .filter((x) => !/^smiles$/i.test(x.smiles));
 }
 

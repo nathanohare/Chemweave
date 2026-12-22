@@ -68,8 +68,8 @@ import { hyperlinkParts } from './field-link';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
-import { readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, themeColorHex } from './dml-color';
+import { chartLostWarning, readChart, rethemed, themeColorsOf, withFileBook } from './office-chart';
+import { applyColorMods, dmlFraction, systemColorHex, themeColorHex } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -3767,7 +3767,7 @@ class DocxReader {
     if (c.localName === 'srgbClr') hex = ok(c.getAttribute('val'));
     // (a system color without the color it last was: the window's is white, the rest black; a preset color by its name,
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
-    else if (c.localName === 'sysClr') hex = c.hasAttribute('lastClr') ? ok(c.getAttribute('lastClr')) : c.getAttribute('val') === 'window' ? 'ffffff' : '000000';
+    else if (c.localName === 'sysClr') hex = systemColorHex(c);
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
@@ -3824,13 +3824,14 @@ class DocxReader {
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
       // were not compared, so a value there changed with the rest the same would read as unchanged and say nothing about the cut)
-      const ours = !!kept && !got.cut && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
+      const ours = !!kept && !got.cut && sameBoxData(kept, got.box, true) && (typeof print !== 'string' || chartPrintMatches(print, got));
       // (ours: with the workbook embedded beside it when that was the chart's original, coordinators #736)
       const chosen = sizedBox(ours ? withFileBook(freshBox(kept!), kept!, got) : got.box, shown.w, shown.h);
       if (ours) rethemed(chosen.chart, this.themeColors());
       // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
       if (!ours && got.partial) this.warn('chartParts');
       if (!ours && got.cut) this.warn('chartCut');
+      for (const l of got.lost ?? []) this.warnings.add(chartLostWarning(l));
       if (got.bookTooBig) this.warn('chartBook');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w, shown.h) : null;
       this.emitObject(ctx, { kind: 'picture', src: chartBoxPng(chosen, shown.w, shown.h), w: round(shown.w), h: round(shown.h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(float ? { float } : {}), ...wordPr, ...alt }, r);

@@ -521,7 +521,21 @@ export function breakSheetInFormula(text: string, name: string): string {
   return mapRefs(text, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === name.toLowerCase() && !r.broken ? { ...r, broken: true } : r));
 }
 
+/**
+ * A reference's sheet part with its sheets renamed (`to` gives a sheet's new name, or undefined): the one sheet it
+ * names, or the first and last of a 3-D reference's (Jan:Mar!B2; a sheet's own name holds no colon).
+ */
+export function renamedSheetPart(sheet: string, to: (name: string) => string | undefined): string {
+  const one = to(sheet);
+  if (one !== undefined) return one;
+  const at = sheet.indexOf(':');
+  if (at < 0) return sheet;
+  const a = sheet.slice(0, at), b = sheet.slice(at + 1);
+  return `${to(a) ?? a}:${to(b) ?? b}`;
+}
+
 /** Rename a sheet in a formula's references. */
 export function renameSheetInFormula(text: string, from: string, to: string): string {
-  return mapRefs(text, (r) => (r.sheet !== undefined && r.sheet.toLowerCase() === from.toLowerCase() ? { ...r, sheet: to } : r));
+  const name = (n: string) => (n.toLowerCase() === from.toLowerCase() ? to : undefined);
+  return mapRefs(text, (r) => (r.sheet !== undefined ? { ...r, sheet: renamedSheetPart(r.sheet, name) } : r));
 }

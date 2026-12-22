@@ -24,7 +24,7 @@ export const KNOWN: Record<string, number> = {
   'src/chem/hapto.ts': 1,
   'src/chem/labels.ts': 2,
   'src/chem/live-stereo.ts': 1,
-  'src/chem/mechanism.ts': 2,
+  'src/chem/mechanism.ts': 1,
   'src/chem/nmr/spin.ts': 1,
   'src/chem/reaction.ts': 1,
   'src/chem/scheme-tree.ts': 1,
