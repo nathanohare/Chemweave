@@ -80,6 +80,7 @@ import type { ObjectNotes } from './chemdraw-object';
 import { chemdrawObject, chemdrawProg, chemdrawCdx, oleCellTag, OLE_CELL_STREAM } from './ole-object';
 import { minOf, maxOf } from './min-max';
 import { notAfter } from '../regex-behind';
+import { utcAt } from '../utc-date';
 import { settleFolded, FOLDED_ANY } from '../sheet/outline';
 export { applyTint };
 
@@ -3405,7 +3406,7 @@ function linkBlocks(s: Sheet): (Range & { link: string })[] {
  */
 function isoSerial(v: string): number {
   const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
-  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
+  const ms = m ? utcAt(Number(m[1]), Number(m[2]) - 1, Number(m[3])) + (Number(m[4] ?? 0) * 3600 + Number(m[5] ?? 0) * 60 + Number(m[6] ?? 0)) * 1000 : Date.parse(v);
   // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
   const n = ms / 86400000 + 25569;
   return n < 61 ? n - 1 : n;

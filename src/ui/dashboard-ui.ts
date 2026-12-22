@@ -4,6 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
+import { cardWidth, shownSize, textSize, tileGap } from '../sheet/tile-sizes';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
 import { refText, readRef, nameIsRef, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs, type Chart } from '../sheet/chart';
@@ -129,7 +130,7 @@ export class DashboardUi {
         { name: 'bold', label: 'Bold', value: 'true', type: 'checkbox' },
       ], { ok: 'Add' });
       if (!got || !got.text.trim()) return;
-      this.add({ id: newTileId(), kind: 'text', ...this.place('text'), text: got.text, size: num(got.size) ?? 20, bold: got.bold === 'true' });
+      this.add({ id: newTileId(), kind: 'text', ...this.place('text'), text: got.text, size: textSize(num(got.size) ?? 20), bold: got.bold === 'true' });
       return;
     }
     if (kind === 'chart') {
@@ -227,7 +228,7 @@ export class DashboardUi {
           ...checks('l:', res.names.filter((n) => n !== structCol), (n) => n === res.names.find((m) => m !== structCol) || n === numeric[0]),
         ], { ok: 'Add', note: 'Check what to write under each structure (an ID, a yield…).' });
         if (!got) return;
-        this.add({ ...base, kind: 'gallery', source: src, structure: got.col, labels: picked(got, 'l:'), size: num(got.size) ?? 140, title: sourceName(src) });
+        this.add({ ...base, kind: 'gallery', source: src, structure: got.col, labels: picked(got, 'l:'), size: cardWidth(num(got.size) ?? 140), title: sourceName(src) });
         return;
       }
     }
@@ -360,7 +361,7 @@ export class DashboardUi {
         this.set({ ...d, cols: n, tiles: d.tiles.map((x) => ({ ...x, w: Math.min(x.w, n), x: Math.min(x.x, Math.max(0, n - x.w)) })) }, 'Dashboard Columns');
       })));
       out.push(row('Row height', numberBox(d.rowH, (v) => v && this.set({ ...d, rowH: Math.max(20, v) }, 'Dashboard Row Height'), '', 'px')));
-      out.push(row('Gap', numberBox(d.gap, (v) => v !== undefined && this.set({ ...d, gap: Math.max(0, v) }, 'Dashboard Gap'), '', 'px')));
+      out.push(row('Gap', numberBox(tileGap(d.gap), (v) => v !== undefined && this.set({ ...d, gap: tileGap(v) }, 'Dashboard Gap'), '', 'px')));
       out.push(row('Background', colour(d.background ?? '#f3f4f6', (v) => this.set({ ...d, background: v }, 'Dashboard Background')), d.background ? button('Default', () => this.set({ ...d, background: undefined }, 'Dashboard Background')) : null));
       out.push(head('Add a tile'));
       const btns = document.createElement('div');
@@ -472,7 +473,7 @@ export class DashboardUi {
       case 'gallery': {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<GalleryTile>)));
         out.push(row('Structures in', select(names, t.structure, (v) => this.update(t.id, { structure: v } as Partial<GalleryTile>))));
-        out.push(row('Card width', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<GalleryTile>), '120', 'px')));
+        out.push(row('Card width', numberBox(shownSize(t.size, cardWidth), (v) => this.update(t.id, { size: v === undefined ? undefined : cardWidth(v) } as Partial<GalleryTile>), '120', 'px')));
         out.push(row('Most cards', numberBox(t.maxCards, (v) => this.update(t.id, { maxCards: v === undefined ? undefined : Math.max(1, Math.round(v)) } as Partial<GalleryTile>), String(GALLERY_CARDS))));
         const labels = new Set(t.labels ?? []);
         out.push(withInfo(head('Card Labels'), 'Choose the columns shown under each structure.'));
@@ -487,7 +488,7 @@ export class DashboardUi {
         ta.addEventListener('keydown', (e) => e.stopPropagation());
         ta.addEventListener('change', () => this.update(t.id, { text: ta.value } as Partial<TextTile>, 'Tile Text'));
         out.push(ta);
-        out.push(row('Size', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<TextTile>), '16', 'px'), check(!!t.bold, (v) => this.update(t.id, { bold: v || undefined } as Partial<TextTile>), 'Bold')));
+        out.push(row('Size', numberBox(shownSize(t.size, textSize), (v) => this.update(t.id, { size: v === undefined ? undefined : textSize(v) } as Partial<TextTile>), '16', 'px'), check(!!t.bold, (v) => this.update(t.id, { bold: v || undefined } as Partial<TextTile>), 'Bold')));
         out.push(row('Align', select([['left', 'Left'], ['center', 'Center'], ['right', 'Right']], t.align ?? 'left', (v) => this.update(t.id, { align: v as TextTile['align'] } as Partial<TextTile>))));
         out.push(row('Color', colour(t.color ?? '#1f2937', (v) => this.update(t.id, { color: v } as Partial<TextTile>))));
         break;

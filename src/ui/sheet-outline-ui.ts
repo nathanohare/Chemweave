@@ -15,6 +15,8 @@ import {
 export interface OutlineHost {
   readonly view: SheetView;
   edit(label: string, fn: (s: Sheet) => void, after?: () => Range): void;
+  /** One undoable change to a given sheet, showing or not; false when it (or its workbook) is gone. */
+  editSheet(s: Sheet, label: string, fn: (s: Sheet) => void, sel?: Range): boolean;
   flash(msg: string, ms?: number): void;
   /** The table around the selection: its cells and header row. */
   table(at?: { range: Range; active: { r: number; c: number } }): { data: Range; header: number | null } | null;
@@ -128,24 +130,24 @@ export class SheetOutline {
   }
 
   settings(): void {
-    const s = this.view.sheet;
-    if (!s) return;
+    const s = this.view.sheet, wb = this.view.wb;
+    if (!s || !wb) return;
+    const sel = { ...this.view.sel.range };
     const w = new ToolWindow('Outline Settings');
-    w.bind(() => this.view.wb, this.view.wb, s);
+    w.bind(() => this.view.wb, wb, s);
     w.info('Where the summary rows and columns (the totals) are, beside their details.');
     const below = w.check('Summary rows below detail', !s.outline?.summaryAbove);
     const right = w.check('Summary columns to right of detail', !s.outline?.summaryLeft);
     const symbols = w.check('Show outline symbols', s.viewOpts?.outlineSymbols !== false);
     w.actions('Apply', () => {
-      // the window floats beside the sheet, so another sheet may be showing now
-      if (this.view.sheet !== s) return `Switch back to ${s.name} to change its outline settings (this dialog was opened on that sheet).`;
-      this.host.edit('Outline Settings', (sh) => {
+      this.view.commitEdit();
+      // on the sheet the window was opened on, whichever sheet is showing now
+      this.host.editSheet(s, 'Outline Settings', () => {
         const o = { summaryAbove: below.checked ? undefined : true, summaryLeft: right.checked ? undefined : true };
-        setSummaryPlaces(sh, o.summaryAbove || o.summaryLeft ? o : null);
-        const v = { ...sh.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
-        sh.setViewOpts(v);
-      });
-      return undefined;
+        setSummaryPlaces(s, o.summaryAbove || o.summaryLeft ? o : null);
+        const v = { ...s.viewOpts, outlineSymbols: symbols.checked ? undefined : false as const };
+        s.setViewOpts(v);
+      }, sel);
     });
     w.show();
   }

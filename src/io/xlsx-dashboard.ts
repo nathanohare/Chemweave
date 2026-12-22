@@ -14,6 +14,7 @@ import { Chart, Series, SeriesData, chartData, refText, isXY } from '../sheet/ch
 import {
   Dashboard, Tile, groupSeries, tileMask, kpiValue, kpiName, resolveSource, shownRows, columnOf, sourceName, slicerWords,
 } from '../sheet/dashboard';
+import { textSize, tileGap } from '../sheet/tile-sizes';
 import { maxOf } from './min-max';
 
 /** How wide the dashboard is laid out for Excel, in pixels (about a laptop screen). */
@@ -21,12 +22,13 @@ export const EXCEL_DASH_WIDTH = 1200;
 
 /** A tile's box in pixels on a page EXCEL_DASH_WIDTH wide. */
 export function tileBox(d: Dashboard, t: Tile, width = EXCEL_DASH_WIDTH): { x: number; y: number; w: number; h: number } {
-  const colW = (width - d.gap * (d.cols + 1)) / d.cols;
+  const gap = tileGap(d.gap);
+  const colW = (width - gap * (d.cols + 1)) / d.cols;
   return {
-    x: d.gap + t.x * (colW + d.gap),
-    y: d.gap + t.y * (d.rowH + d.gap),
-    w: t.w * colW + (t.w - 1) * d.gap,
-    h: t.h * d.rowH + (t.h - 1) * d.gap,
+    x: gap + t.x * (colW + gap),
+    y: gap + t.y * (d.rowH + gap),
+    w: t.w * colW + (t.w - 1) * gap,
+    h: t.h * d.rowH + (t.h - 1) * gap,
   };
 }
 
@@ -144,7 +146,7 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
           break;
         }
         case 'text':
-          put(r0, c0, t.text, { bold: t.bold || undefined, size: t.size ? Math.round(t.size * 0.75) : undefined, ...(t.color ? { color: t.color } : {}) });
+          put(r0, c0, t.text, { bold: t.bold || undefined, size: t.size === undefined ? undefined : Math.round(textSize(t.size) * 0.75), ...(t.color ? { color: t.color } : {}) });
           break;
         case 'slicer': {
           title(t.title ?? t.column);

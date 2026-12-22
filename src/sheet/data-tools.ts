@@ -15,6 +15,7 @@ import { elementNumber } from '../chem/elements';
 import { criteriaNumber, wildcardFinder, wildcardSource } from './fn-criteria';
 import { newValidation } from './validation';
 import { calculatedAt, calculatedIn, cellHoldsContent } from './cell-holds';
+import { plainScripts } from '../text/plain-scripts';
 
 // ---------------------------------------------------------------- areas
 
@@ -96,6 +97,8 @@ export interface FindOptions {
   lookIn?: 'formulas' | 'values' | 'notes';
   /** Search down each column in turn, rather than along each row. */
   byColumns?: boolean;
+  /** Subscript and superscript digits and signs match plain ones (m2 finds m²). For finding only: Replace changes just what was typed. */
+  scripts?: boolean;
 }
 
 /**
@@ -124,12 +127,22 @@ const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉₊₋−', PLAIN_FOR = '01234
  */
 const plainSubscripts = (text: string): string => text.replace(/[₀-₉₊₋−]/g, (c) => PLAIN_FOR[SUBSCRIPTS.indexOf(c)]);
 
-/** The words looked for as a FindMatcher, its patterns built once. */
-export function findMatcher(asked: FindOptions): FindMatcher {
-  const o = { ...asked, text: plainSubscripts(asked.text) };
+/** The words looked for as a FindMatcher, its patterns built once. `asIs`: subscripts are told from plain characters (they were folded already). */
+export function findMatcher(asked: FindOptions, asIs = false): FindMatcher {
+  if (asked.scripts) {
+    const plain = findMatcher({ ...asked, text: plainScripts(asked.text), scripts: false }, true), exact = findMatcher({ ...asked, scripts: false });
+    // (a superscript looked for is found as itself or plain, never as the subscript, and the other way round, as in
+    // Document's Find: O²⁻ is not O₂⁻)
+    const up = /[⁰¹²³⁴-⁹⁺⁻]/.test(asked.text), down = /[₀-₉₊₋]/.test(asked.text);
+    const other = up && !down ? /[₀-₉₊₋]/ : down && !up ? /[⁰¹²³⁴-⁹⁺⁻]/ : null;
+    const fold = (text: string) => (other?.test(text) ? [...text].map((c) => (other.test(c) ? c : plainScripts(c))).join('') : plainScripts(text));
+    return { test: (text) => plain.test(fold(text)), replace: exact.replace };
+  }
+  const fold = asIs ? (text: string) => text : plainSubscripts;
+  const o = { ...asked, text: fold(asked.text) };
   if (o.whole) {
     const re = findPattern(o);
-    const test = (text: string) => re.test(plainSubscripts(text));
+    const test = (text: string) => re.test(fold(text));
     return { test, replace: (text, by) => (test(text) ? by : text) };
   }
   // anywhere: without trying every starting place in a long text (see wildcardFinder). Each *
@@ -137,9 +150,9 @@ export function findMatcher(asked: FindOptions): FindMatcher {
   const f = wildcardFinder(o.text, { matchCase: o.matchCase, unicode: true, greedy: true });
   let all: RegExp | null = null;
   return {
-    test: (text) => f.find(plainSubscripts(text)) !== null,
+    test: (text) => f.find(fold(text)) !== null,
     replace: (text, by) => {
-      const plain = plainSubscripts(text);
+      const plain = fold(text);
       // with a *, the first match runs to the last place the piece after the last * occurs (or to
       // the end), so there is no second one: it is found once, without the regex engine trying
       // every later starting place, which takes time about the square of a long text's length
@@ -1293,6 +1306,28 @@ export interface AdvancedFilter {
   unique?: boolean;
   /** Copy the rows that pass to here (null: filter the list in place, hiding the rest). */
   copyTo?: { row: number; col: number } | null;
+}
+
+/**
+ * The first test of the criteria under a heading that is no column of the list (a misspelled one, or none), or null.
+ * It would test nothing, and every row would pass; only a formula may stand under a heading of its own, with the cells
+ * it spills into (a block that spills its headings too is read as if it were typed).
+ */
+export function unmatchedCriterion(s: Sheet, f: Pick<AdvancedFilter, 'list' | 'criteria'>): { row: number; col: number; heading: string } | null {
+  const L = f.list, C = f.criteria;
+  if (!C) return null;
+  const heads = new Set<string>();
+  for (let c = L.c1; c <= L.c2; c++) heads.add(s.shownText(L.r1, c).trim().toLowerCase());
+  for (let cc = C.c1; cc <= C.c2; cc++) {
+    const heading = s.shownText(C.r1, cc).trim();
+    if (heads.has(heading.toLowerCase())) continue;
+    for (let cr = C.r1 + 1; cr <= Math.min(C.r2, Math.max(s.lastRow, s.lastDataRow)); cr++) {
+      const input = s.effectiveInput(cr, cc);
+      const owner = input === undefined ? s.spillOwner.get(keyOf(cr, cc)) : undefined;
+      if (input ? !input.startsWith('=') : owner !== undefined && rowOf(owner) <= C.r1) return { row: C.r1, col: cc, heading };
+    }
+  }
+  return null;
 }
 
 /** Which rows of the list pass the criteria (and, with Unique, aren't a repeat). */
