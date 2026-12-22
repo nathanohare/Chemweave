@@ -93,6 +93,8 @@ export interface TextFrame {
   colGap?: number;
   /** A text box of fixed height (from the top of its first line): columns fill to it, and shrink-to-fit fits the text in it. */
   boxH?: number;
+  /** The margins at the top and bottom of that box, where it has them (InBox): the text has the room between them. */
+  inBox?: { t: number; b: number };
   /** AutoFit: 'shrink' makes the text smaller until it fits in boxH; otherwise it doesn't change size. */
   fit?: 'shrink' | 'fixed';
   /** Automatic hyphenation (documents): words that don't fit are broken where the hyphenation patterns allow. */
@@ -247,6 +249,8 @@ export const SINGLE = 1.15;
  * on slides (TextFrame.single); Word's line spacing is its own.
  */
 export const PPT_SINGLE = 1.2;
+/** Fraction of the text size PowerPoint puts above a first line's baseline (Arial's ascent). */
+export const PPT_ASCENT = 0.905;
 
 /**
  * ChemDraw's variable line spacing, measured from its own drawings (Arial and Times New Roman,
@@ -405,20 +409,55 @@ function segments(runs: TextRun[], defaultSize: number, n: number, sc = SCRIPTS,
 }
 
 /**
+ * Where a line may break in Chinese and Japanese, by the Unicode Line Breaking Algorithm (UAX #14,
+ * https://www.unicode.org/reports/tr14/; its classes from LineBreak.txt): either side of an
+ * ideograph, kana or full-width character (ID, LB31), but not before what closes or goes on what
+ * is in front of it (LB13: CL, CP, EX, IS, SY; LB21: NS with the small kana, BA, HY; LB22: IN;
+ * LB23a: PO; LB9: combining marks), nor after what opens (LB14: OP; LB23a: PR), nor just inside
+ * quotation marks (LB19, LB19a), nor beside a no-break space or word joiner (LB11, LB12).
+ */
+const WIDE = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Bopo}\u3000-\u303f\u30fb\u30fc\u3200-\u33ff\uff01-\uff9f\uffe0-\uffe6]/u;
+const NO_BREAK_BEFORE = /[\s\p{M}、。〉》」』】〕〗〙〛〞〟，．：；！？）］｝｠｡｣､･ﾞﾟ々〻゛゜ゝゞ・ー〜゠ヽヾぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ\u31f0-\u31ff\uff67-\uff70,.:;!?)\]}\/|"'’”»›…‥‼⁇⁈⁉\-‐‑–—%‰°℃℉′″％￠¢\u00ad\u200b-\u200d\u2060\ufeff\ufffc]/u;
+const NO_BREAK_AFTER = /[〈《「『【〔〖〘〚〝（［｛｟｢([{"'‘“«‹$£¥€№±＄￡￥￦\u00a0\u00ad\u2007\u200d\u202f\u2011\u2060\ufeff]/u;
+/** A quick look for such text, a code unit at a time, so other text is not gone through for it (Hangul, which has spaces between words, is caught too and left as it is). */
+const MAYBE_WIDE = /[\u2e80-\ufaff\uff00-\uffef\ud840-\ud8bf]/;
+
+/** Whether a line may break before the character at `i` for the Chinese or Japanese either side of it. */
+function wideBreak(text: string, i: number): boolean {
+  const low = (k: number): boolean => { const c = text.charCodeAt(k); return c >= 0xdc00 && c <= 0xdfff; };
+  if (low(i)) return false;
+  const prev = low(i - 1) ? text.slice(Math.max(0, i - 2), i) : text[i - 1], ch = low(i + 1) ? text.slice(i, i + 2) : text[i];
+  return (WIDE.test(ch) || WIDE.test(prev)) && !NO_BREAK_BEFORE.test(ch) && !NO_BREAK_AFTER.test(prev);
+}
+
+/** A word (no spaces in it) cut where a line may break in Chinese or Japanese text; whole for any other. */
+export function widePieces(word: string): string[] {
+  if (!MAYBE_WIDE.test(word)) return [word];
+  const out: string[] = [];
+  let from = 0;
+  for (let i = 1; i < word.length; i++) if (wideBreak(word, i)) { out.push(word.slice(from, i)); from = i; }
+  out.push(word.slice(from));
+  return out;
+}
+
+/**
  * Places a line may break before (offsets into the paragraph): after spaces, and after a hyphen
- * or slash inside a word, as ChemDraw breaks lines; and either side of a figure (`around`).
- * Documents (`word`) break as Word does: after a hyphen or dash, but not after a slash ("EtOAc/hexanes")
+ * or slash inside a word, as ChemDraw breaks lines; between Chinese and Japanese characters
+ * (wideBreak); and either side of a figure (`around`).
+ * Documents (`word`) break as Word does: after a tab, a hyphen or dash, but not after a slash ("EtOAc/hexanes")
  * or a degree sign.
  */
 export function breakPoints(text: string, around: ReadonlySet<number> = new Set(), word = false): number[] {
   const out: number[] = [];
+  const wide = MAYBE_WIDE.test(text);
   for (let i = 1; i < text.length; i++) {
     const prev = text[i - 1], ch = text[i];
-    if (prev === ' ' && ch !== ' ') out.push(i);
+    if ((prev === ' ' || (prev === '\t' && word)) && ch !== ' ') out.push(i);
     else if ((around.has(i) || around.has(i - 1)) && ch !== ' ') out.push(i);
-    else if ((prev === '-' || prev === '–' || prev === '—' || (prev === '/' && !word)) && ch !== ' ' && i >= 2 && /[\p{L}\p{N})\]]/u.test(text[i - 2])) out.push(i);
+    else if ((prev === '-' || prev === '–' || prev === '—' || (prev === '/' && !word)) && ch !== ' ' && i >= 2 && /[\p{L}\p{N})\]]/u.test(text[i - 2]) && !(wide && NO_BREAK_BEFORE.test(ch))) out.push(i);
     // ChemDraw also breaks between a degree sign and a letter ("−78 °" | "C")
     else if (prev === '°' && !word && /\p{L}/u.test(ch)) out.push(i);
+    else if (wide && wideBreak(text, i)) out.push(i);
   }
   out.push(text.length);
   return out;
@@ -431,6 +470,7 @@ const SHY = '\u00ad';
 const unshy = (t: string): string => (t.includes(SHY) ? t.split(SHY).join('') : t);
 
 export function layoutText(f: TextFrame, defaultSize: number, measure: Measure): TextLayout {
+  if (f.inBox && f.boxH) return layoutText({ ...f, inBox: undefined, boxH: Math.max(1, f.boxH - f.inBox.t - f.inBox.b) }, defaultSize, measure);
   if (f.fit === 'shrink' && f.boxH && f.boxH > 0) return shrunk(f, defaultSize, measure);
   if (f.cols && f.cols > 1 && f.wrap !== undefined) return inColumns(f, defaultSize, measure);
   return layoutPlain(f, defaultSize, measure);
@@ -492,6 +532,15 @@ function inColumns(f: TextFrame, defaultSize: number, measure: Measure): TextLay
   return { ...lay, boxWidth: f.wrap!, box: { x1: 0, y1: top0, x2: f.wrap!, y2 } };
 }
 
+/**
+ * How far in from its paragraph's indent a list item's bullet or number starts (`mark`), and its text (`text`), in
+ * points: `em` is the item's text size, `markWidth` its number's width (a long one pushes the text along).
+ */
+export function listPlaces(ps: Pick<ParaStyle, 'list' | 'level'>, em: number, markWidth = 0): { mark: number; text: number } {
+  const mark = Math.max(0, Math.min(8, ps.level ?? 0)) * 1.6 * em;
+  return { mark, text: mark + Math.max((ps.list === 'number' ? 1.6 : 1.1) * em, markWidth ? markWidth + 0.3 * em : 0) };
+}
+
 function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextLayout {
   const text = f.runs.map((r) => r.text).join('');
   const n = paraCount(text);
@@ -516,10 +565,9 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     let firstLine = 0;
     let marker: Glyphs | undefined;
     if (ps.list) {
-      const level = Math.max(0, Math.min(8, ps.level ?? 0));
-      const step = 1.6 * em;
-      const markLeft = left + level * step;
-      left = markLeft + (ps.list === 'number' ? 1.6 : 1.1) * em;
+      const indent = left;
+      const markLeft = indent + listPlaces(ps, em).mark;
+      left = indent + listPlaces(ps, em).text;
       const m = markers[p];
       if (m) {
         const first = pSegs[0];
@@ -527,7 +575,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         // bullets and numbers are plain (not bold or italic) unless a document says otherwise, in the colour of the text
         const style = (ps.list === 'number' && f.markerStyles?.[p]) || '';
         marker = { text: m, start: paraStart, x: markLeft, w: measure(m, em, family, style), dy: 0, size: em, family, style, color: first?.color };
-        left = Math.max(left, markLeft + marker.w + 0.3 * em);
+        left = indent + listPlaces(ps, em, marker.w).text;
       }
     } else firstLine = ps.firstLine ?? 0;
     const right = ps.indentRight ?? 0;
@@ -551,11 +599,19 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     const segWidth = (s: Seg, a: number, b: number): number =>
       s.hide ? 0 : s.obj !== undefined || s.tab ? (b > a ? s.w ?? 0 : 0) : measure(unshy(s.text.slice(a, b)), s.size, s.family, f.boxes && s.fx?.noKern ? s.style + NO_KERN : s.style) + (s.spacing ? s.spacing * charCount(s.text.slice(a, b)) : 0);
 
+    /** The first piece that ends after an offset (found by halving: a paragraph can have thousands, one for each tab or look). */
+    const segFrom = (at: number): number => {
+      let lo = 0, hi = pSegs.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (pSegs[m].start - paraStart + pSegs[m].text.length <= at) lo = m + 1; else hi = m; }
+      return lo;
+    };
     // the width of part of the paragraph (offsets within it), piece by piece
     const widthOf = (a: number, b: number): number => {
       let w = 0;
-      for (const s of pSegs) {
+      for (let i = segFrom(a); i < pSegs.length; i++) {
+        const s = pSegs[i];
         const s0 = s.start - paraStart, s1 = s0 + s.text.length;
+        if (s0 >= b) break;
         const x0 = Math.max(a, s0), x1 = Math.min(b, s1);
         if (x1 > x0) w += segWidth(s, x0 - s0, x1 - s0);
       }
@@ -565,17 +621,19 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // after it there); worked out for the paragraph as one line, then again for each line
     const stops = (ps.tabs ?? []).filter((x) => x.pos > 0).sort((x, y) => x.pos - y.pos);
     const lastStop = stops.length ? stops[stops.length - 1].pos : 0;
-    const hasTabs = pSegs.some((s) => s.tab);
+    const hasTabs = pSegs.some((s) => s.tab && !s.hide);
     const every = f.defaultTab && f.defaultTab > 0 ? f.defaultTab : DEFAULT_TAB;
-    /** Set the widths of the tabs between two offsets of the paragraph, the first at `lineLeft` from the margin. Gives how much wider they made the line. */
+    /** Set the widths of the tabs between two offsets of the paragraph, the first at `lineLeft` from the margin (as far as `reach` along the line). Gives how much wider they made the line. */
     const widened = new Map<Seg, number>();
-    const fitTabs = (a: number, b: number, lineLeft: number, hang: number | null): number => {
+    const fitTabs = (a: number, b: number, lineLeft: number, hang: number | null, reach = Infinity): number => {
       let x = 0, delta = 0;
       widened.clear();
-      for (let i = 0; i < pSegs.length; i++) {
+      for (let i = segFrom(a); i < pSegs.length; i++) {
         const s = pSegs[i];
         const s0 = s.start - paraStart, s1 = s0 + s.text.length;
-        if (s1 <= a || s0 >= b) continue;
+        if (s0 >= b || x > reach) break;
+        // (hidden by a markup view: drawn with no width, a tab too)
+        if (s.hide) { if (s.tab) s.w = 0; continue; }
         if (!s.tab) { x += segWidth(s, Math.max(a, s0) - s0, Math.min(b, s1) - s0); continue; }
         const at = lineLeft + x;
         let stop: TabStop | undefined = stops.find((st) => st.pos > at + 0.01);
@@ -593,7 +651,9 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         for (let j = i + 1; j < pSegs.length; j++) {
           const n2 = pSegs[j];
           const t0 = n2.start - paraStart;
-          if (n2.tab || t0 >= b) break;
+          if (t0 >= b) break;
+          if (n2.hide) continue;
+          if (n2.tab) break;
           const t1 = Math.min(b, t0 + n2.text.length);
           if (stop.kind === 'decimal' && toPoint < 0 && n2.obj === undefined) {
             const dot = n2.text.slice(0, t1 - t0).search(/[.,·]/);
@@ -617,7 +677,19 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // words: from one break point to the next, with the spaces after them
     const words: Word[] = [];
     let ws = 0;
+    // (not after a hidden tab, nor after as many tabs as there are stops where text is lined up at
+    // a center, right or decimal one: a contents line's page number goes on to the next line with
+    // the words before its tab)
+    const kept = new Set<number>();
+    let atStops = stops.some((st) => st.kind !== 'left') ? stops.length + (!ps.list && firstLine < 0 ? 1 : 0) : 0;
+    let lined = hasTabs && atStops > 0;
+    for (const s of pSegs) {
+      if (!s.tab) continue;
+      if (s.hide || atStops-- > 0) kept.add(s.start - paraStart + 1);
+      else if (f.boxes) lined = false;
+    }
     for (const bp of breakPoints(pText, around, !!f.boxes)) {
+      if (bp < pLen && kept.has(bp)) continue;
       let be = bp;
       while (be > ws && pText[be - 1] === ' ') be--;
       words.push({ start: ws, end: bp, body: widthOf(ws, be), spaces: widthOf(be, bp) });
@@ -718,9 +790,17 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       while (be > at && pText[be - 1] === ' ') be--;
       return { start: at, end: w.end, body: widthOf(at, be), spaces: w.spaces };
     };
+    // (a tab is as wide as where it starts on its line makes it: from each new line's start on, they are fitted again)
+    let fitted = 0;
+    const tabOf = (w: Word): boolean => hasTabs && pText.slice(w.start, w.end).includes('\t');
     for (let w of words) {
       // (a loop: the rest of a broken word starts a line and may still be too wide for it)
       for (;;) {
+        if (hasTabs && !lined && !cur && pLines.length && w.start !== fitted) {
+          fitted = w.start;
+          fitTabs(w.start, pLen, left + cut.left, null, room);
+        }
+        if (fitted && tabOf(w)) w = restOf(w, w.start);
         const lineRoom = (pLines.length ? room : room - firstLine) - cut.left - cut.right;
         // a word fits when it and the space after it do (ChemDraw counts that space too; Word doesn't)
         // (the spaces between the words already on the line may be squeezed; counting the space before
@@ -752,7 +832,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
         break;
       }
       if (!cur) cur = { start: w.start, end: w.end, width: w.body, full: w.body + w.spaces, spc: 0 };
-      else { cur.spc += cur.full - cur.width; cur.end = w.end; cur.width = cur.full + w.body; cur.full += w.body + w.spaces; }
+      else { cur.spc = tabOf(w) ? 0 : cur.spc + cur.full - cur.width; cur.end = w.end; cur.width = cur.full + w.body; cur.full += w.body + w.spaces; }
     }
     emit();
     if (!pLines.length) pLines.push({ start: 0, end: 0, width: 0, cut });
@@ -797,8 +877,10 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
       // them, and the pieces are cut where that says, though the line is cut into pieces, and runs, before
       // the brackets could be paired. Only on a line with right-to-left letters, or in a right-to-left paragraph)
       const brackets = ps.rtl || shownHasRtl(pSegs, paraStart, pl.start, pl.end) ? (paraBrackets ??= paragraphBrackets(pSegs, paraStart, pLen, !!ps.rtl)) : NO_BRACKETS;
-      for (const s of pSegs) {
+      for (let si = segFrom(pl.start); si < pSegs.length; si++) {
+        const s = pSegs[si];
         const s0 = s.start - paraStart, s1 = s0 + s.text.length;
+        if (s0 >= pl.end) break;
         const a = Math.max(pl.start, s0), b = Math.min(pl.end, s1);
         if (b <= a) continue;
         const t = s.text.slice(a - s0, b - s0);
@@ -1005,7 +1087,7 @@ function trailingSpaces(text: string, a: number, b: number): number {
   return k;
 }
 
-/** Stretch the spaces of a line so it fills its room (justified text). */
+/** Stretch the spaces of a line so it fills its room (justified text): only those after its last tab, as in Word, so text stays at its tab stops. */
 function spread(l: LaidLine, room: number, text: string): void {
   const extra = room - l.width;
   // (a negative extra narrows the spaces: a document's line squeezed to take one more word)
@@ -1013,9 +1095,11 @@ function spread(l: LaidLine, room: number, text: string): void {
   // spaces inside the line (not the ones it ends with)
   let inner = 0;
   const end = l.end - trailingSpaces(text, l.start, l.end);
-  for (let i = l.start; i < end; i++) if (text[i] === ' ') inner++;
+  let from = l.start;
+  for (const g of l.pieces) if (g.tab && !g.hidden) from = Math.max(from, g.start + 1);
+  for (let i = from; i < end; i++) if (text[i] === ' ') inner++;
   // spaces in hidden text (a markup view's) don't widen
-  for (const g of l.pieces) if (g.hidden) for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i < end) inner--;
+  for (const g of l.pieces) if (g.hidden) for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i >= from && g.start + i < end) inner--;
   if (!inner) return;
   const each = extra / inner;
   let added = 0;
@@ -1023,7 +1107,7 @@ function spread(l: LaidLine, room: number, text: string): void {
     g.x += added;
     if (g.hidden) continue;
     let k = 0;
-    for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i < end) k++;
+    for (let i = 0; i < g.text.length; i++) if (g.text[i] === ' ' && g.start + i >= from && g.start + i < end) k++;
     if (k) { g.spread = each; g.w += each * k; added += each * k; }
   }
   l.width += added;
@@ -1176,10 +1260,10 @@ export function placeInLine(lay: TextLayout, li: number, x: number): Place {
   const pieces = textPieces(l);
   if (!pieces.length) return { offset: l.start, upstream: false };
   for (const g of pieces) {
-    // (never inside a character of several units, a letter and its accent or an emoji)
+    // (never inside a character of several units, a letter and its accent or an emoji, nor between its halves where they are in two pieces)
     const starts = charStarts(g.text);
-    if (starts) for (const k of [...starts, g.text.length]) consider(g.start + k, g.x + placeX(lay, g, k));
-    else for (let k = 0; k <= g.text.length; k++) consider(g.start + k, g.x + placeX(lay, g, k));
+    if (starts) for (const k of [...starts, g.text.length]) { if (!insideChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k)); }
+    else for (let k = 0; k <= g.text.length; k++) if (!insideChar(g.text, k)) consider(g.start + k, g.x + placeX(lay, g, k));
   }
   return { offset: best, upstream: !l.last && best === l.end && best > l.start };
 }
@@ -1256,6 +1340,22 @@ export function selectionRectsNear(lay: TextLayout, a: number, b: number): Rect[
   return selectionRects({ ...lay, lines: lines.slice(Math.max(0, first((l) => l.end >= a) - 1), first((l) => l.start > b) + 1) }, a, b);
 }
 
+/** How far below the baseline a wavy underline runs, in text sizes. */
+const WAVY_BELOW = 0.125;
+
+/**
+ * Where the wavy underline of the text between two places goes, line by line: just below that text
+ * itself, however tall the line's figure, equation or other text makes the line.
+ */
+export function wavyLines(lay: TextLayout, a: number, b: number): { x1: number; x2: number; y: number }[] {
+  return lay.lines.flatMap((l) => {
+    if (b <= l.start || a >= l.end) return [];
+    const own = textPieces(l).filter((g) => g.obj === undefined && g.start < b && g.start + g.text.length > a);
+    const below = own.length ? Math.max(...own.map((g) => g.dy + WAVY_BELOW * g.size)) : WAVY_BELOW * l.size;
+    return selectionRects({ ...lay, lines: [l] }, a, b).map((r) => ({ x1: r.x1, x2: r.x2, y: l.y + below }));
+  });
+}
+
 /** x of a place on a given line (the end of a wrapped line stays on that line). */
 function xAt(lay: TextLayout, li: number, offset: number): number {
   const pieces = textPieces(lay.lines[li]);
@@ -1287,13 +1387,23 @@ function textPieces(l: LaidLine): Glyphs[] {
   return l.pieces.some((g) => g.decor) ? l.pieces.filter((g) => !g.decor) : l.pieces;
 }
 
+/** Whether a place is between the two halves (UTF-16) of one character. */
+const midChar = (text: string, k: number): boolean => /^[\ud800-\udbff][\udc00-\udfff]$/.test(text.slice(Math.max(0, k - 1), k + 1));
+
+/** The same in a piece of a line, whose first or last character can be half of one (the other half in the next piece). */
+const insideChar = (piece: string, k: number): boolean => /[\udc00-\udfff]/.test(piece[k] ?? '') || (k > 0 && k === piece.length && /[\ud800-\udbff]/.test(piece[k - 1]));
+
 /** Start and end of the word around a place (for double-click). */
 export function wordAt(text: string, offset: number): [number, number] {
-  const isWord = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_'’\-]/u.test(ch);
-  let a = offset, b = offset;
-  if (!isWord(text[offset]) && isWord(text[offset - 1])) a = b = offset - 1;
-  if (!isWord(text[a])) return [offset, Math.min(text.length, offset + (text[offset] && text[offset] !== '\n' ? 1 : 0))];
-  while (a > 0 && isWord(text[a - 1])) a--;
-  while (b < text.length && isWord(text[b])) b++;
+  // (whole characters: 𝑥 and emoji are two code units each)
+  const next = (i: number): number => i + (midChar(text, i + 1) ? 2 : 1), prev = (i: number): number => i - (midChar(text, i - 1) ? 2 : 1);
+  const isWord = (i: number) => i >= 0 && i < text.length && /[\p{L}\p{N}_'’\-]/u.test(text.slice(i, next(i)));
+  if (midChar(text, offset)) offset--;
+  let a = offset;
+  if (!isWord(offset) && isWord(prev(offset))) a = prev(offset);
+  if (!isWord(a)) return [offset, offset < text.length && text[offset] !== '\n' ? next(offset) : Math.min(text.length, offset)];
+  let b = a;
+  while (isWord(prev(a))) a = prev(a);
+  while (isWord(b)) b = next(b);
   return [a, b];
 }

@@ -9,7 +9,7 @@ import type { Justify, ParaStyle, TextRun } from '../model';
 import type { Rect } from '../geom';
 import * as rt from '../richtext';
 import { caretPos, layoutText, lineEndCaret, lineOf, offsetAt, placeAt, placeInLine, selectionRects, wordAt, type Measure, type Place, type TextFrame, type TextLayout } from './layout';
-import { cleanPara, editParas, fitParas, indentPatch, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
+import { cleanPara, editParas, fitParas, goesOn, indentPatch, itemPatches, listPatch, paraAt, paraCount, paraRange, storedParas } from './paragraphs';
 import type { CharLook, FixEdit } from './chemtext';
 import { parseRev, revText, trackFormatting, trackFormattingIn, trackedReplace, trackedReplaceAll, trackingFormatting } from '../document/revisions';
 import { LINK_LOOK, linkAt, removeLink as removeLinkRuns, setLink as setLinkRuns, type LinkSpan } from '../links';
@@ -31,7 +31,7 @@ export interface RichText {
 export const INDENT_STEP = 18;
 
 /** A step of Undo: the text, the selection, and whether the caret was at the end of its line (TextEditing.upstream). */
-interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean }
+interface Snap { t: RichText; anchor: number; focus: number; upstream?: boolean; typedTo?: number }
 
 /** What TextEditing.mark keeps, for goBack. */
 export interface EditMark extends Snap { upstream: boolean; pending: Partial<rt.RunStyle> | null; held: Snap | null; lastKind: { kind: string; time: number; at: number }; joined: boolean; undo: Snap[]; redo: Snap[] }
@@ -84,6 +84,8 @@ export class TextEditing {
    */
   guard: ((before: RichText, after: RichText) => boolean) | null = null;
   refused: () => void = () => {};
+  /** Where the text last typed or pasted here ends (-1: none since it was opened). */
+  typedTo = -1;
   /** How much of the last tracked deletion stayed in place, struck through. */
   private keptLast = 0;
 
@@ -174,15 +176,20 @@ export class TextEditing {
     return this.collapsed ? this.typingStyle() : rt.commonStyle(this.t.runs, this.start, this.end);
   }
 
-  /** First and last paragraph the selection touches. */
+  /** First and last paragraph the selection touches (not one it only reaches the start of, as after Shift+Down, unless the whole text is selected). */
   selectedParas(): [number, number] {
-    const text = this.text;
-    return [paraAt(text, this.start), paraAt(text, this.end)];
+    return this.parasIn(this.start, this.end);
   }
 
-  /** The style of the paragraph the caret is in. */
+  private parasIn(start: number, end: number): [number, number] {
+    const text = this.text;
+    const before = end > start && text[end - 1] === '\n' && !(start === 0 && end === text.length);
+    return [paraAt(text, start), paraAt(text, before ? end - 1 : end)];
+  }
+
+  /** The style of the paragraph the caret is in (the last one selected, when the selection only reaches the start of the next). */
   currentPara(): ParaStyle {
-    return this.t.paras[paraAt(this.text, this.focus)] ?? {};
+    return this.t.paras[Math.min(paraAt(this.text, this.focus), this.selectedParas()[1])] ?? {};
   }
 
   /** How the caret's paragraph is lined up. */
@@ -217,8 +224,10 @@ export class TextEditing {
       return;
     }
     this.lastKind = { kind, time: now, at };
-    this.pushStep({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
+    this.pushStep(this.snap());
   }
+
+  private snap(): Snap { return { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream, typedTo: this.typedTo }; }
 
   /** A step of Undo made by a command that changed nothing, made after all if a change follows it. */
   private held: Snap | null = null;
@@ -236,7 +245,7 @@ export class TextEditing {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
       // still gets a step of its own (it is not added to the step before, which is another command's)
-      if (sameText(this.t, t)) this.held = { t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream };
+      if (sameText(this.t, t)) this.held = this.snap();
       else { this.held = null; this.snapshot(kind, focus); }
     } else if (this.held) {
       if (!sameText(this.t, t)) { this.pushStep(this.held); this.held = null; }
@@ -257,6 +266,8 @@ export class TextEditing {
   /** Put a changed text in place as one undo step (a document's style or a figure changed); kind null adds to the last step. */
   update(t: RichText, kind: string | null = 'edit', anchor = this.anchor, focus = this.focus): void {
     const n = rt.plainText(t.runs).length;
+    // (a command that gave the text the look it has: the runs as they were, so it makes no step of Undo)
+    if (kind !== null && t.runs !== this.t.runs && sameRunsByValue(this.t.runs, t.runs)) t = { ...t, runs: this.t.runs };
     this.commit(kind, { ...t, paras: fitParas(t.paras, paraCount(rt.plainText(t.runs))) }, Math.min(anchor, n), Math.min(focus, n));
   }
 
@@ -277,6 +288,7 @@ export class TextEditing {
       const stay = new Set(this.anchorsIn(start, end).map((r) => r.obj));
       if (stay.size) got.t = { ...got.t, runs: got.t.runs.map((r) => (r.rev && r.obj !== undefined && stay.has(r.obj) ? { ...r, rev: undefined } : r)) };
       this.commit(kind, got.t, got.caret);
+      if (this.t === got.t) this.placeTyped(start, end - start - got.kept, runs);
       return;
     }
     const text = this.text;
@@ -287,6 +299,7 @@ export class TextEditing {
       paras: editParas(this.t.paras, text, start, end, inserted, paras),
     };
     this.commit(kind, t, start + anchors.length + inserted.length);
+    if (this.t === t) this.placeTyped(start, end - start - anchors.length, runs);
   }
 
   /** The anchors in parts of paragraphs, which stay when the text there is replaced (those of whole paragraphs go with them, as in Word). */
@@ -308,6 +321,12 @@ export class TextEditing {
       if (!r || !this.isAnchor(r)) break;
     }
     return at;
+  }
+
+  /** Keep `typedTo` after `gone` characters from `start` went and `runs` came in. */
+  private placeTyped(start: number, gone: number, runs: TextRun[]): void {
+    if (runs.some((r) => r.text)) this.typedTo = this.focus;
+    else if (this.typedTo > start) this.typedTo = Math.max(start, this.typedTo - gone);
   }
 
   /** Type text at the caret, in the typing style. */
@@ -364,7 +383,8 @@ export class TextEditing {
 
   /**
    * Backspace (Ctrl: the word before). At the start of a list item it takes the bullet off
-   * first, and at the start of an indented paragraph the indent, before joining paragraphs.
+   * first, and at the start of an indented paragraph the indent, before joining paragraphs. At the
+   * start of a line made with Shift+Enter it takes that line break out.
    */
   backspace(word = false): void {
     if (!this.collapsed) { this.replace(this.start, this.end, [], undefined, 'delete'); return; }
@@ -378,9 +398,13 @@ export class TextEditing {
       // (a section break first: the text joins the section before)
       if (ps.section) { this.setParas(p, p, { section: undefined }, 'break'); return; }
       if (ps.pageBreak || ps.colBreak) { this.setParas(p, p, { pageBreak: undefined, colBreak: undefined }, 'break'); return; }
-      if (ps.list) { this.setParas(p, p, { list: undefined, level: undefined, cont: undefined }, 'list'); return; }
-      if (ps.firstLine && ps.firstLine > 0) { this.setParas(p, p, { firstLine: undefined }, 'indent'); return; }
-      if (ps.indent && ps.indent > 0) { this.setParas(p, p, { indent: undefined }, 'indent'); return; }
+      if (!at || !(ps.cont || ps.soft)) {
+        if (ps.list) { this.setParas(p, p, { list: undefined, level: undefined, cont: undefined }, 'list'); return; }
+        if (ps.firstLine && ps.firstLine > 0) { this.setParas(p, p, { firstLine: undefined }, 'indent'); return; }
+        // (a hanging indent goes with it: left on its own it would put the first line in the margin)
+        if (ps.indent && ps.indent > 0) { this.setParas(p, p, { indent: undefined, ...((ps.firstLine ?? 0) < 0 ? { firstLine: undefined } : {}) }, 'indent'); return; }
+      }
+      if (!at) return;
     }
     const from = Math.max(0, word ? wordStart(text, at) : at - (isLow(text[at - 1]) ? 2 : 1));
     this.keptLast = 0;
@@ -586,9 +610,10 @@ export class TextEditing {
     // while changes are tracked, the look the text had is kept as a formatting change
     const painted = paintRuns(this.t.runs, a, b, look.run);
     const who = this.track?.();
-    const t: RichText = { ...this.t, runs: who && trackingFormatting() && b > a ? trackFormatting(this.t.runs, painted, a, b, who) : painted };
+    const runs = who && trackingFormatting() && b > a ? trackFormatting(this.t.runs, painted, a, b, who) : painted;
+    const t: RichText = { ...this.t, runs: sameRunsByValue(this.t.runs, runs) ? this.t.runs : runs };
     // (a text box's look gives its paragraph's only to whole paragraphs, not for a few words in one)
-    if (look.para && (!look.ofObject || picksParagraph(text, this.start, this.end))) t.paras = paintParas(this.t.paras, paraAt(text, a), paraAt(text, b), look.para);
+    if (look.para && (!look.ofObject || picksParagraph(text, this.start, this.end))) t.paras = paintParas(this.t.paras, ...this.parasIn(a, b), look.para);
     this.commit('Format Painter', t, this.anchor, this.focus);
     return true;
   }
@@ -640,6 +665,7 @@ export class TextEditing {
     if (anchors.length ) { got.runs = rt.replaceRange(got.runs, start, start, anchors); got.end += anchors.length; }
     const inserted = rt.plainText(got.runs).slice(start, got.end);
     const t: RichText = { ...this.t, runs: got.runs, paras: text !== undefined ? editParas(this.t.paras, before, start, end, inserted) : this.t.paras };
+    if (sameRunsByValue(this.t.runs, t.runs)) t.runs = this.t.runs;
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
   }
 
@@ -657,7 +683,8 @@ export class TextEditing {
       if (!here) return;
       start = here.start; end = here.end;
     }
-    this.commit('link', { ...this.t, runs: removeLinkRuns(this.t.runs, start, end) }, this.anchor, this.focus);
+    const runs = removeLinkRuns(this.t.runs, start, end);
+    this.commit('link', { ...this.t, runs: sameRunsByValue(this.t.runs, runs) ? this.t.runs : runs }, this.anchor, this.focus);
   }
 
   /** Size, font or colour: on the selection, or for what is typed next. */
@@ -686,10 +713,14 @@ export class TextEditing {
     this.commit('style', { ...this.t, runs: this.restyled(rt.applyStyles(this.t.runs, edits)) }, this.anchor, this.focus);
   }
 
-  /** The selection restyled: while changes are tracked, its look before is kept as a formatting change. */
+  /**
+   * The selection restyled: while changes are tracked, its look before is kept as a formatting
+   * change. The runs as they were when it had that look already (so it makes no step of Undo).
+   */
   private restyled(runs: TextRun[]): TextRun[] {
     const who = this.track?.();
-    return who && trackingFormatting() ? trackFormatting(this.t.runs, runs, this.start, this.end, who) : runs;
+    const out = who && trackingFormatting() ? trackFormatting(this.t.runs, runs, this.start, this.end, who) : runs;
+    return sameRunsByValue(this.t.runs, out) ? this.t.runs : out;
   }
 
   /** Change the selected paragraphs' formatting (one undo step). */
@@ -731,11 +762,25 @@ export class TextEditing {
     this.commit('align', { ...this.t, justify, paras }, this.anchor, this.focus);
   }
 
+  /** The paragraphs from `a` to `b`, out to the whole of the items their Shift+Enter lines are in. */
+  private wholeItems([a, b]: [number, number]): [number, number] {
+    const paras = this.t.paras;
+    while (a > 0 && paras[a] && goesOn(paras[a])) a--;
+    while (paras[b + 1] && goesOn(paras[b + 1])) b++;
+    return [a, b];
+  }
+
   /** Bullets or numbers on the selected paragraphs; off again if they all have them already. */
   list(kind: 'bullet' | 'number'): void {
-    const [a, b] = this.selectedParas();
-    const paras = fitParas(this.t.paras, paraCount(this.text));
-    this.setParas(a, b, listPatch(paras.slice(a, b + 1), kind), 'list');
+    const [a, b] = this.wholeItems(this.selectedParas());
+    this.setItems(listPatch(fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1), kind));
+  }
+
+  /** Make the selected paragraphs (or those from `of[0]` to `of[1]`) list items (`patch`: their bullet or numbering); a Shift+Enter line stays a line of the item above it. */
+  setItems(patch: Partial<ParaStyle>, of: [number, number] = this.selectedParas()): void {
+    const [a, b] = this.wholeItems(of);
+    const each = itemPatches(fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1), patch);
+    this.setEachPara(a, b, (_p, i) => each[i - a], 'list');
   }
 
   /** Tab and Shift+Tab: a list item goes a level deeper or back out; other paragraphs indent. */
@@ -828,7 +873,7 @@ export class TextEditing {
     let runs = rt.applyStyles(this.t.runs, styled);
     // (nothing changed, the look was already there: no step of Undo that does nothing)
     if (!edits.some((e) => e.text !== undefined) && sameRunsByValue(this.t.runs, runs)) return;
-    let anchor = this.anchor, focus = this.focus;
+    let anchor = this.anchor, focus = this.focus, typedTo = this.typedTo;
     const moved = (at: number, e: FixEdit, len: number) => (at >= e.end ? at + len - (e.end - e.start) : at > e.start ? e.start + len : at);
     const who = this.track?.();
     if (who && trackingFormatting() && styled.length) {
@@ -875,6 +920,7 @@ export class TextEditing {
         paras = got.t.paras;
         anchor = shift(anchor);
         focus = shift(focus);
+        typedTo = shift(typedTo);
         continue;
       }
       paras = editParas(paras, text, e.start, e.end, e.text!);
@@ -882,8 +928,13 @@ export class TextEditing {
       runs = rt.replaceRange(runs, e.start, e.end, [...stay, { ...style, text: e.text! }]);
       anchor = moved(anchor, e, stay.length + e.text!.length);
       focus = moved(focus, e, stay.length + e.text!.length);
+      typedTo = moved(typedTo, e, stay.length + e.text!.length);
     }
+    // (Undo of this change leaves the word as typed: it is not changed again when the box is closed)
+    const was = this.t, before = this.typedTo;
+    this.typedTo = -1;
     this.commit(kind, { ...this.t, runs, paras }, anchor, focus);
+    this.typedTo = this.t === was ? before : typedTo;
   }
 
   // ------------------------------------------------------------------ undo
@@ -954,11 +1005,12 @@ export class TextEditing {
     const s = from.pop();
     if (!s) return;
     if (this.guard && !this.guard(this.t, s.t)) { from.push(s); this.refused(); return; }
-    to.push({ t: this.t, anchor: this.anchor, focus: this.focus, upstream: this.upstream });
+    to.push(this.snap());
     this.t = s.t;
     this.anchor = s.anchor;
     this.focus = s.focus;
     this.upstream = !!s.upstream;
+    this.typedTo = s.typedTo ?? -1;
     this.lastKind = { kind: '', time: 0, at: -1 };
     this.pending = null;
     this.goalX = null;
@@ -990,7 +1042,9 @@ export class TextEditing {
 
   /** The selected text with the styles of the paragraphs it touches. */
   selected(): { runs: TextRun[]; paras: ParaStyle[] } {
-    const [a, b] = this.selectedParas();
+    // (one style for each line break in it and one more, also for a paragraph it only reaches the start of)
+    const text = this.text;
+    const a = paraAt(text, this.start), b = paraAt(text, this.end);
     return {
       runs: rt.sliceRuns(this.t.runs, this.start, this.end),
       paras: fitParas(this.t.paras, paraCount(this.text)).slice(a, b + 1),

@@ -3,9 +3,9 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect, boundSweep } from './geom';
+import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
-import { arrowPoints, gluePoint, paintedBox } from './objects';
+import { arrowPoints, boxOf, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { ETA_LIGAND_VALENCE, SYMBOLS } from './chem/elements';
@@ -21,7 +21,7 @@ import type { ChartBox } from './sheet/chart-box';
 import { AROMATIC_CHALCOGENS, GROUP_LIKE, aromaticCarbonIon, givesPairToMetal, isMetal, isMetalLabel, leadingMetal, metalBondRoom, saturatedOnium, startsAsGroup } from './chem/elements';
 import { atomLabelGraph, labelGraph, NICKNAMES, type MiniGraph } from './chem/labels';
 import { aromaticBondInRing, forgetAromaticRings, ringAromatic, systemKekule } from './chem/aromatic';
-import { layoutText, PPT_SINGLE } from './text/layout';
+import { layoutText, ASCENT, PPT_ASCENT, PPT_SINGLE, type Measure } from './text/layout';
 import { arialWidth } from './text-metrics';
 import { cisTrans3d } from './chem/perspective';
 
@@ -743,6 +743,37 @@ export function captionBase(style: { captionFont: string }): TextBase | undefine
   return f && !/^arial$/i.test(f) ? { font: f } : undefined;
 }
 
+/** How wide text is, for putting it in the middle or at the bottom of its box: the app gives its own fonts' widths (measureText); Arial's otherwise. */
+let boxMeasure: Measure = (t, s, _f, st) => arialWidth(t, s, st.includes('bold'));
+export const setBoxMeasure = (m: Measure): void => { boxMeasure = m; };
+
+/** How far below its box's top a caption's first baseline goes (see InBox): the text laid out as slides lay it out, `base` its placeholder's look. */
+export function inBoxDy(c: Omit<Caption, 'id'>, at: BoxText, base: TextBase | undefined, size: number): number {
+  // (with no text, where its first line will be)
+  const text = c.runs.some((r) => r.text) ? c.runs : [{ text: 'X' }];
+  const lay = layoutText({ ...c, runs: applyBase(text, base), single: PPT_SINGLE }, base?.size ?? size, boxMeasure);
+  const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : base?.size ?? size;
+  const spare = (c.boxH ?? 0) - at.t - at.b - (lay.box.y2 - lay.box.y1);
+  return at.t + (at.anchor === 'ctr' ? spare / 2 : at.anchor === 'b' ? spare : 0) + PPT_ASCENT * first;
+}
+
+/** What a change to a caption must hold for its text to be put in its box again. */
+const IN_BOX_KEYS = ['runs', 'paras', 'wrap', 'boxH', 'fit', 'cols', 'colGap', 'lineHeight', 'lineSpacing', 'inBox'] as const;
+
+/** A caption with its text put where it goes in its box (InBox), the box where it is. */
+export function putInBox<C extends Omit<Caption, 'id'>>(c: C, base: TextBase | undefined, size: number): C {
+  if (!c.inBox || c.boxH === undefined) return c;
+  const dy = inBoxDy(c, c.inBox, base, size);
+  const by = dy - c.inBox.dy;
+  if (Math.abs(by) < 1e-6) return c;
+  // (turned text: along the box's own side, as it turns about its start)
+  const a = ((c.rot ?? 0) * Math.PI) / 180;
+  return { ...c, x: c.x - by * Math.sin(a), y: c.y + by * Math.cos(a), inBox: { ...c.inBox, dy } };
+}
+
+/** A box's margins made bigger or smaller with it. */
+export const scaleInBox = (b: InBox, k: number): InBox => ({ ...b, l: b.l * k, t: b.t * k, r: b.r * k, b: b.b * k, dy: b.dy * k });
+
 export function applyBase(runs: TextRun[], base: TextBase | undefined): TextRun[] {
   if (!base) return runs;
   return runs.map((r) => {
@@ -1009,7 +1040,19 @@ export interface Caption {
    * text) while the box's width, height, fit, direction and turn are unchanged here.
    */
   pbox?: string;
+  /** Slides: where the text sits in its box of height boxH, as PowerPoint puts it there; left out, the text starts at the box's top left corner. */
+  inBox?: InBox;
 }
+
+/** A PowerPoint text box's margins, in points, and which way its text is lined up in it, up and down (Top when left out). */
+export interface BoxText { l: number; t: number; r: number; b: number; anchor?: 'ctr' | 'b' }
+
+/**
+ * Text in a PowerPoint box: `x` and `wrap` of the caption are inside the left and right margins, and
+ * its first baseline is `dy` below the box's top. Text in the middle or at the bottom of its box is
+ * put there again whenever it, or its box, changes (Doc.updateCaption); the box stays where it is.
+ */
+export interface InBox extends BoxText { dy: number }
 
 /**
  * The shape of a highlight: discs and round-ended bands (round), or straight bands with sharp
@@ -2596,7 +2639,7 @@ export class Doc {
     } else {
       // its glow, shadow and reflection reach past its box (and a turned shape's corners stick out):
       // all it paints, as the renderer finds what to draw in a tile (paintedBox)
-      const b = paintedBox(e as Shape);
+      const b = paintedBox(e as Shape, this.style.lineWidth);
       this.dirtyRects.push({ x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: b.y2 + 4 });
     }
   }
@@ -3060,7 +3103,20 @@ export class Doc {
     const c = this.captions.get(id);
     if (!c) return;
     this.touch('c', id);
-    this.rawSet('c', id, { ...c, ...patch, id });
+    const next: Caption = { ...c, ...patch, id };
+    this.rawSet('c', id, next.inBox && IN_BOX_KEYS.some((k) => k in patch) ? this.inItsBox(next) : next);
+  }
+
+  private inItsBox(c: Caption): Caption {
+    return putInBox(c, c.ph ? this.textStyles?.[c.ph] : undefined, this.style.captionSize);
+  }
+
+  /** The slide's text styles changed (the slide master's): text in the middle or at the bottom of its box is put there again. Not an undo step of its own. */
+  settleText(): void {
+    for (const c of [...this.captions.values()]) {
+      const next = c.ph ? this.inItsBox(c) : c;
+      if (next !== c) this.rawSet('c', c.id, next);
+    }
   }
 
   removeCaption(id: number): void {
@@ -3525,7 +3581,8 @@ export class Doc {
 
   /**
    * The room a caption takes, as bounds() counts it: its text measured (every line of it), at
-   * least the stored width when it has one.
+   * least the stored width when it has one (a file's; text made bigger since runs past it). Turned
+   * text: the box round it as it is turned.
    */
   captionExtent(c: Caption): Rect {
     // (a guess past a short caption at the page's edge adds a page; each caption's layout is kept
@@ -3538,7 +3595,8 @@ export class Doc {
     }
     const b = memo.box;
     const bottom = Math.max(c.y + 4, c.y + b.y2, c.fit && c.boxH ? c.y + b.y1 + c.boxH : -Infinity);
-    return { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + (c.width === undefined ? b.x2 : c.width), y2: bottom };
+    const box = { x1: c.x + Math.min(0, b.x1), y1: Math.min(c.y - 10, c.y + b.y1), x2: c.x + Math.max(b.x2, c.width ?? -Infinity), y2: bottom };
+    return c.rot ? boxOf(turnedCorners(box, c, c.rot)) : box;
   }
 
   private measureBounds(): Rect | null {
@@ -3548,7 +3606,7 @@ export class Doc {
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
     // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
-    for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
+    for (const s of this.shapes.values()) { const b = paintedBox(s, this.style.lineWidth); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;
     return { x1, y1, x2, y2 };
   }

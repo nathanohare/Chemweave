@@ -4,7 +4,7 @@
 
 import type { Contents, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { htmlToRich, leftOutNote, parasHtml, runsHtml } from '../text/html';
+import { cssColor, htmlToRich, leftOutNote, parasHtml, runsHtml, styleDecl } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
@@ -99,6 +99,42 @@ export function rowsLeftOutNote(rows: PastedRows): string {
   return [cut, objects].filter(Boolean).join(' ');
 }
 
+/**
+ * What a cell holds, in the bold, italic, underline and color set on the cell itself (Google Sheets
+ * puts them there).
+ */
+function cellHtml(td: Element): string {
+  const box = td.ownerDocument.createElement('span');
+  for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color']) {
+    const v = styleDecl(td, prop);
+    if (!v) continue;
+    box.style.setProperty(prop, v);
+  }
+  box.innerHTML = td.innerHTML;
+  return box.outerHTML;
+}
+
+/** Is a cell filled, by itself, its row, its section or its table? */
+function filled(td: Element): boolean {
+  for (let e: Element | null = td; e; e = e.tagName === 'TABLE' ? null : e.parentElement) {
+    if (e.hasAttribute('bgcolor') || styleDecl(e, 'background-color') || styleDecl(e, 'background')) return true;
+  }
+  return false;
+}
+
+/** Text pale enough to be lost on white. */
+const paleColor = (c: string): boolean => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt((cssColor(c) ?? '#000000').slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b > 200;
+};
+
+/** A filled cell's text, the pale of it in the text's usual color: the fill is not pasted, and the text would not show without it. */
+const readable = (runs: TextRun[]): TextRun[] => runs.map((t) => {
+  if (!t.color || !paleColor(t.color)) return t;
+  const { color: _, ...rest } = t;
+  return rest;
+});
+
 /** The cells of the first table in some HTML, or null when there is none. */
 export function parseHtmlTable(html: string): PastedRows | null {
   if (!/<table[\s>]/i.test(html)) return null;
@@ -140,8 +176,8 @@ export function parseHtmlTable(html: string): PastedRows | null {
       const down = Math.min(rs === 0 ? left : Math.max(1, rs), 65534, left, 1 + Math.floor(coverLeft / span));
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
-      const rich = htmlToRich(td.innerHTML) ?? { runs: [] };
-      const runs = plainRuns(rich.runs);
+      const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
+      const runs = plainRuns(filled(td) ? readable(rich.runs) : rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });
       for (let d = 1; d < down; d++) {
@@ -291,9 +327,44 @@ export function tableTsv(t: TableData): string {
   return toDelimited(t.rows.map((row) => row.map(text)), '\t');
 }
 
-/** A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a single cell or none. */
+/** Whether HTML holds a list: a web page's items, or Word's paragraphs in a list (mso-list:l0 level1 lfo1). */
+export const holdsList = (html: string | null | undefined): boolean => !!html && !/<table[\s>]/i.test(html) && /<li[\s>]|mso-list\s*:\s*l\d/i.test(html);
+
+/** Whether HTML holds a list and no picture: the picture Word or a page puts beside it is only one of the list, so its text is pasted. */
+export const listOnly = (html: string | null | undefined): boolean => holdsList(html) && !/<(?:img|v:imagedata)[\s/>]/i.test(html!);
+
+/** Whether each line of a list's plain text with a tab in it has it after a bullet or number (•, o, 1., a), (iv), 1.2), not between cells, as a page's text beside its menu may. */
+const tabsAfterMarks = (text: string): boolean => text.split(/\r?\n/).every((l) => !l.includes('\t') || /^\s*(?:o|[^\s\w]{1,2}|\(?[\w.]{1,12}[.)]|\d{1,3}(?:\.\d{1,3}){1,8})\t/.test(l));
+
+/**
+ * Whether plain text is the list beside it in HTML: every tab in it is after a bullet or number, or a
+ * line of it is an item of the list, whatever its numbers look like ([1], Step 1:).
+ */
+function listText(html: string, text: string): boolean {
+  if (!text.includes('\t') || tabsAfterMarks(text)) return true;
+  const bare = (s: string) => s.replace(/\s+/g, '');
+  const items = new Set<string>();
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  const walk = page.createTreeWalker(page, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let line = '';
+  const done = () => { if (line) items.add(line); line = ''; };
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) { // bounded: each node of the copied page once
+    if (n.nodeType === Node.ELEMENT_NODE) { if (/^(?:P|LI|UL|OL|DIV|BR|PRE)$/.test(n.nodeName)) done(); }
+    else if (inList(n.parentElement)) line += bare(n.nodeValue ?? '');
+  }
+  done();
+  return text.split(/\r?\n/).some((l) => l.includes('\t') && (items.has(bare(l)) || items.has(bare(l.slice(l.indexOf('\t'))))));
+}
+
+/** Whether an element is in an item of a list, a web page's or Word's. */
+const inList = (el: Element | null): boolean => !!el?.closest('li') || /mso-list\s*:\s*l\d/i.test(el?.closest('p')?.getAttribute('style') ?? '');
+
+/**
+ * A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a
+ * single cell or none, or for a list, whose plain text has a tab after each bullet or number.
+ */
 export function pastedTable(html: string | null | undefined, text: string | null | undefined): PastedRows | null {
-  const rows = (html ? parseHtmlTable(html) : null) ?? (text ? parseTextTable(text) : null);
+  const rows = (html ? parseHtmlTable(html) : null) ?? (text && !(html && holdsList(html) && listText(html, text)) ? parseTextTable(text) : null);
   if (!rows) return null;
   const left = leftOutNote(html);
   if (left) objectsLeftOut.set(rows, left);

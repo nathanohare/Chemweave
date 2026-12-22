@@ -5,8 +5,8 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
-import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetShownText, withCitesRaised, type Reference } from '../document/references';
-import { citeFormat } from '../document/cite-styles';
+import { citeCounts, citationWarning, citeSuper, fieldOrder, forgetAllShownText, forgetShownText, withCitesRaised, type Reference } from '../document/references';
+import { citeFormat, knownStyle, preferredStyle } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
 const times = (n: number) => (n === 1 ? 'once' : `${n} times`);
@@ -23,8 +23,14 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     // citations go up into superscript or down onto the line as the style has them
     setStyle: (style, options) => {
       // (in table cells, notes, text boxes, headers and footers too)
-      const t = withCitesRaised(file.t, citeSuper(citeFormat(style, options)));
-      file.ed.update({ ...t, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation Style');
+      const own = Object.keys(options).length ? options : undefined;
+      // (text kept from a reference manager is in the style it had: gone with that style, but not when Style Options changed nothing)
+      // (a document that never chose a style is shown in the person's own)
+      const had = knownStyle(file.t.citeStyle) ? file.t.citeStyle : preferredStyle().style;
+      const same = style === had && JSON.stringify(citeFormat(style, options)) === JSON.stringify(citeFormat(file.t.citeStyle, file.t.citeOptions));
+      const bare = forgetAllShownText(file.t);
+      const t = same && bare !== file.t ? file.t : withCitesRaised(bare, citeSuper(citeFormat(style, options)));
+      file.ed.update({ ...t, citeStyle: style, citeOptions: own } as DocText, 'Citation Style');
       changed();
     },
     uses: () => citeCounts(file.t),
