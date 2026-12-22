@@ -129,8 +129,8 @@ const attachment = { atoms: ids, side: oneOf('below', 'above', 'left', 'right'),
 const step = { reactants: [''], products: [''], above: [''], below: [''], plusses: [''], inside: [''], manual: true, reagentArrows: true } satisfies Record<keyof StepRoles, Spec>;
 const morph = { pairs: [[0]], exact: true, shifts: [[0]], slides: [[[0]]] } satisfies Record<keyof MorphStep, Spec>;
 const textLook = { align: { above: '', below: '', results: '' }, guides: true } satisfies Record<keyof ArrowTextLook, Spec>;
-const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
-const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' } satisfies Partial<Record<keyof TableData, Spec>>;
+const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', noFill: true, valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
+const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, styleColor: '', edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' } satisfies Partial<Record<keyof TableData, Spec>>;
 const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<keyof PictureLook, Spec>;
 // (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
 const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;

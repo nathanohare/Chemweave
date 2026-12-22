@@ -54,6 +54,24 @@ export const PPT_STYLE_IDS: Record<string, string> = {
   '{93296810-A885-4BE3-A3E7-6D5BEEA58F35}': 'pp-medium2-6',
 };
 
+/**
+ * The color a style of PPT_STYLE_IDS has in a deck whose theme's isn't the Office one kept here (TableData.styleColor):
+ * the theme's accent of that number, or its dark text for the style with none. `theme` is its colors by name (accent1,
+ * dk1), as "RRGGBB".
+ */
+export function themeStyleColor(id: string, theme: Record<string, string>): string | undefined {
+  const shade = slideTableStyle(id)?.shade ?? 0;
+  const has = theme[shade ? `accent${shade}` : 'dk1'];
+  return has && /^[0-9a-f]{6}$/i.test(has) && has.toUpperCase() !== ACCENTS[shade] ? `#${has.toLowerCase()}` : undefined;
+}
+
+/** A table given a style: one in the same accent keeps the color its deck's theme gives that accent, any other has its own. */
+export function withSlideStyle(t: TableData, id: string): TableData {
+  const { styleColor, ...rest } = t;
+  const same = !!styleColor && slideTableStyle(id)?.shade === slideTableStyle(t.style)?.shade;
+  return { ...rest, ...(same ? { styleColor } : {}), style: id };
+}
+
 /** A line on one side of a cell: its width in points and colour. */
 export interface CellLine { w: number; color: string }
 export type Side = 'top' | 'bottom' | 'left' | 'right';
@@ -83,7 +101,7 @@ const WHITE = '#ffffff', DARK = '#000000';
 export function slideCellLook(t: TableData, r: number, c: number): CellLook | null {
   const st = slideTableStyle(t.style);
   if (!st) return null;
-  const A = ACCENTS[st.shade];
+  const A = t.styleColor?.slice(1) ?? ACCENTS[st.shade];
   const o = lookOf(t);
   const n = t.rows.length, m = t.cols.length;
   const head = Math.max(0, Math.min(t.head, n));
