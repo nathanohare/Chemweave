@@ -32,7 +32,7 @@ import type { QuickPart } from './document/quick-parts';
 import { SLIDE_TABLE_STYLES, DEFAULT_SLIDE_TABLE_STYLE } from './deck/table-styles';
 import { commandIcon, RIBBON_ONLY_ICONS } from './ui/command-icons';
 import './app.css';
-import type { MethylStyle } from './chem/hydrogens';
+import { canMarkH, type MethylStyle } from './chem/hydrogens';
 import { STANDARD_COLOURS, usedColours } from './colours';
 import { ICONS } from './icons';
 import { closeChartPaneNow, flushChartPaneNow } from './ui/chart-pane-hub';
@@ -49,7 +49,7 @@ import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenu
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
-import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
+import { Editor, TOOLS, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { atomsBox, type Align, units, moveUnit, joinLoose, withFrameContents } from './editor/arrange';
@@ -267,7 +267,7 @@ import { expandSmiles, freeLigandFor, loadFullLigands, placeFreeLigand } from '.
 import { centreEnd, haptoEnd, haptoLook } from './chem/hapto';
 import { viewNow, viewRingOf, type RingView } from './chem/ring-views';
 import { countSaltElectrons, electronPrefs, genericMetalNotes } from './chem/electrons';
-import { addNicknames, removeNickname, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
+import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, builtInNicknames, labelPrefs, alkylPrefs, ALKYL_LOOKS, type AlkylLook, isGenericLabel, isElementList } from './chem/labels';
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
@@ -308,7 +308,7 @@ import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { isInk } from './design/ink';
 import { BuildHint } from './ui/build-hint';
-import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
+import { alkylSwatch, bondEndSwatch, chargeClearSwatch, chargeOutsideSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
 import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
@@ -613,7 +613,7 @@ const ARROWS: PaletteDef = {
   // what each kind is for: a reaction step (its conditions typed above and below), a mechanism's
   // electrons, or plain (resonance, retrosynthetic, dipole), which only lines up with its neighbors
   groups: [
-    { title: 'Reaction', items: ['arrow', 'arrow-dashed', 'arrow-hollow', 'arrow-equilibrium', 'arrow-nogo', 'arrow-nogo-hash'] },
+    { title: 'Reaction', items: ['arrow', 'arrow-dashed', 'arrow-bold', 'arrow-hollow', 'arrow-open', 'arrow-equilibrium', 'arrow-nogo', 'arrow-nogo-hash'] },
     { title: 'Mechanism', items: ['arrow-curved', 'arrow-fishhook', 'arrow-s', 'arrow-s-fishhook'] },
     { title: 'Plain', items: ['arrow-double', 'arrow-retro', 'arrow-dipole'] },
   ],
@@ -621,6 +621,8 @@ const ARROWS: PaletteDef = {
     { name: 'arrow', title: 'Reaction arrow. Shift+drag from an arrow\'s end or middle to branch a new arrow off it' },
     { name: 'arrow-dashed', title: 'Dashed reaction arrow' },
     { name: 'arrow-hollow', title: 'Reaction arrow with a hollow head' },
+    { name: 'arrow-bold', title: 'Bold reaction arrow' },
+    { name: 'arrow-open', title: 'Reaction arrow with an open head' },
     { name: 'arrow-double', title: 'Resonance arrow (heads at both ends)' },
     { name: 'arrow-equilibrium', title: 'Equilibrium arrows' },
     { name: 'arrow-retro', title: 'Retrosynthetic arrow' },
@@ -649,6 +651,7 @@ const SHAPES: PaletteDef = {
     { name: 'shape-circle-filled', title: 'Filled circle, drawn from its center' },
     { name: 'shape-line', title: 'Line' },
     { name: 'shape-line-dashed', title: 'Dashed line' },
+    { name: 'shape-line-dotted', title: 'Dotted line' },
     { name: 'shape-line-bold', title: 'Bold line' },
     { name: 'shape-freeform', title: 'Freeform: click each point (drag to curve through it); click the first point to close, double-click to end open' },
   ],
@@ -663,6 +666,11 @@ if (!isTauri() && !import.meta.env.DEV) {
 const BRACKETS: PaletteDef = {
   palette: 'brackets',
   title: 'Brackets',
+  groups: [
+    { title: 'Pairs', items: ['bracket-square', 'bracket-round', 'bracket-curly'] },
+    { title: 'Single', items: ['bracket-left', 'bracket-round-left', 'bracket-curly-left', 'bracket-right', 'bracket-round-right', 'bracket-curly-right'] },
+    { title: 'Transition State', items: ['bracket-ts'] },
+  ],
   items: [
     { name: 'bracket-square', title: 'Square brackets [ ]' },
     { name: 'bracket-round', title: 'Parentheses ( )' },
@@ -670,12 +678,37 @@ const BRACKETS: PaletteDef = {
     { name: 'bracket-ts', title: 'Transition-state brackets: square brackets with ‡ at the upper right' },
     { name: 'bracket-left', title: 'Single bracket [ (left half only)' },
     { name: 'bracket-right', title: 'Single bracket ] (right half only)' },
+    { name: 'bracket-round-left', title: 'Single parenthesis ( (left half only)' },
+    { name: 'bracket-round-right', title: 'Single parenthesis ) (right half only)' },
+    { name: 'bracket-curly-left', title: 'Single brace { (left half only)' },
+    { name: 'bracket-curly-right', title: 'Single brace } (right half only)' },
   ],
 };
 
+/** Points of attachment, where a structure joins something not drawn. */
+const ATTACH_TOOLS = {
+  numbered: { name: 'attach-point-numbered', title: 'Attachment point, numbered diamond: click an atom. Points are numbered in turn. Used on a point of this kind, it removes it' },
+  star: { name: 'attach-point-star', title: 'Attachment point, star: click an atom. Used on a point of this kind, it removes it' },
+  bead: { name: 'attach-point-bead', title: 'Attachment point, polymer bead (a resin): click an atom. Used on a point of this kind, it removes it' },
+  wavy: { name: 'attach-point-wavy', title: 'Attachment point, wavy bond end: click an atom. Used on a point of this kind, it removes it' },
+};
+
+/** A carbon's hydrogen drawn as a mark on it: on the Chemical Symbols and the stereo bonds. */
+const H_MARKS = [
+  { name: 'sym-hdot', title: 'H-Dot: the hydrogen on a ring-fusion or other stereo carbon points toward the viewer' },
+  { name: 'sym-hdash', title: 'H-Dash: the hydrogen on a ring-fusion or other stereo carbon points away from the viewer' },
+];
+
 const SYMBOLS: PaletteDef = {
   palette: 'symbols',
-  title: 'Mechanism symbols',
+  title: 'Chemical Symbols',
+  columns: 4,
+  groups: [
+    { title: 'Mechanism', items: ['sym-lonepair', 'sym-radical', 'sym-plus', 'sym-minus', 'sym-plain-plus', 'sym-plain-minus', 'sym-delta-plus', 'sym-delta-minus', 'sym-radical-cation', 'sym-radical-anion', 'sym-lobe'] },
+    { title: 'Attachment Points', items: ['attach-point-numbered', 'attach-point-star', 'attach-point-bead', 'attach-point-wavy'] },
+    { title: 'H-Dot and H-Dash', items: ['sym-hdot', 'sym-hdash'] },
+    { title: 'Text Marks', items: ['sym-dagger', 'sym-ddagger'] },
+  ],
   items: [
     { name: 'sym-lonepair', title: 'Lone pair: click an atom to put one in its most open space, or press on the atom and drag around it to aim it (Alt: 15° steps)' },
     { name: 'sym-radical', title: 'Radical dot: click an atom (it becomes a radical); drag around the atom to aim it' },
@@ -685,6 +718,10 @@ const SYMBOLS: PaletteDef = {
     { name: 'sym-delta-minus', title: 'Partial negative charge (δ−): click an atom' },
     { name: 'sym-radical-cation', title: 'Radical cation (•+): click an atom or a bracket; an atom becomes a radical with a + charge' },
     { name: 'sym-radical-anion', title: 'Radical anion (•−): click an atom or a bracket; an atom becomes a radical with a − charge' },
+    { name: 'sym-plain-plus', title: 'Plus: click an atom to give it a + charge shown as a sign of its own; drag around the atom to aim it' },
+    { name: 'sym-plain-minus', title: 'Minus: click an atom to give it a − charge shown as a sign of its own; drag around the atom to aim it' },
+    ATTACH_TOOLS.numbered, ATTACH_TOOLS.star, ATTACH_TOOLS.bead, ATTACH_TOOLS.wavy,
+    ...H_MARKS,
     { name: 'sym-dagger', title: 'Dagger (†), for a footnote or a compound' },
     { name: 'sym-ddagger', title: 'Double dagger (‡) for a transition state' },
     { name: 'sym-lobe', title: 'Single orbital lobe: click an atom to place it in the most open space, or drag around the atom to aim it (Alt: 15° steps). Double-click it to change its phases and size' },
@@ -744,10 +781,12 @@ const WEDGES: PaletteDef = {
   items: [
     { name: 'bond-wedge', title: 'Wedge. Used on a wedge, it reverses the wedge' },
     { name: 'bond-hashWedge', title: 'Hashed wedge. Used on a hashed wedge, it reverses the wedge' },
+    { name: 'bond-hollowWedge', title: 'Hollow wedge. Used on a hollow wedge, it reverses the wedge' },
     { name: 'bond-wavyWedge', title: 'Wavy wedge: the wave widens away from the stereocenter. Used on a wavy wedge, it reverses the wedge' },
     { name: 'bond-hash', title: 'Hashed bond' },
     { name: 'bond-bold', title: 'Bold bond' },
     { name: 'bond-wavy', title: 'Wavy bond' },
+    ...H_MARKS,
   ],
   columns: 3,
 };
@@ -757,9 +796,12 @@ const MULTIPLE_BONDS: PaletteDef = {
   palette: 'multiple',
   title: 'Double and Multiple Bonds',
   items: [
-    { name: 'bond-double', title: 'Double bond. Used on a double bond, it moves the second line' },
+    { name: 'bond-double', title: 'Double bond. Used on a plain double bond, it moves the second line' },
     { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Used on one, it moves the dashed line' },
     { name: 'bond-double-bold', title: 'Double bond with a bold second line. Used on one, it moves the bold line' },
+    { name: 'bond-double-hash', title: 'Double bond with a hashed second line. Used on one, it moves the hashed line' },
+    { name: 'bond-either', title: 'Double (Either): a crossed double bond, E or Z not specified' },
+    { name: 'bond-aromatic', title: 'Aromatic bond (order 1.5), drawn with a dashed second line' },
     { name: 'bond-triple', title: 'Triple bond' },
     { name: 'bond-quadruple', title: 'Quadruple bond (metal–metal)' },
   ],
@@ -873,7 +915,6 @@ const TOOL_GROUPS: ToolbarItem[][] = [
 
 /** Tools kept off the bar, still reached by their keys, Search and the menus (Chemistry > Periodic Table). */
 const OFF_BAR: ToolbarItem[] = [
-  { name: 'bond-hollowWedge', title: 'Hollow wedge. Used on a hollow wedge, it reverses the wedge' },
   { name: 'element', title: 'Periodic table: choose an element, then click atoms to change them' },
 ];
 
@@ -15121,6 +15162,9 @@ const COMMANDS: Record<string, () => unknown> = {
   'attach-wavy': () => attachPointCommand('Wavy'),
   'attach-star': () => attachPointCommand('Star'),
   'attach-numbered': () => attachPointCommand('Numbered'),
+  'attach-bead': () => attachPointCommand('PolymerBead'),
+  'h-dot': () => markHCommand('dot'),
+  'h-dash': () => markHCommand('dash'),
   'attach-remove': () => attachPointCommand(null),
   'model-3d': () => void show3dModel(),
   'newman-projection': () => {
@@ -17006,6 +17050,12 @@ async function drawingPreferences(): Promise<void> {
     { name: 'charges', label: 'Charges from the + and − keys', value: editor.options.circledCharges ? 'circled' : 'plain', short: true,
       options: [{ value: 'plain', label: 'In the label' }, { value: 'circled', label: 'In a circle' }], inline: (v) => chargeSwatch(v === 'circled', doc.style),
       help: 'Charges already drawn keep their formatting; the circle tools on the Object toolbox always draw a circled charge.' },
+    { name: 'chargesClear', label: 'Move charges out of the way of bonds', type: 'checkbox', value: String(chargePrefs.clear),
+      inline: (v) => chargeClearSwatch(v === 'true', doc.style),
+      help: 'A charge that a bond would run into moves to a clear place around its atom, above it where there is room, so the bond keeps its length as the structure turns. Off: the charge stays at the top right and the bond stops short of it.' },
+    { name: 'chargesOutside', label: 'Place charges outside rings', type: 'checkbox', value: String(chargePrefs.outside),
+      inline: (v) => chargeOutsideSwatch(v === 'true', doc.style),
+      help: 'The charge of an atom in a ring of up to 8 atoms, such as the N⁺ of a pyridinium, goes outside the ring.' },
     { name: 'ionCharges', label: 'Add charges to counterions typed as text (BF₄ → BF₄⁻)', type: 'checkbox', value: String(chemText.ionCharges),
       inline: (v) => counterionSwatch(v === 'true', doc.style),
       help: 'Off: a counterion typed without its charge is still recognized as that ion and flagged until its charge is added.' },
@@ -17065,6 +17115,13 @@ async function drawingPreferences(): Promise<void> {
   editor.focalLook = focalPrefs.look;
   setFocalDefault(focalPrefs.dflt);
   editor.options.circledCharges = r.charges === 'circled';
+  if ((r.chargesClear === 'true') !== chargePrefs.clear || (r.chargesOutside === 'true') !== chargePrefs.outside) {
+    chargePrefs.clear = r.chargesClear === 'true';
+    chargePrefs.outside = r.chargesOutside === 'true';
+    doc.allDirty = true;
+    renderer.invalidate(doc);
+    editor.requestScene();
+  }
   chemText.ionCharges = r.ionCharges === 'true';
   chemText.saltGroups = r.saltGroups === 'true';
   const ends = Number(r.bondEnds);
@@ -17676,6 +17733,8 @@ function currentSettings(): Settings {
     methylStyle: editor.options.methylStyle,
     axialStyle: axialStyle.helicity ? 'PM' : 'RaSa',
     circledCharges: editor.options.circledCharges,
+    chargesClear: chargePrefs.clear,
+    chargesOutside: chargePrefs.outside,
     ionCharges: chemText.ionCharges,
     unflaggedWedges: chiralPrefs.unflagged,
     saltGroups: chemText.saltGroups,
@@ -17975,6 +18034,8 @@ function applySettings(s: Settings): void {
   editor.options.methylStyle = s.methylStyle;
   showHelicity(s.axialStyle === 'PM');
   editor.options.circledCharges = s.circledCharges;
+  chargePrefs.clear = s.chargesClear;
+  chargePrefs.outside = s.chargesOutside;
   chemText.ionCharges = s.ionCharges;
   chemText.saltGroups = s.saltGroups;
   chiralPrefs.unflagged = s.unflaggedWedges;
@@ -19817,11 +19878,18 @@ function attachPointAtom(): number | null {
   return editor.sel.atoms.size === 1 && !editor.sel.bonds.size ? [...editor.sel.atoms][0] : null;
 }
 
-/** Right-click > Attachment Point > Wavy Bond, Star, Numbered or Remove. */
-function attachPointCommand(kind: 'Wavy' | 'Star' | 'Numbered' | null): void {
+/** Right-click > Attachment Point > Wavy Bond, Star, Numbered, Polymer Bead or Remove. */
+function attachPointCommand(kind: AttachKind | null): void {
   const id = attachPointAtom();
   if (id === null) { flash('Right-click the atom that gets the attachment point (a ring carbon gets a new bond to it).'); return; }
   editor.setAttachPoint(id, kind);
+}
+
+/** Right-click > H-Dot and H-Dash. */
+function markHCommand(mark: 'dot' | 'dash'): void {
+  const id = attachPointAtom();
+  if (id === null) { flash('Select one carbon with three single bonds and one hydrogen, such as a ring-fusion carbon.'); return; }
+  editor.markH(id, mark);
 }
 
 /** Right-click > Attachment Point, with the kind the atom has ticked. */
@@ -19829,10 +19897,20 @@ function attachPointMenu(): MenuItem[] {
   const id = attachPointAtom();
   const a = id === null ? undefined : doc.atoms.get(id);
   if (!a || a.multi) return [];
-  const kind = a.attach === 'Wavy' ? 'wavy' : a.attach === 'Star' ? 'star' : a.attach ? 'numbered' : '';
+  const kind = attachKindOf(a);
   return [{ label: 'Attachment Point', items: [
-    { cmd: 'attach-wavy', label: 'Wavy Bond', checked: kind === 'wavy' }, { cmd: 'attach-star', label: 'Star', checked: kind === 'star' }, { cmd: 'attach-numbered', label: 'Numbered', checked: kind === 'numbered' },
+    { cmd: 'attach-wavy', label: 'Wavy Bond', checked: kind === 'Wavy' }, { cmd: 'attach-star', label: 'Star', checked: kind === 'Star' }, { cmd: 'attach-numbered', label: 'Numbered', checked: kind === 'Numbered' },
+    { cmd: 'attach-bead', label: 'Polymer Bead', checked: kind === 'PolymerBead' },
     ...(a.attach ? [null, { cmd: 'attach-remove', label: 'Remove Attachment Point' }] : []),
+  ] }];
+}
+
+/** Right-click > H-Dot and H-Dash, on a carbon that can show its hydrogen so. */
+function markHMenu(): MenuItem[] {
+  const id = attachPointAtom(), a = id === null ? undefined : doc.atoms.get(id);
+  if (!a || (!a.hDot && !canMarkH(doc, a.id))) return [];
+  return [{ label: 'H-Dot and H-Dash', items: [
+    { cmd: 'h-dot', label: 'H-Dot (Toward the Viewer)', checked: a.hDot === 'dot' }, { cmd: 'h-dash', label: 'H-Dash (Away from the Viewer)', checked: a.hDot === 'dash' },
   ] }];
 }
 
@@ -20154,6 +20232,7 @@ function atomMenu(): MenuItem[] {
       { cmd: 'atom-key:minus', label: 'Decrease Charge', key: key('atom minus') },
     ] },
     ...attachPointMenu(),
+    ...markHMenu(),
     null,
   ];
 }
@@ -21640,9 +21719,9 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 3: Chemistry and Drawing
   {
     id: 'drawing', group: 'Chemistry and Drawing', title: 'Structure Drawing',
-    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
+    words: 'fixed bond length angle snap increment 10 15 30 match structure straighten linear alkynes allenes pointer cursor angle length readout hints shift alt ctrl groups selecting click outline linked text focal point target diamond align largest ring methyl me ch3 alkyl isomer prefix tbu ipr charges circled out of the way of bonds outside rings pyridinium counterions ions salt bf4 nbu4 bond ends round square miter eta hapto delocalized axial chirality ra sa helicity stereochemistry wedges chiral flag racemic enantiomer warnings problems marks abbreviation tooltips atom map numbers 3d depth shading mechanism arrows reroute gap tail head intermediate check arrows',
     open: drawingPreferences,
-    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
+    reset: () => resetSettingsKeys(['fixedLength', 'fixedAngles', 'snapAngleStep', 'matchStructure', 'straightenLinear', 'cursorAids', 'groupClick', 'groupOutline', 'linkLook', 'methylStyle', 'alkylLook', 'circledCharges', 'chargesClear', 'chargesOutside', 'ionCharges', 'saltGroups', 'bondEnds', 'haptoDelocalized', 'axialStyle', 'unflaggedWedges', 'warnLook', 'groupTips', 'mapLook', 'rerouteArrows', 'arrowProducts', 'arrowStartGap', 'arrowEndGap'],
       // (the page shows only these: the depth shading colors are set in their own dialog, and the Distribute choice on its button)
       { focal: ['look', 'dflt'], depthShade: ['on'] }),
   },
