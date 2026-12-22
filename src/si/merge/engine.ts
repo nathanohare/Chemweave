@@ -20,9 +20,9 @@
 
 import { normaliseDoi } from '../../document/references';
 import { copyFloats, dumpPyJson, parsePyJson } from '../pyjson';
-import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
+import { atKey, dec, define, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, rowsText, type Items, type Kind } from './items';
 import { Tree, type Side } from './order';
-import { flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, oneText, placeOf, regOf, TREE, type Reg } from './registers';
+import { commentedOn, flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
 
 /** One register changed. */
@@ -102,7 +102,7 @@ export interface Conflict {
 /** One version of a register. */
 export interface Ver { key: string; reg: Reg; value: string | null; entry: Entry | null; ord: number; over: Ver[]; undo?: Ver; weak: boolean; origin: Ver; on?: string[]; group?: Group }
 /** `since`: from when what it deleted was gone already (by the deletion it was made in place of), or its own place. `first`: the first change it had not seen. `wins`: a row that stays deleted for everyone while what was typed in it waits. */
-interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; kind: 'folder' | 'file' | 'row' }
+interface Group { d: Deletion; entry: Entry; ord: number; since: number; of: Ver[]; with: Ver[]; contested: boolean; first: number; wins: boolean; touches: Ver[]; letGo: ReadonlySet<string>; kind: 'folder' | 'file' | 'row' }
 
 const idOf = (v: Ver): string => v.entry?.id ?? '';
 const seqOf = (e: Entry): number => Number(e.id.slice(e.id.lastIndexOf('.') + 1));
@@ -184,11 +184,14 @@ export const splitAt = (at: string): { dir: string; name: string } => { const i 
 
 /** A table as its parts' texts: `cols` and cells are "-" where it has none ("columns" missing: null). */
 export interface Grid { cols: string[]; rows: string[][]; head: string | null }
+const MOST_FILLED = 20_000;
 export function gridOf(text: string): Grid | null {
   const { holder, v } = jsonValue(text);
   if (!Array.isArray(v) || !v.every(Array.isArray)) return null;
   const rows = v as unknown[][], columns = holder.columns, own = Array.isArray(columns) ? columns : [];
-  const n = Math.max(own.length, ...rows.map((r) => r.length), 0);
+  const n = [own, ...rows].reduce((m, r) => Math.max(m, r.length), 0);
+  // (filled up, it would be many times what it is: such a table is one piece, as it is)
+  if (n * (rows.length + 1) - own.length - rows.reduce((m, r) => m + r.length, 0) > MOST_FILLED) return null;
   const fill = (l: readonly unknown[]): string[] => Array.from({ length: n }, (_, i) => (i < l.length ? oneText(l, i) : '-'));
   return { cols: fill(own), rows: rows.map(fill), head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns) };
 }
@@ -199,10 +202,11 @@ export function threadOf(text: string): { replies: string[]; resolved: string | 
   const { replies, resolved, ...rest } = v;
   return { replies: (replies as unknown[]).map((_, i) => oneText(replies as unknown[], i)), resolved: resolved ? dumpPyJson(resolved) : null, rest: Object.keys(rest).length ? dumpPyJson(rest) : null };
 }
-/** Replies go by what they say. */
+/** Replies go by who wrote them and when (or what they say, when that isn't there): one that is changed is the same one. */
 export function replyIds(replies: readonly string[]): string[] {
   const n = new Map<string, number>();
-  return replies.map((t) => { const h = hashText(t), k = n.get(h) ?? 0; n.set(h, k + 1); return k ? `${h}n${k}` : h; });
+  const name = (t: string): string => { const x = (parsePyJson(t) as unknown[])[0]; return isObj(x) && typeof x.at === 'string' && x.at ? JSON.stringify([x.by, x.at]) : t; };
+  return replies.map((t) => { const h = hashText(name(t)), k = n.get(h) ?? 0; n.set(h, k + 1); return k ? `${h}n${k}` : h; });
 }
 /** One JSON piece's registers; the ones that are places have their list as value. */
 function* piecesIn(key: string, kind: Kind, text: string): Generator<[string, string | null]> {
@@ -313,7 +317,7 @@ export class State {
     for (const d of e.deletions ?? []) {
       const of = d.of.flatMap((k) => mine.get(k) ?? []);
       if (!of.length) continue;
-      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, wins: false, touches: [], kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : 'file' };
+      const t = of[0].reg.type, g: Group = { d, entry: e, ord, since: Math.min(ord, ...of[0].over.map((o) => (o.group && o.value === null ? o.group.since : ord))), of, with: d.with.flatMap((k) => mine.get(k) ?? []), contested: false, first: Infinity, wins: false, touches: [], letGo: new Set(), kind: t === 'in' ? 'folder' : t === 'row' || t === 'col' ? 'row' : 'file' };
       for (const v of of) v.group = g;
       this.#groups.push(g);
     }
@@ -353,8 +357,19 @@ export class State {
       g.first = Math.min(Infinity, ...g.touches.map((v) => v.ord));
       // (what someone goes on to do with what they deleted, while others still have it, is part of that)
       g.wins = g.since < g.first && !g.touches.some((v) => v.key === g.of[0].key && v.ord < g.ord);
+      if (g.kind === 'row') g.letGo = this.#letGo(g);
       g.contested = g.touches.length > 0 || (!!g.d.waits && g.of.some((v) => v.over.some((o) => o.group?.contested && o.group.kind === g.kind && o.entry!.who === g.entry.who)));
     }
+  }
+  /** Who changed something in a deleted row or column, and agreed since that it goes. */
+  #letGo(g: Group): Set<string> {
+    const out = new Set<string>();
+    for (const who of new Set(g.touches.map((v) => v.entry!.who))) {
+      const id = `${g.entry.id}+${who}|${g.of[0].key}|deleted`, e = this.entries.filter((x) => x.decisions?.some((d) => d.conflict === id)).at(-1);
+      // (one that took it out for everyone says so itself)
+      if (e && !e.changes.some((c) => c.key === g.of[0].key) && e.decisions!.filter((d) => d.conflict === id).at(-1)!.choice === 'reject' && g.touches.every((v) => v.entry!.who !== who || hasSeen(e, v.entry!))) out.add(who);
+    }
+    return out;
   }
   /** Going back on resolving a thread does nothing when the field was flagged again meanwhile: its comment has no place to go back to. */
   isVoid(v: Ver): boolean {
@@ -362,6 +377,17 @@ export class State {
     if (undo?.reg.type !== 'resolved' || undo.value === null || !flagIn(undo.value)) return false;
     const at = flagOf(undo.reg.item), was = this.version(at, idOf(undo));
     return !!was && this.versions(at).some((x) => !!x.entry && !x.undo && x.value !== null && replaces(x, was) && !hasSeen(x.entry, v.entry!));
+  }
+  /** The versions of a register that waited for a decision when someone deleted what it is in, and that they did not have before them: nobody decided about those. */
+  #waitingFor(e: Entry, key: string): Ver[] {
+    const all = this.versions(key), type = all[0]?.reg.type;
+    if (all.length < 3 && !(all.length === 2 && all[0].entry) || type === 'pos' || type === 'in' || (FIRST.has(type) && type !== 'resolved') || kindAt(key) === 'quiet') return [];
+    const had = all.filter((v) => !v.entry || (v.entry !== e && hasSeen(e, v.entry) && (v.entry.who !== e.who || seqOf(v.entry) < seqOf(e)))), back = new Set<Ver>();
+    for (const v of had.slice().reverse()) if (v.undo && !back.has(v)) back.add(v.undo);
+    const heads = had.filter((v) => !v.undo && !back.has(v) && !v.weak && !had.some((x) => !x.undo && !back.has(x) && replaces(x, v)));
+    if (heads.length < 2) return [];
+    const says = (v: Ver): string | null => (type === 'resolved' && v.value !== null ? flagIn(v.value) : v.value), shown = heads.filter((v) => v.entry?.who === e.who).at(-1) ?? heads[0];
+    return heads.filter((v) => v.entry && v.value !== null && v.entry.who !== e.who && says(v) !== says(shown));
   }
   /** What was changed in what a deletion was of by who had not seen it (or `also` did: had it all the same). */
   #touching(g: Group, also: (e: Entry) => boolean = () => false): Ver[] {
@@ -372,7 +398,7 @@ export class State {
     const unseen = (e: Entry | null): boolean => apart(e, g.entry) || apart(e, again) || (!!e && also(e));
     // (taking back that something was taken out puts it there, as typing it does)
     const puts = (v: Ver): boolean => !!v.undo && !v.undo.undo && v.undo.value === null && v.undo.entry !== g.entry && v.reg.type !== 'in';
-    const look = (key: string, which: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && unseen(v.entry) && (v.undo ? puts(v) && v.undo.over.some((o) => o.value !== null && which(o)) : which(v))) out.add(v); };
+    const look = (key: string, which: (v: Ver) => boolean = () => true): void => { for (const v of this.versions(key)) if (v.entry && unseen(v.entry) && (v.undo ? puts(v) && v.undo.over.some((o) => o.value !== null && which(o)) : which(v))) out.add(v); if (!g.d.decided) for (const v of this.#waitingFor(g.entry, key)) if (which(v)) out.add(v); };
     for (const v of g.with) if (v.reg.type !== 'pos') look(v.key, (x) => x.value !== null);
     if (g.kind === 'folder') {
       for (const id of ids) for (const key of this.owned(id)) {
@@ -383,6 +409,8 @@ export class State {
         else look(key);
       }
       for (const id of ids) for (const v of this.#inside.get(id) ?? []) if (unseen(v.entry)) out.add(v);
+      // (a comment on it, or an answer to one)
+      for (const key of this.owned('')) { const on = commentedOn(key); if (on && ids.has(on) && regOf(key)!.type !== 'pos') look(key, (v) => v.value !== null); }
     } else for (const v of g.of) {
       const { reg } = v, f = this.file(reg.file)!, p = f.parts.get(reg.item) ?? {};
       if (g.kind === 'row') {
@@ -438,7 +466,7 @@ function together(values: readonly string[]): { text: string; clash: number[] } 
     let differs = false;
     for (const [k, x] of Object.entries(o)) {
       if (k === 'id') continue;
-      if (!Object.prototype.hasOwnProperty.call(out, k) || out[k] === '') out[k] = x;
+      if (!Object.prototype.hasOwnProperty.call(out, k) || out[k] === '') define(out, k, x);
       else if (x !== '' && stable(k === 'doi' ? normaliseDoi(String(x)).toLowerCase() : x) !== stable(k === 'doi' ? normaliseDoi(String(out[k])).toLowerCase() : out[k])) differs = true;
     }
     if (differs) clash.push(i + 1);
@@ -488,7 +516,7 @@ export class View {
       if (!g.contested) continue;
       if (g.kind === 'row') {
         // (the first of the two stays; the one who made the other has theirs)
-        const mine = who !== null && (g.entry.who === who ? 'gone' : g.touches.some((v) => v.entry!.who === who) ? 'there' : null);
+        const mine = who !== null && (g.entry.who === who ? 'gone' : !g.letGo.has(who) && g.touches.some((v) => v.entry!.who === who) ? 'there' : null);
         if (mine ? mine === 'there' : !g.wins) this.#leave(g.of);
         continue;
       }
@@ -717,7 +745,7 @@ export class View {
       if (item === TREE) {
         const build = (up: string): unknown[] => (lists.get(`tree/${up}`) ?? []).filter((id) => this.where(id) === 'live').map((id) => {
           const own = this.val(`${id}@node`), node: Record<string, unknown> = { id }, kids = build(id);
-          if (own) { const x = parsePyJson(own) as Record<string, unknown>; Object.assign(node, x); copyFloats(x, node); }
+          if (own) { const x = parsePyJson(own) as Record<string, unknown>; for (const [k, y] of Object.entries(x)) define(node, k, y); copyFloats(x, node); }
           if (kids.length) node.children = kids;
           return node;
         });
@@ -770,7 +798,7 @@ export class View {
       const o: Record<string, unknown> = { replies: listFrom(this.there(p.reply).map((k) => this.val(k)!)) };
       const resolved = this.val(`${item}@resolved`), rest = this.val(`${item}@rest`);
       if (resolved) o.resolved = parsePyJson(resolved);
-      if (rest) { const x = parsePyJson(rest) as object; Object.assign(o, x); copyFloats(x, o); }
+      if (rest) { const x = parsePyJson(rest) as object; for (const [k, y] of Object.entries(x)) define(o, k, y); copyFloats(x, o); }
       return { kind: 'thread', value: jsonText({}, name, o) };
     }
     const g = this.grid(item, p), head = this.val(`${item}@cols`);
@@ -928,7 +956,7 @@ function conflictsOf(s: State): Conflict[] {
       const c = { id: `${g.entry.id}|${d.key}|deleted`, kind: 'part' as const, key: d.reg.item, part: d.reg.part };
       // (everyone who changed it has their own)
       const theirs = new Map(g.touches.map((v) => [v.entry!.who, v]));
-      if (wins) for (const [who, v] of theirs) { const text = lineText(s.view(who), d.reg); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
+      if (wins) for (const [who, v] of theirs) { if (g.letGo.has(who)) continue; const text = lineText(s.view(who), d.reg); push({ ...c, id: `${g.entry.id}+${who}|${d.key}|deleted`, ...origin(v), base: text, other: text, accept: [stay], reject: [put(d)] }, v.ord); }
       else push({ ...c, ...origin(d), base: lineText(all, d.reg), other: null, accept: [put(d)], reject: [stay] }, g.ord);
       continue;
     }

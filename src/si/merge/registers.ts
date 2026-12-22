@@ -16,8 +16,8 @@
 // Paragraphs, rows, columns and entries without an ID get one when they are first saved, and
 // keep it: which one is which is never worked out again from what they say.
 
-import { atKey, enc, fileKeyOf, hashOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
-import { parseAnchor } from '../flag-threads';
+import { atKey, dec, enc, fileKeyOf, hashOf, isContent, isListId, isPiece, jsonValue, ownerOf, pathOf, type Items, type Kind } from './items';
+import { compoundAnchor, parseAnchor } from '../flag-threads';
 import { isFloat, markFloat, dumpPyJson, parsePyJson } from '../pyjson';
 
 export const TREE = ':project.json#/section_tree';
@@ -99,6 +99,18 @@ export const isByRow = (item: string): boolean => item.endsWith(':section.json#/
 export function flagOf(thread: string): string {
   const a = pathOf(thread)[1], at = parseAnchor(a);
   return at?.kind === 'compound' ? `${at.id}:compound.json#/flags/${enc(at.field)}` : `:chemweave-flags.json#/notes/${enc(a)}`;
+}
+
+/** The thread a comment has once someone answers it (null: not a comment). */
+export function threadOn(flag: string): string | null {
+  const field = /^([^:]+):compound\.json#\/flags\/([^/@]+)$/.exec(flag), own = /^:chemweave-flags\.json#\/notes\/([^/@]+)$/.exec(flag);
+  return field || own ? `${THREADS}${own ? own[1] : enc(compoundAnchor(field![1], dec(field![2])))}` : null;
+}
+const THREADS = ':chemweave-flags.json#/threads/';
+/** The folder that a comment, or anything in its thread, is on (null: none of those). */
+export function commentedOn(key: string): string | null {
+  if (!/^:chemweave-flags\.json#\/(threads|notes)\//.test(key)) return null;
+  return parseAnchor(pathOf(regOf(key)?.item ?? key)[1])?.id ?? null;
 }
 
 /** Where a folder is: the folder's own parent ("" for the project), the path in it, and the list it is in. */

@@ -21,6 +21,7 @@
 import { differences, newState, State, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put } from './engine';
 import { HISTORY_DIR, HISTORY_FILE, hashOf, isPiece, itemsOf, jsonValue, type Blobs, type BlobValue, type Files, type Item, type Items, type Kind } from './items';
 import { lostIn, unreadable } from './check';
+import { missingAfter } from './inputs';
 import { changesOf, decisionOn, type DecisionDraft, type Draft } from './record';
 import { hashText, isObj, isValue, regOf, type Reg } from './registers';
 
@@ -159,6 +160,10 @@ export function mergeChecked(a: History, b: History, blobs: Blobs, who: string |
   for (const e of [...a.state.entries, ...b.state.entries]) { const x = have.get(e.id); if (!x || (x !== e && contentOf(x) !== contentOf(e))) lost.push(e.id); }
   lost.push(...lostIn(h.state, who), ...unreadable(h.state.items, blobs));
   if (who !== null) lost.push(...unreadable(h.state.view(who).items, blobs));
+  // (each copy as it went in, against what everyone has, and against what this person has)
+  const { conflicts } = h.state;
+  for (const x of waitingFiles(h.state)) if (!blobs.has(x)) lost.push(x);
+  for (const [x, w] of [[a, null], [b, null], ...(who === null ? [] : [[a, who] as const])] as const) lost.push(...missingAfter(h.state, x.state.view(w).items, new Set(x.state.entries.map((e) => e.id)), h.state.view(w).items, conflicts));
   if (lost.length) throw new LostError([...new Set(lost)]);
   return h;
 }
@@ -175,6 +180,13 @@ const hashesIn = (value: string | null | undefined): BlobValue => (value?.starts
 const isFile = (key: string): boolean => key.endsWith('@file');
 const blobsIn = (items: Items): Set<string> => new Set([...items.values()].flatMap((it) => (it.kind === 'blob' ? hashesIn(it.value).map(([, h]) => h) : [])));
 
+/** The files that wait in a conflict. */
+function waitingFiles(s: State): Set<string> {
+  const out = new Set<string>(), all = s.view(null);
+  for (const key of s.regs()) if (isFile(key) && s.versions(key).length > 1) { const heads = all.heads(key); if (heads.length > 1) for (const v of heads) for (const [, h] of hashesIn(v.value)) out.add(h); }
+  for (const c of s.conflicts) if (c.state === 'open') for (const [key, entry] of [...c.accept, ...c.reject]) if (isFile(key) && entry !== null) for (const [, h] of hashesIn(s.version(key, entry)?.value)) out.add(h);
+  return out;
+}
 /**
  * The files the history needs that the project written with it doesn't hold: replaced ones up to
  * KEEP_MOST, and whatever their size all that wait in a conflict. `who`: that project is this
@@ -185,8 +197,7 @@ export function keptFiles(s: State, who: string | null = null): Set<string> {
   const small = (v: string | null): void => { for (const [, h, size] of hashesIn(v)) if (size <= KEEP_MOST) out.add(h); };
   for (const it of s.start.values()) if (it.kind === 'blob') small(it.value);
   for (const e of s.entries) { for (const c of e.changes) if (isFile(c.key)) small(c.after); for (const [, , kind, to] of e.exact ?? []) if (kind === 'blob') small(to); }
-  for (const key of s.regs()) if (isFile(key) && s.versions(key).length > 1) { const heads = all.heads(key); if (heads.length > 1) for (const v of heads) for (const [, h] of hashesIn(v.value)) out.add(h); }
-  for (const c of s.conflicts) if (c.state === 'open') for (const [key, entry] of [...c.accept, ...c.reject]) if (isFile(key) && entry !== null) for (const [, h] of hashesIn(s.version(key, entry)?.value)) out.add(h);
+  for (const h of waitingFiles(s)) out.add(h);
   for (const h of blobsIn(s.view(who).items)) out.delete(h);
   return out;
 }
@@ -268,10 +279,17 @@ export function readEntry(v: unknown): Entry | null {
   if (v.n < 1 || v.n > Object.values(v.saw).reduce<number>((n, x) => n + (x as number), seqOf(v.id))) return null;
   const changes = v.changes.map(readChange), keys = new Set(changes.map((c) => c?.key));
   if (changes.some((c) => !c) || keys.size !== changes.length) return null;
+  // (nothing was replaced, taken back or picked that its author had not seen)
+  const saw = v.saw as Record<string, number>, own = seqOf(v.id), who = v.who;
+  const isSeen = (id: string | null | undefined): boolean => { if (!id) return true; const w = id.slice(0, Math.max(0, id.lastIndexOf('.'))), n = seqOf(id); return w === who ? n < own : Object.hasOwn(saw, w) && n <= saw[w]; };
+  if (changes.some((c) => ![...c!.over, c!.undo, c!.origin].every(isSeen))) return null;
   const isDeletion = (d: unknown): d is Deletion => isObj(d) && areTexts(d.of) && areTexts(d.with) && areTexts(d.ids) && [d.decided, d.waits].every((o) => isOptional(o, (x) => x === true)) && d.of.length > 0 && [...d.of, ...d.with].every((k) => keys.has(k))
     && !!WHOLES[regOf(d.of[0])!.type] && d.of.every((k) => WHOLES[regOf(k)!.type] === WHOLES[regOf((d.of as string[])[0])!.type]);
   const isExact = (x: unknown): boolean => Array.isArray(x) && isText(x[0]) && isOrNull(x[1]) && isKind(x[2]) && isOrNull(x[3]) && readable(x[2], x[3]) && isPiece(x[0], x[2], [x[3]]);
   if (!isOptional(v.deletions, (l) => Array.isArray(l) && l.every(isDeletion)) || !isOptional(v.exact, (l) => Array.isArray(l) && l.every(isExact)) || !isOptional(v.decisions, (l) => Array.isArray(l) && l.every(isDecision)) || !isOptional(v.restored, isText)) return null;
+  // (each thing once)
+  const deleted = (v.deletions ?? []) as Deletion[], of = deleted.flatMap((d) => d.of);
+  if (new Set(of).size !== of.length || deleted.some((d) => new Set(d.with).size !== d.with.length)) return null;
   return { ...v, by: isText(v.by) ? v.by : '', at: isText(v.at) ? v.at : '' } as unknown as Entry;
 }
 
@@ -311,6 +329,9 @@ export function openHistory(files: Files, who = ''): OpenedHistory {
   if (contentHash(start) !== v.id) return damaged();
   const entries = (v.entries as unknown[]).map(readEntry);
   if (entries.some((e) => !e) || new Set(entries.map((e) => e!.id)).size !== entries.length) return damaged();
+  // (the places entries got in the shared project, those without one last)
+  const places = (v.ranks as unknown[]).map((n) => (n === null ? Infinity : n));
+  if (places.length !== entries.length || places.some((n, i) => (n !== Infinity && !isCount(n)) || (i > 0 && (n as number) < (places[i - 1] as number)))) return damaged();
   entries.forEach((e, i) => { const n = (v.ranks as unknown[])[i]; if (isCount(n)) ranks.set(e!.id, n); });
   const history: History = { id: v.id, state: newState(start), ranks: new Map() };
   // (what can't be put together is damaged too, whatever it is)

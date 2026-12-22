@@ -128,6 +128,8 @@ export function isPiece(key: string, kind: Kind, values: readonly (string | null
     const i = v.indexOf(':'), up = v.slice(0, i), rel = v.slice(i + 1);
     return i >= 0 && up !== id && (!up || /^[sck]-[0-9A-Za-z]+$/.test(up)) && isContent(rel) && ENTITY.exec(nameOf(rel))?.[1] === id;
   });
+  // (a JSON file's pieces, and only those, are after a "#")
+  if (key.includes('#') === (kind === 'text' || kind === 'blob')) return false;
   const file = fileKeyOf(key).slice(id.length + 1);
   if (!key.includes(':') || !isContent(decPath(file))) return false;
   return kind !== 'blob' || values.every((v) => v === null || (JSON.parse(v) as BlobValue).every(([name]) => !name.includes('/') && isContent(name) && isNamed(name, nameOf(decPath(file)))));
@@ -189,7 +191,8 @@ export function jsonText(holder: object, key: string, v: unknown): string {
   copyFloats(holder, one);
   return dumpPyJson(one);
 }
-const define = (o: object, k: string, v: unknown): void => { Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true }); };
+/** Give an object a field, whatever it is called ("__proto__" too). */
+export const define = (o: object, k: string, v: unknown): void => { Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true }); };
 /** The value kept in an item's text (jsonText), and what held it. */
 export function jsonValue(text: string): { holder: Json; key: string; v: unknown } {
   const holder = parsePyJson(text) as Json;

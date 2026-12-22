@@ -427,12 +427,14 @@ describe('rare orders of doing and going back', () => {
     expect(undo(a, opened - 1 - a.h.state.entries.length).stuck).not.toEqual([]);
     expect(read(a.files, C).flags.yield.comment).toBe('ONE');
   });
-  it('nothing is asked about an answer in a thread that someone deleted knowing it', () => {
+  it('an answer that waits still waits when the thread is deleted again, until someone decides', () => {
     const [a, b, s] = team('a', 'b', 's');
     reply('first')(a); a.save(); sync(s, a, b);
     reply('second')(b); b.save(); noThread(a); s.get(b).get(a); a.get(s);
     expect(kinds(s)).toHaveLength(1);
     reply('anew')(a); a.save(); noThread(a); sync(s, a, b);
+    expect([holds(s, 'second'), kinds(s).includes('deleted')]).toEqual([true, true]);
+    s.decide(s.open.find((c) => c.kind === 'deleted')!, 'accept');
     expect([s.open, replies(shared(s)), lostIn(s.h.state)]).toEqual([[], [], []]);
   });
   it('restoring a version without the comments, that a colleague answered since', () => {
