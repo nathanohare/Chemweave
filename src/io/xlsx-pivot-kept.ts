@@ -8,7 +8,7 @@ import { kid, kids, onOff, type Package, type PackageReader } from './ooxml';
 import { pivotLostText } from './picture-note';
 import { PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import type { Sheet, Workbook } from '../sheet/workbook';
-import { parseRange, rangeName } from '../sheet/refs';
+import { parseRange, rangeName, type Range } from '../sheet/refs';
 import { nameTarget } from '../sheet/names';
 import { sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { pivotPrint, sourceOf, type KeptPivot, type KeptPivotCache, type PivotTable } from '../sheet/pivot';
@@ -45,6 +45,10 @@ function madeInExcel(cache: Element): Set<number> {
 function shownFields(t: Element): Set<number> {
   const shown = new Set<number>();
   kids(kid(t, 'pivotFields'), 'pivotField').forEach((f, i) => { if (f.getAttribute('axis')) shown.add(i); });
+  // (a file may name them only in the lists of what each axis shows)
+  for (const [list, item, at] of [['rowFields', 'field', 'x'], ['colFields', 'field', 'x'], ['pageFields', 'pageField', 'fld']]) {
+    for (const f of kids(kid(t, list), item)) shown.add(Number(f.getAttribute(at)));
+  }
   for (const d of kids(kid(t, 'dataFields'), 'dataField')) shown.add(Number(d.getAttribute('fld')));
   return shown;
 }
@@ -57,7 +61,8 @@ export function keepPivot(pkg: PackageReader, table: Document, cache: Document, 
   let kept = caches.get(cachePath);
   if (!kept) {
     kept = {
-      xml: pkg.text(cachePath) ?? bare(cache),
+      // (as it was read, not its text: a DOCTYPE in it, and what that declares, stays out of the saved file)
+      xml: bare(cache),
       links: [...pkg.rels(cachePath)].filter(([, r]) => r.external).map(([id, r]) => ({ id, type: r.type, target: r.target })),
     };
     caches.set(cachePath, kept);
@@ -86,17 +91,25 @@ export function keepFile(pkg: PackageReader, pt: PivotTable, file: KeptPivot, ca
   const part = [...caches].find(([, c]) => c === file.cache)?.[0];
   if (part && file.cache.records === undefined) {
     const records = [...pkg.rels(part).values()].find((r) => r.type === PIVOT_REL.records && !r.external)?.target;
-    const text = records ? pkg.text(records) : null;
-    if (text) file.cache.records = text;
+    // (records that can't be read are left out: Excel makes them again from the source)
+    let read: Document | null = null;
+    try { read = records ? pkg.xml(records) : null; } catch { /* damaged */ }
+    if (read) file.cache.records = HEAD + bare(read);
   }
   const L = pt.last;
-  pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: { rows: L.r2 - L.r1 + 1, cols: L.c2 - L.c1 + 1 } } : {}), toJSON: asPrint };
+  pt.file = { ...file, print: pivotPrint(pt), ...(L ? { size: reportSize(pt, L) } : {}), toJSON: asPrint };
 }
 
-/** Were rows or columns deleted from inside a kept PivotTable's report? Its parts still lay out the ones that are gone. */
-function reportCut(pt: PivotTable, file: KeptPivot): boolean {
+/** How big a report is, and how far into it the PivotTable's own corner is (below its filters). */
+const reportSize = (pt: PivotTable, L: Range): NonNullable<KeptPivot['size']> =>
+  ({ rows: L.r2 - L.r1 + 1, cols: L.c2 - L.c1 + 1, down: pt.at.row - L.r1, right: pt.at.col - L.c1 });
+
+/** Were rows or columns deleted from inside a kept PivotTable's report, or put in there? Its parts still lay out the report as it was. */
+export function reportCut(pt: PivotTable, file: KeptPivot): boolean {
   const L = pt.last, was = file.size;
-  return !!L && !!was && (L.r2 - L.r1 + 1 < was.rows || L.c2 - L.c1 + 1 < was.cols);
+  if (!L || !was) return false;
+  const now = reportSize(pt, L);
+  return now.rows !== was.rows || now.cols !== was.cols || now.down !== was.down || now.right !== was.right;
 }
 
 /** Must a PivotTable just read keep its parts: does it have fields Excel made, or can't it be laid out here from its source as it is? */
@@ -186,12 +199,27 @@ export function writeKeptPivot(
   return entry ? { cache: entry } : {};
 }
 
+/** A name no sheet has, for the sheet of records that are gone (31 characters at most, as Excel's). */
+function goneSheet(wb: Workbook, was: string): string {
+  for (let n = 1; ; n++) {
+    const end = n === 1 ? ' (deleted)' : ` (deleted ${n})`;
+    const name = was.slice(0, 31 - end.length) + end;
+    if (!wb.sheetNamed(name)) return name;
+  }
+}
+
 /** Say where the records are now, when cells, a sheet or a table were moved or renamed here since. */
 function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, ws: Element | null): void {
   if (!ws || pt.source === file.source || ws.getAttributeNS(RNS, 'id')) return;
   const text = pt.source.trim().replace(/^=/, '');
   const at = sourceRange(wb, pt.source, s);
-  if (typeof at === 'string') return;
+  if (typeof at === 'string') {
+    // the records are gone: their old place is not named, where another sheet of that name, or the
+    // cells there now, would be taken for them
+    const was = ws.getAttribute('sheet');
+    if (ws.getAttribute('ref') && was) ws.setAttribute('sheet', goneSheet(wb, was));
+    return;
+  }
   if (nameTarget(text)) {
     ws.removeAttribute('name');
     ws.setAttribute('ref', rangeName(at.range));
@@ -204,4 +232,4 @@ function followSource(wb: Workbook, s: Sheet, pt: PivotTable, file: KeptPivot, w
 
 /** Said when a PivotTable can't be saved as one. */
 export const pivotLostNote = (pt: PivotTable): string =>
-  pivotLostText(pt.name, pt.file && reportCut(pt, pt.file) ? 'has had rows or columns deleted from its report' : "couldn't be laid out from its source");
+  pivotLostText(pt.name, pt.file && reportCut(pt, pt.file) ? 'has had rows or columns inserted in or deleted from its report' : "couldn't be laid out from its source");

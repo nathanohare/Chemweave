@@ -97,8 +97,8 @@ export interface KeptPivot {
   /** Its source and place as read. */
   source: string;
   at: { row: number; col: number };
-  /** How big its report was when it was read. */
-  size?: { rows: number; cols: number };
+  /** How big its report was when it was read, and how far its corner is into it. */
+  size?: { rows: number; cols: number; down: number; right: number };
   /** The file's number formats and differential formats its XML points at by number. */
   numFmts: Record<string, string>;
   dxfs: Record<string, string>;
@@ -164,12 +164,20 @@ export function sourceOf(block: Value[][]): PivotSource | string {
   const head = block[0] ?? [];
   if (!head.length) return 'Select a table of records with a header row.';
   const fields: string[] = [];
+  const taken = new Set<string>(), nextOf = new Map<string, number>();
   for (let i = 0; i < head.length; i++) {
     const h = head[i];
     if (h === null || h === '') return 'The PivotTable field name is not valid: every column of the source needs a heading in its first row.';
     let name = itemText(h);
     // repeated headings are told apart as Excel does (Yield, Yield2)
-    if (fields.includes(name)) { let n = 2; while (fields.includes(`${name}${n}`)) n++; name = `${name}${n}`; }
+    if (taken.has(name)) {
+      const base = name;
+      let n = nextOf.get(base) ?? 2;
+      while (taken.has(`${base}${n}`)) n++;
+      nextOf.set(base, n + 1);
+      name = `${base}${n}`;
+    }
+    taken.add(name);
     fields.push(name);
   }
   if (block.length < 2) return 'The source needs at least one record below its header row.';

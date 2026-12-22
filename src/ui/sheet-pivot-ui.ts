@@ -15,7 +15,7 @@ import { MAX_ROWS, MAX_COLS, rangeName } from '../sheet/refs';
 import { readRef, newChartId, type Chart } from '../sheet/chart';
 import type { Value } from '../sheet/values';
 import {
-  type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource,
+  type PivotTable, type PivotFn, type ShowAs, type PivotLayout, type PivotValueField, type PivotSource, type PivotReport,
   filePivot,
   PIVOT_FN_LABELS, SHOW_AS_LABELS, hiddenItems, newPivotId, newPivotName, valueCaption, fieldItems, detailRecords, pivotChartSeries,
 } from '../sheet/pivot';
@@ -208,9 +208,9 @@ export class SheetPivots {
   // ---------------------------------------------------------------- PivotCharts
 
   /** A PivotChart of a report, beside it (inside an edit). */
-  private addChart(s: Sheet, pt: PivotTable): Chart | null {
+  private addChart(s: Sheet, pt: PivotTable, laid?: PivotReport): Chart | null {
     const kept = s.pivots.find((p) => p.id === pt.id) ?? pt;
-    const rep = reportOf(this.wb, s, kept);
+    const rep = laid ?? reportOf(this.wb, s, kept);
     const series = typeof rep === 'string' ? [] : pivotChartSeries(rep, kept.at, s.name, kept);
     const R = kept.last ?? { r1: kept.at.row, c1: kept.at.col, r2: kept.at.row, c2: kept.at.col + 2 };
     const chart: Chart = {
@@ -227,7 +227,7 @@ export class SheetPivots {
     const rep = reportOf(this.wb, s, pt);
     if (typeof rep === 'string') { this.host.flash(rep, 6000); return; }
     this.view.commitEdit();
-    this.wb.edit('Insert PivotChart', () => this.addChart(s, pt), this.view.place());
+    this.wb.edit('Insert PivotChart', () => this.addChart(s, pt, rep), this.view.place());
     this.view.refresh();
     this.host.flash('The PivotChart follows the PivotTable: change the fields, or refresh, and it changes too.');
   }
@@ -448,7 +448,8 @@ export class SheetPivots {
     items.push(null);
     if (area === 'values') items.push(['Value Field Settings…', () => void this.valueSettings(i)]);
     else {
-      items.push(['Filter Items…', () => void this.filterItems(field, src)]);
+      // (a field Excel made, with no column here, has no items to list)
+      if (src.fields.includes(field)) items.push(['Filter Items…', () => void this.filterItems(field, src)]);
       items.push(['Sort A to Z', () => this.change(`Sort ${field}`, (p) => ({ ...p, descending: (p.descending ?? []).filter((f) => f !== field) }))]);
       items.push(['Sort Z to A', () => this.change(`Sort ${field}`, (p) => ({ ...p, descending: [...(p.descending ?? []).filter((f) => f !== field), field] }))]);
     }
@@ -545,7 +546,9 @@ export class SheetPivots {
       const at = sourceRange(this.wb, text, c.sheet);
       if (typeof at === 'string') return at;
       const source = readRef(this.wb, text, c.sheet) ? sourceText(at.sheet, at.range) : text;
-      const next = { ...c.pt, source };
+      const next: PivotTable = { ...c.pt, source };
+      // (other records: laid out from them here, as Excel's parts hold the old ones)
+      if (next.file && source !== c.pt.source) next.file = { ...next.file, print: '' };
       const recs = readSource(this.wb, next, c.sheet);
       if (typeof recs === 'string') return recs;
       // fields that went away leave the report

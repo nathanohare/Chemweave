@@ -58,9 +58,11 @@ import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/ta
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
-import { keepPivot, needsFile, keepFile, writeKeptPivot, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
+import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
 import { linkedName, dataTableXml, readDataTable, pivotParts, readPivot, samePivot, pivotCacheItems, PIVOT_CT, PIVOT_REL } from './xlsx-pivot';
 import { type DataTable, seenDataTableId, newDataTableId } from '../sheet/what-if';
+import { nameTarget } from '../sheet/names';
+import { sourceRange } from '../sheet/pivot-sheet';
 import { type PivotTable, type KeptPivot, type KeptPivotCache, filePivot, seenPivotId, newPivotId } from '../sheet/pivot';
 import { PICTURE_LOST_NOTE } from './picture-note';
 import { Persons, isGuid, notesParts, readNotes, shownNotes, validationsXml, readValidations, NOTES_CT, NOTES_REL } from './xlsx-notes';
@@ -1520,12 +1522,21 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     for (const pt of standIn ? [] : s.pivots) {
       // one with fields Excel made, or that can't be laid out here: its parts as Excel's file had them, or a word that it is gone
       const file = filePivot(pt);
+      const noteEnd = (name: string, end: number) => { (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[name] = end; };
       const asKept = () => {
         const written = file && pt.last ? writeKeptPivot(pkg, book, s, pt, file, path, pivotNo + 1, keptCaches, { numFmt: (code) => styles.numberFormat(code), dxf: (el) => styles.keptDxf(el) }) : null;
-        if (written) { pivotNo++; if (written.cache) pivotCaches.push(written.cache); }
-        return !!written;
+        if (!written) return false;
+        pivotNo++;
+        if (written.cache) pivotCaches.push(written.cache);
+        // (where its records were written to end, so a source made shorter in Excel stays so)
+        const at = nameTarget(pt.source.trim().replace(/^=/, '')) ? sourceRange(book, pt.source, s) : '';
+        if (typeof at !== 'string') noteEnd(pt.name, at.range.r2);
+        return true;
       };
       if (file?.made && asKept()) continue;
+      // (its report no longer as its parts lay it out: laid out from its source it would be another
+      // report, without the fields Excel made, and over cells that aren't its own)
+      if (file?.made && reportCut(pt, file)) { if (opts.notes) opts.notes.push(pivotLostNote(pt)); continue; }
       const parts = pivotParts(book, s, pt, pivotNo + 1);
       if (!parts) {
         if (!file?.made && asKept()) continue;
@@ -1534,7 +1545,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
       }
       pivotNo++;
       // (by name in an object of its own: a PivotTable may be named __proto__)
-      if (parts.sourceEnd !== undefined) (ms.pivotEnds ??= Object.create(null) as Record<string, number>)[pt.name] = parts.sourceEnd;
+      if (parts.sourceEnd !== undefined) noteEnd(pt.name, parts.sourceEnd);
       const cachePath = `xl/pivotCache/pivotCacheDefinition${pivotNo}.xml`, tablePath = `xl/pivotTables/pivotTable${pivotNo}.xml`;
       const recordsRid = pkg.relate(cachePath, PIVOT_REL.records, `pivotCacheRecords${pivotNo}.xml`);
       pkg.add(cachePath, HEAD + parts.cache(recordsRid), PIVOT_CT.cache);
@@ -2849,7 +2860,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           // cells both say are the report's: a location bigger than the report laid out here (a file
           // saved before a refresh, or a damaged one) does not take in cells beside it, which a refresh
           // asks about before covering and Clear All would take away without asking
-          const kept = { ...mine, last: sharedReport(got.last, mine.last) };
+          // (parts of Excel's file come only from the file's own parts, never from our copy)
+          const { file: _ours, ...said } = mine;
+          const kept: PivotTable = { ...said, last: sharedReport(got.last, mine.last) };
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);

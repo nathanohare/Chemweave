@@ -8,7 +8,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { reportOf, writePivot, removePivot } from '../src/sheet/pivot-sheet';
-import { filePivot } from '../src/sheet/pivot';
+import { filePivot, sourceOf } from '../src/sheet/pivot';
 import { SheetPivots } from '../src/ui/sheet-pivot-ui';
 import { pictureNoteOf } from '../src/workspace';
 import { PackageReader } from '../src/io/ooxml';
@@ -289,7 +289,7 @@ describe('reviews of the kept PivotTables', () => {
       const { p, notes } = await save(book);
       expect(p[T1]).toBeUndefined();
       expect(p[C1]).toBeUndefined();
-      expect(notes.join()).toMatch(/PivotTable1.*rows or columns deleted/);
+      expect(notes.join()).toMatch(/PivotTable1.*rows or columns inserted in or deleted from its report/);
       book.undo();
       expect((await save(book)).p[C1]).toContain('groupBy="months"');
     }
@@ -313,5 +313,102 @@ describe('reviews of the kept PivotTables', () => {
     expect(own.book.sheets[1].pivots[0].file).toBeUndefined();
     expect(text.mock.calls.filter(([p]) => /pivotCacheRecords/.test(p))).toEqual([]);
     text.mockRestore();
+  });
+
+  // (outside review of #1403)
+  const unusedMade = () => plainTable();
+  it('a report with rows deleted or put in is not written over other cells, also when it shows no field Excel made', async () => {
+    for (const how of ['delete', 'insert', 'insert col'] as const) for (const table of [tableXml(), unusedMade()]) {
+      const { book } = await readXlsx(await excelFile([table]));
+      const s = book.sheets[1];
+      book.edit('t', () => { if (how === 'delete') s.deleteRows(3, 1); else if (how === 'insert') s.insertRows(4, 1); else s.insertCols(1, 1); });
+      const { p, notes } = await save(book);
+      expect([how, p[T1]]).toEqual([how, undefined]);
+      expect(notes.join()).toMatch(/PivotTable1.*inserted in or deleted from/);
+      expect((await readXlsx(zip(p))).book.sheets[1].pivots).toEqual([]);
+    }
+  });
+
+  it('whose records\' sheet was deleted is never tied to a new sheet of that name', async () => {
+    const { book } = await readXlsx(await excelFile());
+    book.edit('t', () => { book.removeSheet(book.sheets[0]); });
+    book.edit('t', () => { book.addSheet('Data'); });
+    const { p } = await save(book);
+    expect(dom(p[C1]).querySelector('worksheetSource')!.getAttribute('sheet')).toBe('Data (deleted)');
+    const again = await readXlsx(zip(p));
+    const back = again.book.sheets.find((s) => s.name === 'Report')!.pivots[0];
+    expect(back.source).toContain('Data (deleted)');
+    expect((await save(again.book)).p[C1]).toContain('Data (deleted)');
+  });
+
+  it('a source made shorter in Excel after a save here stays short', async () => {
+    const { book } = await readXlsx(await excelFile());
+    const { p } = await save(book);
+    p[C1] = p[C1].replace('A1:B4', 'A1:B3');
+    const again = await readXlsx(zip(p));
+    expect(again.book.sheets[1].pivots[0].source).toMatch(/\$B\$3$/);
+    expect((await save(again.book)).p[C1]).toContain('ref="A1:B3"');
+  });
+
+  it('parts only our own copy names are not trusted', async () => {
+    const wb = new Workbook(['Data', 'Report']);
+    wb.edit('t', () => {
+      [['Solvent', 'Yield'], ['THF', '50'], ['DMF', '60']].forEach((row, r) => row.forEach((input, c) => wb.sheets[0].setCell(r, c, { input })));
+    });
+    wb.edit('t', () => {
+      writePivot(wb.sheets[1], { id: 'p1', name: 'Own', source: '=Data!$A$1:$B$3', at: { row: 2, col: 0 }, rows: ['Solvent'], cols: [], filters: [], values: [{ field: 'Yield', fn: 'sum' }], hidden: {}, layout: 'compact', subtotals: false, grandRows: true, grandCols: true });
+    });
+    const p = partsOf(await writeXlsx(wb, opts));
+    const k = Object.keys(p).find((x) => /("|&quot;)pivots\1:\[\{/.test(p[x]))!;
+    expect(k).toBeTruthy();
+    p[k] = p[k].replace(/("|&quot;)pivots\1:\[\{/, (m, q: string) => `${m}"file":{"print":"x","cache":{"xml":"","links":null}},`.replaceAll('"', q));
+    const { book } = await readXlsx(zip(p));
+    expect(book.sheets[1].pivots[0].name).toBe('Own');
+    expect(book.sheets[1].pivots[0].file).toBeUndefined();
+  });
+
+  it('damaged records are left out, and a DOCTYPE does not reach the saved file', async () => {
+    const f = partsOf(await excelFile());
+    f['xl/pivotCache/pivotCacheRecords1.xml'] = RECORDS.slice(0, -30);
+    const cut = await save((await readXlsx(zip(f))).book);
+    expect(cut.p['xl/pivotCache/pivotCacheRecords1.xml']).toBeUndefined();
+    expect(cut.p[C1]).not.toMatch(/r:id=/);
+    const g = partsOf(await excelFile());
+    const dtd = '<!DOCTYPE pivotCacheDefinition [<!ATTLIST worksheetSource name CDATA "Other">]>';
+    for (const x of ['xl/pivotCache/pivotCacheRecords1.xml', 'xl/pivotCache/pivotCacheDefinition1.xml']) g[x] = g[x].replace(HEAD, HEAD + dtd);
+    const { p } = await save((await readXlsx(zip(g))).book);
+    expect(p['xl/pivotCache/pivotCacheRecords1.xml']).toContain('<n v="50"/>');
+    expect(p['xl/pivotCache/pivotCacheRecords1.xml'] + p[C1]).not.toMatch(/DOCTYPE|Other/);
+  });
+
+  it('fields named only by the lists of each axis count as shown', async () => {
+    const { book } = await readXlsx(await excelFile([tableXml().replaceAll(' axis="axisRow"', '')]));
+    expect(filePivot(book.sheets[1].pivots[0])?.grouped).toBe(true);
+  });
+
+  it('many headings alike are told apart quickly, as before', () => {
+    const src = sourceOf([[...Array<string>(20000).fill('Yield'), 'Yield2', 'Yield'], Array<number>(20002).fill(1)]);
+    if (typeof src === 'string') throw new Error(src);
+    expect([src.fields[0], src.fields[1], src.fields[19999], src.fields[20000], src.fields[20001]]).toEqual(['Yield', 'Yield2', 'Yield20000', 'Yield21000', 'Yield20001']);
+    expect(new Set(src.fields).size).toBe(20002);
+  });
+
+  it('Change Data Source on grouped numbers lays the report out from the new records', async () => {
+    const fields = '<cacheFields count="2"><cacheField name="Date" numFmtId="0"><sharedItems/></cacheField><cacheField name="Yield" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" count="3"><n v="50"/><n v="60"/><n v="70"/></sharedItems>'
+      + '<fieldGroup base="1"><rangePr startNum="50" endNum="70" groupInterval="20"/><groupItems count="3"><s v="&lt;50"/><s v="50-70"/><s v="&gt;70"/></groupItems></fieldGroup></cacheField></cacheFields>';
+    const table = tableXml().replace(/<pivotFields[\s\S]*<\/colItems>/, '<pivotFields count="2"><pivotField dataField="1" showAll="0"/><pivotField axis="axisRow" showAll="0"><items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items></pivotField></pivotFields><rowFields count="1"><field x="1"/></rowFields>').replace('fld="3"', 'fld="0"');
+    const { book } = await readXlsx(await excelFile([table], cacheXml(SOURCE, fields)));
+    expect(filePivot(book.sheets[1].pivots[0])?.grouped).toBe(true);
+    const { ui } = commands(book);
+    HTMLDialogElement.prototype.show = function show() { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function close() { this.removeAttribute('open'); };
+    ui.changeSource();
+    const box = [...document.querySelectorAll<HTMLInputElement>('input')].at(-1)!;
+    box.value = 'Data!A1:B3';
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Update Source')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    const pt = book.sheets[1].pivots[0];
+    expect([pt.source.replace(/^=/, ''), pt.file]).toEqual(['Data!$A$1:$B$3', undefined]);
+    expect(book.sheets[1].value(3, 0)).toBe('50');
   });
 });
