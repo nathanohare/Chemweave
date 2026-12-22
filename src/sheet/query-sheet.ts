@@ -52,6 +52,9 @@ export function resultRange(at: { row: number; col: number }, t: QTable, added =
 
 const headKey = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().toLowerCase() : '');
 
+/** A column's header in a table: in its header row, or kept with the table when that row was deleted. */
+const headAt = (s: Sheet, t: TableDef, c: number): string => headKey(t.header ? s.value(t.range.r1, c) : t.columns?.[c - t.range.c1]?.name);
+
 /**
  * The columns of a query's table that were added by hand, which a refresh keeps: those whose
  * header isn't one of the query's columns (the ones it loaded last, and the new results'). A new
@@ -68,7 +71,7 @@ export function addedColumns(s: Sheet, own: TableDef, t: QTable, q: Query): { co
   const out: { col: number; after: string }[] = [];
   let after = '';
   for (let c = O.c1; c <= O.c2; c++) {
-    const h = headKey(s.value(O.r1, c));
+    const h = headAt(s, own, c);
     // a query column: one it loaded last, or (an older file that can't say) any in the new results; when it
     // knows what it loaded, a header new to the results over a column made by hand is the hand's
     if (fresh.has(h) && h && (!loaded || loaded.has(h))) { after = h; continue; }
@@ -217,7 +220,7 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   const totals = totalsRow !== null ? s.copy({ r1: totalsRow, c1: own!.range.c1, r2: totalsRow, c2: own!.range.c2 }) : null;
   // the old table's headers, read before the header row is written over
   const oldHeads = new Map<number, string>();
-  if (own) for (let c = own.range.c1; c <= own.range.c2; c++) oldHeads.set(c, headKey(s.value(own.range.r1, c)));
+  if (own) for (let c = own.range.c1; c <= own.range.c2; c++) oldHeads.set(c, headAt(s, own, c));
   // the records' last row (the row before the totals row)
   const dataEnd = own?.totals ? R.r2 - 1 : R.r2;
   let errors = 0;
@@ -360,9 +363,11 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
   }
   let table: TableDef;
   if (own) {
-    table = { ...own, range: R };
+    // (the results come with their headers: a table whose header row was deleted has one again)
+    table = { ...own, range: R, header: true };
     s.setTables(s.tables.map((x) => (x.id === own.id ? table : x)));
     if (s.filter && sameRange(s.filter.range, own.range)) s.setFilter({ range: R, conditions: {} });
+    else if (!s.filter && !own.header && !own.noFilter) s.setFilter({ range: R, conditions: {} });
   } else {
     const name = tableNameFor(q.name, tableNames(s.wb));
     table = { ...newTable(R, s.tables, DEFAULT_TABLE_STYLE, true), name };

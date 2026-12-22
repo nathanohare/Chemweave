@@ -35,7 +35,7 @@ import { MolProps, molIdentity } from './properties';
 import { dateToEdit, formatValue } from './numfmt';
 import { MAX_COLS, MAX_ROWS, Range, cellName, colOf, keyOf, normRange, rowOf, inRange, rangesOverlap, rangeName, parseRange, rangeMinus, sameRange } from './refs';
 import { CondFormat, CellLook, workOutLooks, emptyCellLook, marksEmptyCellsPastUse, type CfHost } from './conditional';
-import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
+import { TableDef, tableColumnNames, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
@@ -2591,7 +2591,8 @@ export class Sheet {
     const headless = new Map<number, string[]>();
     if (axis === 'row' && count < 0) for (const t of this.tables) {
       if (!t.header || t.range.r1 < at || t.range.r1 >= at - count) continue;
-      headless.set(t.id, Array.from({ length: t.range.c2 - t.range.c1 + 1 }, (_, i) => this.shownText(t.range.r1, t.range.c1 + i)));
+      const names = Array.from({ length: t.range.c2 - t.range.c1 + 1 }, (_, i) => this.shownText(t.range.r1, t.range.c1 + i));
+      headless.set(t.id, tableColumnNames(names));
     }
     const F0 = this.filter?.range;
     const filteredTable = !!F0 && this.tables.some((t) => headless.has(t.id) && t.range.r1 === F0.r1 && rangesOverlap(t.range, F0));
@@ -2672,7 +2673,17 @@ export class Sheet {
         const calc = (n: string) => t.columns?.find((x) => x.name.toLowerCase() === n.toLowerCase())?.calc;
         return { header: false, columns: names.map((name) => { const c = calc(name); return c ? { name, calc: c } : { name }; }) };
       };
-      const ts = this.tables.map((t) => ({ ...t, ...(totalsGone(t) ? { totals: false } : {}), ...headerGone(t), range: moveRange(t.range)! })).filter((t) => t.range);
+      // (a table without a header row keeps its names by place: they go with their columns, and new columns have none yet)
+      const named = (t: TableDef): Partial<TableDef> => {
+        if (axis === 'row' || t.header || !t.columns?.length) return {};
+        const { c1, c2 } = t.range, list = Array.from({ length: c2 - c1 + 1 }, (_, i) => t.columns![i] ?? { name: '' });
+        if (count < 0) return { columns: list.filter((_, i) => c1 + i < at || c1 + i >= at - count) };
+        if (at <= c1 || at > c2) return {};
+        const fresh = Array.from({ length: count }, () => ({ name: '' })), all = [...list.slice(0, at - c1), ...fresh, ...list.slice(at - c1)];
+        const names = tableColumnNames(all.map((x) => x.name));
+        return { columns: all.map((x, i) => ({ ...x, name: names[i] })) };
+      };
+      const ts = this.tables.map((t) => ({ ...t, ...named(t), ...(totalsGone(t) ? { totals: false } : {}), ...headerGone(t), range: moveRange(t.range)! })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
     }
     if (this.validations.length) {

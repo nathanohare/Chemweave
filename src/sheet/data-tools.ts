@@ -859,7 +859,7 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       if (op && (o.what === 'formulas' || o.what === 'values')) style = old?.style;
       // (text from another program has no look of its own: the cell keeps its own, with the format a unit suggests)
-      if (foreignLook && o.what !== 'formulas-numfmt' && o.what !== 'values-numfmt') style = foreignStyle;
+      if (foreignLook) style = foreignStyle;
       const keepStructure = from?.structure && !op ? from.structure : undefined;
       const link = o.what === 'all' || o.what === 'no-borders' ? from?.link : old?.link;
       // Paste Special ▸ All keeps what a cell is: its rich text and Compound card when its text is

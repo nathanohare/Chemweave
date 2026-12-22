@@ -766,6 +766,10 @@ export class SheetMode {
           box.checked = !!table()?.totals;
         }
         else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
+        else if (opt === 'header') {
+          this.formatting.addHeaderRow(t);
+          box.checked = !!table()?.header;
+        }
         else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
         this.view.focus();
       });

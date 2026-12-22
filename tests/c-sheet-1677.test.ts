@@ -10,6 +10,9 @@ import { Workbook, type CellBlock } from '../src/sheet/workbook';
 import { pasteSpecial } from '../src/sheet/data-tools';
 import { parsePasted } from '../src/sheet/csv';
 import { newTable } from '../src/sheet/table-styles';
+import { writeResult } from '../src/sheet/query-sheet';
+import type { Query } from '../src/sheet/query';
+import { readXlsx, writeXlsx } from '../src/io/xlsx';
 import { textRun } from '../src/sheet/text-run';
 
 /** The boxes the grid filled and clipped to. */
@@ -78,6 +81,9 @@ describe('pasting', () => {
     expect(s.styleAt(1, 2)?.wrap).toBeUndefined();
     wb.edit('Paste', () => { pasteSpecial(s, { row: 3, col: 1 }, text, { what: 'values' }); });
     expect(s.styleAt(3, 1)?.wrap).toBe(true);
+    wb.edit('Paste', () => { pasteSpecial(s, { row: 5, col: 1 }, text, { what: 'values-numfmt' }); });
+    expect(s.styleAt(5, 1)).toEqual({ fill: '#ffff00', wrap: true });
+    wb.undo();
     wb.undo();
     expect(s.styleAt(3, 1)?.wrap).toBeUndefined();
   });
@@ -98,6 +104,65 @@ describe('deleting a table\'s header row', () => {
     wb.undo();
     expect(s.tables[0].header).toBe(true);
     expect(s.filter).not.toBeNull();
+  });
+
+  it('the names stay with their columns, and are saved', async () => {
+    const { wb, s } = book([['Compound', 'MW', 'mp'], ['water', '18', '0'], ['ethanol', '46', '-114']]);
+    wb.edit('Table', () => s.setTables([{ ...newTable(block(0, 0, 2, 2), []), columns: [{ name: 'mp', calc: '<calculatedColumnFormula>1+1</calculatedColumnFormula>' }] }]));
+    wb.edit('Delete Rows', () => s.deleteRows(0, 1));
+    wb.edit('Delete Columns', () => s.deleteCols(0, 1));
+    expect(s.tables[0].columns).toEqual([{ name: 'MW' }, { name: 'mp', calc: '<calculatedColumnFormula>1+1</calculatedColumnFormula>' }]);
+    wb.edit('Insert Columns', () => s.insertCols(1, 1));
+    expect(s.tables[0].columns!.map((x) => x.name)).toEqual(['MW', 'Column2', 'mp']);
+    const back = (await readXlsx(await writeXlsx(wb, { structure: async () => null } as never))).book.sheet;
+    expect(back.tables[0]).toMatchObject({ header: false, range: block(0, 0, 1, 2) });
+    expect(back.tables[0].columns!.map((x) => x.name)).toEqual(['MW', 'Column2', 'mp']);
+    expect(back.value(0, 0)).toBe(18);
+  });
+
+  it('Header Row ticked again puts the names back over the records', () => {
+    const r = rig(), s = r.wb.sheet, view = r.priv.view;
+    const box = document.querySelector<HTMLInputElement>('[data-table-opt="header"]')!;
+    const tick = () => { view.select(block(1, 0)); box.checked = true; box.dispatchEvent(new Event('change')); };
+    const make = (top: string) => {
+      r.wb.edit('Typing', () => { s.setInput(0, 0, top); TABLE.forEach((row, i) => row.forEach((t, c) => s.setInput(i + 1, c, t))); s.setTables([newTable(block(1, 0, 3, 1), [])]); });
+      r.wb.edit('Delete Rows', () => s.deleteRows(1, 1));
+    };
+    // the row above is in use: a row is made
+    make('Title');
+    tick();
+    expect(s.tables[0]).toMatchObject({ header: true, range: block(1, 0, 3, 1) });
+    expect([0, 1, 2, 3].map((n) => s.shownText(n, 0))).toEqual(['Title', 'Compound', 'water', 'ethanol']);
+    expect(s.filter?.range).toEqual(block(1, 0, 3, 1));
+    r.wb.undo();
+    expect(s.tables[0]).toMatchObject({ header: false, range: block(1, 0, 2, 1) });
+    // but not through cells beside the table
+    r.wb.edit('Typing', () => s.setInput(2, 5, 'beside'));
+    tick();
+    expect(box.checked).toBe(false);
+    expect(r.flashes.at(-1)).toContain('no room');
+    // the row above is free: the names go there, and nothing moves
+    r.wb.edit('Clear', () => s.setInput(0, 0, ''));
+    tick();
+    expect(s.tables[0]).toMatchObject({ header: true, range: block(0, 0, 2, 1) });
+    expect([0, 1, 2].map((n) => s.shownText(n, 0))).toEqual(['Compound', 'water', 'ethanol']);
+    expect(s.shownText(2, 5)).toBe('beside');
+  });
+
+  it('refreshing its query brings the header row back', () => {
+    const { wb, s } = book([]);
+    const q = { id: 1, name: 'Data', source: { kind: 'text', file: 'data.csv' }, steps: [] } as unknown as Query;
+    const result = { cols: ['Compound', 'MW'], types: ['text', 'number'], rows: [['water', 18], ['ethanol', 46]] } as Parameters<typeof writeResult>[2];
+    const { table } = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, result, null, q))!;
+    q.loaded = result.cols;
+    wb.edit('Delete Rows', () => s.deleteRows(0, 1));
+    const own = s.tables.find((t) => t.id === table.id)!;
+    expect(own.header).toBe(false);
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, result, own, q));
+    expect(s.tables[0]).toMatchObject({ header: true, range: block(0, 0, 2, 1) });
+    expect(s.filter?.range).toEqual(block(0, 0, 2, 1));
+    expect(s.shownText(0, 1)).toBe('MW');
+    expect(s.shownText(1, 1)).toBe('18');
   });
 
   it('leaves the header row on when only records are deleted', () => {
@@ -150,6 +215,13 @@ describe('the grid', () => {
     const h = view.autoHeights(s);
     expect(h.get(4)).toBeLessThan(30); // one line
     expect(h.get(5)).toBeGreaterThan(40);
+    // (a cell with the look on its own, a formatted row, and one with neither)
+    r.wb.edit('Format', () => { s.patchStyle(block(0, 2, 1_048_575, 2), { wrap: undefined }); s.patchStyle(block(5, 2), { wrap: true }); });
+    expect(view.autoHeights(s).get(5)).toBe(h.get(5));
+    r.wb.edit('Format', () => { s.patchStyle(block(5, 2), { wrap: undefined }); });
+    expect(view.autoHeights(s).has(5)).toBe(false);
+    r.wb.edit('Format', () => s.patchStyle(block(5, 0, 5, 16_383), { wrap: true }));
+    expect(view.autoHeights(s).get(5)).toBe(h.get(5));
     // (and while the column's border is dragged)
     view.startAutoDrag(s, 2);
     expect(view.autoHeights(s).get(5)).toBe(h.get(5));

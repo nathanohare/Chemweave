@@ -14,11 +14,11 @@ import { formatValue, generalFitting, turnedNumber } from '../sheet/numfmt';
 import { readTyped, isError, CellError, percentEntry } from '../sheet/values';
 import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type RunLook, type TextRun, type ToggleLook, looksOf, lookPieces, runsOf, runsForInput, looksForInput, sameRuns } from '../sheet/rich-text';
+import { freeForText } from '../sheet/text-run';
 import { RichInput } from './rich-input';
 
 /** Keys that format the selected text while typing in a cell. */
 const TYPING_KEYS: Record<string, ToggleLook> = { b: 'bold', i: 'italic', u: 'underline', 2: 'bold', 3: 'italic', 4: 'underline', 5: 'strike' };
-import { freeForText } from '../sheet/text-run';
 import { clearOfChartsOn, DEFAULT_COL_W, DEFAULT_ROW_H, STRUCTURE_SCALE, STRUCTURE_PAD, MAX_AUTO_ROW, structureHeight, structurePlace } from '../sheet/layout';
 import { formulaRefs, normalizeFormula, shiftFormula } from '../sheet/formula';
 import { Chart, chartData } from '../sheet/chart';
@@ -181,9 +181,10 @@ interface PageGrid {
 const PAGE_GAP = 18;
 
 /** A part of the grid on the screen: where it is, the sheet position at its corner, the cells it shows, and the rows and columns that belong in it. */
+type Region = { x: number; y: number; w: number; h: number; ox: number; oy: number; r1: number; r2: number; c1: number; c2: number; rlo: number; rhi: number; clo: number; chi: number };
+
 /** What a cell holds that its row's height is fitted to. */
 type Measured = { structure?: Structure; input?: string; runs?: { size?: number }[] };
-type Region = { x: number; y: number; w: number; h: number; ox: number; oy: number; r1: number; r2: number; c1: number; c2: number; rlo: number; rhi: number; clo: number; chi: number };
 
 type Drag =
   | { kind: 'select'; pointer: number }
@@ -606,8 +607,23 @@ export class SheetView {
 
   /** Every cell with something to fit its row to: those filled in, and those an array's values spilled into. */
   private *filledCells(s: Sheet): Iterable<[number, Measured]> {
-    yield* s.cells;
-    for (const k of s.spillOwner.keys()) yield [k, { input: '=' }];
+    const spilled = s.spillOwner;
+    for (const x of s.cells) yield spilled.has(x[0]) && !x[1].input && !x[1].structure ? [x[0], { input: '=' }] : x;
+    if (!spilled.size) return;
+    // (an array can fill a million cells: only where a column's, row's or block's look could need a taller row)
+    const tall = (st: CellStyle | undefined) => !!st && (!!st.wrap || !!st.rotate || (st.size ?? 0) > CELL_SIZE);
+    const everywhere = tall(s.wb.normalStyle), rows = [...s.rowStyles].filter(([, st]) => tall(st)).map(([r]) => r);
+    const blocks = s.rangeStyles.filter((b) => tall(b.style)).map((b) => b.range);
+    for (const sp of s.spills.values()) {
+      for (let c = sp.c1; c <= sp.c2; c++) {
+        const all = everywhere || tall(s.colStyles.get(c)) || tall(s.colDefs.get(c)?.style);
+        const spans: [number, number][] = all ? [[sp.r1, sp.r2]] : [
+          ...rows.filter((r) => r >= sp.r1 && r <= sp.r2).map((r): [number, number] => [r, r]),
+          ...blocks.filter((b) => c >= b.c1 && c <= b.c2).map((b): [number, number] => [Math.max(b.r1, sp.r1), Math.min(b.r2, sp.r2)]),
+        ];
+        for (const [r1, r2] of spans) for (let r = r1; r <= r2; r++) { const k = keyOf(r, c); if (spilled.has(k) && !s.cells.has(k)) yield [k, { input: '=' }]; }
+      }
+    }
   }
 
   /** The height a row needs for its structures and wrapped text (null: the standard height). */
@@ -1055,7 +1071,7 @@ export class SheetView {
 
   /** The column of the cell whose text shows at `x` in this cell: its own, or for an empty one that of a text to its left too long for its cell (as drawText runs it on). */
   private spilledFrom(row: number, col: number, x: number): number {
-    const s = this.sheet!, empty = (c: number) => { const v = s.values.get(keyOf(row, c)); return (v === undefined || v === null || v === '') && !s.cell(row, c)?.structure && !s.mergeAt(row, c); };
+    const s = this.sheet!, empty = (c: number) => freeForText(s, row, c);
     let c = col;
     // (a hidden column shows none of its text)
     while (c > 0 && col - c < 60 && (empty(c) || (c !== col && s.hiddenCols.has(c)))) c--; // bounded: 60 columns, as far as a text runs on
