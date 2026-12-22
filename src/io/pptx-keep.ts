@@ -351,6 +351,10 @@ function withColumns(bp: string, c: Pick<Caption, 'cols' | 'colGap' | 'wrap'>, e
   return bp.replace(/^<a:bodyPr\b([^>]*?)(\/?)>/, (_, at: string, end: string) => `<a:bodyPr${at.replace(/\s(?:numCol|spcCol)="[^"]*"/g, '')}${cols}${end}>`);
 }
 
+/** Whether a kept frame's numbers are ones a slide can have (a damaged tag may hold anything): its text's place, and its width and height, none for a box with none. */
+const placed = (k: FrameKept): boolean => [k.x, k.y].every(onSlide) && [k.wrap, k.boxH].every((v) => v === null || v === undefined || onSlide(v));
+const onSlide = (v: unknown): boolean => typeof v === 'number' && Math.abs(v) < 1e5;
+
 /**
  * Where a text box's kept frame (keptFrame) was on the slide when read, in points, and where its
  * text was then (`tx`, `ty`: the frame moves with the text, frameNow); null without one.
@@ -359,7 +363,7 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   if (!pbox) return null;
   let k: FrameKept;
   try { k = JSON.parse(pbox) as FrameKept; } catch { return null; }
-  if (!k || typeof k.xf !== 'string') return null;
+  if (!k || typeof k.xf !== 'string' || !placed(k)) return null;
   const m = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"/.exec(canonicalXfrm(k.xf));
   if (!m) return null;
   const [x, y, w, h] = m.slice(1).map((v) => Number(v) / 12700);
@@ -417,7 +421,7 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   let k: FrameKept;
   try { k = JSON.parse(c.pbox) as FrameKept; } catch { return null; }
   // (a damaged tag's frame, that can't be written back as it is: placed afresh)
-  if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !Number.isFinite(k.x) || !Number.isFinite(k.y)) return null;
+  if (!k || !fits(k.xf, { names: XFRM }) || !fits(k.bp, { names: BODY_PR }) || !k.xf || !k.bp || !placed(k)) return null;
   // (a placeholder's frame only for the same placeholder: pasted as a text box, or the other way, it is placed afresh)
   if ((c.ph ?? null) !== (k.ph ?? null)) return null;
   if ((c.fit ?? null) !== k.fit || (c.dir ?? null) !== k.dir || !near(c.rot, k.rot)) return null;

@@ -623,7 +623,7 @@ describe('writers: converters that throw at once (not only reject) never abort a
     const warned: string[] = [];
     const out = await writeDocx(docWith({ 1: { kind: 'picture', src, w: 40, h: 20, px: { w: 40, h: 20 }, fx: { sharpen: 0.5 } } as never }), { ...deps, svgToPng: sync, bakePicture: async () => PNG, warn: (w: string) => warned.push(w) } as never);
     expect(Object.values((await readDocx(out)).doc.objects).filter((o) => o.kind === 'picture')).toHaveLength(1);
-    expect(warned).toEqual([]);
+    expect(warned).toEqual(['A picture was saved with its sharpening or background removal worked in, without its original.']);
   });
   describe('PowerPoint', () => {
     const write = (doc: Doc, opts: Partial<PptxOptions>) => {

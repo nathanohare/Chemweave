@@ -798,6 +798,8 @@ class Reader {
       const hex = some(() => (v.localName === 'sysClr' ? systemColorHex(v) : v.getAttribute('val') ?? '000000'), USUAL_COLORS[c.localName] ?? '000000');
       colors[c.localName] = hex;
     }
+    // (none at all, a theme whose colors could not be read: Office's own, so what is filled with one is still filled)
+    if (!Object.keys(colors).length) Object.assign(colors, USUAL_COLORS);
     const font = (which: string) => some(() => kid(kid(el, 'fontScheme'), which, 'latin')?.getAttribute('typeface') || 'Arial', 'Arial');
     return { theme: { colors, major: font('majorFont'), minor: font('minorFont') }, fills: some(() => kid(el, 'fmtScheme'), null), path, clrMap };
   }
@@ -899,7 +901,7 @@ class Reader {
     // (settings that can't be read are the usual ones; the footer, numbers, date and logo still come in)
     const look = this.orElse(MASTER_WARNING, () => this.masterLook(), () => ({}));
     for (const [k, v] of Object.entries(look)) if (v !== undefined) (m as unknown as Record<string, unknown>)[k] = v;
-    const bg = this.background(this.master);
+    const bg = this.orElse(MASTER_WARNING, () => this.background(this.master), () => null);
     if (bg && !isPlain(bg)) m.fill = bg;
     // numbers, footer and date: as the slides show them
     let numbers = false, date: Element | null = null;
@@ -1060,7 +1062,7 @@ class Reader {
     // a file saved here: its layouts are ours, in order, each with the artwork marked as its own
     const rels = this.r.rels(this.master.path);
     const parts = kids(kid(this.master.doc.documentElement, 'sldLayoutIdLst'), 'sldLayoutId').map((x) => rels.get(rAttr(x, 'id') ?? '')?.target);
-    deckLayouts(this.masterOut).forEach((def, i) => {
+    deckLayouts(this.masterOut).forEach((def, i) => this.orElse(ART_LOST_WARNING, () => {
       const part = this.part(parts[i] ?? null);
       if (!part) return;
       const hide = /^(0|false)$/.test(part.doc.documentElement.getAttribute('showMasterSp') ?? '');
@@ -1068,7 +1070,7 @@ class Reader {
       const layer = this.artLayer(this.artShapes(part, only(ids.layouts?.[def.id])), clrMap ?? undefined);
       if (!layer && !hide && !clrMap) return;
       art.layouts = { ...art.layouts, [def.id]: { ...(layer ?? { contents: emptyContents(), xml: [], rels: [] }), ...(hide ? { hideMaster: true } : {}), ...(clrMap ? { clrMap } : {}) } };
-    });
+    }, () => undefined));
   }
 
   /** Our layout for each PowerPoint layout the slides use (by its part). */
@@ -2561,6 +2563,8 @@ class Reader {
     if (tags[TAG.zoom]) {
       try { const z = JSON.parse(tags[TAG.zoom]); if (z && typeof z === 'object' && z.zoom) zoom = { ...(z.zoom.back ? { back: true } : {}), ...(typeof z.zoom.to === 'string' ? { to: z.zoom.to } : {}), ...(z.zoom.summary ? { summary: true } : {}) }; } catch { /* a plain link */ }
     } else if (this.zoomBack !== null && click) zoom = { ...(this.zoomBack ? { back: true } : {}), ...(this.zoomSummary ? { summary: true } : {}) };
+    // (the thin light gray line round every zoom, PowerPoint's own and ours, is not a border of the picture's)
+    if (zoom && look?.line === 0.25 && look.lineColor?.toLowerCase() === '#d3d3d3') { delete look.line; delete look.lineColor; }
     const alt = kid(el, 'nvPicPr', 'cNvPr')?.getAttribute('descr')?.trim();
     const at = inBox(box, img.inset);
     // a crystal structure: drawn again from its data, at the size it has on the slide
@@ -4485,9 +4489,9 @@ export interface ArtIds { theme?: boolean; master?: number[]; layouts?: Record<s
 /** What a file saved here wrote as the master's fonts, sizes and colors (PowerPoint's changes to them win when it is read). */
 export interface MasterPrint { titleFont?: string; bodyFont?: string; titleSize?: number; bodySize?: number; titleBold?: boolean; titleColor?: string; textColor?: string; background?: string }
 
-/** PowerPoint's usual color map: light backgrounds, dark text. */
 /** Office's standard theme colors, for one of a theme's that can't be read. */
 const USUAL_COLORS: Record<string, string> = { dk1: '000000', lt1: 'FFFFFF', dk2: '44546A', lt2: 'E7E6E6', accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47', hlink: '0563C1', folHlink: '954F72' };
+/** PowerPoint's usual color map: light backgrounds, dark text. */
 const USUAL_CLRMAP: Record<string, string> = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2', accent1: 'accent1', accent2: 'accent2', accent3: 'accent3', accent4: 'accent4', accent5: 'accent5', accent6: 'accent6', hlink: 'hlink', folHlink: 'folHlink' };
 const sameMap = (a: Record<string, string>, b: Record<string, string>) => Object.keys({ ...a, ...b }).every((k) => (a[k] ?? k) === (b[k] ?? k));
 

@@ -67,7 +67,7 @@ import {
   BIB_MARK, CHART_NAME, CITE_FIELD, SI_FIELD, CONT_MARK, HEAD_MARK, DOCX_CT, W14_FX, W14_NS, W15_NS, W16CID_NS, W16CEX_NS, w14Look, w14Parts, DOCX_REL, DRAWING_NAME, FORMULA_STYLE, MODEL_NS, MC_NS, M_NS, PIC_NS, TABLE_MARK, W_NS, WORD_HIGHLIGHTS, WP_NS, WPS_NS, WPG_NS, twips, toWordDate, type DocxModel,
 } from './docx-base';
 import { minOf, maxOf } from './min-max';
-import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { OBJECT_LOST_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE, PICTURE_WORKED_IN_NOTE } from './picture-note';
 import { placeholderPicture, placeholderPng } from './picture-placeholder';
 import { stackOrder } from '../document/arrange';
 
@@ -2047,6 +2047,7 @@ class DocxWriter {
         // (the original beside it is a plain copy of the SVG; without one it goes in as worked in, not left out)
         const plain = this.deps.svgToPng ? await this.svgPng(bytes, size, 300 / 72, false) : null;
         if (plain) layer = this.media(main, plain, 'png');
+        else this.deps.warn?.(PICTURE_WORKED_IN_NOTE);
       } else if (ext === 'svg') {
         // Word shows the SVG; older versions the PNG beside it
         if (!this.deps.svgToPng) { this.deps.warn?.(PICTURE_LOST_NOTE); return ''; }

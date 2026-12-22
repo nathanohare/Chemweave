@@ -119,6 +119,13 @@ describe('a layout, master or theme that can\'t be read', () => {
     }
   });
 
+  it('a theme whose colors can\'t be read at all has Office\'s usual ones', () => {
+    const files = unzipSync(deck({ slide: box(3, 'Themed', '<a:solidFill><a:schemeClr val="accent2"/></a:solidFill>') }));
+    files['ppt/theme/theme1.xml'] = strToU8(strFromU8(files['ppt/theme/theme1.xml']).replace(/<a:clrScheme.*<\/a:clrScheme>/s, ''));
+    // (Office's 2013 to 2022 theme: accent 2 is ED7D31)
+    expect(JSON.stringify(readPptx(zipSync(files)).slides[0].contents.shapes).toLowerCase()).toContain('ed7d31');
+  });
+
   it('a master whose title style can\'t be read still has the footer the slides show', () => {
     const footer = '<p:sp><p:nvSpPr><p:cNvPr id="8" name="Footer"/><p:cNvSpPr/><p:nvPr><p:ph type="ftr"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example Lab</a:t></a:r></a:p></p:txBody></p:sp>';
     const bytes = deck({ slide: slide + footer });
@@ -265,6 +272,15 @@ describe('zooms and pictures drawn from an SVG', () => {
     }
   });
 
+  it('a zoom with no border of its own comes back with none', async () => {
+    const d = Deck.design(new Doc(), { w: 720, h: 405 });
+    const [a, b] = [new Doc(), new Doc()];
+    a.bulk(() => a.addShape({ ...pic, name: 'Line\nbreak', link: '#slide=2', zoom: { back: true } }));
+    const got = readPptx(await writePptx({ size: d.size, master: d.master, slides: [a, b].map((doc, i) => ({ id: i + 1, doc, layout: 'blank', notes: '' })) }, opts)).slides[0].contents.shapes[0];
+    expect(got.look?.line).toBeUndefined();
+    expect(got.name).toBe('Line\nbreak');
+  });
+
   it('an SVG picture with its sharpening worked in is saved though it can\'t be drawn as a PNG', async () => {
     const doc = new Doc();
     const d = Deck.design(new Doc(), { w: 720, h: 405 });
@@ -322,8 +338,8 @@ describe('text settings kept in Chemweave\'s own tags, damaged', () => {
     }
     const frame = { x: 40, y: 40, wrap: null, boxH: null, fit: null, dir: null, rot: null };
     const xfrm = '<a:xfrm><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></a:xfrm>';
-    for (const at of [{ x: 'a' }, { y: undefined }]) {
-      expect(await saved((c) => { c.pbox = JSON.stringify({ ...frame, xf: xfrm, bp: '<a:bodyPr/>', ...at }); }), JSON.stringify(at)).not.toContain('NaN');
+    for (const at of [{ x: 'a' }, { y: undefined }, { wrap: 'a' }, { boxH: 'a' }, { x: 1e300 }]) {
+      expect(await saved((c) => { c.wrap = 100; c.boxH = 50; c.pbox = JSON.stringify({ ...frame, xf: xfrm, bp: '<a:bodyPr/>', ...at }); }), JSON.stringify(at)).not.toMatch(/NaN|e\+|Infinity/);
     }
     for (const k of [{ xf: '<a:xfrm', bp: '<a:bodyPr/>' }, { xf: xfrm, bp: '<a:bodyPr>' }, { xf: xfrm }, null]) {
       expect(ok(await saved((c) => { c.pbox = JSON.stringify(k && { ...frame, ...k }); })), JSON.stringify(k)).toBe(true);

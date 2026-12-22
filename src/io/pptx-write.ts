@@ -704,7 +704,7 @@ export const rotAttr = (deg: number | undefined): string => (deg ? ` rot="${Math
 /** A design shape's or picture's flips, as a:xfrm's flipH and flipV. */
 export const flipAttrs = (s: { flipH?: boolean; flipV?: boolean } | undefined): string => `${s?.flipH ? ' flipH="1"' : ''}${s?.flipV ? ' flipV="1"' : ''}`;
 /** A shape's name and whether it is hidden, as PowerPoint's Selection Pane shows them (cNvPr attributes after the id). */
-const nameAttrs = (name: string, hidden?: boolean): string => ` name="${xml(name)}"${hidden ? ' hidden="1"' : ''}`;
+const nameAttrs = (name: string, hidden?: boolean): string => ` name="${xmlAttr(name)}"${hidden ? ' hidden="1"' : ''}`;
 export const xfrm = (r: Rect, extra = '') => `<a:xfrm${extra}><a:off x="${emu(r.x1)}" y="${emu(r.y1)}"/><a:ext cx="${Math.max(0, emu(r.x2 - r.x1))}" cy="${Math.max(0, emu(r.y2 - r.y1))}"/></a:xfrm>`;
 const GROUP = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
 
@@ -2542,13 +2542,13 @@ function decorXml(sh: DecorShape, id: number): string {
   return `<p:sp>${nv('Rectangle')}<p:spPr>${xfrm(sh)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${ln}</p:spPr></p:sp>`;
 }
 
-/** A picture's turn and whether it is hidden (Selection Pane). */
 /** A picture as `picXml` writes it: its media's relationships, its tags' and its settings. */
 interface PicParts { blip: string; svg: string | null; crop: Shape['crop'] | null; tags: string | null; look?: PictureLook; descr?: string; fx?: PictureFx; more: PicMore }
 
 /** A zoom's picture (zoomPicture). */
 interface ZoomPicture { fill: string; around: string; descr: string; tags: string; old: (id: number, name: string, rel: string) => string }
 
+/** A picture's turn and whether it is hidden (Selection Pane). */
 interface PicMore { rot?: number; flipH?: boolean; flipV?: boolean; hidden?: boolean; /** The picture placeholder it is in (its p:ph). */ ph?: string; /** What a click on it does (its a:hlinkClick). */ click?: string }
 
 /** A picture's crop (a:srcRect), none when it isn't cropped. */
