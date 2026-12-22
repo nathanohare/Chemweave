@@ -1459,6 +1459,15 @@ html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [d
 .ribbon button:hover { border-color: var(--line); background: var(--accent-soft); }
 .ribbon button.rb-big { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 2px; min-width: 46px; padding: 3px 4px; line-height: 1.15; }
 .rb-icon { display: block; font-size: 21px; line-height: 26px; height: 26px; color: var(--accent); }
+/* the Draw tab's Ink group: colors, then thickness and transparency, one under the other */
+.ribbon .rb-row.ink-options { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 2px; }
+.ink-swatches { display: flex; align-items: center; justify-content: space-between; gap: 3px; height: 20px; }
+.ribbon button.ink-swatch { width: 18px; min-width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; }
+.ribbon button.ink-swatch:is([aria-pressed='true']), .ink-more.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ink-more { width: 20px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); cursor: pointer; }
+.ink-field { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 20px; font-size: var(--fs-sm); color: var(--muted); }
+.ribbon .ink-field select { width: 70px; height: 20px; padding: 0 2px; }
+.canvas-ribbon.cr-simple .rb-row.ink-options { flex-direction: row; align-items: center; gap: 8px; }
 .rb-field { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); }
 .rb-field select { padding: 2px 4px; font-size: var(--fs-sm); min-width: 150px; }
 
@@ -4160,7 +4169,6 @@ html.touch-ui .toolbox.vertical .tb-swatches { grid-template-columns: repeat(4, 
 .pad-row { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .pad-row button { flex: none; min-width: 44px; height: 42px; padding: 0 6px; font: 600 var(--fs-xl) Arial, 'Liberation Sans', sans-serif; border-color: var(--line); background: var(--panel); border-radius: var(--r-panel); touch-action: manipulation; }
 .pad-row button:active { background: var(--accent-soft); border-color: var(--accent); }
-.pad-row button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .pad-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-xl); line-height: 1; }
 html.touch-ui #flash { bottom: 150px; }
 /* File > Import > From PDF, From Picture: the review screen */

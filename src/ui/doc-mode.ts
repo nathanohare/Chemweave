@@ -277,7 +277,7 @@ const BOX_COMMANDS = /^(format-painter$|(insert|remove|open)-link$|insert-symbol
 const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|mark-entry$|mark-citation$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$)/;
 
 /**
  * Commands that put a number, field, reference or citation into the text, and what they put there:
@@ -285,6 +285,9 @@ const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-structure$|structure-f
  * others leave it first).
  */
 const TEXT_INSERTS = new Map([['compound-number', 'seq'], ['si-compound', 'seq'], ['cross-reference', 'ref'], ['insert-citation', 'cite'], ['si-reference', 'si'], ['insert-field', 'field'], ['doc-property', 'field'], ['insert-date', 'field']]);
+
+/** Commands that work on the marks of the paragraph typed in, in a table cell, a text box or a note (not a header or footer, whose marks are not listed). */
+const MARK_COMMANDS = /^mark-(entry|citation)$/;
 
 /** A new table's look: Word's grid, the ACS rules in the text, or the ACS table drawn as a figure. */
 export const TABLE_KINDS: [string, string][] = [
@@ -4625,7 +4628,7 @@ export class DocumentMode {
     // (a citation picked in a note, text box or cell is the one Insert Citation and Zotero edit, though they leave it)
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
-    if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox();
+    if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd)) && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox();
     if (/^table-/.test(cmd)) { this.tableCommand(cmd); return true; }
     if (/^outline-/.test(cmd)) { this.outlineCommand(cmd); return true; }
     const kind = VIEW_COMMANDS[cmd];

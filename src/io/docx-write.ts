@@ -100,6 +100,8 @@ export interface DocxDeps {
   pageCount?(t: DocText): number | undefined;
   /** Which text the markup view shown leaves out (deleted text in No Markup): it takes no number in the file either. */
   gone?(t: DocText): ((r: TextRun) => boolean) | undefined;
+  /** Each endnote's page number as laid out here, for the index entries and citations marked in it. */
+  endnotePages?(t: DocText): Map<number, string> | undefined;
   /** A drawing as CDX, ChemDraw's own format, for a ChemDraw object (null when it can't be written). */
   cdx?(contents: Contents, style: DocStyle, notes?: string[]): Uint8Array | null;
   /**
@@ -243,7 +245,7 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   // (both asked about the document as given: what they know it by is not the copy the writer works on)
   // (a table sharing its paragraph with text is split from it: Word has tables only between paragraphs)
   const apart = tablesApart(pruneObjects(t), true);
-  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.gone?.(t)).write(title);
+  return new DocxWriter(apart.t, deps, pagesApart(deps.pages?.(t), apart.from), deps.pageCount?.(t), deps.endnotePages?.(t), deps.gone?.(t)).write(title);
 }
 
 /**
@@ -549,7 +551,7 @@ class DocxWriter {
 
   /** The count each caption number reached (a hidden one with no cached number is written as this). */
   private seqCounts = new Map<number, number>();
-  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private gone?: (r: TextRun) => boolean) {
+  constructor(private t: DocText, private deps: DocxDeps, private pages?: string[], pageCount?: number, private endnotePages?: Map<number, string>, private gone?: (r: TextRun) => boolean) {
     // the file's own lists, under ids of their own past ours (their definitions are written back whole)
     t.kept?.numbering?.nums.forEach((n, i) => { this.keptNumIds.set(n.id, String(i + 1)); this.keptAbsOf.set(String(i + 1), n.abs); });
     // (the page numbers are labels, as the numbers are formatted: "iii", "S-3": without the count, the changes of label, or a
@@ -1407,23 +1409,24 @@ class DocxWriter {
     return paras.join('');
   }
 
+  /** The page of an index entry or citation: its paragraph's, or that of the endnote it is in. */
+  private markPage = (p: number, end?: number): string => (end !== undefined ? this.endnotePages?.get(end) : undefined) ?? this.pages?.[p] ?? '';
+
   /**
    * An index as Word's INDEX field: its lines as worked out here (Index 1 and Index 2 paragraphs,
    * letter headings in Index Heading), which Word works out again with Update Field. Columns are
    * the index's own section's (Insert Index puts it in one).
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
-    const pages = this.pages;
-    const items = indexItems(this.t, (p) => pages?.[p] ?? '', o.letters);
+    const items = indexItems(this.t, this.markPage, o.letters);
     return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
   private toaField(o: Extract<DocObject, { kind: 'toa' }>, ps: ParaStyle): string {
-    const pages = this.pages;
     const cats = o.cat ? [o.cat] : [...new Set(authorities(this.t).map((a) => a.cat))].sort((a, b) => a - b);
     if (!cats.length) cats.push(1);
-    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, (p) => pages?.[p] ?? '', o.passim), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
+    return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
   }
 
   /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma or a tab. */
@@ -1487,7 +1490,9 @@ class DocxWriter {
             const c = cite(r);
             return c ? this.tracked(r.rev, this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? ''), r) : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
           }, p.cc);
-          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
+          // (its index entries and marked citations, as a body paragraph's: Word's INDEX and TOA read XE and TA fields in notes)
+          const marks = [...(p.xe ?? []).map((m) => markField(xeInstr(m))), ...(p.ta ?? []).map((m) => markField(taInstr(m)))].join('');
+          return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${marks}${body}</w:p>`, body: marks + body };
         });
         // a line after a line break (Shift+Enter) goes in the paragraph before it, and content
         // controls round whole paragraphs round theirs (#758)

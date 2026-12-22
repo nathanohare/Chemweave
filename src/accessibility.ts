@@ -18,6 +18,7 @@ import { coveringCell } from './table';
 import { SCRIPTS, WORD_SCRIPTS } from './text/layout';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
+import { isInk } from './design/ink';
 import { stackItems } from './editor/stacking';
 import { colorChannels } from './render/css-color';
 import { formulaRunParts } from './richtext';
@@ -248,7 +249,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   // text that doesn't stand out from what is behind it
   // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
   // faded fill (Transparency) is seen mixed with what is behind it)
-  const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1)
+  const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1 && !isInk(s))
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
   const fillOver = (s: Shape, under: string): string => {
     const ink = s.fillColor ?? s.color ?? '#000000';
