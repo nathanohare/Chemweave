@@ -21,6 +21,7 @@ import { docMode } from './doc-mode-harness';
 import { newDocument, objectRun, type DocText } from '../src/document/document';
 import { DocFile } from '../src/document/doc-file';
 import { newOutline } from '../src/document/doc-views';
+import { decideEverywhere } from '../src/document/revisions';
 import { setTypingPrefs } from '../src/text/typing';
 import { FloatBox } from '../src/ui/float-box';
 import { CaptionEditor, type EditorHost } from '../src/ui/caption-editor';
@@ -92,6 +93,18 @@ describe('at the start of a paragraph', () => {
     empty.dm.run('insert-toc');
     await settle();
     expect(paras(empty.f)).toEqual(['Contents', '\ufffc']);
+  }, 60000);
+
+  it.each(['insert-toc', 'insert-tof', 'insert-index', 'insert-toa'])('%s put in with Track Changes on and rejected leaves the heading as it was', async (cmd) => {
+    const { dm, f } = await doc({ style: 'Heading1', pageBreak: true, marks: ['here'] } as ParaStyle);
+    f.ed.update({ ...f.t, track: true } as DocText, 'track');
+    dm.run(cmd);
+    await settle();
+    expect(paras(f)).toHaveLength(4);
+    const back = decideEverywhere(f.t, false);
+    expect(back.runs.map((r) => r.text).join('')).toBe('Results\nText');
+    // (an index's section breaks aren't tracked, wherever it goes)
+    expect(back.paras.map(({ section: _, ...p }) => p)).toEqual([{ style: 'Heading1', pageBreak: true, marks: ['here'] }, {}]);
   }, 60000);
 
   it("a page break before the paragraph comes before the contents, its bookmark stays with it", async () => {

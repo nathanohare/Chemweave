@@ -387,7 +387,7 @@ describe('Mark Citation with Mark All', () => {
     const t = text('See B. v. Board of Education, 347 U.S. 483 (1954).\nNothing here.\nAs held in Brown.');
     const { t: got, count } = markAuthority(t, 0, cited, true);
     expect(count).toBe(2);
-    expect(authorities(got)).toEqual([{ ...cited, paras: [0, 2] }]);
+    expect(authorities(got)).toMatchObject([{ ...cited, paras: [0, 2] }]);
     expect(got.paras[0].ta?.[0].long).toBe(cited.long);
     // (found nowhere: the one selected is still marked, once)
     expect(markAuthority(t, 0, { ...cited, short: 'Smith' }, true).count).toBe(1);

@@ -123,7 +123,7 @@ describe('structures and pictures in a text box', () => {
     }
   });
 
-  it('fit the page a footnote is on, or its whole width under columns', () => {
+  it('fit the page a footnote is on, or its column', () => {
     const d = newDocument();
     // a first section on wide paper, then the note's on narrow
     const { pic, right } = inNote(noteWith({}, { page: { ...d.page, w: 792, h: 612 }, runs: [{ text: 'Wide\nText' }, objectRun(1)], paras: [{}, { section: { kind: 'nextPage', page: { ...d.page, w: 400, h: 600 } } }] }));
@@ -132,7 +132,8 @@ describe('structures and pictures in a text box', () => {
     expect(pic.x + pic.w).toBeGreaterThan(right - 10);
     const cols = inNote(noteWith({}, { page: { ...d.page, cols: 2 } }));
     expect(cols.lay.cols.n).toBe(2);
-    expect(cols.pic.w).toBeGreaterThan(cols.lay.textW * 1.5);
+    expect(cols.pic.w).toBeLessThanOrEqual(cols.lay.textW);
+    expect(cols.pic.w).toBeGreaterThan(cols.lay.textW - 10);
   });
 
   it('fit a box or a cell with their frame', () => {

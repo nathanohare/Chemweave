@@ -48,18 +48,25 @@ interface MarkPlace { para: number; end?: number; ps: ParaStyle; /** The documen
 
 /**
  * The paragraphs `gone` text takes away whole, with their marks: those strictly inside one deletion. Its first and last are joined into
- * one that keeps the marks of both, as accepting it does (revisions.ts joinCutParas).
+ * one that keeps the marks of both, but where only whole paragraphs go its first goes too, as accepting it does (revisions.ts joinCutParas).
  */
 function goneParas(runs: TextRun[], gone: Gone | undefined): Set<number> {
   const out = new Set<number>();
   if (!gone) return out;
-  let p = 0;
+  // (the deletion being read, runs side by side as one: the paragraph it starts in, and whether at its start)
+  let p = 0, from = -1, whole = false, ended = true;
+  const close = () => {
+    if (from >= 0) for (let q = whole && ended ? from : from + 1; q < p; q++) out.add(q);
+    from = -1;
+  };
   for (const r of runs) {
-    let n = 0;
-    if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') n++;
-    if (n > 1 && gone(r)) for (let q = p + 1; q < p + n; q++) out.add(q);
-    p += n;
+    if (!r.text) continue;
+    if (!gone(r)) close();
+    else if (from < 0) { from = p; whole = ended; }
+    if (r.obj === undefined) for (const ch of r.text) if (ch === '\n') p++;
+    ended = r.obj === undefined && r.text.endsWith('\n');
   }
+  close();
   return out;
 }
 

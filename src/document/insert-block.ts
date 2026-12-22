@@ -30,9 +30,9 @@ export function insertTitledBlock(ed: TextEditing, id: number, title: string, af
   const h = empty || before ? p : p + 1;
   if (before) {
     // where a section, page or column starts is now the title's; the rest stays the paragraph's own
-    const { section, pageBreak: _p, colBreak: _c, clear: _s, ...own } = was;
+    const { section: _b, pageBreak: _p, colBreak: _c, clear: _s, ...own } = was;
     ed.replace(at, at, runs, [{}, {}, cleanPara(own)], null);
-    if (section || was.marks || was.xe || was.ta) ed.update({ ...ed.t, paras: ed.t.paras.map((x, i) => (i === h ? cleanPara({ ...x, marks: undefined, xe: undefined, ta: undefined }) : x)) }, null);
+    ed.update({ ...ed.t, paras: ed.t.paras.map((x, i) => (i === h ? cleanPara({ ...x, marks: undefined, xe: undefined, ta: undefined }) : i === h + 2 ? cleanPara(own) : x)) }, null);
   } else ed.replace(at, at, runs, undefined, null);
   let made = setParaStyle(ed.t as DocText, h, h + 1, 'Normal');
   const hr = paraRange(rt.plainText(made.runs), h);
