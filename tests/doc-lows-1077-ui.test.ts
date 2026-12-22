@@ -345,8 +345,8 @@ describe('a paste a protected document turns away', () => {
     f.listener = (k) => { heard.push(f.edits); listen(k); };
     await dm.paste(null);
     expect(f.t).toBe(was);
-    // (nothing changed, so nothing need be heard; whatever is heard sees the count as it was)
-    expect([f.edits, heard.filter((e) => e !== edits)]).toEqual([edits, []]);
+    // (turned away before anything went in: no change is announced, where one and its taking back were)
+    expect([f.edits, heard]).toEqual([edits, []]);
     expect(f.ed.nextRedo).toBe(redo);
     expect(f.ed.lastStep).toBe(step);
   }, 60000);

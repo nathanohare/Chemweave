@@ -109,14 +109,16 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
     focus = () => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); };
   }
   let done = false;
-  const finish = (keep: boolean) => {
-    if (done) return;
+  // (turned away, as when the window asking for a name is canceled: Enter and Escape work again at once, but leaving the box doesn't ask again until more is typed)
+  let refused = false;
+  const finish = (keep: boolean, leaving = false) => {
+    if (done || (leaving && refused)) return;
     done = true;
     if (!keep) { stop(); return; }
     const r = read();
-    // (not saved: the box takes Enter again once it is clicked in, not at once, as leaving it then would ask again)
-    void Promise.resolve(save(r.text, r.runs)).then((ok) => { if (ok === false) box.addEventListener('focus', () => { done = false; }, { once: true }); });
+    void Promise.resolve(save(r.text, r.runs)).then((ok) => { if (ok === false) { done = false; refused = true; } });
   };
+  box.addEventListener('input', () => { refused = false; });
   box.addEventListener('keydown', (e) => {
     e.stopPropagation();
     // (Enter and Escape meant for an input method's word are its own)
@@ -124,9 +126,9 @@ function noteBox(note: Pick<CommentNote, 'text' | 'runs'>, placeholder: string, 
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
     else if (e.key === 'Escape') { e.preventDefault(); finish(!value && !!read().text.trim()); }
   });
-  box.addEventListener('blur', (e) => { if ((e.relatedTarget as HTMLElement | null)?.closest?.('.cmt-mentions')) return; finish(true); });
+  box.addEventListener('blur', (e) => { if ((e.relatedTarget as HTMLElement | null)?.closest?.('.cmt-mentions')) return; finish(true, true); });
   // (the file keys, Ctrl+S, take what is typed first)
-  box.addEventListener('change', () => finish(true));
+  box.addEventListener('change', () => finish(true, true));
   // keys typed here are the comment's, not the page's
   // (a paste goes on to the window, which leaves it to the box, but in the Windows app types in the SMILES
   // of a drawing copied as an object for Word, whose clipboard has no plain text for the box to paste)

@@ -110,11 +110,13 @@ describe('A comment reply whose writer gave no name', () => {
     const box = card(async (text) => { got.push(text); return named; });
     box.value = 'Done';
     enter(box);
+    // (the window closes and gives the box its focus back before the answer is known)
+    box.dispatchEvent(new FocusEvent('blur'));
+    box.dispatchEvent(new FocusEvent('focus'));
     await settle();
     // (leaving the box alone asks nothing again)
     box.dispatchEvent(new FocusEvent('blur'));
     expect(got).toEqual(['Done']);
-    box.dispatchEvent(new FocusEvent('focus'));
     named = true;
     enter(box);
     await settle();
@@ -166,6 +168,13 @@ describe('Document: Clear Text Formatting (Ctrl+Space) with nothing selected', (
     const x = f.t.runs.find((r) => r.text === 'x')!;
     expect(x.bold).toBeFalsy();
     expect(x.size).not.toBe(20);
+    // in a link: what is typed is still shown as one
+    f.ed.update({ ...f.t, runs: [{ text: 'site', link: 'https://example.org', color: '#0563C1', underline: true }] } as DocText, 'x');
+    f.ed.setCaret(2);
+    dm.run('clear-char-formatting');
+    type(ta, 'y');
+    expect(f.t.runs.every((r) => r.underline && r.color === '#0563C1')).toBe(true);
+    f.ed.update({ ...f.t, runs: before } as DocText, 'x');
     // with words selected: those
     f.ed.select(0, 4);
     dm.run('clear-char-formatting');
@@ -190,10 +199,11 @@ describe('Document: a change from outside while a table cell is typed into', () 
     expect(rt.plainText(cellRuns(f.t, 1))).toContain('xy');
   }, SLOW);
   it('Update from SI: typing goes on in the text with its compound numbers', async () => {
-    const { dm, f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: table([{ text: 'Ketone ' }, { text: '1', bold: true }, { text: ' was' }]) } as never });
+    const { dm, f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: table([{ text: 'Ketone ' }, { text: '12', bold: true }, { text: ' was made' }]) } as never });
     priv(dm).startCell(1, 0, 0);
+    f.box!.ed.setCaret('Ketone 12 was'.length);
     const link = { path: '/x/a.chemsi', title: 'SI' };
-    const view = { link, view: { targets: [{ key: 'c1', kind: 'compound', label: '1', caption: '' }], pages: new Map() } };
+    const view = { link, view: { targets: [{ key: 'c1', kind: 'compound', label: '12', caption: '' }], pages: new Map() } };
     const siUi = (dm as never as { siUi: DocSiUI }).siUi;
     (siUi as never as { view: () => unknown }).view = async () => view;
     await siUi.update(true, false);
@@ -201,6 +211,8 @@ describe('Document: a change from outside while a table cell is typed into', () 
     expect(made).toBe(1);
     type(ta, 'z');
     expect(cellRuns(f.t, 1).filter((r) => r.obj !== undefined).length).toBe(1);
+    // (typed where the cursor was, though the number is one character now)
+    expect(rt.plainText(cellRuns(f.t, 1))).toBe('Ketone \ufffc wasz made');
   }, SLOW);
 });
 
@@ -220,6 +232,14 @@ describe('Document: Insert Caption on a figure picked in a table cell', () => {
     expect((f.t.objects[1] as never as { table: { rows: { paras: { style?: string }[] }[][] } }).table.rows[0][0].paras[1].style).toBe('Caption');
     dm.run('undo');
     expect(f.t.objects).toEqual(before.objects);
+  }, SLOW);
+  it('in a footnote, which holds no number, it goes in the text as before', async () => {
+    const { dm, f } = await docMode({ runs: [{ text: 'Text' }, objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'note', runs: [objectRun(2, {})] }, 2: pic() } as never });
+    expect(dm.goToObject(2)).toBe(true);
+    dm.run('insert-caption');
+    await settle();
+    expect((f.t.objects[1] as { runs: TextRun[] }).runs.length).toBe(1);
+    expect(rt.plainText(f.t.runs)).toContain('Figure');
   }, SLOW);
   it('above it for a scheme', async () => {
     const { dm, f } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: table([objectRun(2, {})]), 2: pic() } as never });

@@ -1,4 +1,4 @@
-Fixed: Document: inserting a caption, a text box, a shape, a form field, a contents list, an index or a bibliography in a protected document no longer leaves an unseen object in the file or an Undo step that does nothing.
+Fixed: Document: inserting a caption, a text box, a shape, a form field, a contents list, an index or a bibliography in a protected document no longer leaves an unseen object in the file or an Undo step that does nothing, and keeps what was selected.
 Fixed: Document: pasting a picture into a protected document keeps what was selected.
 Fixed: Document: Delete Chart in a protected document says only that the document is protected.
 Fixed: Comments: a reply can be sent again with Enter after the window that asks for your name is canceled.
@@ -15,3 +15,4 @@ Fixed: Document: Sort is unavailable in a text box, note, header or footer and s
 Fixed: Document: right-clicking a picture in a text box or note opens the picture's menu.
 Fixed: Document: a compound number whose letter follows deleted letters shows its SI link, and opens it with Ctrl+click, in No Markup.
 Fixed: Find in Document and Spreadsheet: a typed hyphen finds the Unicode hyphen (U+2010) and the non-breaking hyphen, and they find a typed one.
+Fixed: Document: a Zotero citation in a table cell keeps the way Zotero set it, raised or on the line, when typing goes on in the cell.

@@ -95,8 +95,10 @@ export class DocIndexUI {
     if (!f) return;
     const o = await this.askForm({ kind: 'form', type }, 'Insert');
     if (!o || this.host.file() !== f) return;
+    const was = f.t;
     this.host.insertObject(o, type === 'check' ? 'Insert Check Box' : type === 'drop' ? 'Insert Drop-Down' : 'Insert Text Field');
-    f.ed.setCaret(f.ed.end);
+    // (turned away in a protected document: what was selected stays so)
+    if (f.t !== was) f.ed.setCaret(f.ed.end);
   }
 
   /** A form field's settings: its name, its entry (or ticked, or chosen item), the drop-down's items, and its help text. */

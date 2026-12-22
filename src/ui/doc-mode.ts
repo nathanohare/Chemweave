@@ -385,6 +385,17 @@ const STYLE_COMMANDS = /^(style-(id:|normal$|title$|h\d$|caption$)|outline-(prom
 const SORT_IN_BOX = 'Sort is for the text of the document and its tables: click there first (not inside a text box, note, header or footer)';
 const STYLE_IN_BOX = 'Styles and levels are for the text of the document: click it first (not inside a table cell, text box or note)';
 
+/** Where an offset in a text is once numbers typed in it were made fields (one character each, however many digits). */
+export function sameOffset(old: string, now: string, at: number): number {
+  let j = 0;
+  for (let i = 0; i < at; j++) {
+    if (old[i] === now[j]) i++;
+    else if (now[j] === OBJECT_CHAR && /\d/.test(old[i])) while (i < at && /\d/.test(old[i])) i++;
+    else return Math.min(at, now.length);
+  }
+  return j;
+}
+
 /**
  * The figures and fields a header or footer, a note or a text box takes back when its own text is
  * pasted into it again (the rest go in as the text they showed). A header or footer: what Insert
@@ -3176,10 +3187,10 @@ export class DocumentMode {
     const b = f?.box;
     if (!f || !b || b.cell || b.hf) return;
     const { id } = b;
-    const { start, end } = b.ed;
+    const { start, end, text } = b.ed;
     f.endBox();
     if (!this.startBox(id)) return;
-    f.box?.ed.select(start, end);
+    f.box?.ed.select(sameOffset(text, f.box.ed.text, start), sameOffset(text, f.box.ed.text, end));
   }
 
   /**
@@ -4646,10 +4657,10 @@ export class DocumentMode {
     const b = f?.box;
     if (!f || !b?.cell) return;
     const { id, cell } = b;
-    const { start, end } = b.ed;
+    const { start, end, text } = b.ed;
     f.endBox();
     if (!this.startCell(id, cell.r, cell.c)) return;
-    f.box?.ed.select(start, end);
+    f.box?.ed.select(sameOffset(text, f.box.ed.text, start), sameOffset(text, f.box.ed.text, end));
   }
 
   /**
@@ -4666,7 +4677,7 @@ export class DocumentMode {
     if (!f || !b || f.ed.turnedAway) return;
     if (!b.hf) { if (b.cell) this.cellAgain(); else this.boxAgain(); return; }
     const { page, kind } = b.hf;
-    const { start, end } = b.ed;
+    const { start, end, text } = b.ed;
     // (only opened, nothing typed and nothing changed since: still just an opening for Undo to take back)
     const again = b.again || b.ed.t !== b.start || f.ed.lastStep !== b.step;
     this.stayPut(() => {
@@ -4675,7 +4686,7 @@ export class DocumentMode {
       if (!ed) { this.changed('selection'); return; }
       if (f.box) f.box.again = again;
       ed.onTyped = (typed) => afterTyping(ed, typed);
-      ed.select(start, end);
+      ed.select(sameOffset(text, ed.text, start), sameOffset(text, ed.text, end));
       this.changed('selection');
     });
   }
@@ -5283,7 +5294,7 @@ export class DocumentMode {
       ...(look.lineWidth ? { look: { frame: look.lineWidth, frameColor: look.color ?? '#000000' } } : {}),
       float: { wrap: 'square', x: rd(r.x1 - this.pageLeft(lay, top?.page ?? 0)), y: rd(top ? r.y1 - top.y : 0) },
     };
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: shape } } as DocText, 'Insert Shape');
+    if (!ed.update({ ...f.t, objects: { ...f.t.objects, [id]: shape } } as DocText, 'Insert Shape')) return;
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
     ed.select(start, start + 1);
     this.focus();
@@ -5345,7 +5356,7 @@ export class DocumentMode {
       frame: { x: 0, y: 0, w: rd(w), h: rd(h) },
       float: { wrap: 'square', x: rd(r.x1 - this.pageLeft(lay, top?.page ?? 0)), y: rd(top ? r.y1 - top.y : 0) },
     };
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: fig } } as DocText, 'Insert Figure');
+    if (!ed.update({ ...f.t, objects: { ...f.t.objects, [id]: fig } } as DocText, 'Insert Figure')) return;
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
     ed.select(start, start + 1);
     this.redraw();
@@ -5403,7 +5414,7 @@ export class DocumentMode {
     const cite = f.box && /^(insert-citation|zotero-cite)$/.test(cmd) ? this.pickedField('cite')?.id : undefined;
     // in a text box, the text buttons work on its text; other commands leave it first
     if (f.box && !BOX_COMMANDS.test(cmd) && !(f.box.cell && CELL_COMMANDS.test(cmd)) && !(f.box.hf && HF_COMMANDS.test(cmd))
-      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && !f.box.hf)) && this.pickedObject() !== null) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
+      && !(!f.box.hf && MARK_COMMANDS.test(cmd)) && !((PICKED_COMMANDS.test(cmd) || (cmd === 'insert-caption' && this.boxTakes(f, 'seq'))) && this.pickedObject() !== null) && !this.boxTakes(f, TEXT_INSERTS.get(cmd))) this.stopBox('beside');
     if (BLOCK_COMMANDS.test(cmd)) {
       let ran = false;
       if (this.onBlock(() => { ran = this.run(cmd); })) return ran;
@@ -5506,8 +5517,9 @@ export class DocumentMode {
         const [a, b] = ed.selectedParas();
         // (Word's Ctrl+Space with nothing selected: only what is typed next, in the look of its paragraph's style)
         if (ed.collapsed && cmd === 'clear-char-formatting') {
-          const { formula: _f, ...plain } = rt.clearPatch(ed.typingStyle());
-          ed.setStyle({ ...plain, ...runStyleOf(styleOf(f.t, ed.currentPara())) });
+          const now = ed.typingStyle(), { formula: _f, ...plain } = rt.clearPatch(now);
+          // (typing on in a link: still shown as one)
+          ed.setStyle({ ...plain, ...runStyleOf(styleOf(f.t, ed.currentPara())), ...(now.link ? { color: now.color, underline: now.underline } : {}) });
           break;
         }
         ed.update(clearFormatting(f.t, ed.start, ed.end, a, b, cmd === 'clear-char-formatting'), cmd === 'clear-formatting' ? 'Clear Formatting' : 'Clear Text Formatting');
@@ -6913,9 +6925,9 @@ export class DocumentMode {
     ], { ok: 'Insert', note: 'Captions number themselves in order, and references to them follow when they move.' });
     this.focus();
     if (!got || this.file !== f) return;
-    // (an object picked in a table cell or text box: its caption goes there with it, as in Word)
+    // (an object picked in a table cell or text box: its caption goes there with it, as in Word; a note holds no number, so there it goes in the text)
     const b = f.box;
-    if (b && !b.hf && this.pickedObject() !== null) { this.captionInBox(f, b, got); return; }
+    if (b && this.boxTakes(f, 'seq') && this.pickedObject() !== null) { this.captionInBox(f, b, got); return; }
     // the numbering, the words and the Caption style: one step of Undo
     f.ed.together(() => this.putCaption(f, got));
   }
@@ -7094,16 +7106,23 @@ export class DocumentMode {
     let step: object | undefined | false = false;
     const kind = (): string | null => (step !== false && f.ed.lastStep === step ? null : 'Zotero');
     const did = <T>(fn: () => T): T => { const got = fn(); step = f.ed.lastStep; return got; };
+    // (a table cell typed into holds a copy of its text: it starts again from the text as Zotero left it)
+    const again = () => {
+      const now = f.box?.ed.collapsed ? f.box.ed.typingStyle() : null;
+      if (f.box) this.typingAgain(f);
+      // (what is typed next after the citation keeps its own place on the line)
+      if (now && f.box?.ed.collapsed) f.box.ed.setStyle({ sup: now.sup, sub: now.sub });
+    };
     const at = (id: number): number | undefined => objectOffsets(f.ed.t.runs).get(id);
     let docId = this.zoteroIds.get(f);
     if (!docId) { docId = `chem-illustrator-${Math.random().toString(36).slice(2, 12)}`; this.zoteroIds.set(f, docId); }
     const host: ZoteroHost = {
       docId,
       text: () => f.t,
-      change: (t) => did(() => f.ed.update(t, kind())),
+      change: (t) => did(() => { f.ed.update(t, kind()); again(); }),
       replaceObject: (id, runs) => {
         const i = at(id);
-        if (i === undefined) { const t = replaceInCells(f.t, id, runs); if (t) did(() => f.ed.update(t, kind())); return; }
+        if (i === undefined) { const t = replaceInCells(f.t, id, runs); if (t) did(() => { f.ed.update(t, kind()); again(); }); return; }
         const { anchor, focus } = f.ed;
         const shift = (x: number) => (x > i ? Math.max(i, x + rt.plainText(runs).length - 1) : x);
         did(() => f.ed.replace(i, i + 1, runs, undefined, kind()));
