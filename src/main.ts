@@ -139,7 +139,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { shownFragments, shownProblems, withoutHidden } from './live/visible';
-import { assistantIonsEach, assistantSmilesEach } from './chem/assistant-smiles';
+import { assistantIonsEach, structuresSmiles } from './chem/assistant-smiles';
 import { drawnAtomIds } from './editor/frames';
 import { counterionPartner } from './chem/counterion';
 import { AutoSaveClock } from './keep/autosave';
@@ -4509,13 +4509,13 @@ async function assistantItems(): Promise<SendItem[] | null> {
   const tab = focusTab(), key = doc.contentsKey;
   const gone = () => focusTab() !== tab || doc.contentsKey !== key;
   // (each with the ions typed as text and grouped with it, its stereo groups and its repeat groups
-  // drawn out; one that can't be sent is left out: assistantSmilesEach)
-  const smilesOf = async (frags: Set<number>[]) => (await assistantSmilesEach(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x);
+  // drawn out; one that can't be sent is left out: structuresSmiles)
+  const smilesOf = (frags: Set<number>[]) => structuresSmiles(doc, frags, (mb) => chem.molToSmiles(mb), editor.measure());
   const picked = editor.sel.atoms.size ? chosenStructures() : [];
   if (picked.length) {
     const got = await smilesOf(picked);
     if (gone()) return null;
-    if (got.length) items.push({ id: 'selection', label: got.length === 1 ? 'the selected structure as SMILES' : `the ${got.length} selected structures as SMILES`, text: got.join('\n'), on: true });
+    if (got.count) items.push({ id: 'selection', label: got.count === 1 ? 'the selected structure as SMILES' : `the ${got.count} selected structures as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
   const m = editor.measure();
   const schemeAt = schemeItems(doc, m);
@@ -4554,7 +4554,7 @@ async function assistantItems(): Promise<SendItem[] | null> {
     }
     const got = await smilesOf(frags);
     if (gone()) return null;
-    if (got.length) items.push({ id: 'drawing', label: got.length === 1 ? 'the structure in the drawing as SMILES' : `the ${got.length} structures in the drawing as SMILES`, text: got.join('\n'), on: true });
+    if (got.count) items.push({ id: 'drawing', label: got.count === 1 ? 'the structure in the drawing as SMILES' : `the ${got.count} structures in the drawing as SMILES`, text: [...got.smiles, ...(got.note ? [got.note] : [])].join('\n'), on: true });
   }
   return items;
 }
@@ -4689,11 +4689,11 @@ const liveHost: LiveHost = {
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
     // (read from the drawing as shown, so a chiral flag the person hid isn't sent in its SMILES either;
     // numbered repeat groups drawn out, as every SMILES is made: none for one too large to draw out)
-    // (with the ions typed as text and grouped with each: assistantSmilesEach, which takes all it needs from the drawing before it waits)
+    // (with the ions typed as text and grouped with each: structuresSmiles, which takes all it needs from the drawing before it waits)
     const shown = chem.ready && d === doc && t === focusTab() && editor.sel.atoms.size ? withoutHidden(doc) : null;
     const frags = shown ? chosenStructures().map((f) => new Set([...f].filter((id) => shown.atoms.has(id)))).filter((f) => f.size) : [];
-    const selected = shown ? (await assistantSmilesEach(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure())).filter((x): x is string => !!x) : [];
-    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
+    const got = shown ? await structuresSmiles(shown, frags, (mb) => chem.molToSmiles(mb), editor.measure()) : null;
+    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected: got?.smiles ?? [], ...(got?.note ? { selectedNote: got.note } : {}) };
   },
   insert: async (cdxml, replace, who, notes = []) => {
     const t = liveFront();
@@ -8863,18 +8863,21 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
   // an object in a document someone sent could be a program in disguise: anything but a
   // document or picture is opened only after the person says yes, as Word asks
   if (!await mayOpenObject(written.name)) return null;
-  let path: string;
+  let path: string, dir = '';
+  // (its temporary copy goes with the tab: the file may be private. One its program still holds open may stay, on Windows)
+  const discard = () => { if (dir) void invoke('ole_object_folder_remove', { dir }).catch(() => { /* left for the system's own clean-up */ }); };
   try {
-    const dir = await invoke<string>('ole_object_folder');
+    dir = await invoke<string>('ole_object_folder');
     path = joinPath(dir, written.name);
     await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: written.extension, mime: 'application/octet-stream' });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
   } catch (e) {
+    discard();
     return `Could not open ${file.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
+  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), gone: discard, emptyOk: TEXT_OBJECT_FILE.test(written.name) }, await stamp());
   return null;
 }
 
@@ -10962,7 +10965,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   let missed = 0;
   try {
     // (with the progress note File ▸ Print shows, taken down when they are done or a cut fails)
-    missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+    missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
@@ -11016,7 +11019,7 @@ function printSource(tab: Tab): PrintSource | null {
   // part would still be in a PDF printed from here for anyone to take out (one that can't be read is left out)
   const cut = async (lists: Item[][]): Promise<{ lists: Item[][]; missed: number }> => {
     const pages = lists.map((items) => ({ items }));
-    const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+    const missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
     return { lists: pages.map((p) => p.items), missed };
   };
   if (sheetActive()) {
@@ -11048,7 +11051,7 @@ function printSource(tab: Tab): PrintSource | null {
           const total = wb ? wb.sheets.reduce((n, _s, i) => n + sheetMode.printedCount(i), 0) : 0;
           for (let i = 0; wb && i < wb.sheets.length; i++) {
             const one = { sheet: i, selection: false, ignoreArea: false };
-            const objects = await sheetMode.printedObjects(one, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+            const objects = await sheetMode.printedObjects(one, imagePixels, printCutProgress).finally(endPrintCutProgress);
             // (the workbook changed meanwhile: a sheet's cells are never printed with another's pictures)
             if (sheetMode.view.wb !== wb || wb.sheets[i] !== objects.sheet) return { error: 'The workbook changed while its pictures were made ready.' };
             const got = sheetMode.printedSheet({ ...one, file: tab.name, cut: objects, numbers: { from: pages.length + 1, total } });
@@ -11059,7 +11062,7 @@ function printSource(tab: Tab): PrintSource | null {
           return pages.length ? { pages, note: missedNote(missed) } : { error: 'There is nothing in this workbook to print.' };
         }
         const how = { selection: o.sheetWhat === 'selection', ignoreArea: o.sheetWhat === 'used' };
-        const objects = await sheetMode.printedObjects(how, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+        const objects = await sheetMode.printedObjects(how, imagePixels, printCutProgress).finally(endPrintCutProgress);
         // (another sheet of the workbook gone to meanwhile: its cells are never printed with these pictures)
         if (sheetMode.view.sheet !== objects.sheet) return { error: 'The sheet changed while its pictures were made ready.' };
         const got = sheetMode.printedSheet({ ...how, file: tab.name, cut: objects });
@@ -11090,7 +11093,7 @@ function printSource(tab: Tab): PrintSource | null {
         let unmade = 0;
         const pages = recordPages(only ?? docFile.t, only ? docFile.layoutApart(only, review) : docFile.printLayout(review), (c, style) => figures.record(c, style).pic, (n) => { unmade += n; });
         if (!pages.length) return { error: 'There is nothing in this document to print.' };
-        const missed = await cropPagesForSvg(pages, (src) => imagePixels(src), printCutProgress).finally(endPrintCutProgress);
+        const missed = await cropPagesForSvg(pages, imagePixels, printCutProgress).finally(endPrintCutProgress);
         let current = 0;
         try { current = docMode?.view.currentPage() ?? 0; } catch { /* the first page */ }
         return { pages: pages.map((p) => ({ html: pageSvgOf(p), w: p.w, h: p.h })), current, note: missedNote(missed, unmade) };
@@ -11323,7 +11326,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     if (type === SVG) {
       // (cropped pictures cut down to the part shown: a clip would keep the rest in the file)
       const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const cut = await cropPicturesForSvg(p.items, imagePixels);
       const text = itemsToSvg(cut.items, p.box);
       await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
       const left = cut.missed + unmade;
@@ -11333,7 +11336,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       const p = recorded!;
       // (a picture the browser can't read, a WMF or a TIFF one, can't go in: said so)
       let missed = 0;
-      const emf = await itemsToEmfWithPictures(p.items, p.box, async (src) => { const px = await imagePixels(src).catch(() => null); if (!px) missed++; return px; });
+      const emf = await itemsToEmfWithPictures(p.items, p.box, async (src, part) => { const px = await imagePixels(src, part).catch(() => null); if (!px && !part) missed++; return px; });
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
       const left = missed + unmade;
       if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
@@ -11341,7 +11344,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     else if (type === EPS) {
       // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
       const p = recorded!;
-      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      const cut = await cropPicturesForSvg(p.items, imagePixels);
       await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
       const left = cut.missed + unmade, what = unmade ? 'picture' : 'cropped picture';
       if (left) note += ` without ${left === 1 ? `one ${what}` : `${left} ${what}s`} that could not be read`;

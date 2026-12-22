@@ -1283,7 +1283,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // M←C⁻≡O⁺: M←C≡O with a neutral O is refused by every reader; review of the #1300 fix. A CO
       // with a bond to another atom too is an acyl, M–C(=O)–R, its metal bond an ordinary one
       // (labelDonates): read from its text, C=O, in a file and for the engine; outside review of PR #1232)
-      g = carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own - later);
+      // (written OC, the same acyl: its bonds meet the C, never the O)
+      g = !carbonyl ? atomLabelGraph(a, own - later) : own ? labelGraph('CO', own - later) : CARBONYL_LIGAND;
       // (an N2 or O2 label given a charge, its own or an ate complex's, is the N–N or O–O chain the
       // charge goes on, as before: N≡N or O=O with a charged atom has a valence no atom has)
       const bonds = readingBonds(a.label, own - later, a.charge + (charged.get(id) ?? 0));
@@ -1576,6 +1577,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // the same way (review of #795)
   keepDepthDoubles(doc, inSet, atoms, bonds, attach);
   if (files) hydridesAsAtoms(atoms, bonds, map, inLabel, sgroups, (id) => doc.atoms.get(id)?.label ?? undefined);
+  else hydridesPastDonors(atoms, bonds);
   if (!opts.keepOrder) hydrogensLast(atoms, bonds, map, inLabel, genericAt, sgroups, bondAt);
   if (opts.genericKeys) {
     const keys = opts.genericKeys;
@@ -2090,6 +2092,34 @@ function keepDepthDoubles(doc: Doc, inSet: Set<number>, atoms: MAtom[], bonds: M
   }
 }
 
+/** The metals the chemistry engine (RDKit) has a highest valence for, past which it can't read a structure: beryllium, cesium and lead. */
+const ENGINE_MOST: Readonly<Record<number, number>> = { 4: 2, 55: 1, 82: 4 };
+
+/**
+ * The same hydrides in the engine's molfile (PtH or RuH2 with drawn PPh3 labels): the engine counts
+ * each coordination bond toward the valence of the metal it goes to, so the valence written for the
+ * metal's hydrogens has those bonds added, or they would use it up and the hydride would be lost
+ * from the formula, mass and SMILES. No atoms are added, so the engine's atoms stay the drawing's.
+ */
+function hydridesPastDonors(atoms: MAtom[], bonds: MBond[]): void {
+  const at = new Map<number, { used: number; given: number }>();
+  for (const b of bonds) {
+    for (const k of [b.a, b.b]) {
+      const z = atoms[k].val === undefined ? undefined : elementNumber(atoms[k].sym);
+      if (z === undefined || z === 1 || hasImplicitH(z)) continue;
+      const n = at.get(k) ?? { used: 0, given: 0 };
+      if (b.order === 9) { if (b.b === k) n.given++; } else if (b.order !== 10) n.used += b.order === 4 ? 1.5 : b.order;
+      at.set(k, n);
+    }
+  }
+  for (const [k, { used, given }] of at) {
+    const val = atoms[k].val!;
+    // (14 is the highest valence a V2000 molfile can write: BIOVIA CTfile Formats, vvv; the engine refuses a
+    // structure with more than its own highest on a few metals, which then is read without the hydrogen, as before)
+    if (given && Math.round(val - used) > 0 && val + given <= (ENGINE_MOST[elementNumber(atoms[k].sym)!] ?? 14)) atoms[k] = { ...atoms[k], val: val + given };
+  }
+}
+
 /**
  * A file's metal hydride in a label that also has coordination bonds to the metal (the H of
  * HCo(CO)4, RuH2(PPh3)4 or PtHCl(PPh3)2): its hydrogens are written as atoms of the label's group,
@@ -2112,7 +2142,7 @@ function hydridesAsAtoms(atoms: MAtom[], bonds: MBond[], map: number[], inLabel:
     const z = elementNumber(t.sym);
     // (a transition metal: a main-group one, Sn or Al, has a highest valence the hydrogens and the
     // coordination bond together would pass in a reader that counts it)
-    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z) || maxValence(z) !== undefined) continue;
+    if (t.val === undefined || z === undefined || z === 1 || hasImplicitH(z)) continue;
     const mine = byAtom.get(i) ?? [];
     if (!mine.some((b) => b.order === 9 && b.b === i)) continue;
     const used = mine.reduce((s, b) => s + (b.order === 9 || b.order === 10 ? 0 : b.order === 4 ? 1.5 : b.order), 0);

@@ -23,7 +23,7 @@ import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureEmf, type Picture } from '../render/picture';
 import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
-import { fxSrc, fxSrcToShare, hasFx } from '../render/picture-fx';
+import { fxSrc, fxSrcToShare, showsFx } from '../render/picture-fx';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
@@ -739,7 +739,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   // (pictures with picture corrections, which the command line can't work in, having no browser to
   // draw them with: one whose settings hide part of it is left out, as picture-fx.ts fxSrcToShare
   // keeps the part hidden out of any file; the others are drawn as they are, without the corrections)
-  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  const fxPics = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && showsFx(s));
   const fxHidden = fxPics.filter((s) => fxSrcToShare(s) === undefined).length;
   const fxPlain = fxPics.filter((s) => fxSrcToShare(s) !== undefined && fxSrc(s) === s.src).length;
   // (shapes filled with a picture, which is cut to the shape: left out the same way, counted as the picture is made)

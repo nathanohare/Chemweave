@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { pngWithDpi } from '../render/emf-read';
 import { bitmapScale, pictureSvg, EXPORT_MAX_SIDE, type Picture } from '../render/picture';
-import { svgSize } from '../render/images';
+import { dataUrl, svgSize } from '../render/images';
 import { fitFonts } from './png-fonts';
 
 const require = createRequire(import.meta.url);
@@ -105,13 +105,14 @@ export async function svgPng(svg: string, w: number, h?: number, background?: st
   if (!size || !Number.isFinite(size.h / size.w)) throw new Error('The SVG picture has no usable size.');
   const ratio = size.h / size.w;
   // (a height asked for too: the width is turned down only when the picture's own shape, at the width asked for,
-  // would be more than a pixel taller; a picture too tall for even one pixel of width is made to the height instead, unless that would be less than half a pixel wide, which cannot be drawn)
+  // would be more than a pixel taller; a picture too tall for even one pixel of width is made to the height instead, or, where that would
+  // be less than half a pixel wide, which cannot be drawn, one pixel wide and then pressed down to the height)
   const limit = h !== undefined && h > 0 && Number.isFinite(h) ? h : undefined;
   let requested = Math.max(1, Math.round(w));
-  let byHeight = false;
+  let byHeight = false, press = false;
   if (limit !== undefined && requested * ratio > limit + 1) {
     const fit = Math.floor(limit / ratio);
-    if (fit >= 1) requested = fit; else { requested = 1; byHeight = limit / ratio >= 0.5; }
+    if (fit >= 1) requested = fit; else { requested = 1; byHeight = limit / ratio >= 0.5; press = !byHeight; }
   }
   const width = Math.floor(requested * bitmapScale(requested, requested * ratio, 72, EXPORT_MAX_SIDE, CLI_MAX_PIXELS));
   // Leave room for the rasterizer to round up the second dimension.
@@ -119,6 +120,17 @@ export async function svgPng(svg: string, w: number, h?: number, background?: st
   const cappedWidth = Math.min(width, Math.floor(maxHeight / ratio));
   const fitTo = byHeight ? { mode: 'height' as const, value: Math.max(1, Math.min(maxHeight, Math.floor(limit!))) } : cappedWidth >= 1 ? { mode: 'width' as const, value: cappedWidth } : { mode: 'height' as const, value: maxHeight };
   const r = new Resvg(fitted.svg, { fitTo, font, ...(background ? { background } : {}) });
+  try {
+    const img = r.render();
+    try { return press ? pressed(img.asPng(), Math.max(1, Math.floor(limit!))) : img.asPng(); } finally { img.free(); }
+  } finally {
+    r.free();
+  }
+}
+
+/** A PNG one pixel wide made `h` pixels high, whatever its own shape (Office shows it stretched to its box all the same). */
+function pressed(png: Uint8Array, h: number): Uint8Array {
+  const r = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${h}"><image width="1" height="${h}" preserveAspectRatio="none" href="${dataUrl(png, 'image/png')}"/></svg>`);
   try {
     const img = r.render();
     try { return img.asPng(); } finally { img.free(); }

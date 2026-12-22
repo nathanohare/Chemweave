@@ -336,14 +336,14 @@ export class Viewer3d {
     const m = this.model;
     this.list.replaceChildren();
     if (!m) return;
-    const e0 = m.conformers[0]?.energy ?? null;
+    const e0 = finiteEnergy(m.conformers[0]?.energy);
     const table = document.createElement('table');
     table.innerHTML = '<thead><tr><th>#</th><th>ΔE (kcal/mol)</th><th>Population</th></tr></thead>';
     const body = document.createElement('tbody');
     m.conformers.forEach((c, i) => {
       const tr = document.createElement('tr');
       tr.setAttribute('role', 'option');
-      const de = c.energy !== null && e0 !== null ? c.energy - e0 : null;
+      const e = finiteEnergy(c.energy), de = e !== null && e0 !== null ? e - e0 : null;
       const pop = c.population === undefined ? '' : c.population >= 0.995 ? '>99%' : c.population < 0.005 ? '<1%' : `${Math.round(c.population * 100)}%`;
       for (const t of [String(i + 1), de === null ? '' : `${i ? '+' : ''}${de.toFixed(2)}`, pop]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
       if ((c.degeneracy ?? 1) > 1) tr.title = `Found in ${c.degeneracy} equivalent forms (mirror images, or equivalent atoms swapped), counted in its population`;
@@ -729,9 +729,9 @@ export class Viewer3d {
     const t = this.tools, m = this.model;
     if (!t || !m) return;
     const base = (this.box.title || 'conformers').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') || 'conformers';
-    const e0 = m.conformers[0]?.energy ?? null;
+    const e0 = finiteEnergy(m.conformers[0]?.energy);
     const method = m.method ?? 'MMFF94s+';
-    const de = (i: number) => { const e = m.conformers[i].energy; return e !== null && e0 !== null ? (e - e0).toFixed(3) : ''; };
+    const de = (i: number) => { const e = finiteEnergy(m.conformers[i].energy); return e !== null && e0 !== null ? (e - e0).toFixed(3) : ''; };
     const text = m.conformers.map((_, i) => kind === 'xyz'
       ? xyzFile(m, i, `${base} conformer ${i + 1}${de(i) ? ` dE=${de(i)} kcal/mol` : ''} ${method}`)
       : `${molfile3d(m, i, `${base} conformer ${i + 1}`).replace(/M {2}END\n$/, 'M  END\n')}${de(i) ? `> <dE (kcal/mol)>\n${de(i)}\n\n` : ''}> <Method>\n${method}\n\n$$$$\n`).join('');
@@ -881,7 +881,7 @@ export class Viewer3d {
     const which = got.which === 'all' ? m.conformers.map((_, i) => i) : [this.conf];
     const files = which.map((i) => {
       const name = `${base}_conf${i + 1}`;
-      const e = m.conformers[i].energy, e0 = m.conformers[0].energy;
+      const e = finiteEnergy(m.conformers[i].energy), e0 = finiteEnergy(m.conformers[0].energy);
       const title = `${base} conformer ${i + 1}${e !== null && e0 !== null ? ` (+${(e - e0).toFixed(2)} kcal/mol, ${m.method ?? 'MMFF94s+'})` : ''}`;
       const f = qmInput(m, i, { ...o, title }, name);
       return { name: `${name}.${f.ext}`, text: f.text };
@@ -944,11 +944,16 @@ function fadeAmount(): number {
   return Math.max(0, Math.min(0.9, lum(depthShadePrefs.far) - lum(depthShadePrefs.near)));
 }
 
+/** A conformer's energy, or null when it has none or it is not a number. */
+const finiteEnergy = (e: number | null | undefined): number | null => (typeof e === 'number' && Number.isFinite(e) ? e : null);
+
 /**
  * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
  * hartrees for xTB, kcal/mol for the force field), never beside the ΔE wording as if it were one.
  */
-export function conformerTip(method: string, e: number | null, lowest: number | null): string {
+export function conformerTip(method: string, energy: number | null, least: number | null): string {
+  // (an energy that is not a number, from a run that went wrong, is none: never "NaN kcal/mol")
+  const e = finiteEnergy(energy), lowest = finiteEnergy(least);
   const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : `${e.toFixed(2)} kcal/mol`;
