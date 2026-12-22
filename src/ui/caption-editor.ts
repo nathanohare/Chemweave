@@ -669,7 +669,7 @@ export class CaptionEditor {
     if (e.key === 'Enter' && !e.altKey && !e.shiftKey && this.h.enterFinishes?.()) return run(() => this.finish());
     // styling keys come from the key map (Edit > Hotkeys), so they can be changed
     const chord = chordOf(e);
-    const action = chord ? keymap.lookup('text', chord) : undefined;
+    const action = chord ? keymap.lookup('text', chord, e) : undefined;
     if (action && parseAction(action).arg === 'link') return run(() => void this.editLink());
     if (action) return run(() => ed.toggle(parseAction(action).arg as rt.Toggle));
     const shift = e.shiftKey;

@@ -48,6 +48,7 @@ import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { nameFromField } from './rich-names';
+import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
 import { bindSizeInputs } from './size-units';
@@ -875,6 +876,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
 
     let cellKeys = 0;
+    // (which of the answers asked for a species is the newest: a slow lookup never replaces a later change)
+    const answers = new AnswerOrder<number>();
     /** A species' Structure button: drawn thumbnail, file geometry badge, or + Structure, with full menu. */
     const structureCell = (i: number, j: number): HTMLButtonElement => {
       const c = rows[i]?.[j];
@@ -902,7 +905,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         b.title = `Draw, paste or look up a structure for ${who}`;
         b.setAttribute('aria-label', `Structure for ${who}`);
       }
-      const set = (drawn: Contents | null, key = keyOf()) => {
+      const set = (drawn: Contents | null, key = keyOf(), asked = answers.ask()) => {
         read();
         // (the species this was asked for, wherever it is now: dropped when it has gone, as after
         // a slow lookup during which the species was removed or the table rearranged)
@@ -911,6 +914,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           if (drawn?.atoms.length) note('The structure was not added: its species was removed while it was being read.');
           return;
         }
+        if (!answers.take(cell.key!, asked)) { note(NEWER_STRUCTURE); return; }
         if (drawn && drawn.atoms.length) cell.drawn = drawn; else delete cell.drawn;
         draw();
         redraw();
@@ -923,13 +927,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       };
       const note = (text: string) => { const n = $<HTMLParagraphElement>('.energy-import-note'); n.hidden = false; n.textContent = text; };
       const editIt = async () => {
-        const key = keyOf();
+        const key = keyOf(), asked = answers.ask();
         const was = dialogChanged(d);
         d.close();
         const got = await structure!.edit(rows[i]?.[j]?.drawn ?? null, `Structure for ${who} (Energy Diagram)`);
         d.showModal();
         if (was || got) markDialogChanged(d);
-        if (got) set(got, key);
+        if (got) set(got, key, asked);
       };
       const viewIt = async () => {
         read();
@@ -964,20 +968,21 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const r = b.getBoundingClientRect();
         popupMenu(r.left, r.bottom + 2, [
           [has ? 'Edit Structure…' : 'Draw Structure…', () => void editIt()],
-          ['Paste Structure', async () => { const key = keyOf(); const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got, key); }],
+          ['Paste Structure', async () => { const key = keyOf(), asked = answers.ask(); const got = await structure!.paste(); if ('error' in got) note(got.error); else set(got, key, asked); }],
           ['From Name or SMILES…', async () => {
             const key = keyOf();
             const typed = await ask('From Name or SMILES', [{ name: 'text', label: `Name, SMILES, CAS RN, or molfile for ${who}`, value: '', type: 'textarea', growRows: true, enterSubmits: true }], { ok: 'Draw', note: `Enter a name, SMILES, or CAS RN for ${who}, or paste a molfile.` });
             const text = typedChemistryText(typed?.text ?? '');
             if (!text) return;
+            const asked = answers.ask();
             const got = await structure!.fromText(text);
-            if ('error' in got) note(got.error); else set(got, key);
+            if ('error' in got) note(got.error); else set(got, key, asked);
           }],
           ...(rows[i]?.[j]?.geom ? [['Use the File\'s Geometry', () => set(null), has] as [string, () => void, boolean]] : []),
           ...(rows[i]?.[j]?.geom?.length ? [['Geometry View…', () => void viewIt(), !has] as [string, () => void, boolean]] : []),
           null,
           ...(rows[i]?.[j]?.geom ? [['Remove Geometry', () => { read(); const cell = rows[i]?.[j]; if (cell) { delete cell.geom; delete cell.flat; delete cell.view; } draw(); redraw(); }, true] as [string, () => void, boolean]] : []),
-          ...(has ? [['Remove Structure', () => { read(); const cell = rows[i]?.[j]; if (cell) delete cell.drawn; draw(); redraw(); }, true] as [string, () => void, boolean]] : []),
+          ...(has ? [['Remove Structure', () => set(null), true] as [string, () => void, boolean]] : []),
         ]);
       });
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); b.click(); });

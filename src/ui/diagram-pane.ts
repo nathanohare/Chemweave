@@ -28,6 +28,7 @@ import {
   type DGeometry, type DSplit,
 } from '../design/dsplit';
 import { popupHost } from './popup-host';
+import { windowFoot } from './float-box';
 
 export interface DiagramPaneHooks {
   doc(): Doc;
@@ -319,9 +320,9 @@ export class DiagramPane {
     let left = pr.right + 6;
     if (left + fw > window.innerWidth - 6) left = Math.max(6, pr.left - fw - 6);
     if (left + fw > window.innerWidth - 6) left = Math.max(6, gr.right - fw);
-    let top = Math.max(6, Math.min(gr.bottom + 4, window.innerHeight - fh - 6));
+    let top = Math.max(6, Math.min(gr.bottom + 4, windowFoot() - fh - 6));
     if (pr.right + 6 + fw <= window.innerWidth - 6 || pr.left - fw - 6 >= 6) {
-      top = Math.max(6, Math.min(pr.top, window.innerHeight - fh - 6));
+      top = Math.max(6, Math.min(pr.top, windowFoot() - fh - 6));
     }
     this.settingsFly.style.left = `${Math.round(left)}px`;
     this.settingsFly.style.top = `${Math.round(top)}px`;

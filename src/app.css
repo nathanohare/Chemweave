@@ -4685,6 +4685,9 @@ dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .rb-fly { position: relative; display: flex; align-items: stretch; }
 .rb-fly-menu { position: fixed; z-index: 60; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 1px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16); }
 .rb-fly-menu[hidden] { display: none; }
+/* (the list has the focus itself when no button in it can: its ring shows for the keyboard, not after a click) */
+.rb-fly-menu:focus { outline: none; }
+.rb-fly-menu:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .ribbon .rb-fly-menu button, .ribbon .rb-fly-menu button.rb-big { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; min-width: 0; width: 100%; padding: 4px 8px 4px 6px; text-align: left; line-height: 20px; font-size: var(--fs-sm); }
 .rb-fly-menu .rb-icon { height: 20px; line-height: 20px; font-size: 16px; width: 20px; flex: none; }
 .rb-fly-menu .rb-icon .ci-ic { width: 20px; height: 20px; }
@@ -5928,6 +5931,10 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-part { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
 .si-part input, .si-part select { padding: 1px 4px; font-size: var(--fs-sm); max-width: 220px; }
 .si-part input.si-num { width: 6em; }
+/* (Optical rotation: narrower boxes, so the wavelength fits on the line the field had without it) */
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] input.si-num { width: 4.4em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part input.si-num { width: 3.6em; }
+.si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part[data-part="solvent"] input { width: 8.5em; }
 .si-plabel { color: var(--muted); }
 /* SI checks: warnings under their field, the Warnings page, the HRMS line */
 .si-fwarn[hidden], .si-chip[hidden], .si-part[hidden] { display: none; }
