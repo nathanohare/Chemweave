@@ -20,6 +20,7 @@ import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, Pack
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
+import { isoSerial } from '../sheet/dates';
 import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, spillHash, spillHashText, moveFilter, moveFormula, STILL, type Grid, type Mover } from './xlsx-relocate';
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side } from '../sheet/workbook';
@@ -47,14 +48,14 @@ import { parseNoDoctype } from './xml';
 import { chartXml, chartAnchorXml, readChartXml, excelFitKind, CT_CHART, REL_CHART, C_NS, CX_NS, CT_CHARTEX, REL_CHARTEX, addChartExStyle, refreshChartCaches } from './xlsx-chart';
 import { Chart, chartData, mapChartRefs, seenChartId, newChartId, sameChartData, isChartEx, readRef, titleRunsOf, MAX_LEVEL_LABELS, type ErrorBars, type ChartAxis, type TitleRun } from '../sheet/chart';
 import { dashboardStandIn } from './xlsx-dashboard';
-import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
+import { mapDashboardRefs, Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard';
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
 import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
-import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
+import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor } from './xlsx-print';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
@@ -494,7 +495,7 @@ function movedRange(r: Range, m: Mover): Range | null {
 /** A formula written for a range's top-left cell, moved with the range (null when a cell it points at was taken out). */
 function movedHomeFormula(f: string, sheet: string, from: Range, to: Range, m: Mover): string | null {
   const text = f.startsWith('=') ? f : '=' + f;
-  const out = moveFormula(text, sheet, { row: from.r1, col: from.c1 }, { row: to.r1, col: to.c1 }, m);
+  const out = moveFormula(text, sheet, { row: from.r1, col: from.c1 }, { row: to.r1, col: to.c1 }, m, true, 'own');
   return out === null ? null : f.startsWith('=') ? out : out.replace(/^=/, '');
 }
 
@@ -605,6 +606,8 @@ export interface ModelSheet {
    * every entry away there): put back on opening.
    */
   cfLeftOut?: number[];
+  /** Excel was given what only its 2010 copies of rules say (a data bar's Automatic limits, 3 Stars); unset in files saved before. */
+  cfX14?: true;
   validationsLeftOut?: Validation[];
   /** Where each of those was among the sheet's rules (the first rule on a cell is the one that holds). */
   validationsLeftOutAt?: number[];
@@ -1453,6 +1456,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (cfOut.length) ms.cfLeftOut = cfOut.map((cf) => cf.id);
     const cfX14: string[] = [];
     const cfXml = condFormatsXml(s.condFormats.filter((cf) => !cfOut.includes(cf)), (l) => styles.dxf(l), ruleFormula, cfX14);
+    if (s.condFormats.length) ms.cfX14 = true;
     const tableIds: string[] = [];
     for (const t of s.tables) {
       tableNo++;
@@ -1546,9 +1550,13 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         pictures.push({ png: img.bytes, key: `object ${o.id}`, name: media, ...(img.byDefault ? {} : { type: img.mime }) });
         pic = pkg.relate(drawingPath, REL.image, `../media/image${imageNo}.${img.ext}`);
       }
-      const pc = cols.place(o.at.col, o.at.dx, o.w), pr = rows.place(o.at.row, o.at.dy, o.h);
+      // (one turned about 90 or 270 degrees: by its box turned a quarter about its center, as Excel anchors it)
+      const turned = quarterTurned(o.rot);
+      const left = turned ? cols.start(o.at.col) + o.at.dx + (o.w - o.h) / 2 : 0, top = turned ? rows.start(o.at.row) + o.at.dy + (o.h - o.w) / 2 : 0;
+      const pc = turned ? cols.place(0, left, o.h) : cols.place(o.at.col, o.at.dx, o.w);
+      const pr = turned ? rows.place(0, top, o.w) : rows.place(o.at.row, o.at.dy, o.h);
       const at = { ...o.at, col: pc.from.i, dx: pc.from.off, row: pr.from.i, dy: pr.from.off };
-      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos }, pic));
+      anchors.push(objectAnchorXml({ ...o, at }, { col: pc.to.i, colOff: pc.to.off, row: pr.to.i, rowOff: pr.to.off }, anchors.length + 2, { x: pc.pos, y: pr.pos, left: Math.min(0, left), top: Math.min(0, top) }, pic));
     }
     // notes and comments (a dashboard's stand-in has none), and objects embedded in the sheet kept
     // from the file read, which share the notes' VML drawing (their shapes numbered after the notes')
@@ -1741,6 +1749,9 @@ export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
  */
 const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extLst>${exts.join('')}</extLst>` : '');
 
+/** What Excel tests for "does not equal" to keep the cells that aren't blank ((Blanks) unticked): one space. */
+const NOT_BLANK = ' ';
+
 /** A filter condition as Excel writes it (a substructure as SUBSTRUCTURE_FILTER_MARK, which Excel can't test: the rows it hid stay hidden). */
 function filterColumnXml(colId: number, cond: Condition): string {
   // (attributes keep their tabs and line breaks: a filter on a cell of two lines still matches it)
@@ -1751,7 +1762,7 @@ function filterColumnXml(colId: number, cond: Condition): string {
       return `<filterColumn colId="${colId}"><filters${blank ? ' blank="1"' : ''}>${cond.allowed.filter((a) => a !== '').map((a) => `<filter val="${xmlAttr(a)}"/>`).join('')}</filters></filterColumn>`;
     }
     case 'compare': {
-      const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${val(v)}"/>`;
+      const one = (op: CompareOp, v: number | string) => `<customFilter${op === '=' ? '' : ` operator="${OPS[op]}"`} val="${op === '<>' && v === '' ? NOT_BLANK : val(v)}"/>`;
       const two = cond.join && cond.op2 && cond.value2 !== undefined ? one(cond.op2, cond.value2) : '';
       return `<filterColumn colId="${colId}"><customFilters${cond.join === 'and' && two ? ' and="1"' : ''}>${one(cond.op, cond.value)}${two}</customFilters></filterColumn>`;
     }
@@ -2652,6 +2663,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       let mover: Mover = STILL;
       // (with where Excel moved every other sheet's cells too, for formulas pointing at them: coordinators #771)
       let full: Mover = STILL;
+      // (a reference our copy of a chart or a dashboard has, as Excel moved its cells and named its sheet; one whose place isn't known as it was)
+      let movedRef: ((f: string) => string) | null = null;
       if (ms) {
         mover = moverOf(el, ms);
         full = othersMoved ? { ...mover, sheets: (name) => sheetMovers.get(name.toLowerCase()) } : mover;
@@ -2661,6 +2674,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const inArray = (r: number, c: number) => (arrays.get(Math.floor(r / 16)) ?? []).some((a) => inRange(a.R, r, c) && !(a.r === r && a.c === c));
         // (with where Excel moved every other sheet's cells, for formulas pointing at them: coordinators #771)
         const got = restoreSheet(s, renamedSheet(ms), raw, full, dr ? structurePictures(dr, sizeCol, sizeRow) : new Map(), sameWrote, HIDDEN, inArray);
+        if (othersMoved || renamed.size) {
+          movedRef = (f) => { const now = withNames(f); return moveFormula(now, s.name, { row: 0, col: 0 }, { row: 0, col: 0 }, full, true, true) ?? now; };
+        }
         restored.structures += got.structures;
         restored.changed += got.changed;
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
@@ -2685,7 +2701,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         // each of Excel's rules: ours where it says the same once written (ours can say more), so a
         // rule changed there is Excel's and the others stay ours
         const kept = ms.condFormats.filter((x) => !cfOut.has(x.id));
-        const each = ruleMatches(rules, kept);
+        const each = ruleMatches(rules, kept, !ms.cfX14);
         if (each) rules = rules.map((x, i) => (each[i] ? kept[i] : x));
         // the rules left out of Excel's copy for their chemistry, back in their places
         ms.condFormats.forEach((x, i) => {
@@ -2817,7 +2833,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const t = drawRels.get(rid)?.target;
           const bytes = t ? pkg.bytes(t) : null;
           return bytes ? bytesDataUrl(bytes, t!, pkg.contentType(t!)) : null;
-        }, (a) => anchorPlace(a, colPx, rowPx), theme, (name, el) => {
+        }, (a, turned) => { const p = anchorPlace(a, colPx, rowPx); return p && turned ? turnedPlace(p, colPx, rowPx, turned) : p; }, theme, (name, el) => {
           // (only a structure's own picture, named for its cell as saved here: another object called
           // "Structure ..." is read like any other)
           const m = ms && el.localName === 'pic' ? /^Structure ([A-Z]{1,3}\d{1,7})$/.exec(name) : null;
@@ -2855,9 +2871,12 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const editAs = anchor?.localName === 'oneCellAnchor' ? 'oneCell' : anchor?.localName === 'absoluteAnchor' ? 'absolute' : anchor?.getAttribute('editAs');
           const placement = editAs === 'oneCell' || editAs === 'absolute' ? { placement: editAs as Chart['placement'] } : {};
           const name = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('name') ?? '';
-          const mine = ms?.charts?.find((c) => name === `Chart ${c.id}`);
-          const got = readChartXml(cdoc, at, w, h, mine?.id ?? newChartId());
+          const was = ms?.charts?.find((c) => name === `Chart ${c.id}`);
+          const got = readChartXml(cdoc, at, w, h, was?.id ?? newChartId());
           if (!got) { foreignPictures++; continue; }
+          // our copy, reading the cells where Excel moved them (or as it was, where that is what Excel's reads)
+          const now = was && movedRef ? mapChartRefs(was, movedRef) : was;
+          const mine = now && sameChartData(now, got.chart, excelFitKind) ? now : was;
           // its alt text, as set here or in Excel
           const descr = kid(gf, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
           const alt = descr ? { alt: descr } : {};
@@ -2921,12 +2940,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (s.objects.length) { excelOn.get(s)!.objects = [...s.objects]; s.setObjects([]); }
         if (s.lastRow >= 0) s.clear({ r1: 0, c1: 0, r2: Math.max(0, s.lastRow), c2: Math.max(0, s.lastCol) }, 'all');
         s.setCharts([]);
-        for (const t of ms.dashboard.tiles) {
+        // (its tiles read the cells where Excel moved them, and by the names Excel gave their sheets)
+        const dash = movedRef ? mapDashboardRefs(ms.dashboard, movedRef) : ms.dashboard;
+        for (const t of dash.tiles) {
           seenTileId(t.id);
           if (t.kind === 'chart') seenTileId(t.chart.id);
           if (ourTileIds.has(t.id)) foreignTiles.push(t); else ourTileIds.add(t.id);
         }
-        s.setDashboard(ms.dashboard);
+        s.setDashboard(dash);
       }
       // notes and comments, and data validation
       const sheetRelList = [...pkg.rels(path!).values()];
@@ -3343,6 +3364,34 @@ function anchorPlace(anchor: Element, colPx: (c: number) => number, rowPx: (r: n
   return { from: a, w, h, placement };
 }
 
+/**
+ * An anchor's place with its width and height exchanged about its center (the box of an object quarterTurned).
+ * `before`: how far the object's turned box starts before the sheet's left and top edges (0 or less), as its own place
+ * says. An anchor can't, so one against that edge is moved back by it (objectAnchorXml); one elsewhere is as it stands.
+ */
+function turnedPlace(p: ReadAnchor, colPx: (c: number) => number, rowPx: (r: number) => number, before: { left: number; top: number }): ReadAnchor {
+  // (against the edge: nothing but hidden rows or columns before it)
+  const atEdge = (i: number, off: number, size: (i: number) => number) => {
+    let px = off;
+    // bounded: stops at the first row or column that shows
+    while (px < 0.5 && i > 0) px += size(--i);
+    return px < 0.5;
+  };
+  const dx = before.left && atEdge(p.from.col, p.from.colOff, colPx) ? before.left : 0;
+  const dy = before.top && atEdge(p.from.row, p.from.rowOff, rowPx) ? before.top : 0;
+  // (off the sheet's top or left edge, which the turned box can be though its anchor is not: before the first cell)
+  const move = (i: number, off: number, by: number, size: (i: number) => number, count: number) => {
+    off += by;
+    // bounded: a row or column each step, back to the sheet's first
+    while (off < 0 && i > 0) off += size(--i);
+    // bounded: a row or column each step, on to the sheet's last
+    while (i < count - 1 && off >= size(i)) off -= size(i++);
+    return { i, off };
+  };
+  const c = move(p.from.col, p.from.colOff, dx + (p.w - p.h) / 2, colPx, MAX_COLS), r = move(p.from.row, p.from.rowOff, dy + (p.h - p.w) / 2, rowPx, MAX_ROWS);
+  return { ...p, from: { col: c.i, colOff: c.off, row: r.i, rowOff: r.off }, w: p.h, h: p.w };
+}
+
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.c2 === b.c2;
 
 const OP_BACK: Record<string, CompareOp> = { lessThan: '<', lessThanOrEqual: '<=', greaterThan: '>', greaterThanOrEqual: '>=', equal: '=', notEqual: '<>' };
@@ -3376,19 +3425,6 @@ function linkBlocks(s: Sheet): (Range & { link: string })[] {
     }
   }
   return out;
-}
-
-/**
- * A date cell's ISO 8601 text (t="d", ECMA-376 Part 1, 18.17.4) as a day number. Without a time
- * zone it is the date and time as written (a day number has none); with one (Z, +08:00) it is
- * taken as that moment in UTC. NaN when it isn't a date.
- */
-function isoSerial(v: string): number {
-  const m = /^(-?\d{4,})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d(?:\.\d+)?))?)?$/.exec(v.trim());
-  const ms = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0), 0) + Number(m[6] ?? 0) * 1000 : Date.parse(v);
-  // (before 1 March 1900 Excel's count is one lower: it counts a 29 February 1900 that never was, as dateSerial does)
-  const n = ms / 86400000 + 25569;
-  return n < 61 ? n - 1 : n;
 }
 
 /**
@@ -3497,8 +3533,10 @@ function readFilterColumn(fc: Element): Condition | null {
       const m = /^\*(.*)\*$/.exec(raw);
       const plain = m && op === '=' ? unescapeWildcards(m[1]) : null;
       if (plain !== null) return { op, value: raw, contains: plain };
+      // (only spaces are not the number 0)
+      if (op === '<>' && raw === NOT_BLANK) return { op, value: '' };
       const n = Number(raw);
-      return { op, value: raw !== '' && Number.isFinite(n) ? n : raw };
+      return { op, value: raw.trim() !== '' && Number.isFinite(n) ? n : raw };
     };
     if (!list.length) return null;
     const a = one(list[0]);

@@ -9,6 +9,7 @@ import { xmlAttr, kids, kid } from './ooxml';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseRange, quoteSheet, rangeName, type Range } from '../sheet/refs';
 import { refersTo, nameTarget } from '../sheet/names';
+import { isoSerial } from '../sheet/dates';
 import type { Value } from '../sheet/values';
 import { isError, maxOf, minOf } from '../sheet/values';
 import type { DataTable } from '../sheet/what-if';
@@ -229,6 +230,9 @@ function readItem(el: Element): string {
     case 'm': return '(blank)';
     case 'b': return v === '1' || v === 'true' ? 'TRUE' : 'FALSE';
     case 'n': return itemText(Number(v));
+    // a date (18.10.1.24 d, an xsd:dateTime): the day number its cells hold here, so a hidden date matches them. (Cells
+    // count from 1900 here in a workbook that counts from 1904 too, and an ISO date is the same date in both)
+    case 'd': { const n = isoSerial(v ?? ''); return Number.isFinite(n) ? itemText(n) : v ?? ''; }
     default: return v ?? '';
   }
 }
