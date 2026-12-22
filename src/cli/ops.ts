@@ -35,7 +35,7 @@ import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } fro
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, labelsReady, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_READ_ONLY, OFFICE_OUT_FORMATS, officeKindOf, readOffice, writeOffice, type OfficeFormat } from './office';
 import { markupRuns } from '../render/chart-draw';
-import { boxData } from '../sheet/chart-box';
+import { boxSeriesNames } from '../sheet/chart-box';
 import { figuresIn, figureKind, figureAtoms, structureSets } from './figure-kind';
 import { structureDoc } from '../sheet/structure-doc';
 
@@ -1102,6 +1102,7 @@ export function emptyNote(file: string, empty: readonly number[] | undefined): s
 /** All the text of a drawing, in order (for reading conditions, labels and notes): its captions, then what is typed in its shapes, tables (a table's title, each cell and its notes), TLC plates and gels (lane names and the line under them) and charts (titles and series names). */
 export function captionTexts(doc: Doc): string[] {
   const texts = [...doc.captions.values()].map((c) => c.runs);
+  const seen = { cells: 0, chars: 0 };
   for (const { text, table, plate, chart } of doc.shapes.values()) {
     if (text) texts.push(text.runs);
     // (lane names only where the plate shows them)
@@ -1110,8 +1111,8 @@ export function captionTexts(doc: Doc): string[] {
     if (chart) try {
       const c = chart.chart, plain = (t: string | undefined) => markupRuns(t ?? '').map((r) => r.text).join('');
       for (const t of [plain(c.title), plain(c.x?.title), plain(c.y?.title), plain(c.y2?.title)]) texts.push([{ text: t }]);
-      // (the titles first: the series of a chart with no axes can't be worked out)
-      for (const s of boxData(chart)) texts.push([{ text: s.name ?? '' }]);
+      // (the names alone: the data they are of is not text, and can be far more of it than the file has)
+      for (const name of boxSeriesNames(chart, seen)) texts.push([{ text: name }]);
     } catch { /* what was read of it */ }
     if (!table) continue;
     // (one by one: a big table's cells are more than one call takes)
