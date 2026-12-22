@@ -26,11 +26,11 @@ import { PICTURE_OPEN_ONLY, drawingInPicture, isPdf, isPictureFile } from './io/
 import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, writeChemDoodleJson, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile, writeRxnFile, writeSdfFile, type ChemFormat } from './io/chem-formats';
 // the PowerPoint writer loads the first time slides are saved
 import type { PptxOptions } from './io/pptx-write';
-import { PASSWORD_NOTE, passwordKind, zipHas } from './io/ooxml';
+import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
 import { networkPath } from './io/path-name';
 import { askOpen, shownPath } from './ui/confirm';
-import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
+import { isXls, isOds, excelLimitNote, ODF_PASSWORD_NOTE } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { hasChangesAnywhere } from './document/revisions';
 import { adoptSaved } from './io/document-file';
@@ -982,6 +982,8 @@ export class Workspace {
       // (one with a password to open, named as something other than an Office file whose reader says so itself (.csv, .rtf, .doc, .xls,
       // .xltx ...): said so, not read as text or called damaged)
       if (!PASSWORD_SAID_BY_READER.includes(ext) && passwordKind(bytes) !== null) throw new Error(PASSWORD_NOTE);
+      // (an OpenDocument file with a password under any name, a presentation or a drawing too, which no reader here says itself)
+      if (zip && odfWithPassword(bytes)) throw new Error(ODF_PASSWORD_NOTE);
       if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file, at);
       else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
       // (by name too: a Word or PowerPoint macro file or template with a password is a compound file, not a ZIP, and a damaged one is no Word file inside)
@@ -1264,6 +1266,11 @@ export class Workspace {
     }
     if (old && this.tabs.includes(old)) {
       t.autoSave = old.autoSave;
+      // (a copy kept as CDXML doesn't say which kind of .json or molfile its file is: Save goes on writing the same kind)
+      if (['cdxml', 'cdx'].includes(extensionOf(file))) {
+        if (old.ketJson) t.ketJson = true;
+        if (old.v3000) t.v3000 = true;
+      }
       // in the split screen in the old tab's place (a canvas beside a document or sheet comes back in beside it)
       const sp = this.split;
       if (sp && (sp.left === old || sp.right === old)) {

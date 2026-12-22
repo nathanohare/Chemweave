@@ -339,6 +339,12 @@ function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
   return distance <= covalent(a.element) + covalent(b.element) + BOND_TOLERANCE;
 }
 
+/** A disorder part disordered about a special position (SHELXL's PART -1): it lies on top of its own symmetry copies, and bonds none of them. */
+const ownCopiesOnly = (a: XAtomSite, b: XAtomSite): boolean => a.part === b.part && a.part.startsWith('-') && a.part !== '-0';
+
+/** A cell and the 26 round it. */
+const AROUND: V3[] = [0, -1, 1].flatMap((a) => [0, -1, 1].flatMap((b) => [0, -1, 1].map((c) => [a, b, c] as V3)));
+
 /** The molecules of a structure: the asymmetric unit completed through bonds to its symmetry-related copies. */
 export function grow(s: Structure): Grown {
   const ops = s.symops;
@@ -354,13 +360,20 @@ export function grow(s: Structure): Grown {
   const where = new Map<string, number>();
   const key = (f: V3) => f.map((v) => Math.round(v * 2000)).join(',');
   const orthInv = inv3(s.orth);
+  // which copy of the asymmetric unit each placed atom belongs to (an atom on a special position, to several)
+  const copies: Set<string>[] = [];
+  const copyOf = (i: number, op: number, shift: V3): string => {
+    const own = mvec(ops[op][0], shiftOf[i] ?? [0, 0, 0]);
+    return `${op}|${shift.map((v, k) => Math.round(v - own[k])).join(',')}`;
+  };
   const add = (i: number, op: number, shift: V3): number | null => {
     const f = fracOf(i, op, shift);
     // (a place is one atom only for the same element and disorder part: two disordered sites on one place, such as Cl and Br, are both kept)
     const k = `${s.atoms[i].element}|${s.atoms[i].part}|${key(f)}`;
     const had = where.get(k);
-    if (had !== undefined) return had;
+    if (had !== undefined) { copies[had].add(copyOf(i, op, shift)); return had; }
     if (placed.length >= MAX_ATOMS) return null;
+    copies.push(new Set([copyOf(i, op, shift)]));
     const rc = mmul(mmul(s.orth, ops[op][0]), orthInv);
     const at = s.atoms[i];
     placed.push({ site: i, label: at.label, element: at.element, xyz: mvec(s.orth, f), u: mmul(mmul(rc, at.u), mT(rc)), anisotropic: at.anisotropic, part: at.part, occupancy: at.occupancy, molecule: 0, own: false });
@@ -403,11 +416,15 @@ export function grow(s: Structure): Grown {
       for (const j of nearSites(i)) {
         if (shiftOf[j]) continue;
         const fj = s.atoms[j].frac;
-        // the copy of j nearest to i (i where it now is)
-        // j moved as i was (as written, for most files), or else the copy of j nearest to i
-        const near: V3 = [0, 1, 2].map((k) => si[k] - Math.round(fj[k] - fi[k])) as V3;
+        // j moved as i was (as written, for most files), or else the copy of j nearest to i (i where it now is): by
+        // its distance, among the cells round the one nearest along each axis, which in a slanted cell is not always it
         const apart = (t: V3) => norm3(mvec(s.orth, [fj[0] + t[0] - fi[0] - si[0], fj[1] + t[1] - fi[1] - si[1], fj[2] + t[2] - fi[2] - si[2]]));
-        const t = [si, near].find((c) => bonded(s.atoms[i], s.atoms[j], apart(c)));
+        let t: V3 | null = bonded(s.atoms[i], s.atoms[j], apart(si)) ? si : null;
+        if (!t) {
+          const near: V3 = [0, 1, 2].map((k) => si[k] - Math.round(fj[k] - fi[k])) as V3;
+          let least = Infinity;
+          for (const c of AROUND) { const at: V3 = [near[0] + c[0], near[1] + c[1], near[2] + c[2]], d = apart(at); if (d < least && bonded(s.atoms[i], s.atoms[j], d)) { least = d; t = at; } }
+        }
         if (!t) continue;
         shiftOf[j] = [t[0], t[1], t[2]];
         todo.push(j);
@@ -429,7 +446,9 @@ export function grow(s: Structure): Grown {
   const seenImage = new Set<string>();
   images.forEach((f0, op) => f0.forEach((f, j) => {
     const k = `${j}:${f.map((v) => Math.round((v - Math.floor(v)) * 2000) % 2000).join(',')}`;
-    if (!seenImage.has(k)) { seenImage.add(k); tried.push([op, j]); }
+    // (but every one of a part that bonds within its own copy, which says which copy it is)
+    if (s.atoms[j].part.startsWith('-')) tried.push([op, j]);
+    else if (!seenImage.has(k)) { seenImage.add(k); tried.push([op, j]); }
   }));
   const STEPS = [-1, 0, 1];
   const O = s.orth;
@@ -441,8 +460,11 @@ export function grow(s: Structure): Grown {
   const spacing = orthInv.map((row) => 1 / Math.hypot(row[0], row[1], row[2]));
   const queue = placed.map((_, i) => i);
   const queued = new Set(queue);
+  // (an atom found to be in one more copy after it was looked at is looked at again: a part's own bonds go by its copies)
+  const looked = new Map<number, number>();
   for (let qi = 0; qi < queue.length; qi++) {
     const here = placed[queue[qi]];
+    looked.set(queue[qi], copies[queue[qi]].size);
     const hf = mvec(orthInv, here.xyz);
     const [hx, hy, hz] = here.xyz;
     for (const [op, j] of tried) {
@@ -462,9 +484,11 @@ export function grow(s: Structure): Grown {
         if (d2 > reach2) continue;
         const d = Math.sqrt(d2);
         if (!bonded(s.atoms[here.site], s.atoms[j], d)) continue;
+        if (ownCopiesOnly(s.atoms[here.site], s.atoms[j]) && !copies[queue[qi]].has(copyOf(j, op, [t0, t1, t2]))) continue;
         const g = add(j, op, [t0, t1, t2]);
         if (g === null) complete = false;
         else if (!queued.has(g)) { queued.add(g); queue.push(g); }
+        else if (s.atoms[j].part.startsWith('-') && looked.has(g) && copies[g].size > looked.get(g)!) { looked.delete(g); queue.push(g); }
       }
     }
   }
@@ -487,7 +511,8 @@ export function grow(s: Structure): Grown {
     near.sort((p, q) => p - q);
     for (const j of near) {
       const d = norm3(sub3(placed[j].xyz, placed[i].xyz));
-      if (d <= reach && bonded(s.atoms[placed[i].site], s.atoms[placed[j].site], d)) bonds.push([i, j]);
+      const p = s.atoms[placed[i].site], q = s.atoms[placed[j].site];
+      if (d <= reach && bonded(p, q, d) && (!ownCopiesOnly(p, q) || [...copies[i]].some((c) => copies[j].has(c)))) bonds.push([i, j]);
     }
   }
   // molecules: connected pieces
