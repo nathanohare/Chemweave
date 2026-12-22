@@ -14,7 +14,7 @@ export { tidyStyle };
 import { descriptorChoices } from './analysis-panel';
 import { captionReading, speciesSummary } from '../chem/species';
 import { COMMON_ADDUCTS } from '../chem/hrms';
-import { DOT_DENSITY, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
+import { DOT_DENSITY, hasOutline, lineClear, PATTERN_CHOICES, PATTERNS, RING_FILL_COLOUR, patternSwatch, RING_PATTERN_COLOUR, patternSpacing, ringShadowSize, shadowLook } from '../render/fills';
 import { arrowKind, drawnKind, plainMeasure, type Role } from '../chem/reaction';
 import { chargeSpot } from '../chem/charge-signs';
 import { setStereoShown, setStereoText } from '../chem/stereo';
@@ -667,6 +667,10 @@ export class StylePanel {
     if (l || box) this.subheading('Border');
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
+    // (ink has a line of its own, not an outline)
+    const seeThrough = (x: Shape) => hasOutline(x) && !isInk(x);
+    const outlined = any(seeThrough);
+    if (outlined) this.number('Outline Transparency (%)', Math.round(lineClear(outlined) * 100), 5, 0, 100, (v) => set('Outline Transparency', seeThrough, () => ({ lineTransparency: v ? Math.min(1, v / 100) : undefined })), 'How much shows through the outline: 0 is solid');
     if (l) {
       const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
       // (whichever shape was selected first: a box before a line doesn't hide the line's setting)

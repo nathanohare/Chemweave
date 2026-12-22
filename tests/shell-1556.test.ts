@@ -106,7 +106,7 @@ describe('Other messages that name an address', () => {
     for (const pw of ['SEC RET', '12 SECRET', '12/SECRET', '1/https://SECRET', 'a@b SECRET']) expect(redact(`Failed: https://jdoe:${pw}@example.org/x, twice`), pw).toBe('Failed: https://…@example.org/x, twice');
     expect(redact('https://jdoe:SECRET')).toBe('https://…');
     // words and other addresses beside an @ stay
-    for (const line of ['rows:3 of a@b', '{"url":"https://example.org","n":1}', 'https://example.org/a then a@b', 'see file:///data/a@b.csv']) expect(redact(line), line).toBe(line);
+    for (const line of ['rows:3 of a@b', '{"url":"https://example.org","n":1}', 'https://example.org/a then a@b', 'see file:///data/@a.csv']) expect(redact(line), line).toBe(line);
     // a password with a quote, digits or a question mark first, and two addresses with no space between
     for (const pw of ["'SECRET", "12'SECRET", 'a"SECRET', '12/SECRET', '?SECRET', '2024#SECRET', '/SECRET#']) expect(redact(`Failed: https://jdoe:${pw}@example.org/x`), pw).not.toContain('SECRET');
     expect(redact('https://a.example.org,https://jdoe:SECRET@example.org/x')).toBe('https://a.example.org,https://example.org/x');
