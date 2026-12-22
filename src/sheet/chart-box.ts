@@ -411,8 +411,12 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   return { chart: { ...c, at: { row: 0, col: 0, dx: 0, dy: 0 } }, cells: got.cells, ...(name !== 'Sheet1' ? { sheet: name } : {}) };
 }
 
-/** Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? */
-export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
+/**
+ * Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? `olderBox`: `b` is
+ * from a file whose box and whisker charts may have been saved without their outer category levels, so its having none
+ * says nothing (the print kept with a chart says so then: it has the levels' reference where they were saved).
+ */
+export function sameBoxData(a: ChartBox, b: ChartBox, olderBox = false): boolean {
   const da = boxData(a), db = boxData(b);
   if (da.length !== db.length) return false;
   const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
@@ -422,7 +426,7 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   const levels = (l: string[][] | undefined) => (l ?? []).map((x) => (x.some(Boolean) ? x.join('\u0001') : '')).join('\u0002');
   // (labels are saved as they are drawn, a date or 50%: read back they are that text)
   const labels = (p: (typeof da)[number], q: (typeof da)[number]) => p.cats.join('\u0001') === q.cats.join('\u0001') || catTexts(p).join('\u0001') === catTexts(q).join('\u0001');
-  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && levels(s.levels) === levels(db[i].levels));
+  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && labels(s, db[i]) && (levels(s.levels) === levels(db[i].levels) || (olderBox && a.chart.kind === 'box' && !db[i].levels?.length)));
 }
 
 

@@ -68,7 +68,7 @@ export function embedFile(name: string, bytes: Uint8Array, icon = false): Embedd
 export function readEmbedded(prog: string, bytes: Uint8Array, path: string, relType: string, icon: boolean): Embedded {
   const ext = extOf(path) || 'bin';
   const pkg = /\/package$/.test(relType);
-  const e: Embedded = { prog: prog || (pkg ? OFFICE[ext]?.prog ?? '' : ''), part: pkg ? 'package' : 'ole', ext, data: dataUrl(bytes, pkg ? OFFICE[ext]?.type ?? OCTET : OCTET) };
+  const e: Embedded = { prog: prog || (pkg ? OFFICE[ext]?.prog ?? '' : progIdOf(bytes) ?? ''), part: pkg ? 'package' : 'ole', ext, data: dataUrl(bytes, pkg ? OFFICE[ext]?.type ?? OCTET : OCTET) };
   const inside = pkg ? null : fileInside(e);
   if (inside && e.prog === 'Package') e.name = inside.name;
   return icon ? { ...e, icon: true } : e;

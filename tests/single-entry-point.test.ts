@@ -292,7 +292,7 @@ export const RAW_FORMS: RawForm[] = [
     known: {
       'src/deck/animation.ts': 1, 'src/deck/canvas-export.ts': 3, 'src/document/math.ts': 1, 'src/io/cdxml.ts': 1, 'src/io/docx-read.ts': 2,
       'src/io/pptx-background.ts': 2, 'src/io/pptx-comments.ts': 2, 'src/io/pptx-keep.ts': 2, 'src/io/pptx-read.ts': 7, 'src/io/word-shape-path.ts': 2,
-      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 3, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
+      'src/io/xlsx-chart.ts': 3, 'src/io/xlsx-format.ts': 1, 'src/io/xlsx-notes.ts': 3, 'src/io/xlsx-pivot.ts': 3, 'src/io/xlsx-print.ts': 1,
       'src/io/xlsx-view.ts': 3, 'src/io/xlsx.ts': 4, 'src/sheet/query.ts': 2, 'src/si/ms-read.ts': 1, 'src/si/ms-reports.ts': 1,
       'src/si/si-import-read.ts': 2,
     },

@@ -275,8 +275,8 @@ function scaledAbout(c: Contents, k: number, cx: number, cy: number): Contents {
   if (!(k > 0) || Math.abs(k - 1) < 1e-6) return c;
   const x = (v: number) => cx + (v - cx) * k, y = (v: number) => cy + (v - cy) * k;
   return {
+    ...c,
     atoms: c.atoms.map((a) => ({ ...a, x: x(a.x), y: y(a.y) })),
-    bonds: c.bonds,
     captions: c.captions.map((a) => ({ ...a, x: x(a.x), y: y(a.y) })),
     arrows: c.arrows.map((r) => ({ ...r, tail: { x: x(r.tail.x), y: y(r.tail.y) }, head: { x: x(r.head.x), y: y(r.head.y) }, headLength: r.headLength * k, headWidth: r.headWidth * k })),
     shapes: c.shapes.map((s) => ({ ...s, x1: x(s.x1), y1: y(s.y1), x2: x(s.x2), y2: y(s.y2) })),
