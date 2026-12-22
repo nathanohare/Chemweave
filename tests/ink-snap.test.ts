@@ -16,6 +16,7 @@ import { readDocx, writeDocx } from '../src/io/docx';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { emptyTable, setPart } from '../src/table';
+import { applyStyle, applyStyles } from '../src/richtext';
 import { layoutText, offsetInLine } from '../src/text/layout';
 import { inkOptions } from '../src/ui/draw-tab';
 import { defaultInkLooks } from '../src/design/ink';
@@ -23,6 +24,11 @@ import { parseSettings } from '../src/settings';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from '../src/sheet/layout';
 import { Workbook } from '../src/sheet/workbook';
 import { SheetView, type SheetViewHost } from '../src/ui/sheet-view';
+import { tableHtml } from '../src/io/table-clip';
+import { Deck } from '../src/deck/deck';
+import { readPptx } from '../src/io/pptx-read';
+import { writePptx } from '../src/io/pptx-write';
+import { rig, stubBrowser } from './review-batch12-harness';
 import type { PageInkHost } from '../src/ui/page-ink';
 import type { TextRun, Shape } from '../src/model';
 import type { Vec } from '../src/geom';
@@ -173,6 +179,39 @@ describe('Snap to Text on a drawing', () => {
     d.ed.structuresLocked = true;
     d.stroke([{ x: 100, y: 300 }, { x: 130, y: 300 }]);
     expect(ids.map((i) => d.doc.atoms.get(i)!.highlight)).toEqual([undefined, undefined]);
+  });
+
+  it('keeps a table\'s highlights in the file, in its cells, joined cells, title and notes, unless the text was changed there', () => {
+    const doc = new Doc(), hl = (text: string): TextRun[] => [{ text: 'Not ' }, { text, highlight: YELLOW }, { text: ' this' }];
+    let table = emptyTable(2, 2, 60);
+    table = setPart(setPart(setPart(table, { r: 1, c: 0 }, { runs: hl('H2O') }), { r: 0, c: 0 }, { runs: hl('Joined') }), { r: 1, c: 1 }, { runs: [{ text: 'Plain' }] });
+    table = { ...table, title: hl('Title'), notes: hl('Notes') };
+    table.rows[0][0] = { ...table.rows[0][0], span: 2 };
+    doc.edit('t', () => doc.addShape({ kind: 'table', x1: 100, y1: 100, x2: 220, y2: 160, table } as never));
+    const shown = (xml: string) => { const t = [...readCdxml(xml).doc.shapes.values()].find((s) => s.table)!.table!; return [t.title!, t.notes!, ...t.rows.flat().map((c) => c.runs)].map(lit); };
+    const xml = writeCdxml(doc);
+    expect(shown(xml)).toEqual([[`Title:${YELLOW}`], [`Notes:${YELLOW}`], [`Joined:${YELLOW}`], [], [`H2O:${YELLOW}`], []]);
+    // (saved again over the file it was opened from, with one more)
+    const again = readCdxml(xml).doc, s = [...again.shapes.values()].find((x) => x.table)!;
+    again.edit('h', () => again.updateShape(s.id, { table: setPart(s.table!, { r: 1, c: 1 }, { runs: [{ text: 'Plain', highlight: YELLOW }] }) }));
+    expect(shown(writeCdxml(again))[5]).toEqual([`Plain:${YELLOW}`]);
+    expect(shown(xml.replace(/Joined/g, 'Edited'))[2]).toEqual([]);
+  });
+
+  it('keeps a table\'s highlights in a slide, a drawing copied and the table copied as text for other programs', async () => {
+    const table = setPart(emptyTable(1, 2, 80), { r: 0, c: 0 }, { runs: [{ text: 'Not ' }, { text: 'H2O', highlight: YELLOW }] });
+    expect(tableHtml(table)).toMatch(/background(-color)?:\s*#ffeb3b/i);
+    const slide = new Doc(), deck = new Deck(new Doc());
+    slide.edit('t', () => slide.addShape({ kind: 'table', x1: 100, y1: 100, x2: 260, y2: 130, table } as never));
+    const back = readPptx(await writePptx({ size: deck.size, master: deck.master, slides: [{ layout: 'blank', contents: slide.contents(), notes: '' }] }, { async picture() { return null; }, async svgToPng() { return null; } } as never));
+    expect([...back.slides[0].contents.shapes.values()].flatMap((x) => (x.table ? x.table.rows.flat().map((c) => lit(c.runs)) : []))).toEqual([[`H2O:${YELLOW}`], []]);
+  }, 30_000);
+
+  it('colors a slide\'s citation or field whole, so that its number never shows twice', () => {
+    const runs: TextRun[] = [{ text: 'See ' }, { text: '[12]', cite: 'r1' }, { text: ' and slide ' }, { text: '10', field: 'slidenum' }];
+    const pieces = (got: TextRun[]) => got.map((r) => `${r.text}${r.highlight ? '*' : ''}`);
+    expect(pieces(applyStyle(runs, 2, 6, { highlight: YELLOW }))).toEqual(['Se', 'e *', '[12]*', ' and slide ', '10']);
+    expect(pieces(applyStyles(runs, [{ start: 6, end: 7, patch: { highlight: YELLOW } }, { start: 20, end: 21, patch: { highlight: YELLOW } }]))).toEqual(['See ', '[12]*', ' and slide ', '10*']);
   });
 
   it('highlights a row of a table, cell by cell, in one step', () => {
@@ -336,6 +375,21 @@ describe('Snap to Text on a sheet', () => {
     expect(view.cellsUnder(line(a.x + 4, a.y, b.x + 3, b.y))).toEqual([{ r1: 1, c1: 0, r2: 1, c2: 0 }]);
     expect(view.cellsUnder(line(e.x + 4, e.y, e.x + 60, e.y))).toEqual([]);
     expect(view.cellsUnder([{ x: a.x + 4, y: a.y }])).toEqual([]);
+  });
+
+  it('colors the cells seen under a stroke that leaves frozen rows, not those scrolled out of sight', () => {
+    stubBrowser();
+    const { mode, wb } = rig(), v = mode.view, sh = wb.sheets[0], H = DEFAULT_ROW_H;
+    for (let r = 0; r < 60; r++) sh.setInput(r, 0, `Row ${r}`);
+    sh.frozen = { rows: 1, cols: 0 };
+    v.show(wb, null);
+    v.scroller.scrollTop = 20 * H;
+    v.layout();
+    const from = v.pointSeen({ x: 5, y: H / 2 }, { row: 0, col: 0 }), z = v.zoom;
+    expect(from).toEqual({ x: 5, y: H / 2 });
+    // (drawn from the frozen row down over the first two rows showing below it, 21 and 22)
+    const seen = v.cellsUnder(line(5, H / 2, 5, 2.9 * H).map((p) => v.pointSeen(p, { row: 0, col: 0 })));
+    expect([z > 0, seen.map((a) => a.r1)]).toEqual([true, [0, 21, 22]]);
   });
 
   it('knows a long text that runs on over the empty cells beside it, and leaves the cells under a chart', () => {
