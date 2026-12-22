@@ -12,6 +12,7 @@ import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS } from 
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
+import { printedCells } from '../sheet/print-range';
 import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
@@ -918,7 +919,7 @@ export class SheetMode {
         v.refresh();
         this.showRibbonState();
         // an empty sheet has no pages, so no breaks to show yet
-        if (v.showPageBreaks && !v.sheet.usedRange() && !v.sheet.pageSetup?.printArea?.length) this.host.flash('Page breaks show as dashed lines once the sheet has something to print.', 4000);
+        if (v.showPageBreaks && !printedCells(v.sheet) && !v.sheet.pageSetup?.printArea?.length) this.host.flash('Page breaks show as dashed lines once the sheet has something to print.', 4000);
         break;
       }
       case 'insert-page-break': this.page.insertBreak(); break;

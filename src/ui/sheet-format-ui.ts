@@ -15,6 +15,7 @@ import {
   CondFormat, CfRule, CfLook, CfOp, CfValue, IconSetName, newCondFormat, scaleRule, describeRule,
   PRESET_LOOKS, PRESET_SCALES, PRESET_BARS, ICON_SETS, rulesAt, mixColour,
 } from '../sheet/conditional';
+import { CONDITIONAL, ruleOutside } from '../sheet/rule-moves';
 import { TABLE_STYLES, TableDef, newTable, tableCellLook, tableColumnNames, DEFAULT_TABLE_STYLE, tableStyleInfo } from '../sheet/table-styles';
 import { safeColor } from '../render/css-string';
 
@@ -221,13 +222,8 @@ export class SheetFormatting {
     const R = this.host.view.sel.range;
     this.host.edit('Clear Rules', (s) => {
       if (where === 'sheet') { s.setCondFormats([]); return; }
-      const keep: CondFormat[] = [];
-      for (const cf of s.condFormats) {
-        // rules partly inside the selection keep the cells outside it
-        const ranges = cf.ranges.flatMap((r) => (rangesOverlap(r, R) ? subtract(r, R) : [r]));
-        if (ranges.length) keep.push({ ...cf, ranges });
-      }
-      s.setCondFormats(keep);
+      // rules partly inside the selection keep the cells outside it
+      s.setCondFormats(s.condFormats.flatMap((cf) => ruleOutside(CONDITIONAL, cf, R) ?? []));
     });
   }
 
@@ -651,7 +647,7 @@ export class SheetFormatting {
       } else {
         const row = R.r2;
         sh.setTables(sh.tables.map((x) => (x.id === t.id ? { ...x, totals: false, range: { ...R, r2: row - 1 } } : x)));
-        sh.clear({ r1: row, c1: R.c1, r2: row, c2: R.c2 }, 'all');
+        sh.clear({ r1: row, c1: R.c1, r2: row, c2: R.c2 }, 'all', true);
         if (mode === 'delete') sh.deleteRows(row, 1);
       }
     });
@@ -704,16 +700,7 @@ function besideTable(s: Sheet, from: number, c1: number, c2: number, notes = fal
 }
 
 /** The parts of range a outside range b. */
-export function subtract(a: Range, b: Range): Range[] {
-  if (!rangesOverlap(a, b)) return [a];
-  const out: Range[] = [];
-  if (a.r1 < b.r1) out.push({ ...a, r2: b.r1 - 1 });
-  if (a.r2 > b.r2) out.push({ ...a, r1: b.r2 + 1 });
-  const r1 = Math.max(a.r1, b.r1), r2 = Math.min(a.r2, b.r2);
-  if (a.c1 < b.c1) out.push({ r1, r2, c1: a.c1, c2: b.c1 - 1 });
-  if (a.c2 > b.c2) out.push({ r1, r2, c1: b.c2 + 1, c2: a.c2 });
-  return out;
-}
+export { rangeMinus as subtract } from '../sheet/refs';
 
 /** A small picture of a rule, for the rules list. */
 function paintSwatch(el: HTMLElement, rule: CfRule): void {

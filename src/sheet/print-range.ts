@@ -2,7 +2,8 @@
 // (cells, and the charts and objects floating over them), cut by the sheet's page setup.
 
 import type { Sheet } from './workbook';
-import type { Range } from './refs';
+import { colOf, rowOf, type Range } from './refs';
+import { cellHoldsContent } from './cell-holds';
 import { paginate, Pagination, PaperName, SheetSizes } from './page-setup';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 
@@ -21,9 +22,31 @@ function indexAt(px: number, size: (i: number) => number): number {
   return i;
 }
 
+/**
+ * The cells that print: down to the last row and across to the last column with something to see
+ * in it, as Excel prints. An empty cell counts when it shows a fill or a border; one with only a
+ * font, a size or a number format of its own does not.
+ */
+export function printedCells(s: Sheet): Range | null {
+  let r2 = -1, c2 = -1;
+  const reach = (row: number, col: number) => { if (row > r2) r2 = row; if (col > c2) c2 = col; };
+  for (const k of s.values.keys()) reach(rowOf(k), colOf(k));
+  for (const [k, c] of s.cells) {
+    const row = rowOf(k), col = colOf(k);
+    if (row <= r2 && col <= c2) continue;
+    if (cellHoldsContent(c)) { reach(row, col); continue; }
+    const st = s.shownStyleAt(row, col);
+    if (st?.fill || Object.values(st?.borders ?? {}).some(Boolean)) reach(row, col);
+  }
+  // (a merged block with something in it to its far edge, and a cell with a sparkline)
+  for (const m of s.merges) if (cellHoldsContent(s.cell(m.r1, m.c1))) reach(m.r2, m.c2);
+  for (const g of s.sparklines) for (const it of g.items) reach(it.row, it.col);
+  return r2 < 0 ? null : { r1: 0, c1: 0, r2, c2 };
+}
+
 /** Everything in use: the cells, stretched to take in the charts and objects. Null for an empty sheet. */
 export function printedRange(s: Sheet, sizes: SheetSizes): Range | null {
-  let R: Range | null = s.usedRange();
+  let R: Range | null = printedCells(s);
   const floats = [...s.charts, ...s.objects];
   for (const f of floats) {
     let x = f.at.dx, y = f.at.dy;

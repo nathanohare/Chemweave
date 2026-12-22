@@ -671,6 +671,11 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
     }
     return target;
   }
+  // whole rows and columns copied bring their own formatting, and that of their empty cells, as with
+  // Paste (not with Skip Blanks, whose blank cells change nothing)
+  const noBorders = (st: CellStyle): CellStyle | undefined => { const { borders: _b, ...rest } = st; return Object.keys(rest).length ? rest : undefined; };
+  const looks = (o.what === 'all' || o.what === 'formats' || o.what === 'no-borders') && !block.foreign;
+  if (looks && !o.skipBlanks) s.pasteLineLooks(at, block, !!o.transpose, o.what === 'no-borders' ? noBorders : undefined);
   for (const [i, j] of pastePlaces(s, block, o.transpose, target, rows, cols)) {
     {
       const si = o.transpose ? j : i, sj = o.transpose ? i : j;
@@ -690,7 +695,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
         if (n) s.setNote(r, c, copyNote(n));
         continue;
       }
-      if (o.what === 'formats') { s.setCell(r, c, { ...old, style: from?.style }); continue; }
+      const lined = !o.transpose && !!block.rowStyles?.[si];
+      if (o.what === 'formats') { s.setCell(r, c, { ...old, style: s.pastedStyle(r, c, from?.style, lined) }); continue; }
       // what goes in: a formula moved to its new cell, or what it showed when copied
       let input = from?.input;
       const shown = block.shown?.[si]?.[sj];
@@ -722,8 +728,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       }
       let style: CellStyle | undefined;
       switch (o.what) {
-        case 'all': style = from?.style; break;
-        case 'no-borders': style = from?.style ? { ...from.style, borders: undefined } : undefined; break;
+        case 'all': style = s.pastedStyle(r, c, from?.style, lined); break;
+        case 'no-borders': style = s.pastedStyle(r, c, from?.style && noBorders(from.style), lined); break;
         case 'formulas-numfmt': case 'values-numfmt': style = { ...old?.style, numFmt: from?.style?.numFmt }; break;
         default: style = old?.style;
       }

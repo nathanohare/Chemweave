@@ -482,7 +482,8 @@ export function adjustRef(r: RefToken, home: string, ch: SheetChange): RefToken 
 /**
  * Keep a formula pointing at cells that were moved (Cut and Paste): a reference to a cell of the
  * block, or to a range inside it, follows the block by dr rows and dc columns, fixed ($) or not,
- * as in Excel. References to anything else stay as they are. With `to`, the block goes to
+ * as in Excel. Whole columns (A:C) follow when the block is whole columns holding all of them.
+ * References to anything else stay as they are. With `to`, the block goes to
  * another sheet of that name, and the references that follow it name that sheet.
  */
 export function moveRefs(text: string, home: string, sheet: string, block: { r1: number; c1: number; r2: number; c2: number }, dr: number, dc: number, to?: string): string {
@@ -490,7 +491,11 @@ export function moveRefs(text: string, home: string, sheet: string, block: { r1:
   const move = (c: CellRef): CellRef => ({ ...c, row: c.row + dr, col: c.col + dc });
   const there = to !== undefined && to.toLowerCase() !== sheet.toLowerCase() ? { sheet: to } : {};
   return mapRefs(text, (r) => {
-    if (r.broken || r.kind === 'cols' || !onSheet(r, home, sheet)) return r;
+    if (r.broken || !onSheet(r, home, sheet)) return r;
+    if (r.kind === 'cols') {
+      const held = block.r1 === 0 && block.r2 >= MAX_ROWS - 1 && [r.a, r.b!].every((c) => c.col >= block.c1 && c.col <= block.c2);
+      return held ? { ...r, ...there, a: move(r.a), b: move(r.b!) } : r;
+    }
     if (r.kind === 'cell') return inside(r.a) ? { ...r, ...there, a: move(r.a) } : r;
     return inside(r.a) && inside(r.b!) ? { ...r, ...there, a: move(r.a), b: move(r.b!) } : r;
   });
