@@ -208,7 +208,7 @@ export function batches(tests, most = MAX_ARGS_LENGTH) {
 }
 
 /** Vitest's program, found from this file, so a worktree whose node_modules is in a folder above works too. */
-function vitestProgram() {
+export function vitestProgram() {
   return join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
 }
 

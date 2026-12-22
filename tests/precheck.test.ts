@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { addsFixed, batches, changedTests, HOSTILE, lastLine, LINT_TESTS, options, pathsOf, readingTests, readsAsText, staleBase } from '../scripts/precheck.mjs';
+import { addsFixed, batches, changedTests, HOSTILE, lastLine, LINT_TESTS, options, pathsOf, readingTests, readsAsText, staleBase, vitestProgram } from '../scripts/precheck.mjs';
 import { lostFrozen } from '../scripts/frozen-check.mjs';
 
 describe('precheck', () => {
@@ -131,7 +131,7 @@ describe('precheck', () => {
         writeFileSync(join(root, f), "import { it } from 'vitest'; it('x', () => {});\n");
       }
       const listed = (...filters: string[]) => {
-        const out = execFileSync(process.execPath, [resolve('node_modules/vitest/vitest.mjs'), 'list', ...filters, '--filesOnly', '--root', root, '--config', resolve('vitest.config.ts')], { encoding: 'utf8' });
+        const out = execFileSync(process.execPath, [vitestProgram(), 'list', ...filters, '--filesOnly', '--root', root, '--config', resolve('vitest.config.ts')], { encoding: 'utf8' });
         return out.split('\n').map((l) => l.trim().replaceAll('\\', '/')).filter((l) => l.endsWith('.test.ts')).sort();
       };
       expect(listed('tests/x.test.ts')).toEqual(['tests/x.test.ts']);   // a path precheck passes
