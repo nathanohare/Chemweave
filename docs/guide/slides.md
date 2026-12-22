@@ -207,7 +207,7 @@ The small bar that appears above text while you type has the same buttons, plus 
 
 ## Shapes
 
-**Insert** tab ▸ **Shapes** opens the shape library: basic shapes, block arrows, flowchart shapes, callouts, action buttons and lab glassware. Type in its box to find one (for example "flask"). Click a shape, then click on the slide to place it at its usual size, or drag to draw it the size you want. Double-click a shape to type in it. Its fill, outline and text are in the **Style** panel, and shapes save to PowerPoint as PowerPoint's own shapes where it has a matching one.
+**Insert** tab ▸ **Shapes** opens the shape library: basic shapes, block arrows, flowchart shapes, callouts, action buttons and lab glassware. Type in its box to find one (for example "flask"). Click a shape, then click on the slide to place it at its usual size, or drag to draw it the size you want. Double-click a shape to type in it. Its fill, outline and text are in the **Style** panel (**Outline Transparency (%)** makes the outline see-through), and shapes save to PowerPoint as PowerPoint's own shapes where it has a matching one.
 
 **Insert** tab ▸ **Action Button…** picks a ready-made button (back, next, beginning, end, home, return, information, document, blank, go to slide, slide picker, look around or zoom to a region) from a gallery, with what a click on it does in the show in the drop-down under it: each button starts with its usual action (next goes to the next slide, return to the last slide viewed), and the drop-down changes it to another jump, a particular slide, a web page or file, or nothing. The show has buttons of its own too: **Go to slide**, **Slide picker** (every slide, to pick one), and on a canvas slide **Look around freely** and **Zoom to a region** (a look at one of the slide's keyframes, after which the show goes on from where it was). PowerPoint has no actions like these, so there they are drawn but do nothing. The last tile puts the back, home, next and slide picker set on the slide at once, with look around freely on a canvas slide. The chips above the gallery pick the buttons' look: **Standard** (PowerPoint's blue), **Subtle gray**, **Small outline** (no fill, the smallest) or **Dark**; the next window starts on the style last selected. Buttons go in the slide's bottom right corner; **Action…** changes what one does later.
 
@@ -217,7 +217,7 @@ The small bar that appears above text while you type has the same buttons, plus 
 
 ### Selection Pane
 
-**Home** tab ▸ **Selection Pane** (Alt+F10) lists every text box, structure, picture and shape on the slide, front to back. Pick, hide, rename or reorder them there, which helps when one thing lies under another.
+**Home** tab ▸ **Selection Pane** (Alt+F10) lists every text box, structure, arrow, picture and shape on the slide, front to back. Pick, hide, rename or reorder them there, which helps when one thing lies under another. The eye beside a text box, arrow, picture or shape hides it: it isn't drawn, printed or shown in the slide show, but stays in the file and is hidden in PowerPoint too.
 
 ## Structures on slides
 
@@ -469,7 +469,7 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 - **Ctrl+click** a link while editing; in the slide show a click on a link follows it (slides jump within the show, web pages and files open outside it).
 - A link to a slide keeps going to that slide when slides are moved. PowerPoint files keep links as PowerPoint's own, both ways.
 - **Insert** tab ▸ **Zoom** ▸ **Slide Zoom** puts small pictures of the slides you choose on a slide. In the show, a click on one zooms into that slide; with **Return to Zoom** checked for it in the Style panel, the show comes back to the zoom slide afterwards. **Summary Zoom** makes a slide of zooms, one for each part of the talk (pick each part's first slide); a click plays that part and returns.
-- **Insert** tab ▸ **Action** sets what a click on the selected shape does in the show: the next slide, a chosen slide, the last one viewed, the end of the show or a web page. Ready-made action buttons are described under [Shapes](#shapes).
+- **Insert** tab ▸ **Action** sets what a click on the selected shape, rectangle or oval does in the show: the next slide, a chosen slide, the last one viewed, the end of the show or a web page. Ready-made action buttons are described under [Shapes](#shapes).
 
 ## Saving and sharing
 
