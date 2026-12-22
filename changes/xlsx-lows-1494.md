@@ -9,7 +9,7 @@ Fixed: Conditional formatting from Excel keeps its borders, number formats and s
 Fixed: Above Average and Below Average rules keep Excel's "equal to" and standard deviation choices, and the rule's settings offer them.
 Fixed: A paper size from Excel that isn't in the list here is kept when the file is saved.
 Fixed: Headers and footers for even pages from Excel are kept when the file is saved.
-Fixed: After a row in a chemistry formula's block of results is deleted in Excel, your own cell just below the block is no longer emptied.
+Fixed: After a row in a chemistry formula's block of results is deleted in Excel, a value typed just below the block is no longer emptied.
 Fixed: Sparklines from Excel keep their date axis when the file is saved.
 Fixed: Allow Edit Ranges, the last sort and ignored errors from Excel move with their cells when rows or columns are inserted or deleted here.
 Fixed: A word in the body font inside a cell of another font opens in the body font.

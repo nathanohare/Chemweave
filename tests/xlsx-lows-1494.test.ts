@@ -111,19 +111,22 @@ describe('old Excel workbooks (.xls)', () => {
 
 describe('a dashboard in Excel\'s copy', () => {
   it('keeps the tile beside a table of many columns', async () => {
-    const wb = new Workbook(['Data']);
+    const wb = new Workbook(['Data', 'More']);
+    ['Batch', 'Yield'].forEach((h, c) => { wb.sheets[1].setCell(0, c, { input: h }); wb.sheets[1].setCell(1, c, { input: String(c) }); });
     for (let c = 0; c < 14; c++) { wb.sheets[0].setCell(0, c, { input: `H${c}` }); wb.sheets[0].setCell(1, c, { input: String(c) }); }
     const d = newDashboard();
     d.tiles = [
       { id: 1, kind: 'table', source: { range: 'Data!A1:N2' }, title: 'Wide', x: 0, y: 0, w: 6, h: 4 },
-      { id: 2, kind: 'kpi', source: { range: 'Data!A1:N2' }, column: 'H9', agg: 'sum', title: 'Second tile', x: 6, y: 0, w: 6, h: 4 },
+      { id: 2, kind: 'table', source: { range: 'More!A1:B2' }, title: 'Second tile', x: 6, y: 0, w: 6, h: 4 },
     ] as unknown as typeof d.tiles;
     const sheet = wb.addSheet('Board');
     wb.edit('Dashboard', () => sheet.setDashboard(d));
     const f = await saved(wb);
     foreign(f);
-    const cells = [...(await reopen(f)).book.sheets[1].cells.values()].map((c) => c.input);
+    const cells = [...(await reopen(f)).book.sheets[2].cells.values()].map((c) => c.input);
     expect(cells).toContain('Second tile');
+    expect(cells).toContain('Batch');
+    expect(cells).toContain('Yield');
     expect(cells.filter((t) => /^H\d+$/.test(t ?? '')).length).toBeGreaterThan(3);
   });
   it('puts a headline number\'s unit in every section of its format', () => {
