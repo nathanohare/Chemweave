@@ -18659,6 +18659,42 @@ function saySelection(results: FragmentResult[]): void {
   $('#sr-say').textContent = `Selected ${formulas.length ? formulas.join(', ') + ', ' : ''}${n} atom${n === 1 ? '' : 's'}`;
 }
 
+/** The most structures analyzed at once; the rest of a larger selection are only counted. */
+const ANALYZED_AT_ONCE = 12;
+
+/**
+ * The structures these atoms are in and the selected text read as chemistry: the first ones' atoms
+ * (`frags`) with the text boxes counted with each (`extras`), and how many `more` there are.
+ */
+function analysisPicks(roots: readonly number[], texts: readonly Caption[]): { frags: Set<number>[]; extras: Caption[][]; more: number } {
+  const frags: Set<number>[] = [];
+  // the text boxes read as chemistry counted with each: ions grouped with the structure (its salt)
+  const extras: Caption[][] = [];
+  let more = 0;
+  const add = (f: Set<number>, x: Caption[]) => { if (frags.length < ANALYZED_AT_ONCE) { frags.push(f); extras.push(x); } else more++; };
+  const seen = new Set<number>();
+  const counted = new Set<number>();
+  for (const r of roots) {
+    if (seen.has(r)) continue;
+    // drawn counterions grouped with a charged structure count with it as one salt
+    const f = saltFragment(doc, r);
+    for (const x of f) seen.add(x);
+    const ions = groupedIons(doc, f, editor.measure());
+    for (const c of ions) counted.add(c.id);
+    // any atom picked analyses its whole structure (one carbon of a molecule is not CH4)
+    add(f, ions);
+  }
+  // selected text boxes on their own (an ion grouped with a structure counts with it)
+  for (const c of texts) {
+    if (counted.has(c.id)) continue;
+    counted.add(c.id);
+    const mates = c.grp !== undefined ? texts.filter((o) => o.grp === c.grp && !counted.has(o.id)) : [];
+    for (const o of mates) counted.add(o.id);
+    add(new Set(), [c, ...mates]);
+  }
+  return { frags, extras, more };
+}
+
 let analysisHadSel = false, clearedAt = -1;
 async function runAnalysis(force: boolean): Promise<void> {
   if (!chem.ready) {
@@ -18676,33 +18712,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   else if (analysisHadSel) { analysisHadSel = false; clearedAt = doc.version; }
   if (editor.sel.atoms.size) roots = [...editor.sel.atoms];
   else if (!picked && editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) && doc.version !== clearedAt) roots = [editor.lastEdited];
-  const frags: Set<number>[] = [];
-  // the text boxes read as chemistry counted with each: ions grouped with the structure (its salt)
-  const extras: Caption[][] = [];
-  const seen = new Set<number>();
-  const counted = new Set<number>();
-  for (const r of roots) {
-    if (seen.has(r)) continue;
-    // drawn counterions grouped with a charged structure count with it as one salt
-    const f = saltFragment(doc, r);
-    for (const x of f) seen.add(x);
-    const ions = groupedIons(doc, f, editor.measure());
-    for (const c of ions) counted.add(c.id);
-    // any atom picked analyses its whole structure (one carbon of a molecule is not CH4)
-    frags.push(f);
-    extras.push(ions);
-    if (frags.length >= 12) break;
-  }
-  // selected text boxes on their own (an ion grouped with a structure counts with it)
-  for (const c of texts) {
-    if (counted.has(c.id) || frags.length >= 12) continue;
-    counted.add(c.id);
-    const mates = c.grp !== undefined ? texts.filter((o) => o.grp === c.grp && !counted.has(o.id)) : [];
-    for (const o of mates) counted.add(o.id);
-    frags.push(new Set());
-    extras.push([c, ...mates]);
-  }
-  const key = analysisRunKey(doc, live.version, frags.map((f, i) => [...f].join(',') + '+' + extras[i].map((c) => c.id).join(',')).join('|'));
+  const { frags, extras, more } = analysisPicks(roots, texts);
+  const key = analysisRunKey(doc, live.version, frags.map((f, i) => [...f].join(',') + '+' + extras[i].map((c) => c.id).join(',')).join('|') + (more ? `+${more}` : ''));
   if (!force && key === analysisKey) return;
   analysisKey = key;
   const panel = $('#analysis-body');
@@ -18764,7 +18775,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   const firstBench = first && plain ? benchOf(first) : {};
   const boxRow = (key: string) => (first && plain ? ribbonRow(key, first, adductSel.value, prefs, firstBench) : null);
   analysisBox.set(first ? {
-    formula: formulaHtml(first.formula) + (results.length > 1 ? ` <span class="muted">+${results.length - 1}</span>` : ''),
+    formula: results.length + more > 1 ? `<span class="cr-an-fx">${formulaHtml(first.formula)}</span> <span class="cr-an-n">${results.length + more - 1} more</span>` : formulaHtml(first.formula),
     rows: prefs.ribbon.lines.map(boxRow),
     simple: boxRow(prefs.ribbon.simple),
   } : null);
@@ -18786,7 +18797,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       pubchem: lookup ? pubchemHtml(pubchemStates.get(r.smiles) ?? { kind: 'idle' }, i) : '',
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
     });
-  }).join('');
+  }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);

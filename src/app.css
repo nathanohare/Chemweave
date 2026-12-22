@@ -2266,6 +2266,11 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 /* (on the Simplified ribbon's chip in Dark Gray the fill is the darker --bg #b4b8bf: #434956 is 4.5:1 there) */
 :root[data-gray] .canvas-ribbon:not(.cr-classic) .cr-analysis .cr-an-f.muted { color: #434956; }
 .cr-analysis .cr-an-f :is(sub, sup) { line-height: 0; }
+/* several structures: how many more there are always shows, and a long formula is what is cut short */
+.cr-analysis .cr-an-f:has(> .cr-an-n) { display: flex; gap: 5px; align-items: baseline; }
+.cr-an-fx { min-width: 0; overflow: hidden; overflow: clip; text-overflow: ellipsis; }
+.cr-an-n { flex: none; font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+:root[data-gray] .canvas-ribbon:not(.cr-classic) .cr-an-n { color: #434956; }
 .cr-analysis .cr-an-row { color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
 .cr-analysis .cr-an-v { font-family: var(--mono-font); color: var(--text); }
 .cr-analysis .cr-an-k sup { font-size: 0.75em; line-height: 0; }

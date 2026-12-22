@@ -32,7 +32,7 @@ const CHROME = 'header, .ribbon, .toolbox, footer, dialog, .menu, [role="menu"],
 const CONTENT = 'canvas, svg, .doc-page, .page, .sheet-grid, .slide, [contenteditable], input, textarea, select, .uii, .info-pop';
 /**
  * Words that are not Chemweave's own though they sit in its parts: file names on the document tabs,
- * readouts that say what is there ("No problems", "No structure"), key caps and their labels,
+ * readouts that say what is there ("No problems", "No structure selected"), key caps and their labels,
  * template cards, and sample text that shows a format ("abc"). Their spelling and case are not
  * checked; a tab's name is cut off with "…" on purpose.
  */

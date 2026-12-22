@@ -19,6 +19,8 @@ import { labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { groupedIons, saltFragment } from '../src/chem/species';
+import { AnalysisBox } from '../src/ui/canvas-ribbon-boxes';
 import { Toolboxes, clearSpot, defaultToolboxes, parseToolboxes } from '../src/ui/toolboxes';
 
 const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -374,5 +376,28 @@ describe('floating toolboxes', () => {
 
   it('clearSpot says when nothing is free', () => {
     expect(clearSpot(50, 50, { left: 0, top: 0, right: 100, bottom: 100 }, [{ left: 0, top: 0, right: 100, bottom: 100 }])).toBeNull();
+  });
+});
+
+describe('the Analysis box', () => {
+  it('counts every selected structure and text, past the ones it analyzes', () => {
+    const doc = new Doc();
+    const roots: number[] = [], texts: { id: number }[] = [];
+    doc.edit('Build', () => { for (let i = 0; i < 15; i++) roots.push(...chain(doc, 2, 100, 40 * i)); });
+    for (let i = 0; i < 3; i++) texts.push({ id: 1000 + i });
+    const { analysisPicks } = fromMain(['analysisPicks'], { ANALYZED_AT_ONCE: 12, doc, editor: { measure: () => undefined }, saltFragment, groupedIons });
+    let got = analysisPicks(roots, texts);
+    expect([got.frags.length, got.extras.length, got.more]).toEqual([12, 12, 6]);
+    got = analysisPicks(roots.slice(0, 4), []);
+    expect([got.frags.length, got.more]).toEqual([2, 0]);
+  });
+
+  it('says that no structure is selected, not that there is none', () => {
+    const at = document.createElement('div');
+    const box = new AnalysisBox(at);
+    expect(box.button.textContent).toBe('No structure selected');
+    box.set({ formula: 'C2H6O', rows: [], simple: null });
+    box.set(null);
+    expect(box.button.textContent).toBe('No structure selected');
   });
 });
