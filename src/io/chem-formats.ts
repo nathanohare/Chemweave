@@ -87,6 +87,8 @@ export interface FAtom {
   list?: true | 'not' | 'empty';
   /** A query atom with query properties (Marvin mrvQueryProps, a molfile's SUB, UNS, RBC, H count or stereo care), read as a plain atom. */
   query?: true;
+  /** A label with R/S of its own inside, which has no wedge left once contracted: its centres marked abs in the file, or not (what a chiral flag then says). */
+  inner?: 'abs' | 'unmarked';
   /** An element's atom with an alias that can't be read as chemistry: shown as that text, so out of the formula. */
   unread?: true;
 }
@@ -931,7 +933,9 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     const own = reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
     const charge = g.atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) - own;
     for (const k of g.atoms) headOf.set(k, head);
-    mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
+    const centres = reading?.atoms.some((a) => a.chiral) ? near.filter((b) => inG.has(b.a) && hasWedge(b)) : [];
+    const inner = centres.length ? { inner: centres.every((b) => mol.atoms[b.a].enh?.type === 'abs') ? 'abs' as const : 'unmarked' as const } : {};
+    mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...inner, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
     for (const k of g.atoms) if (k !== head) drop.add(k);
   }
   if (!drop.size) return mol;
@@ -2776,6 +2780,12 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
       const l = centres.get(top(b.a));
       if (l) l.push(b.a); else centres.set(top(b.a), [b.a]);
     }
+    // (and a label whose own centres, contracted into it, were all marked abs)
+    m.atoms.forEach((a, k) => {
+      if (!a.inner) return;
+      const l = centres.get(top(k));
+      if (l) l.push(k); else centres.set(top(k), [k]);
+    });
     for (const [p, list] of centres) {
       // (an unflagged structure beside them, its wedged centres in an and group of their own, comes
       // back unflagged; while Preferences reads wedges alone as one enantiomer, it keeps the group,
@@ -2788,7 +2798,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
         continue;
       }
       const plain = list.filter((k) => !m.atoms[k]?.enh || m.atoms[k].enh!.type === 'abs');
-      if (!plain.length || plain.some((k) => m.atoms[k]?.enh?.type !== 'abs')) continue;
+      if (!plain.length || plain.some((k) => m.atoms[k]?.enh?.type !== 'abs' && m.atoms[k]?.inner !== 'abs')) continue;
       for (const k of plain) if (ids[k] !== undefined) doc.updateAtom(ids[k], { enhStereo: undefined });
       const atoms = members.get(p) ?? [];
       if (atoms.length) addChiralFlag(doc, atoms, 'Absolute');
@@ -2802,6 +2812,7 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
   if (!flag) return;
   // (a wedge describes a centre only on a single or 1½ bond (hasWedge): one read on a double bond, as a ChemDoodle file may have, is none)
   const wedged = new Set(m.bonds.filter((b) => wedgedCentre(m, b)).map((b) => top(b.a)));
+  m.atoms.forEach((a, k) => { if (a.inner === 'unmarked') wedged.add(top(k)); });
   for (const p of wedged) {
     const atoms = members.get(p) ?? [];
     if (atoms.length) addChiralFlag(doc, atoms, flag);
@@ -2810,11 +2821,11 @@ function addAbsFlags(doc: Doc, m: FMol, ids: number[], fromFile = true): void {
 
 /**
  * Whether a molfile's chiral flag says something the drawing must keep: 1 (the wedges show the
- * absolute configuration) with a wedged centre not already marked abs, and or or. Drawn as an Abs
+ * absolute configuration) with a wedged centre, drawn or inside a label, not already marked abs, and or or. Drawn as an Abs
  * chiral flag; a flag of 0 needs nothing, as a drawing without an Abs flag is written with 0.
  */
 function absFlag(m: FMol): boolean {
-  return !!m.chiral && m.bonds.some((b) => wedgedCentre(m, b));
+  return !!m.chiral && (m.bonds.some((b) => wedgedCentre(m, b)) || m.atoms.some((a) => a.inner === 'unmarked'));
 }
 
 /**
