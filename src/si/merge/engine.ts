@@ -447,6 +447,14 @@ export class State {
     return [...out];
   }
 
+  /** The DOI a reference has for whoever does not know of `other`: what its own people made of it apart. */
+  #doiApart(v: Ver, other: Ver): string {
+    const all = this.versions(v.key), taken = new Set(all.flatMap((u) => (u.undo ? [u.undo] : [])));
+    let text = v.undo ? null : v.value;
+    for (const x of all) if (x.ord > v.ord && x.value?.startsWith('{') && !x.undo && !taken.has(x) && x.entry && other.entry && !hasSeen(x.entry, other.entry) && x.entry !== other.entry) text = x.value;
+    const doi = text ? fieldsOf(text)?.doi : null;
+    return typeof doi === 'string' ? normaliseDoi(doi).toLowerCase() : '';
+  }
   /** References added apart that are one (they have one DOI): the ID each goes by → all of them, that one first. */
   get aliases(): Map<string, string[]> {
     if (this.#aliases) return this.#aliases;
@@ -460,12 +468,14 @@ export class State {
       const doi = text?.startsWith('{') ? fieldsOf(text)?.doi : null;
       if (typeof doi === 'string' && doi) add(byDoi, normaliseDoi(doi).toLowerCase(), v);
     }
+    // (one whose DOI was put right before its people knew of the other is another paper, unless someone decided that they are one)
+    const isStill = (x: Ver, y: Ver): boolean => [x, y].some((v) => v.undo || this.versions(v.key).some((u) => u.value?.startsWith('='))) || this.#doiApart(x, y) === this.#doiApart(y, x);
     const out = new Map<string, string[]>();
     for (const l of byDoi.values()) {
       const left = l.sort((a, b) => a.ord - b.ord || (a.key < b.key ? -1 : 1));
       while (left.length) {
         const one = [left.shift()!];
-        for (let i = 0; i < left.length;) if (one.some((x) => x.key === left[i].key || apart(x.entry, left[i].entry))) { one.push(...left.splice(i, 1)); i = 0; } else i++;
+        for (let i = 0; i < left.length;) if (one.some((x) => x.key === left[i].key || (apart(x.entry, left[i].entry) && isStill(x, left[i])))) { one.push(...left.splice(i, 1)); i = 0; } else i++;
         const keys = [...new Set(one.map((x) => x.key))];
         if (keys.length > 1 && ![...out.values()].some((l) => keys.some((k) => l.includes(k)))) out.set(keys[0], keys);
       }
@@ -1030,10 +1040,10 @@ function conflictsOf(s: State): Conflict[] {
 /** The version of a row or column that is there when its deletion is not: what someone decided apart, or what it was. */
 function keptIn(g: Group): Ver | undefined {
   const d = g.of[0], own = g.touches.find((v) => v.key === d.key);
-  if (own) return own;
+  if (own?.value) return own;
   const seen = new Set<Ver>();
   let best: Ver | undefined;
-  for (const left = [...d.over]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else left.push(...v.over); }
+  for (const left = [...(own?.undo?.over ?? own?.over ?? d.over)]; left.length;) { const v = left.pop()!; if (seen.has(v)) continue; seen.add(v); if (v.value !== null) { if (!best || v.ord > best.ord) best = v; } else left.push(...v.over); }
   return best;
 }
 /** A row's or column's cells as text. */

@@ -55,6 +55,9 @@ class Run {
   refs = new Map<string, Set<string>>();
   /** The heading a value was typed under. */
   under = new Map<string, string[]>();
+  /** What was said in the row a value was typed in, and in no other row. */
+  beside = new Map<string, string[]>();
+  isBeside(v: string, rows: readonly (readonly any[])[], row: readonly any[], at: number): void { const said = (l: readonly any[]): string[] => words(l.map((x) => x?.text ?? '').join(' ')), others = new Set(rows.filter((x) => x !== row).flatMap(said)); this.beside.set(v, said(row.filter((_, i) => i !== at)).filter((w) => !others.has(w))); }
   log: string[] = [];
   constructor(readonly seed: number, base: Files) {
     this.r = dice(seed);
@@ -182,7 +185,7 @@ class Run {
       [2, () => { lines((l) => { const f = free(l), i = this.pick(f); if (f.length > 1) l.splice(i, r() < 0.5 && f.includes(i + 1) ? 2 : 1); }); return 'takes lines out'; }],
       [2, () => { const v = this.word(), u = this.word(); lines((l) => { const f = free(l), i = f.length ? this.pick(f) : l.length; l.splice(i, f.includes(i + 1) ? 2 : 1, `Rewritten ${v}`, ...(r() < 0.5 ? [`and more ${u}`] : [])); }); return `rewrites lines ${v} ${u}`; }],
       [1, () => { lines((l) => { const f = free(l); if (f.length) l.push(...l.splice(this.pick(f), 1)); }); return 'moves a line'; }],
-      [4, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const row = this.pick(o.rows as any[][]), i = Math.floor(r() * row.length); if (row[i] && row !== o.rows[0]) this.under.set(v, words(o.rows[0][i]?.text ?? '')); if (row[i]) row[i].text = r() < 0.5 ? `${row[i].text} ${v}` : v; }); return `types a cell ${v}`; }],
+      [4, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const row = this.pick(o.rows as any[][]), i = Math.floor(r() * row.length); if (row[i] && row !== o.rows[0]) { this.under.set(v, words(o.rows[0][i]?.text ?? '')); this.isBeside(v, o.rows, row, i); } if (row[i]) row[i].text = r() < 0.5 ? `${row[i].text} ${v}` : v; }); return `types a cell ${v}`; }],
       [1, () => { if (!tab) return; const v = this.word(), x = r(); p.json(tab, (o) => { const l = o.rows as any[][], i = 1 + Math.floor(r() * (l.length - 1)); if (x < 0.5 || l.length < 3) l.splice(i, 0, l[0].map(() => ({ text: v }))); else if (x < 0.8) l.splice(i, 1); else l.push(...l.splice(i, 1)); }); return `rows ${v}`; }],
       [1, () => { if (!tab) return; const v = this.word(), x = r(); p.json(tab, (o) => { if ((o.rows as any[][]).some((w) => w.some((k) => !k))) return; const at = Math.floor(r() * o.columns.length); if (x < 0.6 || o.columns.length < 3) { o.columns.splice(at, 0, 'left'); for (const w of o.rows) w.splice(at, 0, { text: v }); } else { o.columns.splice(at, 1); for (const w of o.rows) w.splice(at, 1); } }); return `columns ${v}`; }],
       [1, () => { if (!tab) return; p.json(tab, (o) => { const w = this.pick(o.rows as any[][]); if (w.length > 1 && w[0] && w[1] && !w[0].colspan && !w[1].colspan) { w[0].colspan = 2; w[0].text += ` ${w[1].text}`; w[1] = null; } else if (w[0]?.colspan === 2) { delete w[0].colspan; w[1] = { text: '' }; } }); return 'joins or splits cells'; }],
@@ -226,6 +229,10 @@ class Run {
       [1.5, () => { const k = path(C, 'compound.json'); if (!k || !hasComment()) return; if (read(p.files, C).flags?.yield) p.compound(C, (o) => { delete o.flags.yield; }); p.json(FLAGS, (o) => { delete o.threads[ON]; }); return 'deletes the comments'; }],
       // the table pasted again, its columns in another order: with their cells, or still empty
       [2, () => { if (!tab) return; const v = this.word(), x = r(); let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], n = o.columns.length; if (n < 2 || l.some((w) => w.some((k) => !k || k.colspan))) return; ok = true; const [i, j] = [Math.floor(r() * n), Math.floor(r() * n)]; for (const w of [o.columns, ...l]) w.splice(j, 0, ...w.splice(i, 1)); if (x < 0.4) { o.columns.push('center'); l.forEach((w, q) => w.push({ text: q ? '' : v })); } }); return ok ? `pastes the table ${v}` : undefined; }],
+      // its rows in another order, sometimes with a new column, or with what was still empty filled in
+      [2, () => { if (!tab) return; const x = r(); let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], body = l.slice(1), n = o.columns.length; if (body.length < 2 || l.some((w) => w.length !== n || w.some((k) => !k || k.colspan))) return; ok = true; for (let i = body.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [body[i], body[j]] = [body[j], body[i]]; } if (x < 0.4) for (const w of body) { const i = w.findIndex((k) => !k.text); if (i > 0) { const v = this.word(); this.under.set(v, words(l[0][i].text)); this.isBeside(v, l, w, i); w[i].text = v; } } o.rows = [l[0], ...body]; if (x > 0.7) { o.columns.push('center'); for (const w of o.rows) w.push({ text: this.word() }); } }); return ok ? 'sorts the table' : undefined; }],
+      // what is in two columns exchanged, under their headings
+      [0.7, () => { if (!tab) return; let ok = false; p.json(tab, (o) => { const l = o.rows as any[][], n = o.columns.length; if (n < 2 || l.some((w) => w.length !== n || w.some((k) => !k || k.colspan))) return; ok = true; const i = Math.floor(r() * n), j = (i + 1 + Math.floor(r() * (n - 1))) % n; for (const w of l.slice(1)) { for (const [k, to] of [[i, j], [j, i]]) for (const v of words(w[k].text)) if (this.under.has(v)) this.under.set(v, [...this.under.get(v)!, ...words(l[0][to].text)]); [w[i], w[j]] = [w[j], w[i]]; } }); return ok ? 'exchanges two columns’ cells' : undefined; }],
       [0.7, () => { if (!tab) return; p.json(tab, (o) => { for (const w of (o.rows as any[][]).slice(1)) for (const k of w.slice(1)) if (k) k.text = ''; }); return 'empties the cells'; }],
       // one row very long, which makes the table one piece, and short again
       [0.7, () => { if (!tab) return; const v = this.word(); p.json(tab, (o) => { const l = o.rows as any[][], i = l.findIndex((w) => w.length > 100); if (i >= 0) l[i].splice(o.columns.length); else this.pick(l).push(...Array.from({ length: 150 }, () => ({ text: '' })), { text: v }); }); return `a very long row ${v}`; }],
@@ -245,6 +252,7 @@ class Run {
         if (!at.length) return;
         const [k, w] = this.pick(at), v = this.word(), own = this.under.get(w);
         if (own) this.under.set(v, own);
+        const row = this.beside.get(w); if (row) this.beside.set(v, row);
         p.files.set(k, enc(dec(p.files.get(k)).replace(w, v))); return `types ${v} for ${w}, where something waits`;
       }],
       [0.5, () => { const v = this.word(); p.files.set('front/cover_text.txt', r() < 0.5 ? new Uint8Array([0xff, 0xfe, 0x00, Math.floor(r() * 256)]) : enc(`cover ${v}`)); return `the cover ${v}`; }],
@@ -312,6 +320,8 @@ class Run {
         // (cells that were joined say what others said)
         const joined = this.log.some((l) => l.includes('joins or'));
         if (!joined && o.header_rows !== 0) for (const row of o.rows.slice(1)) row.forEach((x: any, i: number) => { for (const w of words(x?.text ?? '')) { const own = this.under.get(w) ?? []; if (heads.some((h) => h.some((y) => own.includes(y)))) expect(heads[i]?.some((y) => own.includes(y)), `${name}: ${w} is under its heading ${own}`).toBe(true); } });
+        const said = (o.rows as any[][]).slice(1).map((x) => words(x.map((k) => k?.text ?? '').join(' ')));
+        if (!joined) for (const [w, own] of this.beside) { const at = said.filter((x) => x.includes(w)); if (at.length && said.some((x) => own.some((y) => x.includes(y)))) expect(at.some((x) => own.some((y) => x.includes(y))), `${name}: ${w} is in the row that says ${own}`).toBe(true); }
         if (!this.log.some((l) => l.includes('very long row'))) expect(o.rows.map((x: unknown[]) => x.length), `${name}: every row has all columns`).toEqual(o.rows.map(() => o.columns.length));
         for (const row of o.rows) row.forEach((x: any, i: number) => { if (x?.colspan === 2) expect(row[i + 1], `${name}: a joined cell covers nothing`).toBeNull(); else if (!x) expect(row[i - 1]?.colspan, `${name}: a hole in the table`).toBe(2); });
       }

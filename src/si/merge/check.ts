@@ -97,7 +97,9 @@ function* notBefore(all: readonly Ver[]): Generator<Ver> {
     if (!e || v.undo || back.has(v) || e.restored !== undefined || e.deletions?.some((d) => d.decided && (d.of.includes(v.key) || d.with.includes(v.key)))) continue;
     if (new Set(v.over.map((o) => o.value)).size < 2 && !(v.over.length && !v.over.some((o) => o.entry?.who === e.who) && stays(all, v, back, by))) continue;
     const named = new Set((e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).filter(([k]) => k === v.key).map(([, id]) => id));
-    for (const o of v.over) if (o.value !== null && o.value !== v.value && !o.weak && count.get(o) === 1 && !named.has(o.entry?.id ?? '') && !named.has(o.origin.entry?.id ?? '') && !o.entry?.decisions?.some((d) => e.decisions?.some((x) => x.conflict === d.conflict))) yield o;
+    // (or shown in it as the text itself: references that are one)
+    const texts = (e.decisions ?? []).flatMap((d) => [...d.was.accept, ...d.was.reject]).flatMap(([k, , t]) => (k === v.key && t ? [new Set(said(t, true, true))] : [])), isShown = (t: string): boolean => texts.length > 0 && t.startsWith('{') && ((l) => l.length > 0 && texts.some((x) => l.every((y) => x.has(y))))(said(t, true, true));
+    for (const o of v.over) if (o.value !== null && o.value !== v.value && !o.weak && count.get(o) === 1 && !named.has(o.entry?.id ?? '') && !named.has(o.origin.entry?.id ?? '') && !isShown(o.value) && !o.entry?.decisions?.some((d) => e.decisions?.some((x) => x.conflict === d.conflict))) yield o;
   }
 }
 
