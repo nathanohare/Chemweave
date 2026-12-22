@@ -12,9 +12,10 @@ import { hapticReading } from './molfile';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
-import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
+import { atomLabelGraph, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { labelMarksGoTo } from './label-own-marks';
 import { givenPairs } from './given-pairs';
+import { metalEnds } from './later-joins';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -136,8 +137,11 @@ function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: 
   if (!a.label) return null;
   let taken = 0;
   const at = new Map<number, number>();
+  const ends = metalEnds(doc, a.id);
   for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
+    const end = ends.get(bid);
+    if (end) { if (end.gives && !donated) taken += joinValence(b); continue; }
     const ch = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
     if (!ch) continue;
     const toMetal = otherIsMetal(doc, b, a.id);
@@ -232,7 +236,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       const ate = metal && !a.group ? ateOver(a, ext - givenToIt(doc, a)) : null;
       const over = a.group ? [] : ate ? [ate] : stated ?? (metal
         ? labelOverValent(a.label, ext, a.charge).filter((o) => o.atom === 0 && o.h > 0 && o.used - o.max > toMetal)
-        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])]);
+        : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? []),
+          // (an isocyanide, MeNC or tBuNC, is a whole molecule: its C⁻ of R–N⁺≡C⁻ has a lone pair for a metal
+          // and no room for a bond to a carbon)
+          ...(headExt > 0 && !a.charge && isocyanideLabel(a.label) ? [{ atom: 0, z: 6, used: 3 + headExt, max: 3, h: 0 }] : [])]);
       if (over.length) {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;

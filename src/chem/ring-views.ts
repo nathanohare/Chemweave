@@ -467,6 +467,13 @@ export interface RingLayout {
 
 const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin(a), y: v.x * Math.sin(a) + v.y * Math.cos(a) });
 
+/** Which way three directions from an atom run round it in the order given: +1 or −1, 0 when two lie together. */
+function turnOf(a: Vec, b: Vec, c: Vec): number {
+  const from = Math.atan2(a.y, a.x);
+  const round = (v: Vec) => (Math.atan2(v.y, v.x) - from + 4 * Math.PI) % (2 * Math.PI);
+  return Math.sign(round(c) - round(b));
+}
+
 /**
  * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
  * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
@@ -556,6 +563,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       const rel = (p: Vec) => ({ x: p.x - ringAt[i].x, y: p.y - ringAt[i].y });
       const o = { x: t.dir.x * t.len * L, y: t.dir.y * t.len * L };
       const cross2 = (p: Vec, q: Vec) => p.x * q.y - p.y * q.x;
+      // (a second group on the atom, a sulfoximine's =N beside its =O: which of the two is nearer B on the page)
+      const other = here.length === 2 ? subTo.get(here.find((x) => x !== oxo)!.first)! : null;
       const choices = [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]];
       choices.sort(([a], [b]) => Number(real.has(vr.ring[a])) - Number(real.has(vr.ring[b])));
       for (const [j, k] of choices) {
@@ -567,7 +576,9 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // v · (B × O) = w · (A × B), A and B the two ring neighbours (all from the ring atom)
         const w = (faces.get(oxo.first) ?? 0) * nz > 0 ? 1 : -1;
         const A = rel(ringAt[j]), B = rel(ringAt[k]);
-        const ab = cross2(A, B), bo = cross2(B, o);
+        const ab = cross2(A, B);
+        // (with the second group, B, O and it run round the atom one way or the other, seen with A toward the viewer)
+        const bo = other ? turnOf(B, o, other.dir) : cross2(B, o);
         if (!ab || !bo) continue;
         const v = w * Math.sign(ab) * Math.sign(bo);
         bonds.set(rb.id, { display: v > 0 ? 'wedge' : 'hashWedge', a1: id, a2: vr.ring[j] });

@@ -198,7 +198,7 @@ const tooDeep = (levels: number) => new Error(`This ChemDraw file cannot be read
  * (a SMILES with @, / or \\): Expand Label draws it out, but only CDXML keeps it while it is a label.
  */
 export function stereoAbbreviationNote(name: string): string {
-  return `The abbreviation “${name}” in this copy has stereochemistry in its group. Expand Label draws it out with its R/S and E/Z. While it stays a label, CDXML files keep it, but other saved and exported files (MOL, SDF, SMILES and the like), copied SMILES and the chemistry checks leave it out.`;
+  return `The abbreviation “${name}” in this copy has stereochemistry in its group. CDXML files keep it, as do other saved and exported files, copied SMILES and the chemistry checks where they can show it (not a trans double bond in a ring, nor some bridged-ring stereocenters), and Expand Label draws it out with its R/S and E/Z.`;
 }
 
 /** What pasting a copy says of an abbreviation held as an inner fragment whose stereochemistry is lost. */
@@ -1980,9 +1980,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
         // (a group's stereo marks are kept with the label: Expand Label draws them, from the group's
-        // SMILES or the label read with it (coordinators #795); while it stays a label, the molfile
-        // writer, and so saved and exported files other than CDXML (whose group tag keeps the marks)
-        // and the engine's checks, leave them out)
+        // SMILES or the label read with it (coordinators #795), and the molfile writer writes them for a
+        // label, so saved and exported files and the engine's checks have them: label-stereo.ts)
         // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment
         // with no group kept: its wedges and R/S are lost, as the label is read by its name)
         if (atom.group && smilesHasStereo(atom.group)) stereoNicknames.add(groupName ?? atom.label ?? text);

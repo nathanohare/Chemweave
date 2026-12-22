@@ -25,6 +25,7 @@ import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { ionCharge } from './species';
 import { labelWithoutCharge } from './hydrogen-count';
+import { metalEnds } from './later-joins';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
 import { after } from '../regex-behind';
@@ -780,6 +781,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // an electron, X, and a chelate's second line is the N's lone pair, L)
       const g = a.group ? atomLabelGraph(a, 0) : labelHeadGraph(a.label, others);
       const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
+      // (lines joined together where one at a time can't be right, both at the N of H2NCH2CH2 or two to
+      // a bridging CN: as the molfile writer joins them)
+      const ends = metalEnds(doc, id);
+      if (ends.size) {
+        for (const b of plain) if (ends.get(b.id)?.gives) pair(id, metalOf(b), a.label);
+        const own = plain.filter((b) => !ends.get(b.id)?.gives);
+        if (own.length) share1(a.label, own.reduce((s, b) => s + b.order, 0), own);
+        continue;
+      }
       // (a metal's line to a later atom of the label joined as that atom's own bond (labelJoinAt), the O
       // of CH2CH(Me)O with a Cl on its CH2, shares an electron, X, as the molfile writer saves it,
       // whatever the label's first atom would give)

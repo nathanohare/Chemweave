@@ -196,6 +196,26 @@ function shortLater(g: MiniGraph, written: Set<number> | undefined): boolean {
   });
 }
 
+/**
+ * A label's graph read with `ext` bonds to the structure (0 or 1), when that leaves no atom written in it
+ * short of bonds or over them: with none, the label is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3);
+ * with one, a group joined by its first atom alone (CN, H2NCH2CH2). Null for any other, so the O of
+ * CH3CO2, the C of PhCO, the last C of HOCH2C#C and the S of CH3SO2 say the label is no whole molecule,
+ * and for an ion or a label with a group that could be anything. An abbreviation's atoms aren't looked at.
+ */
+export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
+  const { g, written, over } = buildLabel(label, ext);
+  if (!g || !written || over.length || g.atoms.length < 2) return null;
+  const whole = g.atoms.every((a, k) => {
+    if (a.dummy || a.charge || a.rad) return false;
+    if (!written.has(k) || a.aromatic) return true;
+    const low = lowestValence(a.z);
+    const used = valenceOfBonds([...g.bonds.filter((b) => b.a === k || b.b === k).map((b) => b.order), ...(k === 0 && ext ? [1] : [])], a.z) + (a.hCount ?? 0);
+    return low === undefined || (used >= low && metalBondRoom(a.z, used) === 0);
+  });
+  return whole ? g : null;
+}
+
 /** Labels that stand for "any group" and are left out of formula and mass. */
 export const GENERIC = new Set(['R', "R'", "R''", 'R1', 'R2', 'R3', 'R4', 'R5', 'X', 'Z', 'A', 'Q', 'M', 'G', 'E', 'Nu', 'LG', 'PG', 'EWG', 'EDG', 'L', 'Ln']);
 /** Numbered or primed R, Ar and Het groups (R6, R12, Ar1, R1', Ar', Het2) stand for any group too. */
@@ -1307,7 +1327,7 @@ export interface MiniGraph { atoms: MiniAtom[]; bonds: MiniBond[] }
 
 /**
  * Whether a group's SMILES has stereo marks (@ at an atom, / or \\ on a bond). parseSmiles keeps
- * them on its atoms (MiniAtom.chiral and dbl), for miniSmiles; the molfile writer leaves them out.
+ * them on its atoms (MiniAtom.chiral and dbl), for miniSmiles, graphSmiles and the molfile writer (label-stereo.ts).
  */
 export function smilesHasStereo(smi: string): boolean {
   return /[@/\\]/.test(smi);
@@ -1316,12 +1336,15 @@ export function smilesHasStereo(smi: string): boolean {
 /** Numbers the atoms of each SMILES read with stereo marks (MiniAtom.sid), so no two readings share one. */
 let nextSid = 1;
 
+/** An atom's own number for stereo marks (MiniAtom.sid), given it if it has none. */
+export const sidOf = (a: MiniAtom): number => (a.sid ??= nextSid++);
+
 /**
  * Copies of a group's atoms with stereo sids of their own (MiniAtom.sid), the stereo's references
  * renamed to match: each copy of an abbreviation in a label (XvaXva, Xva2) is then told from the
  * others, and its E/Z and R/S name its own neighbours, never another copy's.
  */
-function freshSids(atoms: MiniAtom[]): MiniAtom[] {
+export function freshSids(atoms: MiniAtom[]): MiniAtom[] {
   if (!atoms.some((a) => a.sid !== undefined)) return atoms.map((a) => ({ ...a }));
   const map = new Map<number, number>();
   for (const a of atoms) if (a.sid !== undefined) map.set(a.sid, nextSid++);

@@ -2,7 +2,7 @@
 // for the document it goes into.
 
 import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
-import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
+import { bondWidths, scaleOwnLabels, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 import { NOTE_SCALE } from '../table';
 
@@ -110,9 +110,11 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
         // a kept 3-D place and depth grow or shrink with it, as Scale does
         ...(a.xyz ? { xyz: [a.xyz[0] * k, a.xyz[1] * k, a.xyz[2] * k] as [number, number, number] } : {}),
         ...(a.depth !== undefined ? { depth: a.depth * k } : {}),
+        // (its R/S label and number where they have a place of their own; the bonds' E/Z labels below)
+        ...scaleOwnLabels(a, k),
       });
     }
-    for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
+    for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {
         ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH),
