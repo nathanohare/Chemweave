@@ -22,6 +22,7 @@ import {
 } from '../design/diagram-rows';
 import { type LabelPart } from '../design/energy';
 import type { EnergyStructureHooks } from './energy-dialog';
+import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
 import { addInfo, infoIcon, setInfo } from './info-tip';
@@ -264,6 +265,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     let lastKey = 0;
     const newKey = (): number => ++lastKey;
     let rowKeys: number[] = rows.map(newKey);
+    // (which of the answers asked for an item is the newest: a slow lookup never replaces a later change)
+    const answers = new AnswerOrder<number>();
     let structsTouched = false;
     let sample = !editing;
     let activeCat: 'all' | DiagramCategory = 'all';
@@ -505,27 +508,29 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
       const was = dialogChanged(d);
       d.close();
-      const key = rowKeys[i];
+      const key = rowKeys[i], asked = answers.ask();
       const got = await o.structureHooks.edit(rowStructs[i] ?? null, `Structure for ${who} (Diagram)`);
       d.showModal();
       if (was || got) markDialogChanged(d);
-      if (got) putStructure(key, got);
+      if (got) putStructure(key, got, asked);
     };
 
     // A structure asked for the item with this key goes to that item wherever it is now (moved or
-    // renamed meanwhile); if the item was removed, it is not added, and the window says so.
-    const putStructure = (key: number, got: Contents): void => {
+    // renamed meanwhile); if the item was removed, or its structure changed since this one was
+    // asked for, it is not added, and the window says so.
+    const putStructure = (key: number, got: Contents, asked: number): void => {
       const i = rowKeys.indexOf(key);
       if (i < 0) setStructError('The structure was not added: its item was removed while it was being read.');
+      else if (!answers.take(key, asked)) setStructError(NEWER_STRUCTURE);
       else setRowStructure(i, got);
     };
 
     const pasteRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
-      const key = rowKeys[i];
+      const key = rowKeys[i], asked = answers.ask();
       const got = await o.structureHooks.paste();
       if ('error' in got) setStructError(got.error);
-      else putStructure(key, got);
+      else putStructure(key, got, asked);
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
@@ -539,9 +544,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       );
       const text = typedChemistryText(typed?.text ?? '');
       if (!text) return;
+      const asked = answers.ask();
       const got = await o.structureHooks.fromText(text);
       if ('error' in got) setStructError(got.error);
-      else putStructure(key, got);
+      else putStructure(key, got, asked);
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
@@ -557,7 +563,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
             ]
           : []),
         ...(has && hooks ? [null] : []),
-        ...(has ? [['Remove Structure', () => setRowStructure(i, null)] as [string, () => void]] : []),
+        ...(has ? [['Remove Structure', () => { answers.changed(rowKeys[i]); setRowStructure(i, null); }] as [string, () => void]] : []),
       ]);
       const host = popupHost(btn);
       if (m.parentElement !== host) host.append(m);

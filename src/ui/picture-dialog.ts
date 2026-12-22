@@ -64,6 +64,8 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     let crop: Crop = { ...(o.crop ?? { l: 0, t: 0, r: 0, b: 0 }) };
     let aspect: number | undefined;
     let small: HTMLCanvasElement | null = null;
+    // the picture's own size (the small copy's is rounded to whole pixels, which changes the shape of a very wide or tall one)
+    let size = { w: 1, h: 1 };
     // what a click on the preview does: nothing, mark to keep, mark to remove, or pick the see-through colour
     let clickDoes: 'none' | 'keep' | 'drop' | 'clear' = 'none';
 
@@ -218,12 +220,11 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const ratio = document.createElement('select');
     for (const [v, name] of ASPECTS) ratio.add(new Option(name, v));
     const applyRatio = () => {
-      const img = small;
       if (!ratio.value) { aspect = undefined; crop = { ...(o.crop ?? { l: 0, t: 0, r: 0, b: 0 }) }; draw(); return; }
       // (picked before the picture has loaded: it is applied as soon as it has, below)
-      if (!img) return;
-      const want = ratio.value === 'own' ? img.width / img.height : Number(ratio.value);
-      crop = aspectCrop(img.width, img.height, want);
+      if (!small) return;
+      const want = ratio.value === 'own' ? size.w / size.h : Number(ratio.value);
+      crop = aspectCrop(size.w, size.h, want);
       aspect = want;
       draw();
     };
@@ -236,7 +237,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const reset = button('Reset Picture', 'Remove every setting here (the crop too)', () => {
       fx = {};
       crop = { l: 0, t: 0, r: 0, b: 0 };
-      aspect = small ? small.width / small.height : undefined;
+      aspect = small ? size.w / size.h : undefined;
       for (const s of [bright, contrast, sharp, alpha]) s.set(0);
       // (the sliders and colors that only matter once a setting is turned on again start from their usual values)
       tol.set(BG_TOL * 100);
@@ -284,7 +285,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     function draw(): void {
       const dpr = window.devicePixelRatio || 1;
       const cw = (1 - crop.l - crop.r), ch = (1 - crop.t - crop.b);
-      const shownAspect = aspect ?? (small ? (small.width * cw) / (small.height * ch) : o.w / Math.max(1e-6, o.h));
+      const shownAspect = aspect ?? (small ? (size.w * cw) / (size.h * ch) : o.w / Math.max(1e-6, o.h));
       const W = PREVIEW, H = Math.round(Math.max(80, Math.min(PREVIEW, W / Math.max(0.2, shownAspect))));
       preview.style.width = `${W}px`;
       preview.style.height = `${H}px`;
@@ -368,6 +369,7 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       c.height = Math.max(1, Math.round(ih * k));
       c.getContext('2d', { willReadFrequently: true })!.drawImage(img, 0, 0, c.width, c.height);
       small = c;
+      size = { w: iw, h: ih };
       if (ratio.value) applyRatio(); else draw();
     }).catch(() => { hint.textContent = 'This picture could not be read.'; });
   });

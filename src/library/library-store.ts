@@ -23,6 +23,8 @@ export interface LibraryPlace {
   writeFile(name: string, data: Uint8Array): Promise<void>;
   /** Delete an attachment (a PDF taken off its reference). */
   removeFile(name: string): Promise<void>;
+  /** The folder it is, when it is one the person chose. */
+  folder?: string;
   /** In words, for the Library Location window. */
   where(): Promise<string>;
   /** Where an attachment is on disk, to open it in its own program (desktop app); null in a browser. */
@@ -116,6 +118,7 @@ export function folderPlace(folder: string): LibraryPlace {
   const file = joinPath(folder, LIBRARY_FILE);
   const pdfs = joinPath(folder, ATTACHMENTS_FOLDER);
   return {
+    folder,
     async read() {
       // (null only when there is no library file yet: a folder that can't be looked at, a share gone
       // for a moment or one it may not read, throws, so a save never takes it for none and writes
@@ -160,6 +163,9 @@ export interface PlaceChoice { folder: string | null }
 
 const PLACE_KEY = 'library/place.json';
 
+/** The choice of place is there and can be opened, but what it holds is cut short: trying again won't help, forgetting it does. */
+export class DamagedPlaceError extends Error {}
+
 /**
  * Where this computer keeps its library. No choice kept (or one that isn't a choice) is the app's
  * own folder; a choice that is there but can't be read (locked, a disk error) or read as JSON (cut
@@ -173,7 +179,7 @@ export async function readPlaceChoice(store: KeepStore): Promise<PlaceChoice> {
   // (a choice cut short, as by a power cut while it was written, is not read: it may have named a
   // folder, so it is taken as one that can't be read, never as the app's own folder)
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw new Error('damaged, cut short'); }
+  try { raw = JSON.parse(text); } catch { throw new DamagedPlaceError('damaged, cut short'); }
   const folder = raw && typeof raw === 'object' ? (raw as { folder?: unknown }).folder : undefined;
   return { folder: typeof folder === 'string' && folder.trim() ? folder : null };
 }
@@ -196,6 +202,19 @@ export function placeOnceChosen(store: KeepStore): LibraryPlace {
     where: async () => (await place()).where(),
     filePath: async (name) => (await place()).filePath(name),
   };
+}
+
+/**
+ * Forget a choice of place that is damaged, so the library is this computer's own until a folder is
+ * chosen again; or, given the `folder` the library is open from, name that again. One that can be
+ * read again by now, or only can't be opened, is left as it is.
+ */
+export async function forgetDamagedPlace(store: KeepStore, folder: string | null = null): Promise<PlaceChoice> {
+  try { return await readPlaceChoice(store); } catch (e) {
+    if (!(e instanceof DamagedPlaceError)) throw e;
+    await writePlaceChoice(store, { folder });
+    return { folder };
+  }
 }
 
 export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void> {

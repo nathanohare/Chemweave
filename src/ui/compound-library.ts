@@ -148,15 +148,20 @@ export function compoundSdf(c: LibCompound): string {
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', formatTags(c.tags))}${item('Notes', c.notes)}$$$$\n`;
 }
 
+/** Whether an SD record's title line is this text (as sdTitle writes it: on one line, cut to 80 characters). */
+const sameTitle = (title: string, text: string) => title.trim().toLowerCase() === sdTitle(text).trim().toLowerCase();
+
 /**
  * A compound's number and name from an SD record: its ID and Name items, else its title line (a
  * short one as the number, a long one as the name). A title that is the record's Name, as
- * compoundSdf writes for a compound with no number, is its name, not a number too.
+ * compoundSdf writes for a compound with no number, is its name, not a number too; and one that is
+ * the record's ID, however long, is its number, not a name too.
  */
 export function sdLabelAndName(title: string, item: (...keys: string[]) => string): { label: string; name: string } {
   const named = item('name', 'iupac name', 'common name');
-  const label = item('id', 'compound', 'compound id', 'number', 'no') || (title.length <= 12 && title.trim().toLowerCase() !== named.toLowerCase() ? title : '');
-  return { label, name: named || (title.length > 12 ? title : '') };
+  const id = item('id', 'compound', 'compound id', 'number', 'no');
+  const label = id || (title.length <= 12 && title.trim().toLowerCase() !== named.toLowerCase() ? title : '');
+  return { label, name: named || (title.length > 12 && !(id && sameTitle(title, id)) ? title : '') };
 }
 
 /**
@@ -182,8 +187,20 @@ export interface SdDetails { cas: string; notes: string; synonyms: string[]; tag
 
 /** The details of two records for one compound: the first CAS number and note that isn't empty, every other name and tag (once). */
 export function mergeDetails(a: SdDetails, b: SdDetails): SdDetails {
-  const once = (x: string[], y: string[]) => [...new Set([...x, ...y])];
-  return { cas: a.cas.trim() ? a.cas : b.cas, notes: a.notes.trim() ? a.notes : b.notes, synonyms: once(a.synonyms, b.synonyms), tags: once(a.tags, b.tags) };
+  return mergeAllDetails([a, b]);
+}
+
+/** The details of any number of records for one compound, as mergeDetails, going through each record's names and tags once. */
+export function mergeAllDetails(list: SdDetails[]): SdDetails {
+  let cas = '', notes = '';
+  const synonyms = new Set<string>(), tags = new Set<string>();
+  for (const x of list) {
+    if (!cas.trim()) cas = x.cas;
+    if (!notes.trim()) notes = x.notes;
+    for (const s of x.synonyms) synonyms.add(s);
+    for (const t of x.tags) tags.add(t);
+  }
+  return { cas, notes, synonyms: [...synonyms], tags: [...tags] };
 }
 
 /**
@@ -543,7 +560,7 @@ export class CompoundLibraryWindow {
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
     const list: StructureIn[] = [];
-    const extra = new Map<string, SdDetails>();
+    const given = new Map<string, SdDetails[]>();
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
@@ -551,9 +568,10 @@ export class CompoundLibraryWindow {
       list.push({ ...s, label: label || undefined, name: name || undefined });
       // (the same compound in two records: what each gives is kept, not only the last record's)
       const here = { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) };
-      const before = extra.get(s.smiles);
-      extra.set(s.smiles, before ? mergeDetails(before, here) : here);
+      const before = given.get(s.smiles);
+      if (before) before.push(here); else given.set(s.smiles, [here]);
     });
+    const extra = new Map([...given].map(([smiles, all]) => [smiles, mergeAllDetails(all)]));
     const bad = made.filter((m) => !m).length;
     const notes = [
       ...(bad ? [`${bad} record${bad === 1 ? '' : 's'} of ${f.name} couldn't be read as structures and ${bad === 1 ? 'was' : 'were'} skipped.`] : []),

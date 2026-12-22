@@ -208,7 +208,8 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   for (const r of lib.references) {
     if (!r.zotero?.key) continue;
     const from = libraryOf(r);
-    if (from === link.library || (!from && !byKey.has(r.zotero.key))) byKey.set(r.zotero.key, r);
+    // (one that says it is this library's goes before one only taken for it)
+    if (r.zotero.library === link.library || ((!from || from === link.library) && !byKey.has(r.zotero.key))) byKey.set(r.zotero.key, r);
   }
   // (only this Zotero library's collections can be gone from it: one synced before from another library is not gone
   // because this one hasn't it. One brought in before the library was recorded is never deleted on a guess, whatever
@@ -232,8 +233,8 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
     const was = known ?? same;
     const r = fromZotero(item, colIds, was, others);
     r.zotero = { ...r.zotero!, key, version: Number(item.version) || 0, library: link.library };
-    const at = was ? refs.indexOf(was) : -1;
-    if (at >= 0) refs[at] = r;
+    const place = was ? refs.indexOf(was) : -1;
+    if (place >= 0) refs[place] = r;
     else refs.push(r);
     byKey.set(key, r);
     if (!counted.has(key)) {

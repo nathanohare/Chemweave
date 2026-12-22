@@ -184,19 +184,31 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     const lookupNow = async () => {
       status.textContent = 'Looking the DOI up on Crossref…';
       fill.disabled = true;
+      // (the boxes stay open for typing: what is typed in one before Crossref answers is kept)
+      const before = new Map([...inputs].map(([k, i]) => [k, i.value]));
       try {
         const got = await lookup(doi.value);
+        // another DOI typed meanwhile: this answer is another paper's
+        if (doiKey(doi.value) !== doiKey(before.get('doi')!)) {
+          status.textContent = 'The DOI was changed while it was being looked up, so nothing was filled in. Click Fill in from Crossref to look up the new one.';
+          return;
+        }
+        let kept = false;
+        const put = (k: keyof Reference, v: string) => {
+          const i = inputs.get(k)!;
+          if (i.value === before.get(k)) i.value = v; else if (i.value !== v) kept = true;
+        };
         const from = doiKey(got.doi || doi.value);
         // (only when the boxes held another article's details: what was typed on a reference with no DOI is kept)
         const other = !!filledFrom && from !== filledFrom;
-        type.value = got.type;
-        authors.value = got.authors.join('\n');
+        put('type', got.type);
+        put('authors', got.authors.join('\n'));
         for (const k of ['title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'] as const) {
-          if (got[k]) inputs.get(k)!.value = got[k];
-          else if (other && k !== 'doi') inputs.get(k)!.value = '';
+          if (got[k]) put(k, got[k]);
+          else if (other && k !== 'doi') put(k, '');
         }
         filledFrom = from;
-        status.textContent = 'Filled in from Crossref: check the details, then click Save.';
+        status.textContent = `Filled in from Crossref${kept ? ', except what you typed meanwhile' : ''}: check the details, then click Save.`;
         sync();
       } catch (e) {
         status.textContent = e instanceof Error ? e.message : String(e);
