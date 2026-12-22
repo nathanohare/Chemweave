@@ -11,7 +11,6 @@ Fixed: Guides: a tick spacing smaller or larger than a file can keep is set to t
 Fixed: Format Picture: cropping to the whole picture's proportions keeps the exact shape of a very wide or very tall picture.
 Fixed: Templates: pictures of templates show bold, dashed and other styled double bonds, and bold triple bonds, with all their lines.
 Fixed: Peptides: a FASTA record whose lines are all capitals is always read as one-letter codes, so short lines such as ALA and GLY are no longer read as three-letter codes.
-Fixed: Library: syncing a second Zotero library no longer replaces a reference from the first when the two items happen to have the same Zotero key.
 Fixed: Library Location: if this setting is damaged, the message now has a Forget This Setting button, so you can use the library on this computer or choose its folder again. No library file is deleted. If the library is already open from a folder, the setting names that folder again.
 Fixed: Library: a message that a library file or setting could not be read gives the reason without the app's internal name for it.
 Fixed: Desktop app: when the app restarts after an update, SI projects open behind the tab showing, like the other tabs, instead of each coming to the front.

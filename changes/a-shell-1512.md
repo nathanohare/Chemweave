@@ -10,4 +10,9 @@ Fixed: NMR Check Data: when tables you imported into the Knowledge Base can't be
 Fixed: Assistant: a JSON list you asked for, whose items each have a type (such as a list of reagents), stays in the answer instead of disappearing from it, also when the types are words the Assistant uses for its own proposals.
 Fixed: Settings: linking a Gemini or Claude model reads the service's whole list of models, so a model far down a long list is no longer reported as not offered.
 Fixed: Help: the guide to the libraries gives the right names for the library's file and its PDFs folder.
+Fixed: Library Location: a setting that is there but blank (after a power cut) is treated as damaged, with Forget This Setting offered for it. It was taken for no choice at all, so an empty library opened on this computer, though the real one was elsewhere.
+Fixed: Library: a change made while a move to a new place is first saving your library stays unsaved until it is written, also when that move then fails, so it is saved afterwards or asked about on closing.
+Fixed: Library Location: when your library's file has been damaged, or replaced by a newer version's, since it was read, a move says that what was last read was moved, with the changes made here since.
+Fixed: NMR Check Data: From Library says why your library couldn't be read only when there is no measured report to list, and a change that couldn't be saved no longer hides that no measured report is saved with the compound.
+Fixed: Slides: the References box says why your library couldn't be read also when the file has references of its own.
 Under the hood: tests for damaged, blank and newer library files, and for a model list of several pages, one that goes around in circles, and one that doesn't name its next page.
