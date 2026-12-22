@@ -548,6 +548,8 @@ export class AnimateDialog {
       const sh = parseList(shiftIn.value, 3);
       if (sh.length) mm.shifts = sh as [number, number, number][];
       const sl = parseList(slideIn.value, 4);
+      // (as a mapping file's is refused: a bond slid onto itself moves nothing)
+      for (const [a, b, c, d] of sl) if ((a === c && b === d) || (a === d && b === c)) throw new MappingError(`Bond ${nn(a)}-${nn(b)} can't slide onto itself.`);
       if (sl.length) mm.slides = sl.map(([a, b, c, d]) => [[a, b], [c, d]]);
       return mm;
     };

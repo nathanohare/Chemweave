@@ -19,7 +19,7 @@ import { parsePasted } from '../sheet/csv';
 import { parseRange, type Range } from '../sheet/refs';
 import { adjustFormula } from '../sheet/formula';
 import { dragPress } from './drag-press';
-import { nativeText, pasteLacksText } from '../io/clipboard';
+import { copyWasRefused, nativeText, NO_TEXT_IN_DRAWING, pasteLacksText } from '../io/clipboard';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
 const KIND_ICONS: Record<ChartKind, string> = {
@@ -347,6 +347,7 @@ class ChartPane {
     el.addEventListener('keydown', (e) => this.keydown(e));
     this.gridEl.addEventListener('paste', (e) => {
       if (!this.view || this.view.editing) return;
+      if (copyWasRefused()) { e.preventDefault(); e.stopPropagation(); this.flash(NO_TEXT_IN_DRAWING); return; }
       const text = (e as ClipboardEvent).clipboardData?.getData('text/plain');
       if (!text) { if (pasteLacksText((e as ClipboardEvent).clipboardData)) this.pasteNative(e); return; }
       e.preventDefault();

@@ -354,6 +354,8 @@ function watchLaterWrites(): void {
 }
 /** The drawing to paste in place of the clipboard's older content, after a refused copy. */
 const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
+/** What a text box says of a paste after such a copy: the text on the clipboard is older than the drawing, so it is not pasted. */
+export const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 /** Whether Paste gives the last drawing copied here, which the browser would not put on the clipboard (see writeRefused). */
 export const copyWasRefused = (): boolean => writeRefused && !!lastCopy;
 /**
