@@ -127,6 +127,19 @@ export function fixSheetName(name: string, others: readonly string[] = []): stri
   }
 }
 
+/** A list of references split at its commas, those inside a quoted sheet name ('Run 1, 2'!A1) left alone. */
+export function splitAreas(text: string): string[] {
+  const out: string[] = [];
+  let from = 0, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    // (a ' in the name is written twice, so it closes and opens again)
+    if (text[i] === "'") quoted = !quoted;
+    else if (text[i] === ',' && !quoted) { out.push(text.slice(from, i)); from = i + 1; }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+
 /** A sheet name as a formula writes it: quoted when it has spaces or other characters. */
 export function quoteSheet(name: string): string {
   // (a name Excel could read as a cell (S1, Q1, FY2024), as row and column (R1C1) or as TRUE or FALSE is quoted too)

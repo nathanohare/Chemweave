@@ -11,6 +11,7 @@ import type { KeptParts, KeptTree } from '../io/kept-parts';
 import type { ExcelSheetKept, ExcelBookKept } from '../io/xlsx-view';
 import type { KeptSheetOle } from '../io/xlsx-ole';
 import { shiftOle } from './ole-anchor';
+import type { RowMoves } from './row-moves';
 import type { Contents } from '../model';
 import type { DocStyle } from '../style';
 import { ACS_1996 } from '../style';
@@ -2303,6 +2304,88 @@ export class Sheet {
   deleteRows(at: number, count = 1): void { this.shiftAxis('row', at, -count); }
   insertCols(at: number, count = 1): void { this.shiftAxis('col', at, count); }
   deleteCols(at: number, count = 1): void { this.shiftAxis('col', at, -count); }
+
+  /** Many rows put in or taken out in one pass (Subtotal's), as insertRows and deleteRows would one place at a time. */
+  moveRows(m: RowMoves): void {
+    if (this.filter && !m.span(this.filter.range.r1, this.filter.range.r2)) {
+      // (the filter goes with its rows: left to the single deletes, which also show what it hid)
+      for (const st of m.steps()) this.shiftAxis('row', st.at, st.count);
+      return;
+    }
+    const place = (k: number) => { const r = m.row(rowOf(k)); return r === null ? null : keyOf(r, colOf(k)); };
+    // taken out, then put back in their new places
+    const shiftMap = <V>(field: MapField, map: Map<number, V>, to: (k: number) => number | null) => {
+      const moving = [...map].map(([k, v]) => [k, to(k), v] as const).filter(([k, n]) => n !== k);
+      for (const [k] of moving) this.put(field, map, k, undefined);
+      for (const [, n, v] of moving) if (n !== null) this.put(field, map, n, v);
+    };
+    shiftMap('cells', this.cells, place);
+    shiftMap('notes', this.notes, place);
+    const row = (r: number) => m.row(r);
+    shiftMap('rowHeights', this.rowHeights, row);
+    shiftMap('fittedRows', this.fittedRows, row);
+    shiftMap('hiddenRows', this.hiddenRows, row);
+    shiftMap('rowStyles', this.rowStyles, row);
+    shiftMap('rowLevels', this.rowLevels, row);
+    shiftMap('rowFolded', this.rowFolded, row);
+    // a list whose items move: the same list back when none did
+    const moveList = <T>(list: T[], fn: (x: T) => T | null): T[] => {
+      const next = list.map(fn);
+      return next.every((x, i) => x === list[i]) ? list : next.filter((x) => x !== null) as T[];
+    };
+    const block = <R extends Range>(r: R): R | null => {
+      const s = m.span(r.r1, r.r2);
+      return !s ? null : s[0] === r.r1 && s[1] === r.r2 ? r : { ...r, r1: s[0], r2: s[1] };
+    };
+    const blocks = <T extends { ranges: Range[] }>(x: T): T | null => {
+      const ranges = moveList(x.ranges, block);
+      return ranges === x.ranges ? x : ranges.length ? { ...x, ranges } : null;
+    };
+    const cornerOf = <T extends { at: { row: number; col: number } }>(x: T): T => {
+      const r = m.corner(x.at.row);
+      return r === x.at.row ? x : { ...x, at: { ...x.at, row: r } };
+    };
+    const change = <T>(list: T[], fn: (x: T) => T | null, set: (next: T[]) => void) => {
+      const next = moveList(list, fn);
+      if (next !== list) set(next);
+    };
+    change(this.merges, (r) => { const n = block(r); return n && n.r1 === n.r2 && n.c1 === n.c2 ? null : n; }, (l) => this.setMerges(l));
+    change(this.extracts, block, (l) => this.setExtracts(l));
+    change(this.condFormats, blocks, (l) => this.setCondFormats(l));
+    change(this.rangeStyles, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setRangeStyles(l));
+    change(this.tables, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setTables(l));
+    change(this.validations, blocks, (l) => this.setValidations(l));
+    change(this.charts, cornerOf, (l) => this.setCharts(l));
+    change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
+    change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? { ...x, ref } : null; }, (l) => this.setDataTables(l));
+    change(this.pivots, (p) => {
+      const last = p.last && (block(p.last) ?? undefined), next = cornerOf(p);
+      return last === p.last ? next : { ...next, last };
+    }, (l) => this.setPivots(l));
+    change(this.sparklines, (g) => {
+      const items = moveList(g.items, (it) => { const r = m.row(it.row); return r === null ? null : r === it.row ? it : { ...it, row: r }; });
+      return items === g.items ? g : items.length ? { ...g, items } : null;
+    }, (l) => this.setSparklines(l));
+    // objects kept from Excel and the page setup move a step at a time
+    const steps = m.steps();
+    if (this.ole?.length) this.assign('ole', moveList(this.ole, (o) => steps.reduce((x, st) => shiftOle(x, 'row', st.at, st.count), o)));
+    if (this.pageSetup) {
+      const ps = steps.reduce((x, st) => shiftSetup(x, 'row', st.at, st.count), this.pageSetup);
+      if (JSON.stringify(ps) !== JSON.stringify(this.pageSetup)) this.setPageSetup(Object.keys(ps).length ? ps : null);
+    }
+    if (this.filter) {
+      const range = block(this.filter.range)!;
+      if (range !== this.filter.range) this.assign('filter', { ...this.filter, range });
+    }
+    for (const [col, d] of [...this.colDefs]) {
+      // (its first row taken out: the first row left below it takes over, with that row's formula)
+      let first = d.firstRow;
+      if (!m.inserting) while (m.row(first) === null) first++;
+      const firstRow = m.row(first) ?? d.firstRow, formula = m.formula(shiftFormula(d.formula, first - d.firstRow, 0), this.name, this.name);
+      if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
+    }
+    this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), (s) => s === this);
+  }
 
   private shiftAxis(axis: 'row' | 'col', at: number, count: number): void {
     const ch: SheetChange = { sheet: this.name, axis, at, count };

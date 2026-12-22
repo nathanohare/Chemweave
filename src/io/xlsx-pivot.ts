@@ -13,6 +13,7 @@ import type { Value } from '../sheet/values';
 import { isError, maxOf, minOf } from '../sheet/values';
 import type { DataTable } from '../sheet/what-if';
 import { newDataTableId } from '../sheet/what-if';
+import { readDateTime } from '../sheet/dates';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
   fieldItems, itemText, newPivotId, valueCaption, valueNames,
@@ -223,6 +224,8 @@ function readItem(el: Element): string {
     case 'm': return '(blank)';
     case 'b': return v === '1' || v === 'true' ? 'TRUE' : 'FALSE';
     case 'n': return itemText(Number(v));
+    // (a date is written as a day and time, 2024-01-05T00:00:00; here it is its day number, as its cells are)
+    case 'd': return itemText(readDateTime((v ?? '').replace('T', ' ').replace(/Z$/, ''))?.value ?? v);
     default: return v ?? '';
   }
 }

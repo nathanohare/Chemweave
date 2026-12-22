@@ -10,7 +10,7 @@
 
 import type { DefinedName } from './names';
 import type { Sheet } from './workbook';
-import { quoteSheet } from './refs';
+import { quoteSheet, splitAreas } from './refs';
 
 export type SolverRel = '<=' | '=' | '>=' | 'int' | 'bin' | 'dif';
 export type SolverEngine = 'grg' | 'simplex' | 'evolutionary';
@@ -73,7 +73,7 @@ function withSheet(formula: string, sheet: string): string {
 function ownSheet(formula: string, sheet: string): string {
   const prefix = `${quoteSheet(sheet)}!`.toLowerCase();
   const body = formula.replace(/^=/, '');
-  const areas = body.split(',');
+  const areas = splitAreas(body);
   if (!areas.every((a) => a.trim().toLowerCase().startsWith(prefix) && AREA.test(a.trim().slice(prefix.length)))) return formula;
   return '=' + areas.map((a) => a.trim().slice(prefix.length)).join(',');
 }
@@ -325,10 +325,15 @@ function simplexEngine(p: Problem, ctr: Counter, base: { f: number; g: number[] 
   const res = p.integer.some(Boolean) ? branchAndBound(p, ctr, (lo, hi) => relax(lo, hi), true) : relax(p.lower, p.upper);
   if (res.status !== 'optimal' && res.status !== 'limit') return { ...res, x: x0, f: base.f, g: base.g };
   // the answer worked out on the sheet itself (and snapped to whole numbers where it should be)
-  const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.abs(v) < 1e-12 ? 0 : v));
+  const x = res.x.map((v, j) => (p.integer[j] ? Math.round(v) : Math.min(p.upper[j], Math.max(p.lower[j], Math.abs(v) < 1e-12 ? 0 : v))));
   const fin = ctr.eval(x);
   // whole numbers snapped from the relaxation must still keep every limit
   if (p.integer.some(Boolean) && !(Number.isFinite(fin.f) && violation(p, x, fin.g) <= Math.max(p.precision * 10, 1e-6))) {
+    return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
+  }
+  // and so must any answer, worked out on the sheet: what a limit is missed by is rounding only when tiny beside that limit's own numbers
+  const missed = fin.g.map((v, i) => (Math.abs(v) <= 1e-7 * A[i].reduce((s, a, j) => s + Math.abs(a * x[j]), Math.abs(b[i])) ? 0 : v));
+  if (Number.isFinite(fin.f) && violation(p, x, missed) > Math.max(p.precision * 10, 1e-6)) {
     return { status: 'infeasible', x: x0, f: base.f, g: base.g, evaluations: ctr.evaluations };
   }
   return { status: res.status, x, f: fin.f, g: fin.g, evaluations: ctr.evaluations };
@@ -368,8 +373,11 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
   const W = nv + nSlack + nArt;
   const T: number[][] = [];
   const basis: number[] = [];
+  /** Each artificial's own row. */
+  const artRow: number[] = [];
   let si = nv, ai = nv + nSlack;
   for (const r of rows) {
+    if (r.rel !== '<=') artRow.push(T.length);
     const row = new Array<number>(W + 1).fill(0);
     r.a.forEach((v, j) => (row[j] = v));
     if (r.rel === '<=') { row[si] = 1; basis.push(si++); }
@@ -424,9 +432,15 @@ export function lp(c: number[], A: number[][], b: number[], rel: ('<=' | '=' | '
     const obj1 = new Array<number>(W).fill(0);
     for (let k = nv + nSlack; k < W; k++) obj1[k] = 1;
     run(obj1, () => true);
-    let infeas = 0;
-    for (let i = 0; i < m; i++) if (basis[i] >= nv + nSlack) infeas += T[i][W];
-    if (infeas > 1e-7 * Math.max(1e-300, ...rows.map((r) => Math.abs(r.b)))) return { status: 'infeasible', x: [], value: NaN };
+    // what a limit is still short by is rounding only when it is tiny beside that limit's own numbers
+    // (beside the largest limit of the model, a limit of 1e9 would hide one of 5 that is missed by 2)
+    const y = new Array<number>(W).fill(0);
+    for (let i = 0; i < m; i++) y[basis[i]] = T[i][W];
+    for (let k = nv + nSlack; k < W; k++) {
+      const r = rows[artRow[k - nv - nSlack]];
+      const size = r.a.reduce((s, a, j) => s + Math.abs(a * y[j]), Math.abs(r.b));
+      if (y[k] > 1e-7 * size) return { status: 'infeasible', x: [], value: NaN };
+    }
     // artificials left in the basis at zero: pivot them out where a real column can take their place
     for (let i = 0; i < m; i++) {
       if (basis[i] < nv + nSlack) continue;
