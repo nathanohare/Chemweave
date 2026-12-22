@@ -75,7 +75,7 @@ function acidLabel(label: string, plus = false, ext = 0): AcidLabel | null {
 }
 
 function oxygenAcid(t: string): AcidLabel | null {
-  const last = /^(.+)([OS])H$/.exec(t), acyl = /^(.+)C(?:O2|OO)H$/.exec(t), first = /^H([OS].+)$/.exec(t), acylFirst = /^H(?:O2|OO)C(.+)$/.exec(t), sulfonic = /^(.+)SO3H$/.exec(t), sulfonicFirst = /^H(?:O3S|SO3)(.+)$/.exec(t);
+  const last = /^(.+)([OS])H$/.exec(t), acyl = /^(.+)C(?:O2|OO)H$/.exec(t), first = /^H(?!O3S|SO3)([OS].+)$/.exec(t), acylFirst = /^H(?:O2|OO)C(.+)$/.exec(t), sulfonic = /^(.+)SO3H$/.exec(t);
   const both = (x: string) => { const y = turnedRound(x); return y && y !== x ? [y, x] : [x]; };
   // (each label starts with the atom that keeps the bond, as one typed on a bond does)
   const tries: AcidLabel[] = [
@@ -83,9 +83,9 @@ function oxygenAcid(t: string): AcidLabel | null {
     ...(acylFirst ? ['O2C', 'OCO'].map((o) => ({ label: o + acylFirst[1], z: 8, side: -1, at: 1 }) as AcidLabel) : []),
     ...(acyl ? both(acyl[1]).flatMap((x) => ['O2C', 'OCO'].map((o) => ({ label: o + x, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) }) as AcidLabel)) : []),
     ...(sulfonic ? both(sulfonic[1]).map((x) => ({ label: `OSO2${x}`, z: 8, side: 1, at: t.length - 3 }) as AcidLabel) : []),
-    ...(sulfonicFirst ? [{ label: `OSO2${sulfonicFirst[1]}`, z: 8, side: -1, at: t.indexOf('O') } as AcidLabel] : []),
-    // (an acid's own hydrogen before that of a hydroxy or mercapto group it has as well: HOCH2CO2H)
-    ...(first && !sulfonicFirst ? [{ label: first[1], z: first[1][0] === 'S' ? 16 : 8, side: -1, at: 1 } as AcidLabel] : []),
+    // (an acid's own hydrogen before that of a hydroxy or mercapto group it has as well: HOCH2CO2H; none from HO3SCH3,
+    // whose three O the label reader takes for a chain)
+    ...(first ? [{ label: first[1], z: first[1][0] === 'S' ? 16 : 8, side: -1, at: 1 } as AcidLabel] : []),
     ...(last ? both(last[1]).map((x) => ({ label: last[2] + x, z: last[2] === 'S' ? 16 : 8, side: 1, at: t.length - 2 }) as AcidLabel) : []),
   ];
   // (and is a whole molecule, with no room for a bond: not COOH or CH2OH, a group on its own; nor a base, NaOH)

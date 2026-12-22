@@ -26,6 +26,7 @@ import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
+import { undrawnCount } from './undrawn-hydrogens';
 import { joinsLater, laterJoinValence } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
@@ -98,6 +99,18 @@ export function pushArrowsOf(doc: Doc, ids: Iterable<number>): Arrow[] {
 }
 
 /**
+ * The bond that holds the pair a hydride reagent typed as one label gives ("a B–H", "an Al–H"): NaBH4, NaBH3CN,
+ * NaBH(OAc)3, LiBHEt3, LiAlH4 or BH3CN with a −, whose B or Al has no lone pair. Null for any other atom, and for a
+ * BH4−, whose hydrogens can be pointed at in its label.
+ */
+function hydrideInLabel(doc: Doc, id: number): string | null {
+  const a = doc.atoms.get(id);
+  if (!a?.label || doc.degree(id) || undrawnCount(doc, id)) return null;
+  const at = atomLabelGraph(a, 0)?.atoms.find((x, i) => (x.z === 5 || x.z === 13) && !!x.hCount && (x.charge === -1 || (i === 0 && a.charge === -1)));
+  return at ? (at.z === 5 ? 'a B–H' : 'an Al–H') : null;
+}
+
+/**
  * Read arrows as electrons moving, and check them: every arrow starts at electrons that are
  * there and ends where they can go, and no atom ends past its octet.
  */
@@ -125,6 +138,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (from.kind === 'gap') { say('error', 'This arrow starts in the gap between two atoms that aren\'t bonded, where there are no electrons. Start it at a lone pair, a bond or an atom.', { arrows: [r.id], atoms: [from.a1, from.a2] }); continue; }
     if (to.kind === 'point') { say('error', 'This arrow doesn\'t point at an atom, a bond or the gap where a new bond forms.', { arrows: [r.id] }); continue; }
     const src = from.kind === 'atom' ? [from.id] : pairOf(doc, from);
+    const hydride = from.kind === 'atom' ? hydrideInLabel(doc, from.id) : null;
+    if (hydride) { say('error', `The electrons ${doc.atoms.get(src[0])!.label} gives are in ${hydride} bond. Use Expand Label on it, then start the arrow at that bond.`, { arrows: [r.id], atoms: src }); continue; }
     // where the electrons go: onto an atom (as a lone pair), or into a bond (old or new)
     let dest: { atom: number } | { bond: [number, number] } | null = null;
     if (to.kind === 'atom') {

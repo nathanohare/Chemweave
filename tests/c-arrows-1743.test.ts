@@ -117,10 +117,14 @@ describe('the electrons of an atom', () => {
   it('a circled minus on BH4− is no lone pair for an arrow to start from, one on hydroxide is', () => {
     arrowRules.fromMinus = true;
     try {
-      for (const [z, label, ok] of [[5, null, false], [5, 'BH4', false], [8, null, true]] as const) {
+      for (const [z, label, ok] of [[5, null, false], [5, 'BH4', false], [5, 'BF4', false], [8, null, true]] as const) {
         const doc = new Doc();
         const s = doc.edit('x', () => { doc.addAtom(100, 100, z, { label, charge: -1, hideCharge: true }); return doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 104, y1: 90, x2: 109, y2: 95 }).id; });
         expect(startAt(doc, { kind: 'pair', id: s }, 2)?.kind === 'pair').toBe(ok);
+        // (none in a label's own boron or aluminum; a carboxylate's minus is its oxygen's)
+        if (label === 'BF4') expect(startAt(doc, { kind: 'pair', id: s }, 2)).toBeNull();
+        doc.edit('CO2', () => doc.updateAtom([...doc.atoms.keys()][0], { z: 6, label: 'CO2' }));
+        expect(startAt(doc, { kind: 'pair', id: s }, 2)).not.toBeNull();
       }
     } finally { arrowRules.fromMinus = false; }
   });
@@ -128,6 +132,15 @@ describe('the electrons of an atom', () => {
   it('helium has one lone pair', () => {
     const doc = new Doc(), id = doc.edit('x', () => doc.addAtom(100, 100, 2).id);
     expect(pairCount(doc, id)).toBe(1);
+    // (typed as a label too)
+    const typed = new Doc(), t = typed.edit('x', () => typed.addAtom(100, 100, 2, { label: 'He' }).id);
+    expect(pairCount(typed, t)).toBe(1);
+  });
+
+  it('a lone pair drawn on the boron of H3N→BH3 changes no hydrogens or charge there', () => {
+    const { doc, y: b } = joined([7, 0], [5, 0], 'dative'), had = [doc.atoms.get(b)!.charge, undrawnCount(doc, b)];
+    pairsBy(doc, b, 1);
+    expect([doc.atoms.get(b)!.charge, undrawnCount(doc, b)]).toEqual(had);
   });
 
   it('a lone pair drawn on the boron of R2B+ gives it no hydrogens', () => {
@@ -172,6 +185,29 @@ describe('Draw Next Intermediate', () => {
       expect(out.bondBetween(o, c)?.order).toBe(1);
       expect(pairsOf(out, o)).toBe(n);
     }
+  });
+});
+
+describe('a hydride reagent typed as one label', () => {
+  // The pair a borohydride or aluminum hydride gives is that of its B–H or Al–H bond (J. Clayden, N. Greeves, S. Warren,
+  // Organic Chemistry, 2nd ed., 2012, chapter 6).
+  const attack = (label: string, z: number, charge = 0) => {
+    const doc = new Doc();
+    const [a, c, o] = doc.edit('x', () => {
+      const p = doc.addAtom(100, 100, z, { label, charge }).id, q = doc.addAtom(100 + 4 * L, 100, 6).id, r = doc.addAtom(100 + 5 * L, 100, 8).id;
+      doc.addBond(q, r, 2);
+      return [p, q, r];
+    });
+    push(doc, atomEnd(a), atomEnd(c));
+    push(doc, { kind: 'bond', id: doc.bondBetween(c, o)!.id }, atomEnd(o));
+    return next(doc);
+  };
+  it('is said to give the pair of its B–H or Al–H bond, not one to its metal', () => {
+    for (const [label, z, charge, bond] of [['NaBH3CN', 11, 0, 'a B–H'], ['NaBH(OAc)3', 11, 0, 'a B–H'], ['LiBHEt3', 3, 0, 'a B–H'], ['NaBH4', 11, 0, 'a B–H'], ['LiAlH4', 3, 0, 'an Al–H'], ['BH3CN', 5, -1, 'a B–H']] as const) {
+      expect(attack(label, z, charge).errors.map((i) => i.text), label).toEqual([`The electrons ${label} gives are in ${bond} bond. Use Expand Label on it, then start the arrow at that bond.`]);
+    }
+    // (an alkoxide typed with its metal is no hydride)
+    expect(attack('NaOMe', 11).errors.map((i) => i.text).join()).not.toMatch(/Expand Label/);
   });
 });
 
@@ -233,6 +269,32 @@ describe('a curved arrow being drawn', () => {
   });
 });
 
+describe('an arrow through points from a B–H bond of BH4−', () => {
+  const click = (s: ReturnType<typeof scene>, p: Vec) => { s.send('pointermove', p); s.send('pointerdown', p); s.send('pointerup', p); };
+  const wayOf = (s: ReturnType<typeof scene>) => (s.ed.route as unknown as { fromH: { way: Vec } }).fromH.way;
+
+  it('ends on the hydrogen shown in gray, or in the gap beside it, when that is clicked', () => {
+    const s = scene(5, null, -1, [], [6, 1]);
+    click(s, s.at(s.a));
+    const w = wayOf(s), h = { x: 100 + w.x * L, y: 100 + w.y * L };
+    click(s, h);
+    expect(s.ed.route).toBeNull();
+    expect(theArrow(s.doc).pin!.head!.ref[0]).toBe(theH(s.doc)!.id);
+    undoOne(s, null);
+  });
+
+  it('turns to a free place when a bond is drawn where its hydrogen would go', () => {
+    const s = scene(5, null, -1, [], [6, 1]);
+    click(s, s.at(s.a));
+    const w = wayOf(s);
+    s.doc.edit('Bond', () => { const c = s.doc.addAtom(100 + w.x * L, 100 + w.y * L, 6); s.doc.addBond(s.a, c.id, 1); });
+    click(s, s.at(s.o));
+    const h = theH(s.doc)!;
+    expect(Math.hypot(h.x - (100 + w.x * L), h.y - (100 + w.y * L))).toBeGreaterThan(0.6 * L);
+    expect(theArrow(s.doc).pin!.tail!.ref).toEqual(expect.arrayContaining([s.a, h.id]));
+  });
+});
+
 describe('the hydrogens of a molecule typed as one label', () => {
   /** What is left of a label with a carbon on it or not, once its hydrogen is drawn: the label, its element, and where its atom was. */
   const less = (z: number, label: string, charge = 0, bond = false) => {
@@ -250,6 +312,8 @@ describe('the hydrogens of a molecule typed as one label', () => {
     expect(less(17, 'HClO4')).toEqual(['OClO3', 8, 0]);
     expect(less(6, 'CH3SO3H')).toEqual(['OSO2CH3', 8, 0]);
     expect(less(6, 'CF3SO3H')).toEqual(['OSO2CF3', 8, 0]);
+    // (written from the acid's end, it is read as a chain of three O or an S–H: none is offered rather than a wrong one)
+    for (const label of ['HO3SCH3', 'HSO3CH3']) expect(less(1, label), label).toBeNull();
     const doc = new Doc(), id = doc.edit('x', () => doc.addAtom(100, 100, 6, { label: 'CH3SO3H' }).id), m = plainMeasure(doc), boxes = m.atomBoxes(doc.atoms.get(id)!);
     // (the O before the 3 and the H, the third piece from the end)
     expect(originOf(doc, m, id).x).toBeCloseTo((boxes[boxes.length - 3].x1 + boxes[boxes.length - 3].x2) / 2, 5);
@@ -271,6 +335,8 @@ describe('the hydrogens of a molecule typed as one label', () => {
     expect(less(7, 'NH2Me', 1, true)).toEqual(['NHMe', 7, 1]);
     expect(less(7, 'NHEt3+')).toEqual(['NEt3', 7, 1]);
     expect(less(6, 'Et3NH+')).toEqual(['NEt3', 7, 1]);
+    // (one with no N–H gives the hydrogen of its OH, choline)
+    expect(less(8, 'HOCH2CH2NMe3+')?.[1]).toBe(8);
     // (not one with a bond missing, nor an amine)
     expect(less(7, 'NHMe2+')).toBeNull();
     expect(less(7, 'NHMe2')).toBeNull();

@@ -4,6 +4,7 @@ Fixed: Lone Pairs: Show/Hide Lone Pairs draws one pair on helium, not four.
 Fixed: Lone Pairs: A lone pair drawn on the boron of R2B+ no longer adds two hydrogens to it. A message says that the boron can't hold the pair.
 Fixed: Draw Next Intermediate: The lone pairs of an atom in large type stay attached to it, so Show/Hide Lone Pairs doesn't add one too many.
 Fixed: Draw Next Intermediate: A radical that forms a bond with its unpaired electron, such as a methoxy radical, keeps the lone pairs drawn on it.
+Fixed: Draw Next Intermediate: An arrow from NaBH3CN, NaBH(OAc)3 or LiBHEt3 typed as one label no longer bonds the carbonyl carbon to the metal. A message says to use Expand Label and start the arrow at the B–H bond.
 Fixed: Mechanism arrows: An S-shaped arrow made with one click and Enter is attached to its atom and draws the lone pair it starts from, like the curved arrow.
 Fixed: Mechanism arrows: An arrow to a hydrogen of a carbon bends to the side you swing the pointer out to on the way there.
 Fixed: Mechanism arrows: Pressing Esc after starting an arrow at a bond of BH4− no longer clears what you could redo.
