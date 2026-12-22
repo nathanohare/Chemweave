@@ -103,6 +103,8 @@ export class SiTableEditor {
     if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is missing or could not be read.`)); return; }
     this.t = t;
     squareUp(t);
+    // (its rows and columns are the same ones from now on, whatever is typed in them: said in the table once they change)
+    tableIds(t);
     this.base = cloneJson(t);
     this.cache = null;
     this.el.append(this.grid, this.bottom());
@@ -525,8 +527,6 @@ export class SiTableEditor {
     let ok = true;
     this.pending = this.pending.then(async () => {
       try {
-        // (its rows and columns are the same ones from now on, whatever is typed in them: said in the table)
-        tableIds(this.t!);
         // (what this editor didn't change is taken from the file: a change made in the Live Preview meanwhile stays)
         const saved = await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption, this.base ?? undefined);
         this.base = saved;

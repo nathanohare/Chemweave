@@ -16,9 +16,9 @@ import { undoing } from '../src/si/merge/record';
 import { addEntry, combine, openHistory, restore, type History } from '../src/si/merge/history';
 import { lostIn, unreadable } from '../src/si/merge/check';
 import { filesOf, itemsOf, type Files } from '../src/si/merge/items';
-import { deleteColumn, deleteRow, insertColumn, insertRow, pasteCells, tableIds } from '../src/si/tables';
+import { deleteColumn, deleteRow, insertColumn, insertRow, pasteCells } from '../src/si/tables';
 import { fixture } from './si-merge-fixture';
-import { C, C2, dec, dice, enc, GP, ownCopy, Person, read, reopen, S, sameItems, shared } from './si-merge-helpers';
+import { C, C2, dec, dice, enc, GP, inApp as asInApp, ownCopy, Person, read, reopen, S, sameItems, shared } from './si-merge-helpers';
 
 const TEXT = 's-c1aa3466', T = 't-1ece4eb2', TABLE = `tables/${T}.json`, OTHER = 's-d79a6040', SCHEMES = ['k-730d7f01', 'k-95c635ac'];
 const FLAGS = 'chemweave-flags.json', ON = `c:${C}/yield`;
@@ -169,7 +169,7 @@ class Run {
     const sec = path(S, 'section.json')?.includes(`/${S}_`) ? [...p.files.keys()].find((k) => k.startsWith(`sections/${S}_`) && k.endsWith('/section.json')) : undefined;
     const content = path(TEXT, 'content.txt'), tab = path(TEXT, TABLE);
     // (a table changed in Chemweave, which keeps what its rows and columns are called, or by another program that knows nothing of that)
-    const inApp = this.how === 'app' || (this.how === 'both' && r() < 0.5), change = (f: (o: any) => void): void => { p.json(tab!, (o) => { if (inApp) tableIds(o); f(o); }); };
+    const inApp = this.how === 'app' || (this.how === 'both' && r() < 0.5), change = (f: (o: any) => void): void => { p.json(tab!, inApp ? asInApp(f) : f); };
     const lines = (f: (l: string[]) => void) => { if (!content) return; p.text(content, (t) => { const l = t.split('\n'); f(l); return l.join('\n'); }); };
     // (the line a table is at is only taken out with the table)
     const free = (l: string[]) => l.map((x, i) => (x.startsWith('!table{') ? -1 : i)).filter((i) => i >= 0);

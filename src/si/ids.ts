@@ -135,6 +135,8 @@ export function newFilename(clean: string, n = 1, others: readonly string[] = []
 /** What the rows and columns of an SI table are called, in the table itself (table-ids.ts). */
 export const IDS_KEY = 'chemweave_ids';
 export interface TableIds { rows: string[]; cols: string[] }
+/** As they are in the file: `of`, the table they were written for; `from`, the table without any that was numbered by place (table-ids.ts). */
+export interface FiledIds extends TableIds { of?: unknown; from?: unknown }
 
 const isIds = (v: unknown, n: number): v is string[] => Array.isArray(v) && v.length === n && v.every((x) => typeof x === 'string' && /^[0-9A-Za-z]{1,40}$/.test(x)) && new Set(v).size === n;
 /** The IDs a table of so many rows and columns has (null: none, or not one for each). */

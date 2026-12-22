@@ -217,8 +217,9 @@ export function rowsOf(from: Cells, to: Cells, cols: readonly (number | null)[],
     const before = j ? out[j - 1]! : -1, after = end < to.length ? out[end]! : from.length, gap: number[] = [];
     for (let i = before + 1; i < after; i++) if (left.has(i)) gap.push(i);
     const isOne = (i: number, k: number): boolean => {
-      if (isBlank(i) || isBlankNow(k) || n === 1) return true;
-      if (others(i, k)) return false;
+      if (isBlank(i) || n === 1) return true;
+      // (one that says nothing now was emptied, or is new where the other was taken out: nobody knows)
+      if (isBlankNow(k) || others(i, k)) return false;
       const x = was[i].map((t, c) => (nowAt[c] < 0 ? '' : t)), y = is[k], changed = x.flatMap((t, c) => (t !== y[c] ? [c] : []));
       // (only filled in; or the columns of its name are gone)
       if (x.some((t) => t) && x.every((t, c) => !t || t === y[c])) return true;

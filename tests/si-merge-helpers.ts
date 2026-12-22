@@ -5,6 +5,8 @@ import { viewOf, type Conflict } from '../src/si/merge/engine';
 import { addEntry, historyFiles, mergeChecked, openHistory, rankAll, record, withoutHistory, type History } from '../src/si/merge/history';
 import { filesOf, itemsOf, type Blobs, type Files, type Items } from '../src/si/merge/items';
 import { decisionOn } from '../src/si/merge/record';
+import { withOwnIds, markIds } from '../src/si/table-ids';
+import { tableIds } from '../src/si/tables';
 import { fixture } from './si-merge-fixture';
 
 export const enc = (s: string) => new TextEncoder().encode(s);
@@ -49,6 +51,8 @@ export class Person {
 }
 /** Without what the rows and columns of tables are called. */
 const uncalled = (items: Items): Items => new Map([...items].map(([k, it]) => { if (it.kind !== 'rows') return [k, it]; const { chemweave_ids: _, ...o } = JSON.parse(it.value); return [k, { ...it, value: JSON.stringify(o) }]; }));
+/** A table changed in Chemweave: read, changed and written as SiProject does it. */
+export const inApp = (f: (o: any) => void) => (o: any): void => { withOwnIds(o); tableIds(o); f(o); markIds(o); };
 /** The project as the shared file has it. */
 export const shared = (p: Person): Files => filesOf(p.h.state.items, p.blobs, p.files).files;
 export const read = (files: Files, id: string, rel = 'compound.json'): any => JSON.parse(dec([...files].find(([k]) => k.includes(`/${id}_`) && k.endsWith('/' + rel))![1]));

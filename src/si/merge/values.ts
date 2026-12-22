@@ -50,6 +50,9 @@ export function stretches(from: readonly string[], to: readonly string[], alike?
       changed(b0 + i0, b1, x0 + j0, x1);
     }
   };
+  // (nothing in common: no need to look for it, which takes the square of a long list)
+  const there = new Set(from);
+  if (!to.some((t) => there.has(t))) { changed(0, from.length, 0, to.length, alike); return out; }
   let i = 0, j = 0, i0 = 0, j0 = 0;
   for (const op of diff(from as string[], to as string[])) {
     if (op === 'del') { i++; continue; }

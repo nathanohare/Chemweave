@@ -25,7 +25,8 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { IDS_KEY, newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
-import { squareUp, tableFile } from './tables';
+import { withOwnIds, markIds } from './table-ids';
+import { squareUp, tableFile, tableIds } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1374,11 +1375,12 @@ export class SiProject {
   /** A table of a Custom section's text (tables/t-….json), null when it is missing or can't be read. */
   async readTable(s: SiSection, id: string): Promise<Json | null> {
     const got = await this.readJson(await tableFile(this.folder, s.folder, id));
-    return got.ok && got.data && typeof got.data === 'object' && !Array.isArray(got.data) ? (got.data as Json) : null;
+    return got.ok && got.data && typeof got.data === 'object' && !Array.isArray(got.data) ? withOwnIds(got.data as Json) : null;
   }
+  /** (`table` as readTable gave it, or checked like that: what its rows are called is taken to be right.) */
   async writeTable(s: SiSection, table: Json): Promise<void> {
     this.checkWritable();
-    await this.writeJson(await tableFile(this.folder, s.folder, String(table.id)), table);
+    await this.writeJson(await tableFile(this.folder, s.folder, String(table.id)), markIds(table));
   }
 
   /**
@@ -1404,12 +1406,15 @@ export class SiProject {
         for (const k of new Set([...Object.keys(disk), ...Object.keys(table)])) {
           if (k === CAPTION_KEY || k === 'id' || !(k === IDS_KEY ? isRowsKept : same(table[k], base[k])) || same(table[k], disk[k])) continue;
           if (Object.hasOwn(disk, k)) next[k] = table[k] = cloneJson(disk[k] as Json);
-          else { delete next[k]; delete table[k]; }
+          else { delete next[k]; if (k !== IDS_KEY) delete table[k]; }
         }
+        // (none in the file, of other rows than the editor had: numbered as they are there)
+        if (isRowsKept && !Object.hasOwn(disk, IDS_KEY) && !same(disk.rows, base.rows)) { delete table[IDS_KEY]; tableIds(table); }
       }
       if (caption !== undefined) next[CAPTION_KEY] = caption;
       else if (Object.hasOwn(current, CAPTION_KEY)) next[CAPTION_KEY] = current[CAPTION_KEY];
       else delete next[CAPTION_KEY];
+      markIds(next);
       // (a copy as written: the editor's cells can change while the file is written)
       const written = cloneJson(next);
       await this.writeJson(await tableFile(this.folder, s.folder, id), next);

@@ -26,7 +26,8 @@ import { Tree, type Side } from './order';
 import { BLANK, commentedOn, flagOf, HOLDERS, hashText, inTrash, isByRow, isObj, kindAt, listFrom, listKey, listsIn, LISTS, NONE, oneText, placeOf, regOf, TREE, type Reg } from './registers';
 import { splitText } from './values';
 import { isOtherHeading, namesIn, saySame, saySameAll } from './tables';
-import { IDS_KEY, idsIn, isByPlace, type TableIds } from '../ids';
+import { IDS_KEY, idsIn, isByPlace, type FiledIds, type TableIds } from '../ids';
+import { markOf } from '../table-ids';
 
 /** One register changed. */
 export interface Change {
@@ -186,7 +187,7 @@ export const isWhole = (file: string): boolean => file.startsWith(':trash/');
 export const splitAt = (at: string): { dir: string; name: string } => { const i = Math.max(at.lastIndexOf('/'), at.indexOf(':')); return { dir: at[i] === '/' ? at.slice(0, i) : at.slice(0, i + 1), name: at.slice(i + 1) }; };
 
 /** A table as its parts' texts: `cols` and cells are "-" where it has none ("columns" missing: null). */
-export interface Grid { cols: string[]; rows: string[][]; head: string | null; ids: TableIds | null }
+export interface Grid { cols: string[]; rows: string[][]; head: string | null; ids: (TableIds & { from?: string }) | null }
 export function gridOf(text: string): Grid | null {
   const { holder, v } = jsonValue(text);
   if (!Array.isArray(v) || !v.every(Array.isArray)) return null;
@@ -196,7 +197,8 @@ export function gridOf(text: string): Grid | null {
   // (filled up, it would be many times what it is: such a table is one piece, as it is)
   if (n * (rows.length + 1) - all > 100 + 4 * all) return null;
   const fill = (l: readonly unknown[]): string[] => Array.from({ length: n }, (_, i) => (i < l.length ? oneText(l, i) : '-'));
-  return { cols: fill(own), rows: rows.map(fill), head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns), ids: idsIn(holder, rows.length, n) };
+  const cells = rows.map(fill), ids = idsIn(holder, rows.length, n), filed = holder[IDS_KEY] as FiledIds;
+  return { cols: fill(own), rows: cells, head: !('columns' in holder) ? null : Array.isArray(columns) ? '@list' : jsonText(holder, 'columns', columns), ids: ids && filed.of === markOf(cells, ids) ? { ...ids, ...(typeof filed.from === 'string' ? { from: filed.from } : {}) } : null };
 }
 /** Whether a piece that is whole is a table's rows (its columns are with them then). */
 const isRows = (item: string, text: string): boolean => /\/t-[^/]*\.json#\/rows$/.test(item) && ((v) => Array.isArray(v) && v.every(Array.isArray))(jsonValue(text).v);
@@ -244,6 +246,15 @@ function* piecesIn(key: string, kind: Kind, text: string): Generator<[string, st
 }
 export const isEmptyList = (text: string): boolean => text.startsWith('{') && (() => { const v = jsonValue(text).v; return Array.isArray(v) && !v.length; })();
 const isBlank = (cell: string | null): boolean => { if (cell === null || cell === '-') return true; const x = (parsePyJson(cell) as unknown[])[0], none = (y: unknown): boolean => y === null || y === ''; return none(x) || (isObj(x) && Object.values(x).every(none)); };
+const TYPED: ReadonlySet<Reg['type']> = new Set(['cell', 'value', 'line', 'para']);
+/** Whether nothing is typed in a version of something people type in. */
+function isEmpty(v: Ver): boolean {
+  if (v.value === null || v.reg.type === 'cell') return isBlank(v.value);
+  if (v.reg.type === 'para') return !v.value.trim();
+  if (!/^[[{]/.test(v.value)) return false;
+  const none = (x: unknown): boolean => x === null || x === '' || (typeof x === 'object' && Object.values(x).every(none));
+  return none(parsePyJson(v.value));
+}
 /** What the comment of a resolved thread said, as text ('': it has none). */
 export const flagIn = (resolved: string): string => { const x = parsePyJson(resolved); return isObj(x) && x.flag ? dumpPyJson([x.flag]) : ''; };
 
@@ -271,6 +282,13 @@ export class State {
   get conflicts(): Conflict[] { return (this.#conflicts ??= conflictsOf(this)); }
   regs(): IterableIterator<string> { return this.#regs.keys(); }
   versions(key: string): readonly Ver[] { return this.#regs.get(key) ?? []; }
+  /** The mark (table-ids.ts) of a table as it first was, if its rows and columns were numbered by place then. */
+  firstMark(item: string): string | null {
+    const p = this.file(regOf(item)!.file)?.parts.get(item), firstOf = (key: string): Ver | undefined => this.versions(key)[0];
+    const began = Math.min(...(p?.row ?? []).map((k) => firstOf(k)?.ord ?? Infinity)), then = (key: string): string | null => { const v = firstOf(key); return v?.ord === began ? v.value : null; };
+    const [rows, cols] = [p?.row, p?.col].map((l) => (l ?? []).filter((k) => then(k) !== null).map((k) => regOf(k)!.part!).sort((a, b) => Number(a) - Number(b)));
+    return isByPlace({ rows, cols }) ? markOf(rows.map((r) => cols.map((c) => then(`${item}@x/${r}/${c}`) ?? BLANK))) : null;
+  }
   version(key: string, entry: string): Ver | undefined { return this.#regs.get(key)?.find((v) => idOf(v) === entry); }
   file(key: string): FileParts | undefined { return this.#files.get(key); }
   files(): IterableIterator<string> { return this.#files.keys(); }
@@ -610,9 +628,9 @@ export class View {
     this.#heads.set(key, out);
     return out;
   }
-  /** Whether `h` was in a cell that someone emptied and `v` was typed in then, while whoever emptied it took that back: both are put there. */
+  /** Whether `h` was in a field or a cell that someone emptied and `v` was typed in then, while whoever emptied it took that back: both are put there. */
   #isPutBack(v: Ver, h: Ver): boolean {
-    return v.reg.type === 'cell' && !!v.entry && !isBlank(v.value) && !isBlank(h.value) && !v.over.includes(h) && v.over.every((x) => this.#back.has(x) && isBlank(x.value) && x.over.includes(h) && this.s.versions(v.key).some((u) => u.undo === x && !this.#out.has(u) && apart(u.entry, v.entry)));
+    return TYPED.has(v.reg.type) && !!v.entry && !v.over.includes(h) && v.over.every((x) => this.#back.has(x) && isEmpty(x) && x.over.includes(h) && this.s.versions(v.key).some((u) => u.undo === x && !this.#out.has(u) && apart(u.entry, v.entry))) && !isEmpty(v) && !isEmpty(h);
   }
   /** The version there is of a register. */
   shown(key: string): Ver | undefined {
@@ -856,7 +874,7 @@ export class View {
     else if (head) { const h = jsonValue(head); o.columns = h.v; copyFloats(h.holder, o); }
     const n = (o.rows as unknown[][]).reduce((m, r) => Math.max(m, r.length), Array.isArray(o.columns) ? o.columns.length : 0), called = (k: string): string => regOf(k)!.part!;
     const ids: TableIds = { rows: g.rows.map(called), cols: g.cols.slice(0, n).map(called) };
-    if (!isByPlace(ids)) o[IDS_KEY] = ids;
+    if (!isByPlace(ids)) o[IDS_KEY] = { ...ids, of: markOf(g.cells.map((r) => r.slice(0, n)), ids) };
     return { kind: 'rows', value: rowsText(o, o) };
   }
   /** A table's rows and columns, and its cells as they fit together. */

@@ -12,7 +12,7 @@ import { parsePyJson } from './pyjson';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
 import { writeMarkup } from './markup';
-import { IDS_KEY, type TableIds } from './ids';
+import { IDS_KEY, type FiledIds, type TableIds } from './ids';
 import { cellTexts, freshId, idsAfterPaste, keepIds } from './table-ids';
 
 export type Align = 'left' | 'center' | 'right';
@@ -395,5 +395,5 @@ export function pasteCells(t: Json, r: number, c: number, cells: Json[][]): void
       rows[r + i][c + k] = { ...(old ?? {}), ...v };
     }
   });
-  if (ids && before) t[IDS_KEY] = idsAfterPaste(String(t.id), ids, before, cellTexts(rows, n), { r, c }, last, Math.max(0, Math.floor(Number(t.header_rows ?? 1)) || 0));
+  if (ids && before) t[IDS_KEY] = { ...(t[IDS_KEY] as FiledIds), ...idsAfterPaste(String(t.id), ids, before, cellTexts(rows, n), { r, c }, last, Math.max(0, Math.floor(Number(t.header_rows ?? 1)) || 0)) };
 }

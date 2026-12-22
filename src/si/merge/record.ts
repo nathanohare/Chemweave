@@ -6,6 +6,7 @@ import { atKey, dec, enc, fileKeyOf, jsonText, jsonValue, ownerOf, pathOf, type 
 import { differences, filesOfForm, FIRST, flagIn, goesWith, gridOf, hasSeen, idOf, isEmptyList, isWhole, names, NO_ID, replyIds, splitAt, State, threadOf, type Change, type Conflict, type Decision, type Deletion, type Entry, type Put, type Ver, type View } from './engine';
 import { isByPlace } from '../ids';
 import { SNAPSHOTS_DIR } from '../snapshot';
+import { markOf } from '../table-ids';
 import { BLANK, flagOf, HOLDERS, hashText, threadOn, inTrash, isByRow, LISTS, listsIn, oneText, placeOf, regOf, TREE, WHOLE, type Reg } from './registers';
 import { columnsOf, rowsOf } from './tables';
 import { alikeText, movedIn, splitText, stretches, type Alike } from './values';
@@ -253,16 +254,12 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     // its columns
     const headRows = (v: string | undefined): number => { const x = v === undefined ? 1 : Number(jsonValue(v).v); return Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 1; }, at = item.replace(/rows$/, 'header_rows');
     const heads = [headRows(view.items.get(at)?.value), headRows(now.get(at)?.value)] as const;
-    const parts = s.file(fileKeyOf(item))?.parts.get(item), isKnown = (type: 'r' | 'c', id: string): boolean => s.versions(`${item}@${type}/${id}`).length > 0;
-    // what they are called: in the table; or by place, in one that nobody has. (Numbered by place anew, after another program changed it: that says nothing)
+    const parts = s.file(fileKeyOf(item))?.parts.get(item), partsOf = (keys: readonly string[]): string[] => keys.map((k) => regOf(k)!.part!);
+    // what they are called: in the table; or by place, in one that nobody has. (One numbered by place that the history doesn't know: another program had changed it, and that says nothing)
     let ids = g.ids;
-    const called = (keys: readonly string[]): string => JSON.stringify(keys.map((k) => regOf(k)!.part)), isMoved = (l: readonly (number | null)[]): boolean => l.some((i, j) => i !== null && i !== j);
     if (!parts?.row?.length && !parts?.col?.length) ids ??= { rows: g.rows.map((_, i) => String(i)), cols: g.cols.map((_, i) => String(i)) };
-    else if (ids && isByPlace(ids) && !(ids.rows.every((x) => isKnown('r', x)) && ids.cols.every((x) => isKnown('c', x)))) ids = null;
-    // (called what they were, and each is what another one was: another program moved them and left that as it was, or they were typed over)
-    let bySays = ids && JSON.stringify(ids.cols) !== called(cur.cols) ? null : columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, heads);
-    const colIds = bySays && isMoved(bySays) ? undefined : ids?.cols;
-    const colKeys: (string | null)[] = colIds ? colIds.map((x) => (cur.cols.includes(`${item}@c/${x}`) ? `${item}@c/${x}` : null)) : bySays!.map((i) => (i === null ? null : cur.cols[i]));
+    else if (ids?.from !== undefined && ids.from !== s.firstMark(item) && !(isByPlace({ rows: partsOf(cur.rows), cols: partsOf(cur.cols) }) && ids.from === markOf(cur.cells))) ids = null;
+    const colIds = ids?.cols, colKeys: (string | null)[] = colIds ? colIds.map((x) => (cur.cols.includes(`${item}@c/${x}`) ? `${item}@c/${x}` : null)) : columnsOf(cur.cells, g.rows, cur.cols.length, g.cols.length, heads).map((i) => (i === null ? null : cur.cols[i]));
     const column = (key: string): number => cur.cols.indexOf(key);
     const movedCols = movedIn(cur.cols, colKeys.filter((k) => k !== null));
     let prev = '';
@@ -287,8 +284,7 @@ export function changesOf(s: State, who: string, now: Items): Draft {
     const text = (r: readonly string[], of: readonly number[]): string => JSON.stringify(of.map((i) => r[i])), both = oldCols.flatMap((i, j) => (i < 0 ? [] : [[i, j] as const]));
     const had = cur.rows.map((key, i) => ({ key, text: text(cur.cells[i], both.map((x) => x[0])) })), after = g.rows.map((r) => text(r, both.map((x) => x[1])));
     const rowAt = new Map(cur.rows.map((k, i) => [k, i]));
-    bySays = ids && JSON.stringify(ids.rows) !== called(cur.rows) ? null : rowsOf(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads);
-    const rowIds = bySays && isMoved(bySays) ? undefined : ids?.rows, rows = rowIds ? rowIds.map((x) => rowAt.get(`${item}@r/${x}`) ?? null) : bySays!;
+    const rowIds = ids?.rows, rows = rowIds ? rowIds.map((x) => rowAt.get(`${item}@r/${x}`) ?? null) : rowsOf(cur.cells, g.rows, oldCols.map((i) => (i < 0 ? null : i)), heads);
     const rowKeys = align(`${item}@r`, had, after, undefined, () => undefined, (id) => { w.write(`${item}@r/${id}`, '1'); return `${item}@r/${id}`; }, (key) => { w.write(key, null); w.deletions.push({ of: [key], with: [], ids: [] }); }, (i) => `${own} ${after[i]}`, false, rows, rowIds);
     rowKeys.forEach((rk, i) => colKeys.forEach((ck, j) => {
       const key = `${item}@x/${regOf(rk!)!.part}/${regOf(ck!)!.part}`, r = rowAt.get(rk!) ?? -1, c = oldCols[j];
