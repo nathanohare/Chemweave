@@ -56,6 +56,7 @@ import { GEOS } from '../design/geo';
 import { cleanDiagram, regroupedDiagram, typedInto } from '../design/diagrams';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundEnergyZeros } from '../design/energy';
 import { cleanSmart } from '../chem/smart-scheme';
 import { gluePoint, arrowPoints, elbowRoute, boxOf as pointsBox } from '../objects';
 import { stackAsRead, type StackItem } from '../editor/stacking';
@@ -3159,6 +3160,8 @@ class Reader {
           if (v === undefined) delete named[f]; else named[f] = v;
         }
         if (sh.orb) { const orb = soundOrbital(sh.orb); if (orb) sh.orb = orb; else delete sh.orb; }
+        // (what an energy diagram's pathways are measured from, only where it is energies)
+        if (sh.energy) sh.energy = soundEnergyZeros(sh.energy);
         // (flipped as PowerPoint has it now)
         delete sh.flipH;
         delete sh.flipV;
@@ -4788,6 +4791,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
   if (out.orb) { const orb = soundOrbital(out.orb); if (orb) out.orb = orb; else delete out.orb; }
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   if (out.plate) out.plate = soundPlateDSplit(out.plate);
+  if (out.energy) out.energy = soundEnergyZeros(out.energy);
   // a Smart Scheme's settings made sound (a text size or line width of 0 would draw nothing)
   if (out.smart) {
     const smart = cleanSmart(out.smart);

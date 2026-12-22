@@ -530,7 +530,7 @@ function applyMoPresetArg(base: MoSpec, arg: string): { spec: MoSpec; atomsMode:
   const molId = clean.startsWith('mol:') ? clean.slice(4) : clean;
   if (moMolecule(molId)) return { spec: setMolecule(base, molId), atomsMode: false };
   const diatomic = MO_DIATOMIC_PRESETS.find((p) => p.id.toLowerCase() === clean.toLowerCase() || `${p.left},${p.right}` === clean);
-  if (diatomic) return { spec: setSides(base, { left: diatomic.left, right: diatomic.right }), atomsMode: false };
+  if (diatomic) return { spec: setSides(base, { left: diatomic.left, right: diatomic.right, fresh: true }), atomsMode: false };
   if (clean.includes(',')) {
     const [left, right] = clean.split(',').map((s) => s.trim());
     if (MO_ATOMS.some((a) => a.id === left) && MO_ATOMS.some((a) => a.id === right)) {
@@ -723,7 +723,7 @@ export function askMo(
         preferAtoms = false;
         const [left, right] = v.split(',');
         if (spec.molecule) spec = setMolecule(spec, 'two');
-        spec = setSides(spec, { left, right });
+        spec = setSides(spec, { left, right, fresh: true });
       }
       syncAll();
       redraw();

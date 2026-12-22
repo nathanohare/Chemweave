@@ -9,6 +9,7 @@ import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marks
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 import { infoIcon } from './info-tip';
+import { markDialogChanged } from './outside-click';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
 
@@ -407,6 +408,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       if (!turn) return;
       e.preventDefault();
       spec.view.rotation = turnView(spec.view.rotation, turn[0], turn[1]);
+      markDialogChanged(d);
       draw();
     });
 

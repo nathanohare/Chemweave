@@ -4097,8 +4097,9 @@ dialog.show-setup { width: min(94vw, 600px); }
 .notes-pages { position: absolute; inset: 0; z-index: 5; overflow: auto; background: var(--surround, #d9dbe0); display: flex; flex-direction: column; align-items: center; padding: 10px 0 40px; }
 .notes-pages[hidden] { display: none; }
 .np-label { font: var(--fs-sm) var(--ui-font, system-ui), sans-serif; color: var(--muted); margin: 14px 0 4px; }
-.np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
-.np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* (only in this view: the Newman Projection window's pages have the same class) */
+.notes-pages .np-page { position: relative; flex: 0 0 auto; background: #fff; color: #000; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); }
+.notes-pages .np-page.np-current { outline: 2px solid var(--accent); outline-offset: 2px; }
 .notes-pages .np-page > * { position: absolute; box-sizing: border-box; }
 #canvas-host .notes-pages canvas.np-slide { position: absolute; border: 1px solid #000; cursor: pointer; }
 .np-notes { border: 1px dashed transparent; background: transparent; color: #000; resize: none; padding: 2px; line-height: 1.25; }
@@ -7470,6 +7471,9 @@ input.combo:hover:not(:disabled) { border-color: var(--accent); }
 /* (a number box with a list, such as Line spacing: the list's arrow stands in for the spin buttons, which sat on it; the arrow keys still step) */
 input.combo[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 input.combo[type='number']::-webkit-inner-spin-button, input.combo[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* (a stepped box showing its placeholder, Auto: the browser's own arrows would go from the smallest number, not from the size in use; the arrow keys and − + buttons do) */
+input[data-stepped]:placeholder-shown { -moz-appearance: textfield; appearance: textfield; }
+input[data-stepped]:placeholder-shown::-webkit-inner-spin-button, input[data-stepped]:placeholder-shown::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: none; appearance: none; padding: 2px 18px 2px 5px; background-color: var(--panel); background-image: var(--combo-arrow); background-repeat: no-repeat; background-position: right 5px center; background-size: 8px 5px; }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {

@@ -94,6 +94,8 @@ function stopAt(doc: Doc, m: Measure, id: number, d: Vec, end: 'start' | 'end' =
  * bond length.
  */
 export const arrowGaps: { start: number | null; end: number | null } = { start: null, end: null };
+/** The gap an automatic one leaves between an arrow's end and a label at this bond length, in points. */
+export const autoArrowGap = (bondLength: number): number => CLEAR * bondLength;
 /** The widest gap Settings allows between an arrow's end and what it starts or ends at, in points. */
 export const ARROW_GAP_MAX = 20;
 

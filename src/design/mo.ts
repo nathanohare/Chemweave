@@ -448,14 +448,15 @@ export const moSides = (spec: MoSpec): { left: string; right: string; mixing: bo
  * With neither side custom it is filled in again from the two, keeping its look and the number
  * of electrons in the molecule when the atoms did not change (only the order did). With a custom
  * side nothing is worked out: that side and the molecule keep their levels, now all set by hand,
- * and the other side, when it changed, gets its atom's orbitals.
+ * and the other side, when it changed, gets its atom's orbitals. `fresh` (a molecule picked from a
+ * list): the usual order and the neutral molecule's electrons, even for the two atoms already there.
  */
-export function setSides(spec0: MoSpec, to: { left?: string; right?: string; mixing?: boolean }): MoSpec {
+export function setSides(spec0: MoSpec, to: { left?: string; right?: string; mixing?: boolean; fresh?: boolean }): MoSpec {
   const spec = toRelative(spec0), was = moSides(spec);
   const left = to.left ?? was.left, right = to.right ?? was.right;
   const A = MO_ATOMS.find((x) => x.id === left), B = MO_ATOMS.find((x) => x.id === right);
   if (A && B) {
-    const same = left === was.left && right === was.right;
+    const same = !to.fresh && left === was.left && right === was.right;
     const filled = fromAtoms(left, right, same ? moCounts(spec.levels).moElectrons : undefined, to.mixing ?? (same ? was.mixing : undefined))!;
     const { levels: _l, titles: _t, atoms: _a, molecule: _m, neutral: _n, ...look } = spec;
     return { ...look, levels: filled.levels, titles: filled.titles, atoms: filled.atoms };

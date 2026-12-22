@@ -8,7 +8,7 @@
 import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
-import { isTsLabel, labelParts, nextTsName, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
+import { energyZero, isTsLabel, keptZero, labelParts, nextTsName, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
 import {
@@ -1066,10 +1066,11 @@ export class DiagramPane {
             if (!cur) return;
             const curN = Math.max(0, ...cur.paths.map((p) => p.points.length));
             if (curN <= 2) return;
-            const paths = cur.paths.map((p) => ({
-              ...p,
-              points: p.points.filter((_, idx) => idx !== k),
-            }));
+            // (energies read from files stay measured from the same species, though it is the one removed)
+            const paths = cur.paths.map(({ zero: _zero, ...p }, j) => {
+              const points = p.points.filter((_, idx) => idx !== k);
+              return { ...p, points, ...keptZero(points, energyZero(cur.paths[j], cur.quantity, cur.unit)) };
+            });
             const patch: Partial<EnergyData> = { paths };
             if (cur.xs?.length) patch.xs = cur.xs.filter((_, idx) => idx !== k);
             if (cur.brackets?.length) {
