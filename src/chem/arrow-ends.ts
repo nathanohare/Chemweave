@@ -48,7 +48,12 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
     if (isLonePair(s) || (symbol === 'Electron' && k === 1)) return e;
     const o = pairOwner(doc, s);
     // (a minus whose atom has only bonds, that of BH4−, is no lone pair)
-    if (symbol === 'CircleMinus' && arrowRules.fromMinus && ((x) => !x || x.nb >= k)(o === null ? null : shellOf(doc, o))) return e;
+    if (symbol === 'CircleMinus' && arrowRules.fromMinus) {
+      const x = o === null ? null : shellOf(doc, o), a = o === null ? undefined : doc.atoms.get(o);
+      if (!x || x.nb >= k) return e;
+      // (nor that of a label's own boron or aluminum, BH4 or BF4; the minus of a CO2 or SO3 is an oxygen's)
+      if (a?.label && groupNumber(a.z) === 13) return null;
+    }
     return o === null ? (symbol === 'CirclePlus' ? null : e) : startAt(doc, { kind: 'atom', id: o }, k);
   }
   const x = electronsOf(doc, e.id, true), a = doc.atoms.get(e.id);

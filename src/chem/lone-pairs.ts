@@ -257,7 +257,7 @@ function headElectrons(doc: Doc, id: number): Electrons | null {
   if (group === null || group < 13) return null;
   let bonds = valenceOfBonds(orders, head.z);
   for (const b of g.bonds) if (b.a === 0 || b.b === 0) bonds += b.order;
-  const v = group - 10, charge = (head.charge ?? 0) || a.charge;
+  const v = head.z === 2 ? 2 : group - 10, charge = (head.charge ?? 0) || a.charge;
   // (a label that leaves its hydrogens unsaid still has them: the three of Me)
   const h = head.hCount ?? (hasImplicitH(head.z) ? implicitHydrogens(head.z, bonds, charge) : 0);
   // (the N of an NH in a ring drawn with a circle)
@@ -314,7 +314,8 @@ export function pairLook(doc: Doc, id: number, own: readonly Shape[] = pairsOn(d
  */
 export function makeRoomForPair(doc: Doc, id: number, charge: (id: number, to: number) => void): boolean {
   const a = doc.atoms.get(id), e = electronsOf(doc, id, true);
-  if (!a || !e) return false;
+  // (nor one whose lone pair is in an arrow bond, or that has taken one: H3N→BH3)
+  if (!a || !e || e.dative) return false;
   if (unpairedOn(doc, id) === 1) {
     for (const s of pairsOn(doc, id)) if (s.symbol === 'Electron') doc.removeShape(s.id);
     // (a •+ or •− shows the unpaired electron too)

@@ -15,7 +15,7 @@ import { hLabel, labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { hydrogenLook, stereoHydrogens } from './hydrogens';
 import { labelGraph, labelLessOneH, labelOverValent } from './labels';
 import { arrowFromPair, pairCount, pairMoves, rearrangePairs } from './lone-pairs';
-import { isAtomSymbol, isLonePair, pairOwner, pairsOn, pairWay } from './mechanism';
+import { isAtomSymbol, isElectrons, isLonePair, pairOwner, pairsOn, pairWay } from './mechanism';
 
 /** An undrawn hydrogen: the atom it is on, and the way its bond would point. */
 export interface UndrawnH { atom: number; way: Vec }
@@ -75,7 +75,7 @@ function acidLabel(label: string, plus = false, ext = 0): AcidLabel | null {
 }
 
 function oxygenAcid(t: string): AcidLabel | null {
-  const last = /^(.+)([OS])H$/.exec(t), acyl = /^(.+)C(?:O2|OO)H$/.exec(t), first = /^H([OS].+)$/.exec(t), acylFirst = /^H(?:O2|OO)C(.+)$/.exec(t), sulfonic = /^(.+)SO3H$/.exec(t);
+  const last = /^(.+)([OS])H$/.exec(t), acyl = /^(.+)C(?:O2|OO)H$/.exec(t), first = /^H([OS].+)$/.exec(t), acylFirst = /^H(?:O2|OO)C(.+)$/.exec(t), sulfonic = /^(.+)SO3H$/.exec(t), sulfonicFirst = /^H(?:O3S|SO3)(.+)$/.exec(t);
   const both = (x: string) => { const y = turnedRound(x); return y && y !== x ? [y, x] : [x]; };
   // (each label starts with the atom that keeps the bond, as one typed on a bond does)
   const tries: AcidLabel[] = [
@@ -83,8 +83,9 @@ function oxygenAcid(t: string): AcidLabel | null {
     ...(acylFirst ? ['O2C', 'OCO'].map((o) => ({ label: o + acylFirst[1], z: 8, side: -1, at: 1 }) as AcidLabel) : []),
     ...(acyl ? both(acyl[1]).flatMap((x) => ['O2C', 'OCO'].map((o) => ({ label: o + x, z: 8, side: 1, at: t.length - (t.endsWith('O2H') ? 3 : 2) }) as AcidLabel)) : []),
     ...(sulfonic ? both(sulfonic[1]).map((x) => ({ label: `OSO2${x}`, z: 8, side: 1, at: t.length - 3 }) as AcidLabel) : []),
+    ...(sulfonicFirst ? [{ label: `OSO2${sulfonicFirst[1]}`, z: 8, side: -1, at: t.indexOf('O') } as AcidLabel] : []),
     // (an acid's own hydrogen before that of a hydroxy or mercapto group it has as well: HOCH2CO2H)
-    ...(first ? [{ label: first[1], z: first[1][0] === 'S' ? 16 : 8, side: -1, at: 1 } as AcidLabel] : []),
+    ...(first && !sulfonicFirst ? [{ label: first[1], z: first[1][0] === 'S' ? 16 : 8, side: -1, at: 1 } as AcidLabel] : []),
     ...(last ? both(last[1]).map((x) => ({ label: last[2] + x, z: last[2] === 'S' ? 16 : 8, side: 1, at: t.length - 2 }) as AcidLabel) : []),
   ];
   // (and is a whole molecule, with no room for a bond: not COOH or CH2OH, a group on its own; nor a base, NaOH)
@@ -102,7 +103,8 @@ const acidOf = (doc: Doc, id: number): AcidLabel | null => {
   // (its charge typed, NHMe2+, or kept as the atom's, as read from a file)
   if (a.charge === 1 && !/[+\-−]\d*$/.test(t)) return acidLabel(t, true, ext);
   if (a.charge) return null;
-  return /[^+]\+$/.test(t) ? acidLabel(t.slice(0, -1), true, ext) : ext ? null : acidLabel(t);
+  // (else, for HOCH2CH2NMe3+, its O–H)
+  return (/[^+]\+$/.test(t) ? acidLabel(t.slice(0, -1), true, ext) : null) ?? (ext ? null : acidLabel(t));
 };
 
 /** Where the atom an undrawn hydrogen is on is written: at the atom, except in a label written from its far end (the O of EtOH, or of a typed H2O). */
@@ -145,7 +147,7 @@ export function isCarbonH(doc: Doc, id: number): boolean {
 export function onlyBondsToGive(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   if (!a || a.charge > 0 || /\+$/.test(a.label?.trim() ?? '') || (a.radical ?? null) !== null) return false;
-  return !isCarbonH(doc, id) && !acidOf(doc, id) && undrawnCount(doc, id) > 0 && !pairCount(doc, id) && !pairsOn(doc, id).length;
+  return !isCarbonH(doc, id) && !acidOf(doc, id) && undrawnCount(doc, id) > 0 && !pairCount(doc, id) && !pairsOn(doc, id).some(isElectrons);
 }
 
 /** Whether an arrow's electrons go to this atom's hydrogen rather than to the atom, which has no room for them (H2O, NH4+; not BH3). */

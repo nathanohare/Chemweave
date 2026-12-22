@@ -399,13 +399,13 @@ export interface Selection {
 }
 
 /** Text that is only an atom or a group label: Br, OMe, CO2Me, NHBoc (no spaces, not a number). */
-/** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
-const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
-
 function isAtomText(text: string): boolean {
   if (!text || text.length > 12 || /\s/.test(text) || /^[\d.,]+$/.test(text) || !/^[A-Z(]/.test(text)) return false;
   return (elementNumber(text) ?? 0) > 0 || labelGraph(text, 1) !== null;
 }
+
+/** An S arrow drawn freely, its first bend to the side `side` (as addArrow counts it). */
+const freeS = (side: number): Vec[] => [{ x: 0.25, y: -0.8 * side }, { x: 0.75, y: 0.8 * side }];
 
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 /** Captions that can be picked (hidden ones are kept and saved, but not drawn or picked; nor the text of a hidden or locked figure, figureHeld). */
@@ -3960,7 +3960,7 @@ export class Editor {
     // (only as far as the carbon then: what it swung out to on its way there still counts)
     const there = h2 && toH && this.rested === toH.atom ? originOf(doc, m, toH.atom) : p, path = there === p ? d.path : d.path?.slice(0, this.restedAt);
     const swung = this.swing({ path }, a, there);
-    return pushArrow(on.doc, on.m, from, to, { ...(swung !== undefined && path?.length ? { swungPath: [a, ...path, there] } : {}), s: !!t.style.s, addPair: true, fishhook });
+    return pushArrow(on.doc, on.m, from, to, { ...(swung === undefined || !path?.length ? {} : there === p ? { swungPath: [a, ...path, p] } : { side: -swung }), s: !!t.style.s, addPair: true, fishhook });
   }
 
   /** Says why a curved arrow just drawn from `start` to `end` isn't stuck to the atom or bond there. */
@@ -4430,13 +4430,19 @@ export class Editor {
       : (from.kind === 'atom' ? doc.atoms : from.kind === 'bond' ? doc.bonds : doc.shapes).has(from.id);
     if (!there) { this.route = null; this.onHint(''); }
     // (the drawing has changed since: the bond as the copy made of it now has it)
-    if (fromH) { const made = this.withHydrogens([fromH]).made[0]; if (made) this.route!.from = { kind: 'bond', id: made.bond }; }
+    if (fromH) {
+      const r = this.route!, a = doc.atoms.get(fromH.atom)!, off = (w: Vec) => dot(norm(w), norm(fromH.way));
+      // (and a bond drawn since where the hydrogen would go: it goes the nearest free way)
+      if (doc.neighbors(a.id).some((n) => off(sub(n, a)) > Math.cos(40 * DEG))) r.fromH = { atom: a.id, way: undrawnWays(doc, this.measure(), a.id).reduce((x, y) => (off(y) > off(x) ? y : x)) };
+      const on = this.withHydrogens([r.fromH!]), made = on.made[0];
+      if (made) { r.from = { kind: 'bond', id: made.bond }; r.at[0] = endCentre(on.doc, r.from); }
+    }
     return this.route;
   }
 
   /** The drawing the arrow being drawn through points starts in: this one, or a copy with the hydrogen drawn whose bond it starts from. */
-  private routeOn(r: NonNullable<Editor['route']>): { doc: Doc; m: Measure } {
-    return r.fromH ? this.withHydrogens([r.fromH]) : { doc: this.doc, m: this.measure() };
+  private routeOn(r: NonNullable<Editor['route']>): HydrogenCopy {
+    return r.fromH ? this.withHydrogens([r.fromH]) : { doc: this.doc, m: this.measure(), made: [] };
   }
 
   /** The next point of the arrow being drawn through points, `dir` the way it runs through it. */
@@ -4453,8 +4459,9 @@ export class Editor {
   private routeClick(p: Vec, free = false): void {
     const r = this.liveRoute();
     if (!r) return;
-    const doc = this.doc;
-    const here = free ? null : endAt(this.routeOn(r).doc, r.from, headEnd(doc, this.pushSpot(p), p), p);
+    // (its hydrogen, shown in gray, and the gap beside that can be pointed at too)
+    const { doc: on, m } = this.routeOn(r), there = r.fromH ? pushEndAt(on, m, p) : null;
+    const here = free ? null : endAt(on, r.from, headEnd(on, there && there.kind !== 'point' ? there : this.pushSpot(p), p), p);
     if (here && here.kind !== 'point') { this.finishRoute(here); return; }
     this.routePoint(p, null);
   }
@@ -4470,16 +4477,21 @@ export class Editor {
     this.onHint('');
     const t = this.tool;
     if (t.kind !== 'arrow') return false;
-    const doc = this.doc, { doc: on, m } = this.routeOn(r);
+    const doc = this.doc, { doc: on, m, made: shown } = this.routeOn(r);
     // (its hydrogen is drawn first, in the same step, and the arrow starts from the bond made)
-    let from = r.from;
+    let from = r.from, end: PushEnd | undefined = to;
     const step = (fn: () => void) => doc.edit('Arrow', () => {
       const made = r.fromH && drawUndrawnH(doc, this.measure(), r.fromH);
-      if (made) from = { kind: 'bond', id: made.bond };
+      if (made) {
+        const was = shown[0], real = (id: number) => (id === was?.h ? made.h : id);
+        from = { kind: 'bond', id: made.bond };
+        if (end?.kind === 'atom') end = { ...end, id: real(end.id) };
+        else if (end?.kind === 'gap') end = { ...end, a1: real(end.a1), a2: real(end.a2) };
+      }
       fn();
     });
     const at = r.at.slice(), dirs = r.dirs.slice();
-    if (to) { at.push(endCentre(doc, to)); dirs.push(null); }
+    if (to) { at.push(endCentre(on, to)); dirs.push(null); }
     if (at.length < 2) {
       const L = doc.style.bondLength;
       step(() => {
@@ -4494,16 +4506,16 @@ export class Editor {
       this.changed();
       return true;
     }
-    const end: PushEnd = to ?? { kind: 'point', p: at[at.length - 1] };
+    const last: PushEnd = { kind: 'point', p: at[at.length - 1] };
     // the ends sit just off what they are on, facing the next (or last) point
     const drawn = handStart(on, m, r.from, at[1], halfHead(t.style));
     at[0] = drawn?.tail ?? endPointToward(on, m, r.from, at[1], 'start');
-    at[at.length - 1] = endPointToward(on, m, end, at[at.length - 2], 'end');
+    at[at.length - 1] = endPointToward(on, m, to ?? last, at[at.length - 2], 'end');
     const pts = throughPoints(at, dirs);
     const tail = pts[0], head = pts[pts.length - 1];
     if (dist(tail, head) < 1e-3) return false;
     step(() => {
-      const a = this.addPushArrow({ tail, head, sweep: 0, bez: bezFrom(tail, head, pts), start: drawn?.start ?? from, end, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
+      const a = this.addPushArrow({ tail, head, sweep: 0, bez: bezFrom(tail, head, pts), start: drawn?.start ?? from, end: end ?? last, ...(drawn?.pair ? { pair: drawn.pair } : {}) }, t.style);
       // drawn by hand: it keeps this way round the structure
       if (a.pin) doc.updateArrow(a.id, { bent: true });
       this.selectOnly({ kind: 'arrow', id: a.id });
