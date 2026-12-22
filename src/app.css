@@ -3147,6 +3147,33 @@ dialog.toolbox-dialog:focus { outline: 2px solid transparent; }
 .label-tip-head { align-self: stretch; text-align: left; }
 .label-tip img { display: block; max-width: 300px; height: auto; }
 .label-tip-formula { color: #5f687b; font-variant-numeric: tabular-nums; }
+/* Resonance structures: the preview and practice cards (ui/resonance-card.ts) */
+.reso-card { position: fixed; z-index: 60; width: 286px; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); font: var(--fs-sm) var(--ui-font); padding: 5px 8px 8px; display: grid; gap: 5px; outline: none; accent-color: var(--accent); }
+.reso-head { display: flex; align-items: center; gap: 4px; font-weight: 600; }
+.reso-head .reso-x { margin-left: auto; border: none; background: none; color: var(--muted); cursor: pointer; font-size: 15px; padding: 0 2px; }
+.reso-stage { display: grid; grid-template-columns: 20px 1fr 20px; align-items: stretch; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+.reso-stage canvas { justify-self: center; display: block; }
+.reso-step { border: none; background: none; color: #5f687b; font-size: 18px; padding: 0; cursor: pointer; }
+.reso-step:hover { background: rgba(0, 0, 0, 0.06); }
+.reso-cap { display: flex; align-items: center; gap: 6px; }
+.reso-count { color: var(--muted); }
+.reso-strip { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.reso-tile { position: relative; flex: none; }
+.reso-pic { display: block; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; cursor: pointer; }
+.reso-pic canvas { display: block; }
+.reso-tile.on .reso-pic { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.reso-tile input { position: absolute; top: 1px; left: 1px; margin: 1px; width: 12px; height: 12px; }
+.reso-foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.reso-foot .reso-check { display: flex; align-items: center; gap: 4px; margin-right: auto; }
+.reso-foot button { font: inherit; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
+.reso-foot button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.reso-foot button:disabled { opacity: 0.5; cursor: default; }
+.reso-card:focus-visible { outline: 2px solid transparent; }
+.reso-card :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.reso-say { line-height: 1.35; border-left: 3px solid var(--line); padding: 1px 0 1px 7px; }
+.reso-say.right { border-color: #2e8b57; }
+.reso-say.wrong { border-color: #c0392b; }
+.reso-tip { max-width: 420px; padding: 4px; }
 /* Sheet: contextual ribbon tabs, table looks and conditional formatting */
 .rb-tabs button.rb-context { color: #fff; background: rgba(255, 255, 255, 0.18); }
 .rb-tabs button.rb-context[aria-selected='true'] { background: var(--panel); color: var(--accent); }

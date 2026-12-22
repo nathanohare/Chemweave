@@ -180,7 +180,7 @@ export function structureUnder(doc: Doc, stroke: Vec[], width: number, bondLengt
     if ((!on.length && !over(a)) || !ok(a.id)) continue;
     atoms.push(a.id);
     ends.push([a, a]);
-    labels.push(...on);
+    pushAll(labels, on);
   }
   for (const b of doc.bonds.values()) {
     const a1 = doc.atoms.get(b.a1), a2 = doc.atoms.get(b.a2);

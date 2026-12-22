@@ -11,6 +11,7 @@ import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
 import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
+import { hybridsOnPage, readHybridAtom, readHybridBond } from '../chem/hybrid';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
@@ -611,6 +612,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const c = color(n);
       if (c) extra.color = c;
       if (chargeShown.has(n.getAttribute('id') ?? '')) extra.hideCharge = true;
+      if (hybridsOnPage.allowed) Object.assign(extra, readHybridAtom(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), z, charge));
       const ls = n.getAttribute('LabelSize');
       const mw = Number(n.getAttribute('MarginWidth') ?? frag.getAttribute('MarginWidth'));
       if (mw > 0 && Math.abs(mw - st.marginWidth) > 1e-3) extra.marginWidth = mw;
@@ -829,6 +831,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (d2 === 'Dash' && (ord === '2' || (ord === '1.5' && look.line2 === 'dash'))) { order = 2; line2 = 'dash'; }
       else if (order === 2 && (d2 === 'Bold' || d2 === 'Hash')) line2 = d2 === 'Bold' ? 'bold' : 'hash';
       else if (order === 2 && !d2 && (look.line2 === 'bold' || look.line2 === 'hash')) line2 = look.line2;
+      else if (order === 3 && ord === '3' && !d2 && look.line2 === 'dash') line2 = 'dash';
       let dpos: Bond['dpos'] = 'auto';
       const dp = b.getAttribute('DoublePosition');
       // (ChemDraw's Right is on the left of B to E as drawn, y running down, whichever way the bond runs: measured from its pictures)
@@ -887,7 +890,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
       if (display === 'wavy' && kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SHAPE_WAVY_TAG)) extra.shapeWavy = true;
-      const bond = doc.addBond(a1, a2, order, display, extra);
+      const hybrid = hybridsOnPage.allowed && readHybridBond(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HYBRID_TAG)?.getAttribute('Value'), order);
+      if (hybrid) { order = hybrid.order; extra.hybrid = hybrid.hybrid; delete extra.line2; delete extra.plain; }
+      const bond = doc.addBond(a1, a2, order, hybrid && hybrid.either ? 'wavy' : display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -2817,6 +2822,8 @@ export const MORPH_TAG = 'Chem Illustrator animation';
 export const TURN_MORPH_TAG = 'Chem Illustrator turn animation';
 /** An atom that is part of its structure's focal point (Atom.focal), value "yes". */
 export const FOCAL_TAG = 'Chem Illustrator focal point';
+/** On an atom or bond of a drawn resonance hybrid: its charge, or its order, in the best resonance structure (chem/hybrid.ts). */
+export const HYBRID_TAG = 'Chem Illustrator hybrid';
 /** A metal's electron count as set by hand (Atom.ecount, as JSON). */
 export const ECOUNT_TAG = 'Chem Illustrator electron count';
 
@@ -2887,7 +2894,7 @@ function ringFromTag(n: Element, nodeIds: Map<string, number>): number[] | null 
  * A bond's look from our tag: what ChemDraw 25 has no way to keep (it ignores Order hydrogen and
  * ionic, Display WavyWedge and Display2 Bold and Hash, in CDXML and CDX, and draws a plain bond).
  * Written beside the nearest ChemDraw has (Display Dash for hydrogen and ionic, Wavy for the wavy
- * wedge, Display2 Dash for a dashed second line, a plain double bond for the others), and used
+ * wedge, Display2 Dash for a dashed second line, a plain double or triple bond for the others), and used
  * only while those words stand.
  */
 function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge' | 'solid'; as?: string; line2?: 'dash' | 'bold' | 'hash'; partial?: boolean } {

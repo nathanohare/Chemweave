@@ -670,7 +670,6 @@
     <button role="menuitem" data-cmd="smart-clean" title="Clean up whatever is selected: a scheme, a catalytic cycle, mechanism arrows or structures">Smart Clean</button>
     <button role="menuitem" data-cmd="clean-up">Clean Up Structure</button>
     <button role="menuitem" data-cmd="clean-up-reaction">Clean Up Reaction</button>
-    <button role="menuitem" data-cmd="clean-up-reaction-orient" title="Align every structure to the orientation of the starting material's shared substructure (preserving stereochemistry), then clean up the scheme">Clean Up and Orient Reaction</button>
     <button role="menuitem" data-cmd="orient-like" title="Rotate each selected structure so its shared substructure matches the first (top-left) one; flipped structures get swapped wedges, keeping configuration">Match Orientation of First</button>
     <button role="menuitem" data-cmd="check-structure" title="Go to the next structure warning (valence, charge, stereo)">Check Structure</button>
     <button role="menuitem" data-cmd="join">Join</button>
@@ -783,6 +782,7 @@
     <div class="submenu">
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Reactions and Schemes</button>
     <div class="menu sub" role="menu" hidden>
+    <button role="menuitem" data-cmd="clean-up-reaction-orient" title="Align every structure to the orientation of the starting material's shared substructure (preserving stereochemistry), then clean up the scheme">Clean Up and Orient Reaction</button>
     <button role="menuitem" data-cmd="arrange-scheme">Arrange Scheme…</button>
     <button role="menuitem" data-cmd="stoichiometry-table" title="Create a stoichiometry table for the selected reaction step: enter equivalents, the first starting material's mmol and any densities; masses and volumes are calculated">Stoichiometry Table…</button>
     <button role="menuitem" data-cmd="check-balance" title="Check that elements and charge balance in the selected reaction step and show what's missing (e.g. H₂O or HCl)">Check Balance…</button>
@@ -808,6 +808,14 @@
     <hr />
     <button role="menuitem" data-cmd="mo-diagram" title="Configure and insert a diatomic or polyatomic molecular orbital diagram; drag a level on the canvas to move it and click it to add an electron">MO Diagram…</button>
     <button role="menuitem" data-cmd="d-orbital-splitting" title="Configure and insert a crystal field d-orbital splitting diagram across coordination geometries, metal ions and spin states"><i>d</i>-Orbital Splitting…</button>
+    </div>
+    </div>
+    <div class="submenu">
+    <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Resonance Structures</button>
+    <div class="menu sub" role="menu" hidden>
+    <button role="menuitem" data-cmd="resonance-structures" title="See the selected structure's resonance structures on a small card, ranked and with curved arrows; nothing is added to the drawing">Resonance Structures…</button>
+    <button role="menuitem" data-cmd="draw-resonance" title="Draw the selected structure's resonance structures beside it, with double-headed arrows, curved arrows and brackets">Draw Resonance Structures</button>
+    <button role="menuitem" data-cmd="practice-resonance" title="Draw the resonance structures yourself on a copy, and have each one checked">Practice Resonance Structures</button>
     </div>
     </div>
     <div class="submenu">
