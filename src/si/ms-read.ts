@@ -14,18 +14,21 @@
 // * ChemDraw .cdxml: the structures (read as Chemweave reads CDXML, then RDKit's SMILES) with the
 //   text drawn under them.
 
+import { lineStartsIn } from '../io/line-starts';
 import { unzipSync } from 'fflate';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipEntryBytes } from '../io/ooxml';
 import { nestedDeeperThan, partNestingLimit, parseNoDoctype, partTooDeep, withoutDoctype } from '../io/xml';
+import { pdfTask } from '../render/pdfjs';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 import { bracketsFor } from './cdxml-brackets';
 import { trimEndChars } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
+import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 7;
+export const READER_VERSION = 9;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -72,22 +75,27 @@ export const errName = (e: unknown): string => (e instanceof Error ? (e.name && 
 /** Read one file of the manuscript folder (by its extension). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
   const ext = suffix(name);
-  if (['.pdf', '.docx', '.cdxml'].includes(ext)) {
+  const kind = ext === '.cdx' ? 'cdxml' : ext.slice(1);
+  if (['.pdf', '.docx', '.cdxml', '.cdx'].includes(ext)) {
     if (bytes === null) {
-      return newSource(name, ext.slice(1), { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
+      return newSource(name, kind, { transient: true, error: `“${name}” could not be opened just now: it may be an online-only OneDrive file while you are offline, or open in another program. It will be read again at the next check.` });
     }
     try {
       if (ext === '.pdf') return await readPdf(name, bytes, opts.progress ?? null);
       if (ext === '.docx') return readDocx(name, bytes, opts.progress ?? null);
+      // (by what the file holds: either kind can have the other's extension)
+      const { cdxToCdxml, isCdx } = await import('../io/cdx');
+      if (isCdx(bytes) || (ext === '.cdx' && !/^\s*</.test(new TextDecoder().decode(bytes.subarray(0, 64))))) {
+        return await readCdxml(name, new TextEncoder().encode(cdxToCdxml(bytes)), opts.smiles);
+      }
       return await readCdxml(name, bytes, opts.smiles);
     } catch (e) {
       if (e instanceof Stopped) throw e;
-      return newSource(name, ext.slice(1), { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
+      return newSource(name, kind, { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
     }
   }
-  if (ext === '.cdx') return newSource(name, 'other', { error: `“${name}” is a ChemDraw .cdx file, which Chemweave can't read. In ChemDraw, use File ▸ Save As… and choose “CDXML” as the type, then add that file instead.` });
   if (ext === '.doc') return newSource(name, 'other', { error: `“${name}” is an old-style Word file (.doc). Open it in Word and save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.` });
-  return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml file, so it was not read.` });
+  return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml or .cdx file, so it was not read.` });
 }
 
 function tick(progress: Progress, message: string): void {
@@ -221,18 +229,13 @@ function lineY(lines: P.Line[], rec: Rec): number {
   return pick.length ? pick[0].bbox[3] : 0;
 }
 
-export async function pdfjsLib() {
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('../pdf-worker?worker&url')).default;
-  }
-  return pdfjs;
-}
+/** A PDF opened for reading its text, with its fonts' own names (bold compound numbers) and without PDF.js's messages. */
+export const readingPdf = (bytes: Uint8Array) => pdfTask(bytes, { verbosity: 0, fontExtraProperties: true, password: '' });
+export const readingTask = async (bytes: Uint8Array) => (await readingPdf(bytes)).task;
 
 export async function readPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<Source> {
   const src = newSource(name, 'pdf');
-  const pdfjs = await pdfjsLib();
-  const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true, password: '' });
+  const task = await readingTask(bytes);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let doc: any;
   try {
@@ -305,7 +308,7 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
       src.figure_text = false;
     } else if (figureLabels === 0) {
       src.figure_text = false;
-      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+      src.notes.push(`“${name}”: no compound labels with yields were found in the figures. Their text is probably outlined or part of a picture, so only the body text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
     }
     return src;
   } finally {
@@ -319,6 +322,7 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const V = 'urn:schemas-microsoft-com:vml';
+const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 
 const is = (el: Element, ns: string, local: string): boolean => el.namespaceURI === ns && el.localName === local;
 const kids = (el: Element): Element[] => Array.from(el.children);
@@ -328,15 +332,60 @@ const find = (el: Element | null, ns: string, local: string): Element | null => 
 const wAttr = (el: Element, local: string): string | null => el.getAttributeNS(W, local);
 const on = (el: Element | null): boolean => !!el && [null, '1', 'true', 'on'].includes(wAttr(el, 'val'));
 
+/** What Track Changes keeps of content deleted, or moved from here (Import SI's reader leaves the same out). */
+const removed = (e: Element): boolean => is(e, W, 'del') || is(e, W, 'moveFrom');
+/** A word of a run's text. */
+const isText = (e: Element): boolean => is(e, W, 't') && !!e.textContent?.trim();
+/** The relationship ID of a picture's file, or ''. */
+const pictureId = (e: Element): string => (is(e, A, 'blip') ? e.getAttributeNS(R, 'embed') : is(e, V, 'imagedata') ? e.getAttributeNS(R, 'id') : '') || '';
+
+/** What each mc:AlternateContent holds in its mc:Choice, once found: words, a picture. */
+const choices = new WeakMap<Element, { text: boolean; picture: boolean }>();
+function choiceHolds(alternate: Element, what: 'text' | 'picture'): boolean {
+  let got = choices.get(alternate);
+  if (!got) {
+    got = { text: false, picture: false };
+    const stack = kids(alternate).filter((e) => is(e, MC, 'Choice'));
+    while (stack.length && !(got.text && got.picture)) {
+      const e = stack.pop()!;
+      if (removed(e)) continue;
+      if (isText(e)) got.text = true; else if (pictureId(e)) got.picture = true;
+      for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+    }
+    choices.set(alternate, got);
+  }
+  return got[what];
+}
+
+/**
+ * el and its descendants in document order, as Word shows them, to read their words or pictures:
+ * without what Track Changes keeps of deleted or moved content, and without the second copy kept
+ * for older programs (mc:Fallback) of what the first (mc:Choice) holds; one that is the only copy
+ * is read. Nothing below one that `stop` names is read.
+ */
+function shown(el: Element, what: 'text' | 'picture', stop: (e: Element) => boolean = () => false): Element[] {
+  const out: Element[] = [];
+  // (without calling itself: a hostile file nests thousands of elements)
+  const stack = [el];
+  while (stack.length) {
+    const e = stack.pop()!;
+    if (e !== el && (removed(e) || (is(e, MC, 'Fallback') && !!e.parentElement && choiceHolds(e.parentElement, what)))) continue;
+    out.push(e);
+    if (!stop(e)) for (let c = e.lastElementChild; c; c = c.previousElementSibling) stack.push(c);
+  }
+  return out;
+}
+
 /** (text with "^a" for superscript footnote letters, bold texts, image relationship IDs) of one w:p. */
 function paragraph(p: Element): [string, string[], string[]] {
-  const parts: string[] = [], bold: string[] = [], images: string[] = [];
-  const all = iter(p);
-  for (const el of all) {
-    if (is(el, A, 'blip') && el.getAttributeNS(R, 'embed')) images.push(el.getAttributeNS(R, 'embed')!);
-    else if (is(el, V, 'imagedata') && el.getAttributeNS(R, 'id')) images.push(el.getAttributeNS(R, 'id')!);
-  }
-  for (const r of all.filter((e) => is(e, W, 'r'))) {
+  const bold: string[] = [], images = shown(p, 'picture').map(pictureId).filter(Boolean);
+  // (its own words, then each paragraph of a text box anchored in it: the box's never run into, or part, a word of its own)
+  const own: string[] = [], boxes = new Map<Element, string[]>();
+  for (const r of shown(p, 'text').filter((e) => is(e, W, 'r'))) {
+    let of = r.parentElement;
+    while (of && of !== p && !is(of, W, 'p')) of = of.parentElement;
+    let parts = own;
+    if (of && of !== p) { parts = boxes.get(of) ?? []; boxes.set(of, parts); }
     const rpr = find(r, W, 'rPr');
     const va = find(rpr, W, 'vertAlign');
     const sup = !!va && wAttr(va, 'val') === 'superscript';
@@ -352,10 +401,13 @@ function paragraph(p: Element): [string, string[], string[]] {
     parts.push(letters.length ? letters.map((x) => `^${x}`).join('') : text);
     if (isBold && text.trim()) bold.push(text.trim());
   }
-  return [parts.join('').replace(/[ \t]+/g, ' ').trim(), bold, images];
+  return [[own, ...boxes.values()].map((x) => x.join('')).join(' ').replace(/[ \t]+/g, ' ').trim(), bold, images];
 }
 
-const cellText = (tc: Element): string => iter(tc).filter((e) => is(e, W, 'p')).map((p) => paragraph(p)[0]).filter(Boolean).join(' ').trim();
+/** A cell's paragraphs (those of a table in it too), not a text box's inside one of them: its text comes with that paragraph's. */
+const cellParas = (tc: Element): Element[] => shown(tc, 'text', (e) => is(e, W, 'p')).filter((e) => is(e, W, 'p'));
+
+const cellText = (tc: Element): string => cellParas(tc).map((p) => paragraph(p)[0]).filter(Boolean).join(' ').trim();
 
 /** Direct children with this tag, also those inside content controls. */
 function children(parent: Element, local: string): Element[] {
@@ -370,11 +422,12 @@ function children(parent: Element, local: string): Element[] {
   return out;
 }
 
+/** How many columns a cell spans, held to the 63 a Word table can have (a damaged count would make a row of billions of cells). */
 function gridSpan(tc: Element): number {
   const g = find(find(tc, W, 'tcPr'), W, 'gridSpan');
   if (!g) return 1;
   const n = Number(wAttr(g, 'val'));
-  return Number.isInteger(n) ? Math.max(1, n) : 1;
+  return Number.isInteger(n) ? Math.min(WORD_MAX_COLS, Math.max(1, n)) : 1;
 }
 
 /** Is this cell merged with the one above it (w:vMerge without "restart")? */
@@ -393,7 +446,8 @@ function tableGrid(tbl: Element): string[][] {
       let text = cellText(tc);
       if (mergedAbove(tc) && grid.length && col < grid[grid.length - 1].length) text = grid[grid.length - 1][col];
       row.push(text);
-      for (let k = 1; k < gridSpan(tc); k++) row.push('');
+      // (and the row's spans together too: a row of cells that each claim them all is as damaged)
+      for (let k = 1, n = Math.min(gridSpan(tc), WORD_MAX_COLS - col); k < n; k++) row.push('');
     }
     grid.push(row);
   }
@@ -407,7 +461,7 @@ function tableNoteCells(tbl: Element): string[][] {
     const cells = children(tr, 'tc');
     const filled = cells.filter((tc) => cellText(tc));
     if (filled.length === 1 && (cells.length === 1 || gridSpan(filled[0]) > 1)) {
-      out.push(iter(filled[0]).filter((e) => is(e, W, 'p')).map((p) => paragraph(p)[0]).filter(Boolean));
+      out.push(cellParas(filled[0]).map((p) => paragraph(p)[0]).filter(Boolean));
     }
   }
   return out;
@@ -428,10 +482,11 @@ export function wordTable(rows: string[][]): P.Table | null {
       }
     }
     const outRows: P.TableRow[] = [];
-    for (const row of rows.slice(h + 1)) {
-      if (!row.some((c) => c.trim())) continue;
+    // (each half of a table set in two halves side by side has rows of its own)
+    for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + 1)) {
+      if (!cols.some((k) => row[k]?.trim())) continue;
       const cells: Record<string, string> = {};
-      for (let k = 0; k < Math.min(titles.length, row.length); k++) if (row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
+      for (const k of cols) if (k < row.length && row[k].trim() && titles[k].trim()) cells[titles[k]] = row[k];
       outRows.push({ cells, fields: P.rowFields(cells), bbox: [] as unknown as P.TableRow['bbox'] });
     }
     return { columns: titles, rows: outRows, bbox: [] as unknown as P.Table['bbox'] };
@@ -614,7 +669,7 @@ export function readDocx(name: string, bytes: Uint8Array, progress: Progress = n
   src.tokens = [...tokens].sort();
   if (figures && !emfWithLabels) {
     src.figure_text = false;
-    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml) of the schemes to check them.`);
+    src.notes.push(`“${name}”: no compound labels with yields were found in its figures ${emfFigures ? '(pasted figures whose text could not be read)' : '(they are pictures, whose text can\'t be read)'}, so only the text and tables could be checked. Add the ChemDraw files (.cdxml or .cdx) of the schemes to check them.`);
   }
   return src;
 }
@@ -764,7 +819,7 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
 /**
  * A text object's text, with superscript footnote letters as "^a", and its bold runs. (ChemDraw
  * "face": 1 bold, 0x20 subscript, 0x40 superscript, 0x60 formula.) ChemDraw's LineStarts count
- * characters of the text as stored, so the line breaks are placed before any letter becomes "^a".
+ * the text as stored, so the line breaks are placed before any letter becomes "^a".
  */
 export function cdxmlText(t: Element): [string, string[]] {
   const runs: [string, string | null][] = [];
@@ -782,7 +837,10 @@ export function cdxmlText(t: Element): [string, string[]] {
   const starts = t.getAttribute('LineStarts');
   if (starts && !raw.includes('\n') && !raw.includes('\r')) {
     const vals = starts.trim().split(/\s+/).map(Number);
-    cuts = vals.every(Number.isInteger) ? [...new Set(vals.filter((v) => v > 0 && v < raw.length))].sort((a, b) => a - b) : [];
+    const chars = [...raw], at: number[] = [];
+    let n = 0;
+    for (const c of chars) { at.push(n); n += c.length; }
+    cuts = vals.every(Number.isInteger) ? (lineStartsIn(chars, vals) ?? []).map((i) => at[i]) : [];
   }
   const parts: string[] = [];
   let offset = 0;
@@ -841,8 +899,8 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
       // (with the repeat brackets round its atoms, which are kept beside the fragment, not in it)
       const got = cdxmlMol(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1">${[f.el, ...bracketsFor([f.el], root)].map((e) => ser.serializeToString(e)).join('')}</page></CDXML>`);
       if (got.elementLists) listed++;
-      if (!got.molblock) continue;
-      const smi = await toSmiles(got.molblock);
+      if (!got.engine) continue;
+      const smi = await toSmiles(got.engine);
       if (smi) out.set(f.id, smi);
     } catch { /* this structure can't be read: labels and values still are */ }
   }
@@ -851,28 +909,30 @@ async function cdxmlSmiles(name: string, size: number, src: Source, root: Elemen
 }
 
 /**
- * CDXML (one fragment) → molfile, with Chemweave's own CDXML reader (set by loadCdxmlReader), and
- * how many ChemDraw element lists ([N,O]) it has. A structure with one gets no molfile: the reader
+ * CDXML (one fragment) → the molfile kept (as an SI compound drawn here is: its labels as drawn,
+ * its stereo groups and Rac or Rel flag) and the chemistry engine's, with Chemweave's own CDXML
+ * reader (set by loadCdxmlReader), and how many ChemDraw element lists ([N,O]) it has. A structure with one gets no molfile: the reader
  * keeps a list with no label text as a plain atom (carbon unless it names an element), which would
  * give a formula the list never said.
  */
-let cdxmlMol: ((cdxml: string) => { molblock: string | null; elementLists: number }) | null = null;
+let cdxmlMol: ((cdxml: string) => { molblock: string | null; engine: string | null; elementLists: number }) | null = null;
 export async function loadCdxmlReader(): Promise<void> {
   if (cdxmlMol) return;
   const [{ readCdxml: read }, { toMolfile }, { repeatGroups }, { drawingMolfileToKeep }] = await Promise.all([import('../io/cdxml'), import('../chem/molfile'), import('../chem/polymer'), import('../io/chem-formats')]);
   cdxmlMol = (cdxml) => {
     const { doc, stats } = read(cdxml);
     const elementLists = stats.elementLists ?? 0;
-    if (!doc.atoms.size || elementLists) return { molblock: null, elementLists };
+    if (!doc.atoms.size || elementLists) return { molblock: null, engine: null, elementLists };
     // (a structure with repeat brackets is kept as an SI compound drawn here is: the whole molecule,
     // its numbered groups drawn out as multiple groups, read back as drawn, CH3–[CH2]4–CH3 as hexane
     // and never the propane its drawn atoms alone are)
     if (repeatGroups(doc).length) {
       const kept = drawingMolfileToKeep(doc);
-      return { molblock: toMolfile(doc, doc.atoms.keys()).unknownLabels.length ? null : kept, elementLists };
+      const known = !toMolfile(doc, doc.atoms.keys()).unknownLabels.length;
+      return { molblock: known ? kept : null, engine: known ? kept : null, elementLists };
     }
     const m = toMolfile(doc, doc.atoms.keys());
-    return { molblock: m.unknownLabels.length ? null : m.molblock, elementLists };
+    return m.unknownLabels.length ? { molblock: null, engine: null, elementLists } : { molblock: drawingMolfileToKeep(doc), engine: m.molblock, elementLists };
   };
 }
 

@@ -1106,18 +1106,36 @@ function texElAt(e: Element): string {
 
 /** An equation's text as it reads (for finding text, and for places that only take plain text). */
 export function mathText(src: string): string {
+  // (a script or limit of more than one term in brackets: x^(n + 1) is not x^n + 1; a sign before or after one, a charge's or a power's, is part of it: Ca^2+, 10^−3)
+  const term = (n: MathNode): string => {
+    const s = flat(n).replace(/\s+/g, ' ').trim().replace(/^([+−±∓]) /, '$1').replace(/ ([+−])$/, '$1');
+    return s.includes(' ') ? `(${s})` : s;
+  };
+  const limits = (sub?: MathNode, sup?: MathNode): string => `${sub ? `_${term(sub)}` : ''}${sup ? `^${term(sup)}` : ''}`;
   const flat = (n: MathNode): string => {
     switch (n.t) {
       case 'row': return n.kids.map(flat).join('');
       case 'sym': return n.style === 'op' ? ` ${n.s} ` : n.s;
       case 'space': return n.em >= 0.2 ? ' ' : '';
       case 'frac': return `(${flat(n.num)})/(${flat(n.den)})`;
-      case 'scr': return `${flat(n.base)}${n.sub ? `_${flat(n.sub)}` : ''}${n.sup ? `^${flat(n.sup)}` : ''}`;
-      case 'sqrt': return `√(${flat(n.body)})`;
+      case 'scr': return `${flat(n.base)}${limits(n.sub, n.sup)}`;
+      case 'sqrt': return `√${n.index ? `[${flat(n.index).trim()}]` : ''}(${flat(n.body)})`;
       case 'delim': return n.body.t === 'matrix' ? `${n.open}${flat(n.body).slice(1, -1)}${n.close}` : `${n.open}${flat(n.body)}${n.close}`;
-      case 'big': return n.op;
-      case 'acc': return flat(n.body);
-      case 'over': return flat(n.body);
+      // (a space after limits: what is summed is not part of the upper one)
+      case 'big': return n.sub || n.sup ? `${n.op}${limits(n.sub, n.sup)} ` : n.op;
+      case 'acc': {
+        // (one letter with its mark on it, more than one with the mark's name)
+        const s = flat(n.body).trim();
+        if (!s) return '';
+        return [...s].length === 1 ? s + ACCENT_CHARS[n.mark] : `${n.mark}(${s})`;
+      }
+      case 'over': {
+        const one = n.body.t === 'row' && n.body.kids.length === 1 ? n.body.kids[0] : n.body;
+        const s = flat(one).trimEnd();
+        // (over or under more than one term: in brackets, or it reads as the last one's)
+        const many = one.t === 'frac' || (one.t !== 'delim' && s.trim().includes(' '));
+        return `${many ? `(${s.trim()})` : s}${limits(n.under, n.over)}`;
+      }
       case 'arrow': {
         // (what is over it and what is under it, those there are)
         const said = [n.over, n.under].map((x) => (x ? flat(x).trim() : '')).filter(Boolean);

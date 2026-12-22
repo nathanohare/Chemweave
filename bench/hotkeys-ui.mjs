@@ -100,7 +100,7 @@ await page.click('[data-cmd="hotkeys"]');
 await page.waitForSelector('dialog.hotkeys[open]');
 await page.screenshot({ path: `${out}/hotkeys-window.png` });
 await page.fill('dialog.hotkeys input[type=search]', 'grow a bond');
-const row = page.locator('section[data-ctx="atom"] tr[data-action="atom bond"]');
+const row = page.locator('section[data-ctx="atom"] tr:has(button[aria-label="Add a key for Grow a bond (zig-zag)"])');
 await row.locator('button.hk-add').click();
 await page.keyboard.press('q');
 const status = await page.locator('.hk-status').textContent();

@@ -8,13 +8,18 @@ import { markComments, nextCommentId, type CommentThread } from '../document/com
 import * as rt from '../richtext';
 import { fieldDef } from './fields';
 import { parseAnchor } from './flag-threads';
-import type { SiProject } from './project';
+import { fieldsOf, removedFieldsOf, type SiCompound, type SiProject } from './project';
 import { compoundSrc, fieldOfSrc, type SourceBlock, type SourceSpan } from './source-map';
 
 
-/** What a flag's comment says: the field's name and what to check. */
-export function flagCommentText(fieldKey: string, comment: string): string {
-  const label = fieldDef({ key: fieldKey })?.label ?? fieldKey;
+/** A field's name as the compound's page shows it: a custom field's own name too (also one taken off the page); the key for one not known. */
+export function fieldNameOn(c: SiCompound | null, key: string): string {
+  const own = c ? (fieldsOf(c).find((e) => e.key === key) ?? removedFieldsOf(c).find((e) => e.key === key)) : undefined;
+  return (own && fieldDef(own)?.label) || fieldDef({ key })?.label || key;
+}
+
+/** What a flag's comment says: the field's name (`label`) and what to check. */
+export function flagCommentText(label: string, comment: string): string {
   return `Flagged for checking (${label}): ${comment.trim() || 'no comment given'}`;
 }
 
@@ -63,8 +68,9 @@ export function addFlagComments(doc: DocText, sources: readonly SourceSpan[], bl
       }
     }
     if (!range || range.end <= range.start) continue;
-    const words = opts.raw ? fl.flag.comment : at.kind === 'section' ? label + (fl.flag.comment.trim() || 'no comment given') : fl.isFlag ? flagCommentText(at.field, fl.flag.comment) : fl.flag.comment;
-    opts.labels?.set(id, `${fl.isFlag ? 'Flag' : 'Comment'} · ${at.kind === 'section' ? 'Heading' : fieldDef({ key: at.field })?.label ?? at.field}`);
+    const fieldName = at.kind === 'section' ? '' : fieldNameOn(p.compounds.find((c) => c.id === at.id) ?? null, at.field);
+    const words = opts.raw ? fl.flag.comment : at.kind === 'section' ? label + (fl.flag.comment.trim() || 'no comment given') : fl.isFlag ? flagCommentText(fieldName, fl.flag.comment) : fl.flag.comment;
+    opts.labels?.set(id, `${fl.isFlag ? 'Flag' : 'Comment'} · ${at.kind === 'section' ? 'Heading' : fieldName}`);
     const main = noteOf(fl.flag.by, fl.flag.at, words);
     const replies = fl.thread.replies.map((r) => noteOf(r.by, r.at, r.text));
     comments[id] = { ...main, ...(replies.length ? { replies } : {}), ...(fl.resolved ? { done: true } : {}) };

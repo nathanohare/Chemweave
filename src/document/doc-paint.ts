@@ -11,6 +11,8 @@ import { drawLayout, drawMarks } from '../text/draw';
 import { BOX_PAD, SHADOWS, borderRect, lookOf, styleOf, watermarkPlace, type DocText, type HeaderFooter, type NumberPlace, type PageBorder, type Watermark } from './document';
 import { withStack, type TextLayout } from '../text/layout';
 import { geoDef, moveSteps, traceSteps } from '../design/geo';
+import { inkSteps } from '../design/ink';
+import { inkObjectLine, isInkObject, type InkObject } from './ink-objects';
 import type { DocLayout, PageBox, PlacedHf, PlacedObject, TableBox } from './doc-layout';
 import { boxTextTop, mathsIn } from './doc-layout';
 import type { BorderLine, TableData } from '../model';
@@ -434,7 +436,8 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         const tb = lay.tables.get(o.id);
         if (tb) drawDocTable(c, obj.table, tb, p.index, null, t.tableStyles);
       } else if (obj?.kind === 'textbox') {
-        if (obj.fill) { c.fillStyle = obj.fill; if (obj.geo) { c.beginPath(); traceGeo(c, obj.geo, o); c.fill(); } else c.fillRect(o.x, o.y, o.w, o.h); }
+        if (isInkObject(obj)) drawInk(c, obj, o);
+        else if (obj.fill) { c.fillStyle = obj.fill; if (obj.geo) { c.beginPath(); traceGeo(c, obj.geo, o); c.fill(); } else c.fillRect(o.x, o.y, o.w, o.h); }
         const bl = lay.boxes.get(o.id);
         if (bl) {
           const bx = o.x + BOX_PAD.x, by = boxTextTop(obj, o, bl);
@@ -475,6 +478,20 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
     const outline = heads.get(p.index);
     return { w: p.w, h: p.h, items: ctx.items, origin: { x: p.x, y: p.top }, ...(links.length ? { links } : {}), ...(outline ? { outline } : {}) };
   });
+}
+
+/** A line of ink, drawn as one: round-ended, in its own color, thickness and transparency. */
+export function drawInk(ctx: Pick<CanvasRenderingContext2D, 'save' | 'restore' | 'beginPath' | 'moveTo' | 'lineTo' | 'bezierCurveTo' | 'closePath' | 'stroke' | 'globalAlpha' | 'strokeStyle' | 'lineWidth' | 'lineCap' | 'lineJoin'>, o: InkObject, at: { x: number; y: number; w: number; h: number }): void {
+  const line = inkObjectLine(o, at);
+  ctx.save();
+  ctx.globalAlpha *= 1 - (o.clear ?? 0);
+  ctx.strokeStyle = o.fill ?? '#000000';
+  ctx.lineWidth = line.width;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.beginPath();
+  traceSteps(ctx, inkSteps(line.pts));
+  ctx.stroke();
+  ctx.restore();
 }
 
 /**

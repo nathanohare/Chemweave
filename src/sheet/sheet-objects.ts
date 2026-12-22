@@ -7,6 +7,7 @@ import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl, showableSrc } from '../render/images';
 import { picturePart, pictureTypeOf, dibAsBmp } from '../io/picture-parts';
+import { isSheetInk, sheetInkLine, sheetInkPath } from './sheet-ink';
 import { shapeDef } from '../render/picture-fx';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
@@ -33,6 +34,10 @@ export interface SheetObject {
   flipH?: boolean;
   /** Shapes (a text box is a rectangle). */
   shape?: ShapeKind;
+  /** A line of ink: the id holding its points (sheet-ink.ts), its color in `line`. */
+  geo?: string;
+  /** Ink's transparency, 0 to 1. */
+  clear?: number;
   /** Pictures: a data: URL (PNG, JPEG, GIF or BMP). */
   src?: string;
   /**
@@ -71,6 +76,7 @@ export function seenObjectId(id: number): void { if (id >= nextId) nextId = id +
 
 /** Office's default look for new shapes (blue with a darker outline) and text boxes (white, thin black). */
 export function objectLook(o: SheetObject): { fill: string; line: string; lineW: number; color: string } {
+  if (isSheetInk(o)) return { fill: 'none', line: o.line ?? '#000000', lineW: sheetInkLine(o).width, color: '#000000' };
   const lineish = o.shape === 'line' || o.shape === 'arrow';
   if (o.kind === 'text') return { fill: o.fill ?? '#ffffff', line: o.line ?? '#000000', lineW: o.lineW ?? 0.75, color: o.color ?? '#000000' };
   if (o.kind === 'picture') return { fill: o.fill ?? 'none', line: o.line ?? 'none', lineW: o.lineW ?? 0.75, color: o.color ?? '#000000' };
@@ -249,17 +255,19 @@ export function objectSvg(o: SheetObject): string {
     } else parts.push(img);
   }
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
-  if (o.kind !== 'picture' || look.line !== 'none') {
-    const d = clip ?? shapePath(shape, o.w, o.h, o.flipV);
+  // mirrored about the center of the box (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6), then turned: a picture whole,
+  // its clip shape too; a shape its outline, not its text (drawn over this); a line's ends are the flipped ones already (lineEnds)
+  const flip = !isLine(o) && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
+  if (isSheetInk(o)) {
+    parts.push(`<path d="${sheetInkPath(o)}" fill="none" stroke="${line}" stroke-width="${n(lw)}" stroke-linecap="round" stroke-linejoin="round"${o.clear ? ` stroke-opacity="${n(1 - o.clear)}"` : ''}/>`);
+  } else if (o.kind !== 'picture' || look.line !== 'none') {
+    const d = clip ?? shapePath(shape, o.w, o.h);
     const lineish = isLine(o);
     parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"${lineish ? ' data-ink="1"' : ''}/>`);
     const head = arrowHead(o, o.w, o.h, lw);
     if (head) parts.push(`<path d="${head}" fill="${line}" data-ink="1"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
-  // a flipped picture is mirrored whole, its clip shape too (a:xfrm flipH and flipV, ECMA-376 Part 1 §20.1.7.6: about the
-  // center of the box), then turned
-  const flip = o.kind === 'picture' && (o.flipH || o.flipV) ? ` transform="translate(${o.flipH ? o.w : 0} ${o.flipV ? o.h : 0}) scale(${o.flipH ? -1 : 1} ${o.flipV ? -1 : 1})"` : '';
   const body = flip ? `<g${flip}>${parts.join('')}</g>` : parts.join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${body}</g></svg>`;
 }

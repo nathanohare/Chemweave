@@ -3,7 +3,7 @@
 // values win over automatic ones, except {scale}, which follows the Reaction scale field.
 
 import { MENTION, parseMarkup, type Run } from './markup';
-import { partText } from './fields';
+import { partText, percentText } from './fields';
 import { fieldKeys, valuesOf, type Json, type SiCompound } from './project';
 import { gpKey, placeholders } from './checks';
 import { R } from './format';
@@ -25,7 +25,7 @@ export function autoValues(c: SiCompound, gp: Json): Record<string, Run[]> {
   const scale = dict(values.scale);
   if (keys.includes('scale') && text(scale.value)) out.scale = [R(`${text(scale.value)} ${text(scale.unit ?? 'mmol') || 'mmol'}`)];
   const y = dict(values.yield);
-  if (keys.includes('yield') && text(y.percent)) out.yield = [R(`${text(y.percent)}%`)];
+  if (keys.includes('yield') && text(y.percent)) out.yield = [R(percentText(text(y.percent)))];
   const p = purificationText(c);
   if (p) out.purification = [R(p)];
   return out;

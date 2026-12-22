@@ -13,9 +13,10 @@
 // says what went wrong in plain words.
 
 import { writeMarkup, type Run, type VAlign } from './markup';
-import { docxProblem, errName, parseXml, pdfjsLib, pdfSpans, shownPage, unzipDocx } from './ms-read';
+import { docxProblem, errName, parseXml, pdfSpans, readingPdf, shownPage, unzipDocx } from './ms-read';
 import type { Span } from './ms-parse';
 import { cfbStreams } from '../io/cfb';
+import { WORD_MAX_COLS } from '../table';
 import { isAlnum, isLower, median, rx, search, match, strip, rstrip, lstrip, sub } from './py';
 import { pushAll } from '../io/min-max';
 
@@ -292,6 +293,9 @@ function vmlWidth(shape: Element | null): number | null {
   return value / ({ pt: 72, in: 1, cm: 2.54, mm: 25.4, px: 96 } as Record<string, number>)[m[2] ?? 'pt'];
 }
 
+/** What Track Changes keeps of content deleted, or moved from here. */
+const removed = (e: Element): boolean => is(e, W, 'del') || is(e, W, 'moveFrom');
+
 class DocxReader {
   groups = 0;
   constructor(readonly z: Record<string, Uint8Array>, readonly rels: Map<string, string>) {}
@@ -300,6 +304,13 @@ class DocxReader {
   objects(p: Element): DocObject[] {
     const out: DocObject[] = [];
     for (const obj of Array.from(p.getElementsByTagNameNS(W, 'object'))) {
+      // (deleted, or moved elsewhere, with Track Changes on: not in the document any more; or the
+      // second copy, for older programs, of one in a text box)
+      let gone = false;
+      for (let a = obj.parentElement; a && a !== p && !gone; a = a.parentElement) {
+        gone = removed(a) || (is(a, MC_NS, 'Fallback') && kids(a.parentElement!).some((x) => is(x, MC_NS, 'Choice') && x.getElementsByTagNameNS(W, 'object').length > 0));
+      }
+      if (gone) continue;
       // One object can be a group of several (a spectrum with its structure…): each
       // OLEObject names its shape, which holds its picture.
       this.groups++;
@@ -330,7 +341,7 @@ class DocxReader {
     while (stack.length) {
       const child = stack.pop()!;
       {
-        if (is(child, MC_NS, 'Fallback') || is(child, W, 'object')) continue;
+        if (is(child, MC_NS, 'Fallback') || is(child, W, 'object') || removed(child)) continue;
         if (is(child, W, 'drawing')) {
           const extent = child.getElementsByTagNameNS(WP_NS, 'extent')[0];
           const cx = extent ? Number(extent.getAttribute('cx')) : NaN;
@@ -480,12 +491,13 @@ function openDocx(name: string, bytes: Uint8Array): { res: ReadResult; parts: El
         for (const tr of own(child, 'tr')) {
           let col = 0;
           for (const tc of own(tr, 'tc')) {
+            // (held to the columns a Word table can have, over the whole row: a damaged span would make rows of billions of cells)
             let span = 1, merge = '';
             const tcpr = find(tc, W, 'tcPr');
             if (tcpr) {
               const gs = find(tcpr, W, 'gridSpan');
               const v = gs ? wAttr(gs, 'val') || '1' : '1';
-              span = /^\s*[-+]?\d+\s*$/.test(v) ? Math.max(1, parseInt(v, 10)) : 1;
+              span = /^\s*[-+]?\d+\s*$/.test(v) ? Math.max(1, Math.min(WORD_MAX_COLS - col, parseInt(v, 10))) : 1;
               const vm = find(tcpr, W, 'vMerge');
               if (vm) merge = wAttr(vm, 'val') === 'restart' ? 'restart' : 'continue';
             }
@@ -612,29 +624,99 @@ export function toLines(spans: Span[]): Line[] {
   return lines;
 }
 
-const PAGE_NUMBER = rx('^(?:page\\s*)?S?\\s?-?\\d{1,4}(?:\\s*(?:of|/)\\s*\\d+)?$', 'i');
+export const PAGE_NUMBER = rx('^(?:page\\s*)?S?\\s?-?\\d{1,4}(?:\\s*(?:of|/)\\s*\\d+)?$', 'i');
 export const TOP_BAND = 0.12;     // running heads are in the top 12% of a page (bottom: 8%)
 const NUMBERISH = /^[-−–+]?\d+(?:[.,]\d+)?$/;
-const stripDigits = (text: string): string => text.toLowerCase().replace(/\d+/g, '#');
+export const stripDigits = (text: string): string => text.toLowerCase().replace(/\d+/g, '#');
 
-/** Mostly numbers (an axis and peak labels), with a ppm axis or an NMR header; or hardly any text besides a spectrum's header. */
-function isSpectrumPage(lines: Line[]): boolean {
+/** The numbers of a line that is nothing else (an axis's tick labels, perhaps with the axis's name beside them: "f1 (ppm)", "δ"), in order; none for any other line. */
+export function numberLine(text: string): number[] {
+  const words = text.split(/\s+/).filter((w) => w && !/^(?:[([]?(?:ppm|min)[)\]]?|f[12]|δ|\/)$/i.test(w));
+  return words.length && words.every((w) => NUMBERISH.test(w)) ? words.map((w) => Number(w.replace(/[−–]/g, '-').replace(',', '.'))) : [];
+}
+
+/** Whether a line is a spectrum's axis: four numbers or more, evenly spaced (a tick label or two can be missing); but not 1 2 3 4, which heads a table's columns. */
+export function isAxis(text: string): boolean {
+  const n = numberLine(text);
+  if (n.length < 4 || (n[0] > 0 && n[1] - n[0] === 1)) return false;
+  const steps = n.slice(1).map((x, i) => x - n[i]);
+  const step = steps.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+  return step !== 0 && steps.every((s) => { const k = s / step; return k > 0.9 && k < 4.1 && Math.abs(k - Math.round(k)) < 0.1; });
+}
+
+const TABLE_CAPTION = rx('^(?:(?:Supplementary|Supporting)\\s+)?Table\\s+S?\\d', 'i');
+// a compound's data as text: a peak list after δ, in "7.26 (d, J = …" or with commas ("198.1, 137.1, 133.1"), a mass
+// found and calculated, an elemental analysis, an IR list, a melting point, a rotation
+const DATA_TEXT = rx('δ\\s?[HCFPN]?\\s?:?\\s?[-−–]?\\d+\\.\\d|\\bJ\\s?=\\s?\\d|\\(\\s?(?:br\\s)?(?:s|d|t|q|m|dd|dt|td|ddd)\\s?,[^()]{0,40}\\d\\s?[HFPBC]\\b'
+  + '|\\d\\.\\d{1,2},\\s[-−–]?\\d{1,3}\\.\\d{1,2},\\s[-−–]?\\d{1,3}\\.\\d|\\bcalc(?:ulate)?d\\b|\\bfound:?,?\\s(?:m/z\\s)?\\d'
+  + '|\\bIR\\s?\\([^()]{1,40}\\)\\D{0,12}\\d{3,4}\\b|\\bmp:?\\s[<>≥≤]?\\s?\\d|\\[α\\]', 'i');
+// a chromatogram's page, which can have a long table of its peaks
+const CHROMATOGRAM = rx('\\bHPLC\\b|\\bSFC\\b|\\bGC\\b|chromatogram|retention\\s+time|\\bpeak\\s+(?:area|table)|\\barea\\s*%', 'i');
+
+/** A table's page: its caption (but that of the peak table under a chromatogram `drawn` on the page), or rows of numbers in the same number of columns (which a spectrum, with an `axis` or drawn on the page, or a chromatogram, can have as its list of peaks). */
+function isTablePage(lines: Line[], axis: boolean, drawn: boolean): boolean {
+  const chromatogram = lines.some((L) => search(CHROMATOGRAM, linePlain(L)));
+  if (!(drawn && chromatogram) && lines.some((L) => match(TABLE_CAPTION, linePlain(L)))) return true;
+  if (axis || drawn || chromatogram) return false;
+  const rows = new Map<number, number>();
+  for (const L of lines) {
+    const words = linePlain(L).split(/\s+/).filter(Boolean);
+    if (words.filter((w) => NUMBERISH.test(strip(w, '()[],;'))).length < 3 || !columnar(L)) continue;
+    rows.set(words.length, (rows.get(words.length) ?? 0) + 1);
+  }
+  return Math.max(0, ...rows.values()) >= 8;
+}
+
+/**
+ * Mostly numbers (an axis and peak labels), with a ppm axis or an NMR header; or hardly any text besides a spectrum's header. A table of shifts, and a few lines of a compound's data, are text.
+ * `all`: the page's lines before running heads and feet were taken off, for its axis (which is at the foot of a full-page spectrum); `drawn`: whether it has a picture or curve of a spectrum's size.
+ */
+export function isSpectrumPage(lines: Line[], { all = lines, drawn = false }: { all?: Line[]; drawn?: boolean } = {}): boolean {
   const words = lines.flatMap((L) => linePlain(L).split(/\s+/).filter(Boolean));
   if (!words.length) return false;
   const numbers = words.filter((w) => NUMBERISH.test(strip(w, '()[],;'))).length;
   const text = lines.map(linePlain).join(' ');
+  const axis = all.some((L) => isAxis(linePlain(L)));
+  if (isTablePage(lines, axis, drawn) || (!axis && !drawn && search(DATA_TEXT, text))) return false;
   // (a page with lines of body text is text, whatever it mentions)
   const bodyLines = lines.filter((L) => linePlain(L).length > 90).length;
   const header = search(rx('\\bNMR\\b|\\bHPLC\\b|\\bSFC\\b|chromatogram|\\bIR\\s+spectr|\\bCOSY\\b|\\bHSQC\\b|\\bHMBC\\b|\\bNOESY\\b', 'i'), text);
-  if (numbers >= 0.5 * words.length && words.length >= 12 && bodyLines <= 1 && (header || search(rx('\\bppm\\b|\\bf1\\b'), text))) return true;
+  if (numbers >= 0.5 * words.length && words.length >= 12 && bodyLines <= 1 && (header || search(rx('\\bppm\\b|\\bf1\\b'), text)
+    // (its axis can be taken off as a running foot, the same on each full-page spectrum)
+    || (axis && all.some((L) => search(rx('\\bppm\\b|\\bf1\\b'), linePlain(L)))))) return true;
   return lines.length <= 8 && !!header && bodyLines === 0;
+}
+
+/**
+ * Whether a PDF page draws something of a spectrum's size: a curve of many points (a structure's lines have a few
+ * dozen), or a picture on a quarter of the page or more.
+ */
+function drawsSpectrum(list: { fnArray: number[]; argsArray: unknown[] }, OPS: Record<string, number>, view: number[]): boolean {
+  const CURVE = 1000;      // (numbers in one path: about 300 points)
+  const page = Math.abs((view[2] - view[0]) * (view[3] - view[1])) || 1;
+  // (the area scale of the page's units, through the transforms around each picture, which fills a unit square)
+  let scale = 1;
+  const saved: number[] = [];
+  for (let i = 0; i < list.fnArray.length; i++) {
+    const op = list.fnArray[i], args = list.argsArray[i] as ArrayLike<number> & unknown[];
+    if (op === OPS.save) saved.push(scale);
+    else if (op === OPS.restore) scale = saved.pop() ?? 1;
+    else if (op === OPS.transform) scale *= Math.abs(args[0] * args[3] - args[1] * args[2]);
+    else if (op === OPS.paintFormXObjectBegin) {
+      saved.push(scale);
+      const m = args[0] as unknown as ArrayLike<number> | null;
+      if (m) scale *= Math.abs(m[0] * m[3] - m[1] * m[2]);
+    } else if (op === OPS.paintFormXObjectEnd) scale = saved.pop() ?? 1;
+    else if (op === OPS.constructPath) { if (((args[1] as unknown as ArrayLike<ArrayLike<number>>)?.[0]?.length ?? 0) >= CURVE) return true; }
+    else if ((op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject || op === OPS.paintImageMaskXObject) && scale >= page / 4) return true;
+  }
+  return false;
 }
 
 export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progress = null): Promise<ReadResult> {
   const res = newResult(name, 'pdf');
   res.data = bytes;
-  const pdfjs = await pdfjsLib();
-  const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, fontExtraProperties: true, password: '' });
+  const { pdfjs, task } = await readingPdf(bytes);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let doc: any;
   try {
@@ -646,7 +728,7 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
       : `“${name}” could not be opened as a PDF (${errName(e)}). It may be damaged.`;
     return res;
   }
-  const pageLines: [number, number, Line[]][] = [];
+  const pageLines: [number, number, Line[], boolean][] = [];
   try {
     res.pages = doc.numPages;
     for (let n = 1; n <= doc.numPages; n++) {
@@ -658,13 +740,14 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
       try {
         const page = await doc.getPage(n);
         const content = await page.getTextContent();
-        try { await page.getOperatorList(); } catch { /* font names unknown: no bold */ }
+        let drawn = false;
+        try { drawn = drawsSpectrum(await page.getOperatorList(), pdfjs.OPS, page.view); } catch { /* font names unknown: no bold */ }
         const fontOf = (id: string): string => { try { return String(page.commonObjs.get(id)?.name ?? ''); } catch { return ''; } };
         const shown = shownPage(page, (content.items as { str?: string }[]).filter((i) => 'str' in i) as Parameters<typeof pdfSpans>[0]);
         const { frames } = pdfSpans(shown.items, shown.top, fontOf);
         const height = shown.height;
         page.cleanup();
-        pageLines.push([n, height, toLines(frames[0] ?? [])]);
+        pageLines.push([n, height, toLines(frames[0] ?? []), drawn]);
       } catch {
         res.notes.push(`Page ${n} could not be read and was skipped.`);
       }
@@ -685,7 +768,7 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
   const sizes = new Map<number, number>();
   for (const [, , lines] of pageLines) for (const L of lines) sizes.set(r1(L.size), (sizes.get(r1(L.size)) ?? 0) + linePlain(L).length);
   const bodySize = mostCommon(sizes) ?? 10.0;
-  for (const [n, height, lines] of pageLines) {
+  for (const [n, height, lines, drawn] of pageLines) {
     const kept: Line[] = [];
     for (const L of lines) {
       const text = linePlain(L);
@@ -696,7 +779,7 @@ export async function readSiPdf(name: string, bytes: Uint8Array, progress: Progr
       if (atEdge && (number || repeated.has(stripDigits(text)))) continue;
       kept.push(L);
     }
-    if (isSpectrumPage(kept)) { res.spectrum_pages.push(n); continue; }
+    if (isSpectrumPage(kept, { all: lines, drawn })) { res.spectrum_pages.push(n); continue; }
     pushAll(res.paras, paragraphs(kept, n, bodySize));
   }
   res.paras = joinAcrossPages(res.paras);

@@ -17,10 +17,11 @@ import { ch2Splits, type Ch2SplitTrees } from '../chem/nmr/proton3d';
 import { withPopulations } from '../chem/conformer-rank';
 import type { Model3d } from '../chem/model3d-build';
 import { checkData, measuredLines, parsePeakLists, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
-import { knownPeaks } from '../chem/nmr/known-peaks';
+import { importedForCheck, knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
+import type { LibraryForms } from '../library/structures';
 import { fixedText, plainFixed } from './minus-text';
 import { upgradeInfoIcons } from './info-tip';
 
@@ -377,7 +378,13 @@ export function siText(rows: NmrRow[], solvent: string, mhz = nmrSpectrumMhz()):
   return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${plainFixed(h.v, 2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => plainFixed(v, 1)).join(', ')}${x}.`;
 }
 
-interface Item { molblock: string; map: number[]; notes?: string[] }
+/** `map`: the drawing's atom of each molfile atom (below 0: none); `drawing`: which drawing they are in, as another tab's atoms have the same numbers (Doc.contentsKey); `library`: the structure as the Compound Library keeps and finds it. */
+interface Item { molblock: string; map: number[]; notes?: string[]; drawing?: object; library?: LibraryForms }
+
+/** The drawing's atoms in a structure. */
+const atomsOf = (item: Item): Set<number> => new Set(item.map.filter((id) => id >= 0));
+
+const formsOf = (x: Item): LibraryForms => x.library ?? { molfile: x.molblock, engine: x.molblock, notes: [] };
 
 /** Check Data for one structure: the pasted text, and the result per nucleus. */
 /**
@@ -457,15 +464,15 @@ export interface NmrHost {
   importedTables?(): Promise<string | null>;
   redraw(): void;
   copy(text: string): Promise<void>;
-  flash(text: string): void;
+  flash(text: string, ms?: number): void;
   /** Copies a PNG picture; optional. */
   copyPicture?(png: Uint8Array): Promise<void>;
   /** Puts a PNG picture on the drawing; optional. */
   placePicture?(png: Uint8Array): void;
   /** Keeps peak reports with the structure in the Compound Library; optional. */
-  saveSpectra?(molblock: string, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[], notes?: string[]): Promise<void>;
-  /** The measured peak reports kept with the structure in the Compound Library, newest first; optional. */
-  savedReports?(molblock: string): Promise<string[]>;
+  saveSpectra?(mol: LibraryForms, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[]): Promise<void>;
+  /** The measured peak reports kept with the structure in the Compound Library, newest first (rejects, saying why, when the library couldn't be read); optional. */
+  savedReports?(mol: LibraryForms): Promise<string[]>;
   /** Opens Settings ▸ NMR Prediction (the Spectrum window's gear); optional. */
   openSettings?(): void;
   /** Shows the Analysis panel (Check Data… in the Spectrum window); optional. */
@@ -489,7 +496,10 @@ export class NmrPanel {
   private win: SpectrumWindow | null = null;
   /** Check Data by structure (molfile), kept while the program runs. */
   private checks = new Map<string, CheckState>();
+  /** The place in `items` of the structure the Spectrum window shows; -1 when it is not among them. */
   private winItem = 0;
+  /** That structure, to find it again when the list changes: its drawing, its molfile, and its atoms when the window was opened and as last found. */
+  private winOf: { drawing: object | undefined; molblock: string; ids: Set<number> } | null = null;
   /** The latest fill of each structure (an older one still running is dropped when it ends). */
   private fillTok = new Map<number, number>();
   /** Network shifts by structure and solvent: the Analysis panel is rebuilt on every selection
@@ -562,6 +572,34 @@ export class NmrPanel {
     return this.net;
   }
 
+  /** Predicts again for each section whose prediction is on screen: the open ones, and the Spectrum window's, its section open or not. */
+  private fillShown(panel: HTMLElement): void {
+    for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open || this.inWindow(Number(el.dataset.item))) void this.fill(Number(el.dataset.item), el, this.seq);
+  }
+
+  /** Finds the Spectrum window's structure in a new list: the one with most of the atoms it had when the window was opened, on a tie
+   *  the same molfile, then the same place. (Not by atoms it gained since: another compound's, joined to it for a while, would then pass
+   *  for it.) With none it shows no spectrum and says why, never another compound's; selected again, or brought back by Undo, the
+   *  structure is shown again. */
+  private followWindow(items: (Item | null)[]): void {
+    const w = this.winOf;
+    let at = -1, best = 0;
+    if (w) items.forEach((item, k) => {
+      if (!item || item.drawing !== w.drawing) return;
+      const common = [...atomsOf(item)].filter((id) => w.ids.has(id)).length;
+      // (a structure with no atom of the drawing is known by its molfile alone)
+      if (!common && (w.ids.size || item.molblock !== w.molblock)) return;
+      const score = 4 * common + (item.molblock === w.molblock ? 2 : 0) + (k === this.winItem ? 1 : 0);
+      if (score > best) { best = score; at = k; }
+    });
+    this.winItem = at;
+    if (at < 0) { this.stopCheckWait(); this.win!.refresh(); return; }
+    w!.molblock = items[at]!.molblock;
+  }
+
+  /** Whether structure i is the one the Spectrum window, now open, shows. */
+  private inWindow(i: number): boolean { return !!this.win?.visible && this.winItem === i; }
+
   /** Adds an NMR section to each structure's block in the panel (after the panel is rebuilt). */
   attach(panel: HTMLElement, items: (Item | null)[]): void {
     this.items = items;
@@ -572,6 +610,8 @@ export class NmrPanel {
     this.hot = [];
     this.hovered = { i: -1, row: null, from: 'list' };
     const seq = ++this.seq;
+    // (the window goes on with its own structure, wherever it now is in the list; an empty list is a new one on its way)
+    if (this.win?.visible && items.length) this.followWindow(items);
     const frags = [...panel.querySelectorAll<HTMLElement>(':scope > .frag')];
     if (this.host.unavailable) {
       const note = this.host.unavailable;
@@ -613,7 +653,7 @@ export class NmrPanel {
       d.querySelector('select')!.addEventListener('change', (e) => {
         this.solvent = (e.target as HTMLSelectElement).value;
         for (const s of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) s.value = this.solvent;
-        for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open) void this.fill(Number(el.dataset.item), el, this.seq);
+        this.fillShown(panel);
       });
       for (const b of d.querySelectorAll<HTMLButtonElement>('.nmr-nuc button')) b.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -661,7 +701,7 @@ export class NmrPanel {
       nb.addEventListener('pointermove', (e) => {
         const strip = (e.target as HTMLElement).closest<HTMLElement>('.nmr-strip');
         if (!strip || (e.target as HTMLElement).closest('.nmr-popout')) return;
-        const data = this.dataFor(i, 400, this.quality, this.specNuc(i));
+        const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
         if (!data) return;
         const r = autoRange(data), b = strip.getBoundingClientRect();
         const ppm = r.hi - ((e.clientX - b.left) / b.width) * (r.hi - r.lo);
@@ -686,7 +726,9 @@ export class NmrPanel {
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
-      if (d.open) void this.fill(i, d, seq);
+      // (a structure shown in the Spectrum window is predicted again even with its section closed, as every edit makes the
+      // sections again, closed by default: the window goes on showing it; with the window closed nothing is worked out)
+      if (d.open || this.inWindow(i)) void this.fill(i, d, seq);
     });
     if (this.marks) this.host.redraw();
   }
@@ -823,14 +865,15 @@ export class NmrPanel {
     ];
     const st = this.checkState(i, false);
     if (st?.text.trim()) entries.push({ kind: 'measured', text: st.text.trim(), solvent: parsePeakLists(st.text).find((l) => l.solvent)?.solvent ?? '' });
-    await this.host.saveSpectra(item.molblock, entries, item.notes);
+    await this.host.saveSpectra(formsOf(item), entries);
   }
 
   /** Fills the paste box with the newest measured report saved with this compound. */
   private async fromLibrary(i: number, d: HTMLElement): Promise<void> {
     const item = this.items[i];
     if (!item || !this.host.savedReports) return;
-    const [text] = await this.host.savedReports(item.molblock);
+    let text: string | undefined;
+    try { [text] = await this.host.savedReports(formsOf(item)); } catch (e) { this.host.flash(e instanceof Error ? e.message : String(e), 9000); return; }
     if (!text) { this.host.flash('No measured peak report is saved with this compound. Paste one, then use Save to Library.'); return; }
     const st = this.checkState(i, true)!;
     st.text = text;
@@ -853,12 +896,14 @@ export class NmrPanel {
     const lists = parsePeakLists(st.text);
     if (!lists.length) { if (!again) this.host.flash('No peaks found. Paste a list such as ¹H NMR (400 MHz, CDCl₃) δ 7.26 (s, 1H).'); return; }
     const made = new Map<CheckNucleus, CheckEntry>();
+    const imported = await importedForCheck(this.host.importedTables?.bind(this.host));
     for (const list of lists) {
       if (made.has(list.nuc)) continue;
       const { rowIdx, rows } = checkRows(s, list.nuc);
       const solvent = list.solvent ?? this.solvent;
-      const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
+      const known = await knownPeaks(solvent, list.nuc, imported.json);
       const res = checkData(list, rows, known);
+      if (imported.note) res.findings.push({ severity: 'info', text: imported.note });
       const note = solventNote(list.solvent, this.solvent);
       made.set(list.nuc, { list, res, pred: rows, rowIdx, basis: s.rows, note });
     }
@@ -980,10 +1025,10 @@ export class NmrPanel {
     if (this.win?.visible && this.winItem === i) this.win.refresh();
   }
 
-  /** Draws the panel's small spectrum (panel width, 400 MHz). */
+  /** Draws the panel's small spectrum (panel width, at the spectrum window's frequency). */
   private drawStrip(i: number, d: HTMLElement, hotRow: number | null): void {
     const box = d.querySelector<HTMLElement>('.nmr-strip');
-    const data = this.dataFor(i, 400, this.quality, this.specNuc(i));
+    const data = this.dataFor(i, nmrSpectrumMhz(), this.quality, this.specNuc(i));
     if (!box || !data) return;
     const w = Math.max(160, Math.round(box.clientWidth || d.clientWidth || 260)), r = autoRange(data);
     box.querySelector('svg')?.remove();
@@ -1061,7 +1106,7 @@ export class NmrPanel {
   settingsChanged(panel: HTMLElement | null): void {
     if (panel) {
       for (const sel of panel.querySelectorAll<HTMLSelectElement>('.nmr-solvent')) sel.value = this.solvent;
-      for (const el of panel.querySelectorAll<HTMLDetailsElement>('details.nmr')) if (el.open) void this.fill(Number(el.dataset.item), el, this.seq);
+      this.fillShown(panel);
     }
     this.win?.refresh();
   }
@@ -1095,7 +1140,10 @@ export class NmrPanel {
   private popOut(i: number, near: DOMRect | null): void {
     if (this.win && this.winItem !== i) { this.win.forget(); this.stopCheckWait(); }
     this.winItem = i;
+    const item = this.items[i];
+    this.winOf = item ? { drawing: item.drawing, molblock: item.molblock, ids: atomsOf(item) } : null;
     this.win ??= new SpectrumWindow({
+      emptyNote: () => (this.winItem < 0 ? 'The structure shown here is no longer selected, or was deleted. Select it again, or open another structure\'s spectrum from its NMR section.' : null),
       // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)
       data: (sf, q) => (this.shown.get(this.winItem)?.solvent === this.solvent ? this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)) : null),
       hover: (row) => this.hoverRow(this.winItem, row, 'window'),

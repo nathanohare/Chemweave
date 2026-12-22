@@ -56,16 +56,16 @@ export interface LineJoinOptions {
 }
 
 /**
- * What a paragraph looks like apart from what is only its own line's (its line or page break above, bookmarks,
+ * What a paragraph looks like apart from what is only its own line's (its line, page or section break above, bookmarks,
  * index entries, Word's kept properties), and, with `numberless`, its item's number's (Start At, Restart Numbering).
  */
-const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
+const lineless = (p: ParaStyle, wpx: LineJoinOptions['wpx'], numberless: boolean): ParaStyle => ({ ...p, soft: undefined, cont: undefined, marks: undefined, xe: undefined, ta: undefined, pageBreak: undefined, colBreak: undefined, section: undefined, ...(numberless ? { startAt: undefined, restart: undefined } : {}), wpx: wpx ? wpx(p.wpx) : undefined });
 
 /**
  * Whether paragraph `ps` carries on the one before it (`prev`) after a line break (Shift+Enter,
  * `soft`) and looks the same, so it is a line of that paragraph. The one definition of "the same
  * paragraph" for every file format: the Word writer and `lineGroups` (RTF, OpenDocument) both use it.
- * A paragraph starting a section never carries on. A line that goes on in its item (`cont`), or has no
+ * A paragraph starting a section never carries on, but its own lines do. A line that goes on in its item (`cont`), or has no
  * list, has no number of its own: the Start At or restart on it or on the paragraph before are its item's, not
  * its lines'. A list line that is not a continuation is an item of its own, with its own number or bullet,
  * and is a paragraph of its own.
@@ -461,4 +461,11 @@ export function numberedListRange(paras: readonly ParaStyle[], a: number, b: num
   while (first > 0 && paras[first - 1]?.list === 'number' && paras[a]?.list === 'number') first--;
   while (last + 1 < paras.length && paras[last + 1]?.list === 'number' && paras[b]?.list === 'number') last++;
   return [first, last];
+}
+
+/** Which of some pieces (paragraphs, runs, a table's rows), given where each starts in order, a place is in. */
+export function lastStart(starts: number[], at: number): number {
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= at) lo = mid; else hi = mid - 1; }
+  return lo;
 }

@@ -8,7 +8,7 @@ This page covers Presentation mode: building a deck, the slide master and templa
 
 Click **+** at the end of the tab strip and pick **Presentation (Slideshow)**, or choose **File ▸ New ▸ Blank presentation**. While a deck is showing, Ctrl+N starts another one. Each open file has its own tab: Ctrl+Tab moves between tabs and Ctrl+W closes one.
 
-The Presentation ribbon has PowerPoint's tabs: **Home** (slides, sections, font, paragraph), **Insert** (pictures, text boxes, tables, shapes), **Design & Transitions** (size, templates, slide master, layouts, drawing style, format background, and the transitions between slides), **Animations**, **Slide Show**, **Review** and **View** (Normal, Slide Sorter, Slide Master, Edit Layouts, Themes). The **Presentation** submenus of the **Edit**, **View**, **Insert** and **Format** menus hold the same commands.
+The Presentation ribbon has PowerPoint's tabs: **Home** (slides, sections, font, paragraph), **Insert** (pictures, text boxes, tables, shapes), **Draw** (a pen and a highlighter: [Drawing and highlighting by hand](drawing.md#drawing-and-highlighting-by-hand)), **Design & Transitions** (size, templates, slide master, layouts, drawing style, format background, and the transitions between slides), **Animations**, **Slide Show**, **Review** and **View** (Normal, Slide Sorter, Slide Master, Edit Layouts, Themes). The **Presentation** submenus of the **Edit**, **View**, **Insert** and **Format** menus hold the same commands.
 
 ## Slides and layouts
 
@@ -335,7 +335,7 @@ The same effects are on the right-click menu under **Animation**. Each animation
 | **Delay** | Seconds to wait before it starts |
 | **Effect** | The side it comes from or goes to (Wipe and Fly) |
 | **▲ Earlier** / **▼ Later** | Change its place in the order |
-| **Sequence** | Text: as one object, or a paragraph at a time |
+| **Sequence** | Text: as one object, or a paragraph at a time. A PowerPoint file that animates only some paragraphs, or brings sub-bullets in with their bullet, shows an animation for each paragraph; choosing here makes them one |
 | **Trigger** | Play in click order, or when a certain object is clicked in the show |
 | **Remove** | Take it off |
 
@@ -437,7 +437,7 @@ With a second screen or projector set to extend the desktop, the slides fill the
 - a timer (**Pause** and **Reset**) and the clock;
 - **Back** and **Next**, **Black Screen**, **Audience Window** and **End Show**.
 
-Animations play on both screens. B and W blank the audience's screen. Esc or **End Show** closes the audience's window and takes you back to editing on the slide you ended on.
+Animations play on both screens. A **Slide Picker** button on a slide (or G) shows every slide on your own screen, and the audience sees the one you pick; a **Look Around** button (or L) lets you drag and scroll round a canvas slide, and the audience sees the same view. B and W blank the audience's screen. Esc or **End Show** closes the audience's window and takes you back to editing on the slide you ended on.
 
 With only one screen, the audience's slides open in a window of their own. Drag it to a projector when one is plugged in, or close it to rehearse; **Audience Window** opens it again. In a web browser, press F in that window to fill the screen.
 

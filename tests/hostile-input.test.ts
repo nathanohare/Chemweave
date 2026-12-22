@@ -142,7 +142,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/si/flag-threads.ts#parseFlagFile', 'src/si/si-styles.ts#parseStyleLooks', 'src/library/file-index.ts#parseIndex', 'src/library/library.ts#parseLibrary',
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
-  'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer'],
+  'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer', 'src/ai/ink-read.ts#readInkAnswer'],
   'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype'],
   'one piece of an SI paragraph, already cut from the file': [
     'src/si/si-import.ts#parseHrms', 'src/si/si-import.ts#parseIr', 'src/si/si-import.ts#parseRf', 'src/si/si-import.ts#parseYield', 'src/si/si-import.ts#parseMp',
@@ -170,13 +170,12 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/library/library.ts#parseTags', 'src/kb/tables.ts#parseUserTable', 'src/document/math.ts#parseMath', 'src/deck/outline.ts#parseOutline',
     'src/print-job.ts#parsePageRange', 'src/cli/engine.ts#parseName', 'src/cli/ops.ts#readStructureText', 'src/io/pdf-fallback.ts#parseRanges',
   ],
+  "one shape already parsed from an Office file (its string is the shape's name; damaged ones are in tests/page-ink.test.ts)": ['src/io/ink-xml.ts#readInkXml'],
   "fills a 3-D model the app built, from xtb's output for it (a line count that doesn't match is refused)": ['src/chem/xtb.ts#readXyz'],
 };
 
 /** What the harness found the day it began (problems there before); it only shrinks. */
 const KNOWN_PROBLEMS: Record<string, string[]> = {
-  // 400,000 digits in a row: still searching after 5 s
-  parsePeakLists: ['long run of digits: still running'],
   // the formula parser recurses once per bracket: 4,000 deep fills a 1 MB stack
   parseFormula: ['nested 4,000 deep: crashed (RangeError)'],
 };

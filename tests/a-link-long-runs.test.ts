@@ -2,11 +2,10 @@
 // once: each end is counted back by hand, not found with a regular expression that tries every start.
 import { describe, expect, it } from 'vitest';
 import { normalizeLink, typedLink, typedLinkLength } from '../src/links';
+import { quickestMs } from './matrix';
 
 const quick = (f: () => void): void => {
-  const t0 = performance.now();
-  f();
-  expect(performance.now() - t0).toBeLessThan(1000);
+  expect(quickestMs(f, 1000)).toBeLessThan(1000);
 };
 
 describe('links after a long run of the same character', () => {

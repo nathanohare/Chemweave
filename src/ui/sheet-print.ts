@@ -8,6 +8,7 @@ import type { Sheet, Workbook } from '../sheet/workbook';
 import { colName } from '../sheet/refs';
 import { PageSetup, paginate, HeaderFooter, headerRuns, HfContext, DEFAULT_MARGINS, PrintPage, Pagination } from '../sheet/page-setup';
 import { printedRange, sheetSizes } from '../sheet/print-range';
+import { canRunOn, freeForText, textRun, type TextWidth } from '../sheet/text-run';
 import type { SheetSizes } from '../sheet/page-setup';
 import { objectSvg, objectLook, isLine, pictureCrop, pictureClip, cropDrawRect, type SheetObject } from '../sheet/sheet-objects';
 import { shapeDef } from '../render/picture-fx';
@@ -24,10 +25,12 @@ import { defaultPaper } from '../print-layout';
 import { cssFamily, safeColor } from '../render/css-string';
 
 export interface SheetPrintDeps {
-  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed. */
-  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string };
+  /** A cell's contents and look as a <td> (without the tag's span), for the cells printed; `look`: the text's own look, as CSS escaped for an attribute. */
+  cellHtml(s: Sheet, r: number, c: number): { attrs: string; body: string; look?: string };
   /** Heights of rows grown to fit structures and wrapped text, as the grid shows them. */
   rowHeight(r: number): number;
+  /** How wide a cell's text is on one line (text runs on over the empty cells beside it when given). */
+  textWidth?: TextWidth;
 }
 
 export interface PrintedSheet {
@@ -50,7 +53,7 @@ function sheetLayout(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions) {
   let ps: PageSetup | null = s.pageSetup;
   if (opts.selection) ps = { ...ps, printArea: [opts.selection] };
   else if (opts.ignoreArea && ps) ps = { ...ps, printArea: undefined };
-  const used = printedRange(s, sizes);
+  const used = printedRange(s, sizes, deps.textWidth && ((r, c) => deps.textWidth!(r, c)));
   const pag = paginate(ps, sizes, used, defaultPaper(navigator.language));
   if (!pag.pages.length) return null;
   return { sizes, ps, pag, colPos: new Positions(sizes.colW), rowPos: new Positions(sizes.rowH) };
@@ -81,17 +84,29 @@ export function pagesPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOpt
 
 /** The sheet's objects on any page printed (the print area, the selected cells or the whole sheet), in order. */
 export function objectsPrinted(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): SheetObject[] {
-  const L = sheetLayout(s, deps, opts);
-  if (!L) return [];
-  return s.objects.filter((o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos)));
+  return s.objects.filter(onPrintedPage(s, deps, opts));
 }
 
-/** Where a float sits in a page's block of cells, or null when it is off the block. */
-function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
+/** Whether an object (or a piece of one placed on its own, as cropSheetPictures may) is on any page printed. */
+export function onPrintedPage(s: Sheet, deps: SheetPrintDeps, opts: SheetPrintOptions): (o: Floating) => boolean {
+  const L = sheetLayout(s, deps, opts);
+  if (!L) return () => false;
+  return (o) => L.pag.pages.some((p) => !!onBlock(o, p, L.colPos, L.rowPos));
+}
+
+/** Where a chart, picture or shape is on the sheet: its box, turned by `rot` degrees about its middle. */
+interface Floating { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number; rot?: number }
+
+/** Where a float's box (not turned) sits in a page's block of cells, or null when what shows of it, turned, is off the block. */
+function onBlock(f: Floating, p: PrintPage, colPos: Positions, rowPos: Positions): { x: number; y: number } | null {
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const x = colPos.at(f.at.col) + f.at.dx - bx, y = rowPos.at(f.at.row) + f.at.dy - by;
-  return x + f.w <= 0 || y + f.h <= 0 || x >= bw || y >= bh ? null : { x, y };
+  // (the upright box round the turned one, about the same middle; an angle that is no number is drawn unturned)
+  const a = Number.isFinite(f.rot) && f.rot! % 360 !== 0 ? (f.rot! * Math.PI) / 180 : 0;
+  const cos = Math.abs(Math.cos(a)), sin = Math.abs(Math.sin(a));
+  const gx = (f.w * cos + f.h * sin - f.w) / 2, gy = (f.w * sin + f.h * cos - f.h) / 2;
+  return x + f.w + gx <= 0 || y + f.h + gy <= 0 || x - gx >= bw || y - gy >= bh ? null : { x, y };
 }
 
 /**
@@ -103,8 +118,10 @@ function onBlock(f: { at: { row: number; col: number; dx: number; dy: number }; 
  * kept as an inset of the cut picture. A cropped picture that can't be read or cut is left out
  * (`missed`). Each picture is read once, however many copies of it there are. The objects
  * themselves are not changed; `sheet` is the sheet they are of, so they are printed with no other.
+ * `printed` says whether a piece placed on its own is on a page printed (onPrintedPage): a turned
+ * part kept that lands off every page is not drawn, so it is counted in `missed` too.
  */
-export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void): Promise<CutObjects> {
+export async function cropSheetPictures(objects: SheetObject[], pixels: (src: string) => Promise<EmfPixels | null>, sheet: Sheet | null = null, /** Told how many of the cropped pictures are done, before each and at the end. */ progress?: (done: number, total: number) => void, printed?: (o: SheetObject) => boolean): Promise<CutObjects> {
   let missed = 0;
   const out: SheetObject[] = [];
   const hides = (o: SheetObject) => {
@@ -142,14 +159,23 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
     if (inset.l || inset.t || inset.r || inset.b) {
       next.crop = inset;
       // (an inset past what a picture may have, once made relative to the part kept, on either
-      // side: the cut picture drawn where the part kept is in the box, with no inset, when the box
-      // is not turned; a turned one is left out, never drawn at another size or about another middle)
+      // side: the cut picture drawn where the part kept is in the box, with no inset, never drawn at
+      // another size; a turned box turns the smaller one by as much, about the whole box's middle)
       const k = pictureCrop(next);
       if (!k || k.l !== inset.l || k.t !== inset.t || k.r !== inset.r || k.b !== inset.b) {
-        if ((o.rot ?? 0) % 360 !== 0) { missed++; continue; }
         const d = cropDrawRect(c, 1, 1, o.w, o.h);
         // (a flipped box mirrors where the part kept sits in it)
-        const dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        let dx = o.flipH ? o.w - d.dx - d.dw : d.dx, dy = o.flipV ? o.h - d.dy - d.dh : d.dy;
+        // (a box is turned about its own middle, flipped first: the smaller box's middle is turned about the whole one's, and
+        // the smaller box placed round it, turned by as much about its own)
+        // (an angle that is no number, NaN or Infinity from a damaged file, is drawn unturned: sheet-objects.ts objectSvg)
+        const rot = Number.isFinite(o.rot) ? o.rot! : 0;
+        if (rot % 360 !== 0) {
+          const a = (rot * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+          const ox = dx + d.dw / 2 - o.w / 2, oy = dy + d.dh / 2 - o.h / 2;
+          dx = o.w / 2 + ox * cos - oy * sin - d.dw / 2;
+          dy = o.h / 2 + ox * sin + oy * cos - d.dh / 2;
+        }
         const moved: SheetObject = { ...next, at: { ...o.at, dx: o.at.dx + dx, dy: o.at.dy + dy }, w: d.dw, h: d.dh };
         // (its Crop to Shape is already worked into the cut picture, in the whole box, and its outline is the whole box's: neither is drawn
         // again round the smaller one, but the outline is drawn where it was, round the whole box and its shape, on its own)
@@ -158,7 +184,8 @@ export async function cropSheetPictures(objects: SheetObject[], pixels: (src: st
         delete moved.clipAdj;
         delete moved.line;
         delete moved.lineW;
-        out.push(moved);
+        if (printed && !printed(moved)) missed++;
+        else out.push(moved);
         if (objectLook(o).line !== 'none') {
           const frame: SheetObject = { ...o };
           delete frame.src;
@@ -238,6 +265,43 @@ class Positions {
   }
 }
 
+/** A cell's attributes with more CSS after its own. */
+const withCss = (attrs: string, css: string[]): string =>
+  !css.length ? attrs : / style="[^"]*"$/.test(attrs) ? `${attrs.slice(0, -1)};${css.join(';')}"` : `${attrs} style="${css.join(';')}"`;
+
+/**
+ * The text of a row that runs on over the empty cells beside it, by the column it is written in on
+ * this page: `from`, the cell it is of (a column of the page before when it comes on from there,
+ * `before` pixels into the text), and `w`, the room it has. `joined`: the columns the text crosses the
+ * right edge of, where no gridline is printed.
+ */
+function textRuns(s: Sheet, r: number, blocks: [number[], boolean][], sizes: SheetSizes, colPos: Positions, textWidth: TextWidth): { at: Map<number, { from: number; before: number; w: number }>; joined: Set<number> } {
+  const at = new Map<number, { from: number; before: number; w: number }>(), joined = new Set<number>();
+  for (const [all, more] of blocks) {
+    if (!all.length) continue;
+    const lo = all[0], hi = all[all.length - 1], shows = all.filter((c) => sizes.colW(c) > 0);
+    const add = (from: number, first: number) => {
+      const reach = textRun(s, r, from, sizes.colW, textWidth);
+      if (reach <= from || reach < first) return;
+      let end = Math.max(from, lo - 1);
+      while (end < hi && freeForText(s, r, end + 1)) end++;
+      const start = Math.max(from, lo);
+      at.set(first, { from, before: colPos.at(start) - colPos.at(from), w: colPos.at(end + 1) - colPos.at(start) });
+      for (let i = shows.indexOf(first); shows[i + 1] <= reach && shows[i + 1] <= end; i++) {
+        // (a border given to either cell stays)
+        if (!s.shownStyleAt(r, shows[i])?.borders?.right && !s.shownStyleAt(r, shows[i + 1])?.borders?.left) joined.add(shows[i]);
+      }
+    };
+    if (more && shows.length && freeForText(s, r, lo)) {
+      let from = lo - 1;
+      while (from > 0 && from > lo - 60 && (sizes.colW(from) === 0 || freeForText(s, r, from))) from--;
+      if (sizes.colW(from) > 0 && canRunOn(s, r, from)) add(from, shows[0]);
+    }
+    for (const c of shows) if (!at.has(c)) add(c, c);
+  }
+  return { at, joined };
+}
+
 function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup | null, pag: Pagination, p: PrintPage, sizes: SheetSizes, colPos: Positions, rowPos: Positions, deps: SheetPrintDeps, ctx: HfContext, isFirst: boolean): string {
   const tr = ps?.titleRows, tc = ps?.titleCols;
   // titles print on the pages after the ones they are on
@@ -254,9 +318,12 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   for (const c of cols) out.push(`<col style="width:${sizes.colW(c)}px">`);
   out.push('</colgroup>');
   if (headings) out.push(`<tr style="height:${headH}px"><td class="sp-head"></td>${cols.map((c) => `<td class="sp-head">${colName(c)}</td>`).join('')}</tr>`);
+  // (text comes on from the columns before these only when they are printed too)
+  const blocks: [number[], boolean][] = [[titleCols, false], [range(p.cols[0], p.cols[1]), !!deps.textWidth && pag.pages.some((x) => x.cols[1] === p.cols[0] - 1 && x.rows[0] === p.rows[0])]];
   for (const r of rows) {
     const tds: string[] = [];
     if (headings) tds.push(`<td class="sp-head">${r + 1}</td>`);
+    const runs = deps.textWidth ? textRuns(s, r, blocks, sizes, colPos, deps.textWidth) : null;
     for (const c of cols) {
       const m = s.mergeAt(r, c);
       if (m) {
@@ -264,12 +331,25 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
         const mr = rows.filter((x) => x >= m.r1 && x <= m.r2), mc = cols.filter((x) => x >= m.c1 && x <= m.c2);
         if (mr[0] !== r || mc[0] !== c) continue;
         const span = `${mc.length > 1 ? ` colspan="${mc.length}"` : ''}${mr.length > 1 ? ` rowspan="${mr.length}"` : ''}`;
-        const cell = m.r1 === r && m.c1 === c ? deps.cellHtml(s, r, c) : { attrs: '', body: '' };
+        // (its contents print once, at the first of its cells that shows: a hidden first row or column doesn't take them away)
+        const top = range(m.r1, m.r2).find((x) => sizes.rowH(x) > 0), left = range(m.c1, m.c2).find((x) => sizes.colW(x) > 0);
+        const cell = top === r && left === c ? deps.cellHtml(s, m.r1, m.c1) : { attrs: '', body: '' };
         tds.push(`<td${span}${cell.attrs}>${cell.body}</td>`);
         continue;
       }
       const cell = deps.cellHtml(s, r, c);
-      tds.push(`<td${cell.attrs}>${cell.body}</td>`);
+      const run = runs?.at.get(c);
+      const css: string[] = runs?.joined.has(c) ? ['border-right:hidden'] : [];
+      if (run) {
+        css.unshift('overflow:visible');
+        // text from the page before goes on from where that one cut it, in its own look
+        const from = run.from === c ? cell : deps.cellHtml(s, r, run.from);
+        if (run.from !== c && from.look) css.unshift(from.look);
+        const text = run.from === c ? cell.body : `<div style="margin-left:${-(run.before - 3)}px">${from.body}</div>`;
+        cell.body = `<div class="sp-run" style="position:relative;overflow:hidden;width:${run.w - (run.from === c ? 4 : 1)}px${run.from === c ? '' : ';margin-left:-3px'}">${text}</div>`;
+        if (run.from !== c) css.push('text-align:left');
+      }
+      tds.push(`<td${withCss(cell.attrs, css)}>${cell.body}</td>`);
     }
     out.push(`<tr style="height:${sizes.rowH(r)}px">${tds.join('')}</tr>`);
   }
@@ -280,7 +360,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
   const bx = colPos.at(p.cols[0]), by = rowPos.at(p.rows[0]);
   const bw = colPos.at(p.cols[1] + 1) - bx, bh = rowPos.at(p.rows[1] + 1) - by;
   const floats: string[] = [];
-  const place = (f: { at: { row: number; col: number; dx: number; dy: number }; w: number; h: number }) => onBlock(f, p, colPos, rowPos);
+  const place = (f: Floating) => onBlock(f, p, colPos, rowPos);
   for (const ch of s.charts) {
     const at = place(ch);
     if (!at) continue;
@@ -297,7 +377,7 @@ function pageHtml(wb: Workbook, s: Sheet, objects: SheetObject[], ps: PageSetup 
     if (o.text && o.kind !== 'picture' && !isLine(o)) {
       const align = o.align && /^(left|center|right|justify)$/.test(o.align) ? o.align : o.kind === 'text' ? 'left' : 'center', valign = o.valign ?? (o.kind === 'text' ? 'top' : 'middle');
       inner += `<div style="position:absolute;inset:0;padding:3.6pt 7.2pt;box-sizing:border-box;display:flex;flex-direction:column;justify-content:${valign === 'top' ? 'flex-start' : valign === 'bottom' ? 'flex-end' : 'center'};text-align:${align};` +
-        `font:${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${Number(o.size ?? 11)}pt ${o.font ? `${esc(cssFamily(o.font))}, ` : ''}Calibri, Carlito, Arial, sans-serif;color:${safeColor(look.color) ?? '#000000'};white-space:pre-wrap;overflow:hidden${o.rot ? `;transform:rotate(${o.rot}deg)` : ''}">${esc(o.text)}</div>`;
+        `font:${o.italic ? 'italic ' : ''}${o.bold ? 'bold ' : ''}${Number(o.size ?? 11)}pt ${o.font ? `${esc(cssFamily(o.font))}, ` : ''}Calibri, Carlito, Arial, sans-serif;color:${safeColor(look.color) ?? '#000000'};white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden${o.rot ? `;transform:rotate(${o.rot}deg)` : ''}">${esc(o.text)}</div>`;
     }
     floats.push(`<div style="position:absolute;left:${at.x}px;top:${at.y}px;width:${o.w}px;height:${Math.max(1, o.h)}px">${inner}</div>`);
   }

@@ -132,7 +132,8 @@ describe('a fitted line on a horizontal bar chart', () => {
     expect(Math.abs(Math.min(...fit.map((p) => p.y)) - Math.min(...centreY))).toBeLessThan(4);
     expect(Math.abs(Math.max(...fit.map((p) => p.y)) - Math.max(...centreY))).toBeLessThan(4);
     // and at the first bar's row it stands where that bar ends (the fit is exact here)
-    const first = fit.reduce((m, p) => (p.y < m.y ? p : m));
+    // (a bar chart's first category is at the foot of the plot: its axis runs from the bottom up, ECMA-376 Part 1, 21.2.2)
+    const first = fit.reduce((m, p) => (Math.abs(p.y - centreY[0]) < Math.abs(m.y - centreY[0]) ? p : m));
     expect(Math.abs(first.x - Math.max(...bars[0].map((q) => q.x)))).toBeLessThan(4);
   });
 });

@@ -13,7 +13,7 @@
 // goes to the Trash. Removed boxes go to the Trash as SI Assistant's "scheme_box" items, which
 // it restores into their step. The scheme's compounds are kept in the order of their boxes.
 
-import type { Json, SiCompound, SiProject, SiScheme } from './project';
+import { bareName, isFileName, SCHEME_FILE, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 
 const valuesOfCompound = (c: SiCompound): Json => (isObj(c.data.values) ? c.data.values : (c.data.values = {}));
 import { newId } from './ids';
@@ -159,7 +159,9 @@ export async function moveStep(p: SiProject, k: SiScheme, id: string, delta: num
 /** The box's own files that are in the folder: picture (and its pasted original beside it), structure. */
 async function ownFiles(p: SiProject, k: SiScheme, box: Json): Promise<{ picture: string[]; structure: string[] }> {
   const out = { picture: [] as string[], structure: [] as string[] };
-  const pic = text(box.picture);
+  // (never a folder or scheme.json itself, which a hand-edited or damaged box can name)
+  const named = (rel: string): string => (isFileName(rel) && bareName(rel.trim().toLowerCase()) !== SCHEME_FILE ? rel : '');
+  const pic = named(text(box.picture));
   if (pic && (await p.folder.exists(join(k.folder, pic)))) {
     out.picture.push(join(k.folder, pic));
     const stem = join(k.folder, pic).replace(/\.[^./]+$/, '');
@@ -168,7 +170,7 @@ async function ownFiles(p: SiProject, k: SiScheme, box: Json): Promise<{ picture
       if (o !== join(k.folder, pic) && (await p.folder.exists(o))) out.picture.push(o);
     }
   }
-  const st = text(box.structure);
+  const st = named(text(box.structure));
   if (st && (await p.folder.exists(join(k.folder, st)))) out.structure.push(join(k.folder, st));
   return out;
 }
@@ -220,7 +222,7 @@ export async function removeBox(p: SiProject, k: SiScheme, id: string, after?: (
   syncChildren(k);
   if (after) return;
   await saveOrPutBack(p, k, before);
-  await runAfter(later);
+  await runAfter(p, later);
 }
 
 /** Save the scheme page; when it can't be, its boxes are put back as they were (`before`) and the error given. */
@@ -244,7 +246,7 @@ export async function removeStep(p: SiProject, k: SiScheme, id: string): Promise
   const steps = editorData(k).steps;
   steps.splice(steps.indexOf(st), 1);
   await saveOrPutBack(p, k, before);
-  await runAfter(after);
+  await runAfter(p, after);
 }
 
 /** A free name in the scheme's editor/ folder for `stem` with `ext`, clear of pictures of the same name. */
@@ -394,12 +396,14 @@ export async function unlinkBox(p: SiProject, k: SiScheme, id: string): Promise<
     for (const x of copies) await p.setAside(x).catch(() => {});
     throw e;
   }
-  await runAfter(after);
+  await runAfter(p, after);
 }
 
-/** Send what `takeCompoundFiles` left for later to the Trash (a file that can't go stays in the scheme's folder, unused). */
-export async function runAfter(after: (() => Promise<void>)[]): Promise<void> {
-  for (const f of after) await f().catch(() => { /* (the file stays in the scheme's folder, unused) */ });
+/** Send what `takeCompoundFiles` left for later to the Trash (a file that can't go stays in the scheme's folder, unused: said, SiProject.leftUndone). */
+export async function runAfter(p: SiProject, after: (() => Promise<void>)[]): Promise<void> {
+  let left = 0;
+  for (const f of after) await f().catch(() => { left++; });
+  if (left) p.leftUndone.push(`The change was made, but the old files of ${left === 1 ? 'one structure' : `${left} structures`} of the scheme could not be moved to the Trash. They stay in the scheme’s folder (editor), unused. A file is probably open in another program or being synced.`);
 }
 
 const PICTURE_ORIGINALS = ['.emf', '.pdf', '.cdxml'];
@@ -465,7 +469,7 @@ export async function compoundLeaving(p: SiProject, k: SiScheme, compoundId: str
     else delete b.compound;
   }
   if (boxes.length && save) await p.saveScheme(k);
-  if (!given) await runAfter(after);
+  if (!given) await runAfter(p, after);
   return written;
 }
 

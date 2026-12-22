@@ -10,6 +10,7 @@ import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 import { popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
+import { newId } from '../si/ids';
 import { WORD_ENDS } from '../text/chemtext';
 import { MENTION, STRUCT, parseMarkup, writeMarkup, type Paragraph, type Run, type VAlign } from '../si/markup';
 
@@ -39,9 +40,30 @@ export interface SiRichHost {
    * is the object's own: object-captions.ts); without it, the line shows its caption, to type in.
    */
   objectTitle?(kind: 'figure' | 'table', id: string): string;
+  /**
+   * Whether a figure copied from a text can be pasted here: 'here' (one of this text's own),
+   * 'other' (another section's), or null (gone, or another project's: its caption is pasted as text).
+   * `mark`: what figureMark gave when it was copied; a figure of that id in another version of the
+   * project, with another picture or caption, is not the one copied.
+   */
+  figureFrom?(id: string, mark?: string): 'here' | 'other' | null;
+  /** What tells a copied figure from one of the same id in another version of the project. */
+  figureMark?(id: string): string;
+  /**
+   * Text pasted with figures in it: the box's text with them, taken as saved, for the host to save
+   * with each copy made (a figure of its own, the maintainer's decision of 2026-12-21).
+   */
+  pasteFigures?(text: string, copies: FigureCopy[]): void;
+  /** The menu of a figure's or table's line, right-clicked: `nth` (from 0) of the lines that place it; `copy` copies the line. */
+  objectMenu?(at: { x: number; y: number }, kind: 'figure' | 'table', id: string, nth: number, copy: () => void): void;
+  /** Text and HTML put on the clipboard when the browser's own Copy can't. */
+  copyRich?(text: string, html: string): void;
   /** Something typed was refused, and why (a figure's or table's tag deleted from the keyboard). */
   refused?(why: string): void;
 }
+
+/** A figure pasted: the one copied, the new one's id, and the caption its copied line showed (for a figure that keeps none). */
+export interface FigureCopy { from: string; id: string; caption: string }
 
 /**
  * Which SI links a paste into a box keeps: mentions and citations always; an inline structure
@@ -52,7 +74,7 @@ export function refKeeper(host: Pick<SiRichHost, 'hasStructure'>): (ref: string)
   return (ref) => !ref.startsWith(STRUCT) || host.hasStructure?.(ref) === true;
 }
 
-const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it.';
+export const KEEP_TAGS = 'A table or figure leaves the text with Delete Table or Delete Figure (it goes to the Trash); drag its tag to move it, or right-click it.';
 
 /** A figure's or table's tag in the text (with the host's objectTitle). */
 function objectTag(div: HTMLElement, kind: 'figure' | 'table', id: string, host: SiRichHost): void {
@@ -61,7 +83,7 @@ function objectTag(div: HTMLElement, kind: 'figure' | 'table', id: string, host:
   const tag = document.createElement('span');
   tag.className = 'si-mention si-object-tag';
   tag.textContent = host.objectTitle!(kind, id);
-  div.title = `Where the ${kind} goes in the text. Drag it to move it; double-click or ${isMac ? '⌘' : 'Ctrl'}+click it to go to the ${kind}.`;
+  div.title = `Where the ${kind} goes in the text. Drag it to move it; double-click or ${isMac ? '⌘' : 'Ctrl'}+click it to go to the ${kind}; right-click it to ${kind === 'figure' ? 'copy or delete it' : 'delete it'}.`;
   div.replaceChildren(tag);
 }
 
@@ -242,6 +264,26 @@ function read(box: HTMLElement, multiline = true): Paragraph[] {
   return out.length ? out : [{ runs: [] }];
 }
 
+/** Whether the text selected in a box takes in a figure's or table's tag: nothing is pasted or put over it. */
+export function selectionHasTag(box: HTMLElement): boolean {
+  const sel = getSelection();
+  if (!sel?.rangeCount || sel.isCollapsed || !box.contains(sel.anchorNode) && !box.contains(sel.focusNode)) return false;
+  const r = sel.getRangeAt(0);
+  return [...box.querySelectorAll(':scope > .si-object-line')].some((t) => r.intersectsNode(t));
+}
+
+/**
+ * A command's text (a symbol, Keep Text Only) typed over the selection of an SI box, as a paste of
+ * it goes: a one-line box takes the lines as one, and a figure's or table's tag is never replaced.
+ */
+export function typeInto(box: HTMLElement, text: string, flash: (m: string) => void): void {
+  if (selectionHasTag(box)) { flash(KEEP_TAGS); return; }
+  const t = text.replace(/\uFFFC/g, '');
+  // (a table's cell takes a paste as one line too: si-table.ts)
+  const oneLine = box.classList.contains('si-rich') && (!box.classList.contains('si-multi') || !!box.closest('.si-table-card .si-tgrid'));
+  document.execCommand('insertText', false, oneLine ? t.replace(/\s*\n\s*/g, ' ') : t);
+}
+
 /** A rich text box over SI text. `multiline` false keeps it to one paragraph (an NMR report). */
 export class SiRichBox {
   readonly el: HTMLDivElement;
@@ -276,7 +318,8 @@ export class SiRichBox {
       this.empty(); this.later(); this.offerMentions(); this.spellLater();
     });
     el.addEventListener('blur', () => { this.commit(); checkSpelling(el); setTimeout(() => this.closeMenu(), 150); });
-    el.addEventListener('contextmenu', (e) => { spellingMenu(el, e); });
+    el.addEventListener('contextmenu', (e) => { if (!spellingMenu(el, e)) this.objectMenu(e); });
+    if (multiline && host.objectTitle) for (const ev of ['copy', 'cut'] as const) el.addEventListener(ev, (e) => this.copyFigures(e));
     el.addEventListener('keydown', (e) => this.key(e));
     if (multiline && host.objectTitle) { this.dragTags(); this.keepTags(); }
     el.addEventListener('paste', (e) => {
@@ -286,6 +329,8 @@ export class SiRichBox {
       const raw = e.clipboardData?.getData('text/plain') ?? '';
       const plain = raw.replace(/\uFFFC/g, '');
       const html = e.clipboardData?.getData('text/html') ?? '';
+      // figures copied from an SI text, with any text around them
+      if (this.pasteFigures(html)) return;
       // a drawing or picture: a figure where the caret is (when the box's text can hold one)
       const refused = copyWasRefused();
       if (multiline && this.host.pasteObject && (refused || (!raw.trim() && !html.trim()) || startsAsCdxml(plain) || this.host.holdsObject?.(e) === true)) {
@@ -294,6 +339,8 @@ export class SiRichBox {
         this.host.pasteObject(e, (p) => this.place(at, p));
         return;
       }
+      // (over a figure's or table's tag: refused, as typing is; the browser sends no beforeinput for what is put in below)
+      if (selectionHasTag(el)) { this.host.refused?.(KEEP_TAGS); return; }
       // (after a drawing copied here that the browser would not put on the clipboard, never paste older clipboard text)
       if (refused) {
         this.host.refused?.('There is no text to paste: the drawing copied last has none.');
@@ -415,6 +462,196 @@ export class SiRichBox {
     });
   }
 
+  /** The box's line (its own child) that holds a node. */
+  private lineOf(node: Node | null): ChildNode | null {
+    while (node && node.parentNode !== this.el) node = node.parentNode;
+    return node as ChildNode | null;
+  }
+
+  /** The menu of the figure's or table's line under the pointer (the host's). */
+  private objectMenu(e: MouseEvent): void {
+    const line = this.lineOf(e.target as Node | null);
+    if (!this.host.objectMenu || !(line instanceof HTMLElement)) return;
+    const kind = line.dataset.table ? 'table' : 'figure';
+    const id = line.dataset[kind];
+    if (!id) return;
+    e.preventDefault();
+    const nth = [...this.el.children].filter((x) => (x as HTMLElement).dataset[kind] === id).indexOf(line);
+    this.host.objectMenu({ x: e.clientX, y: e.clientY }, kind, id, nth, () => this.copyLine(line));
+  }
+
+  /** The figures in copied lines, marked as the project's they are of. */
+  private markFigures(copied: HTMLElement): void {
+    for (const f of copied.querySelectorAll<HTMLElement>('[data-figure]')) { const mark = this.host.figureMark?.(f.dataset.figure!); if (mark) f.dataset.figureMark = mark; }
+  }
+
+  /** A figure's line on the clipboard, from its menu. */
+  private copyLine(line: HTMLElement): void {
+    const text = line.textContent ?? '';
+    const div = document.createElement('div');
+    div.append(line.cloneNode(true));
+    this.markFigures(div);
+    let done = false;
+    const put = (e: ClipboardEvent): void => {
+      if (!e.clipboardData) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.clipboardData.setData('text/plain', text);
+      e.clipboardData.setData('text/html', div.innerHTML);
+      done = true;
+    };
+    document.addEventListener('copy', put, true);
+    try { document.execCommand('copy'); } catch { /* (the host's way, below) */ } finally { document.removeEventListener('copy', put, true); }
+    if (!done) this.host.copyRich?.(text, div.innerHTML);
+  }
+
+  /**
+   * Copied or cut text with figures in it: their lines go with it (the browser leaves a tag out, and
+   * a line's figure). A line copied only in part is its words alone.
+   */
+  private copyFigures(e: ClipboardEvent): void {
+    const sel = getSelection();
+    const r = sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+    if (!r || !e.clipboardData || !this.el.contains(r.commonAncestorContainer)) return;
+    let lines = [...this.el.children].filter((x): x is HTMLElement => x instanceof HTMLElement && r.intersectsNode(x));
+    if (!lines.some((x) => x.dataset.figure)) return;
+    // (a table's or figure's tag is never cut: it is moved by dragging, as KEEP_TAGS says)
+    if (e.type === 'cut' && lines.some((x) => x.classList.contains('si-object-line'))) { e.preventDefault(); this.host.refused?.(KEEP_TAGS); return; }
+    // (a line the selection only touches, as when a triple-click takes the paragraph above it and ends at its start, isn't in it)
+    const touched = (line: HTMLElement): boolean => {
+      const part = document.createRange();
+      part.selectNodeContents(line);
+      if (line.contains(r.startContainer)) part.setStart(r.startContainer, r.startOffset);
+      if (line.contains(r.endContainer)) part.setEnd(r.endContainer, r.endOffset);
+      return part.collapsed || (!part.toString() && !!line.textContent);
+    };
+    lines = lines.filter((x) => !(x.dataset.figure && touched(x)));
+    if (!lines.some((x) => x.dataset.figure)) return;
+    const out = document.createElement('div');
+    for (const line of lines) {
+      const part = document.createRange();
+      part.selectNodeContents(line);
+      if (line.contains(r.startContainer)) part.setStart(r.startContainer, r.startOffset);
+      if (line.contains(r.endContainer)) part.setEnd(r.endContainer, r.endOffset);
+      const copy = line.cloneNode(false) as HTMLElement;
+      copy.append(part.cloneContents());
+      const whole = line.classList.contains('si-object-line') || copy.textContent === line.textContent;
+      if (!whole) { copy.removeAttribute('data-figure'); copy.removeAttribute('data-table'); copy.removeAttribute('data-image'); }
+      out.append(copy);
+    }
+    if (!out.querySelector('[data-figure]')) return;
+    this.markFigures(out);
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', [...out.children].map((x) => x.textContent ?? '').join('\n'));
+    e.clipboardData.setData('text/html', out.innerHTML);
+    if (e.type === 'cut') document.execCommand('delete');
+  }
+
+  /**
+   * Pasted HTML with figures of an SI text in it (copyFigures, copyLine): each goes in the text as a
+   * figure of its own, with a new id; one cut from this text keeps its own, as a figure moved does.
+   * False when it holds none the host knows: pasted as any text is.
+   */
+  private pasteFigures(html: string): boolean {
+    const el = this.el, host = this.host;
+    if (!this.multiline || !host.figureFrom || !host.pasteFigures || !html.includes('data-figure')) return false;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const found: { id: string; where: 'here' | 'other'; caption: string; align?: string }[] = [];
+    // (a figure's card on the page beside the text, which a selection there takes along, is no figure of a text)
+    for (const d of [...doc.body.querySelectorAll<HTMLElement>('[data-figure]:not(.si-figure-card)')]) {
+      const id = d.dataset.figure!;
+      const where = host.figureFrom(id, d.dataset.figureMark);
+      if (!where || d.querySelector('[data-figure]')) continue;
+      let caption = '';
+      if (!d.classList.contains('si-object-line')) {
+        const words = document.createElement('div');
+        words.innerHTML = cleanPastedHtml(d.innerHTML, false, refKeeper(host));
+        caption = writeMarkup(read(words, false));
+      }
+      const p = doc.createElement('p');
+      // (private-use characters no text has: the figure's place among the lines pasted)
+      p.textContent = `\uE0F1${found.length}\uE0F2`;
+      found.push({ id, where, caption, align: d.dataset.align });
+      d.replaceWith(p);
+    }
+    if (!found.length) return false;
+    const sel = getSelection();
+    const r = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) && el.contains(sel.getRangeAt(0).endContainer) ? sel.getRangeAt(0) : null;
+    const kids = [...el.childNodes];
+    const first = r ? this.lineOf(r.startContainer) : null, last = r ? this.lineOf(r.endContainer) : null;
+    // (text typed after everything was deleted can stand in the box with no line of its own: it and the words in
+    // another look beside it, up to a line break or the next line, are one)
+    const bare = (n: Node | undefined): boolean => n instanceof Text || (n instanceof HTMLElement && /^(?:SPAN|B|I|U|S|EM|STRONG|SUB|SUP|A|FONT|STRIKE)$/.test(n.tagName) && !n.classList.contains('si-object'));
+    const reach = (at: number, step: number): number => { let k = at; while (bare(kids[at]) && bare(kids[k + step])) k += step; return k; }; // bounded: one step per node of the box
+    const isTag = (n: Node | null): boolean => n instanceof HTMLElement && n.classList.contains('si-object');
+    if (r && !r.collapsed && kids.some((k) => k instanceof HTMLElement && k.classList.contains('si-object-line') && r.intersectsNode(k))) { host.refused?.(KEEP_TAGS); return true; }
+    const readOf = (nodes: Node[]): Paragraph[] => {
+      const d = document.createElement('div');
+      d.append(...nodes.map((n) => n.cloneNode(true)));
+      return d.childNodes.length && [...d.childNodes].some((n) => !(n instanceof HTMLElement && n.classList.contains('si-gap') && !n.textContent && !n.querySelector('[data-ref]'))) ? read(d) : [];
+    };
+    const blank = (p: Paragraph): boolean => !p.runs.length && !p.figure && !p.table && !p.image;
+    // the caret's line in two, unless it is a figure's or table's own (the paste goes after that)
+    const part = (line: ChildNode | null, start: boolean): Paragraph[] => {
+      if (!r || !line) return [];
+      const x = document.createRange();
+      if (bare(line)) {
+        const at = kids.indexOf(line);
+        x.setStartBefore(kids[reach(at, -1)]);
+        x.setEndAfter(kids[reach(at, 1)]);
+        if (start) x.setEnd(r.startContainer, r.startOffset); else x.setStart(r.endContainer, r.endOffset);
+        const d = document.createElement('div');
+        d.append(x.cloneContents());
+        return readOf([d]).filter((p) => !blank(p));
+      }
+      if (!(line instanceof HTMLElement) || !line.childNodes.length) return [];
+      x.selectNodeContents(line);
+      if (start) x.setEnd(r.startContainer, r.startOffset); else x.setStart(r.endContainer, r.endOffset);
+      const d = line.cloneNode(false) as HTMLElement;
+      d.append(x.cloneContents());
+      return readOf([d]).filter((p) => !blank(p));
+    };
+    let before: Paragraph[], after: Paragraph[], head = false, tail = false;
+    const i = first ? kids.indexOf(first) : -1, j = last ? kids.indexOf(last) : -1;
+    if (i < 0 || j < 0) { before = readOf(kids).filter((p, k, all) => !(blank(p) && k === all.length - 1)); after = []; }
+    else if (isTag(first) || isTag(last)) { before = readOf(kids.slice(0, j + 1)); after = readOf(kids.slice(j + 1)); }
+    else {
+      const left = part(first, true), right = part(last, false);
+      head = left.length > 0; tail = right.length > 0;
+      before = [...readOf(kids.slice(0, reach(i, -1))), ...left];
+      after = [...right, ...readOf(kids.slice(reach(j, 1) + 1))];
+    }
+    // the paste's lines
+    const here = new Set([...before, ...after].flatMap((p) => (p.figure ? [p.figure] : [])));
+    const copies: FigureCopy[] = [];
+    // (a table can't be copied: its tag is no text to paste)
+    for (const t of doc.body.querySelectorAll('.si-object[data-table]')) t.remove();
+    // (a figure in the middle of a line, as another program can hand it back, is a line of its own)
+    const pieces = cleanPastedHtml(doc.body.innerHTML, true, refKeeper(host)).split('<br>').flatMap((x) => (x.includes('\uE0F1') ? x.split(/(\uE0F1\d{1,6}\uE0F2)/).filter((y) => y.trim()) : [x]));
+    const lines = pieces.flatMap((x): Paragraph[] => {
+      const d = document.createElement('div');
+      d.innerHTML = `<div>${x}</div>`;
+      const at = /^\uE0F1(\d{1,6})\uE0F2$/.exec((d.textContent ?? '').trim());
+      const f = at ? found[Number(at[1])] : undefined;
+      if (!f) return readOf([...d.childNodes]);
+      const align = f.align ? { align: f.align } : {};
+      if (f.where === 'here' && !here.has(f.id)) { here.add(f.id); return [{ figure: f.id, ...align, runs: f.caption ? parseMarkup(f.caption)[0].runs : [] }]; }
+      const id = newId('f');
+      copies.push({ from: f.id, id, caption: f.caption });
+      return [{ figure: id, ...align, runs: [] }];
+    });
+    // (words before the first figure go on with the caret's line, and those after the last one with what followed it)
+    if (head && lines[0] && !lines[0].figure) before[before.length - 1].runs.push(...lines.shift()!.runs);
+    if (tail && lines.length && !lines[lines.length - 1].figure) after[0].runs.unshift(...lines.pop()!.runs);
+    this.show(writeMarkup([...before, ...lines, ...after]));
+    this.empty();
+    // (the host saves it: leaving the box doesn't save it again)
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    this.last = this.text;
+    host.pasteFigures(this.last, copies);
+    return true;
+  }
+
   /** Figures' and tables' tags say what they are now (a caption or label changed). */
   refreshObjects(): void {
     if (!this.host.objectTitle) return;
@@ -488,7 +725,17 @@ export class SiRichBox {
     const sel = getSelection();
     const r = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
     if (r && this.el.contains(r.startContainer)) {
-      r.deleteContents();
+      if (selectionHasTag(this.el)) {
+        // (never over a figure's or table's tag, nor inside one: after the lines selected)
+        r.collapse(false);
+        const tag = (r.endContainer instanceof Element ? r.endContainer : r.endContainer.parentElement)?.closest('.si-object-line');
+        if (tag) {
+          const line = document.createElement('div');
+          tag.after(line);
+          r.setStart(line, 0);
+          r.collapse(true);
+        }
+      } else r.deleteContents();
       r.insertNode(node);
       r.setStartAfter(node);
       r.collapse(true);
@@ -534,6 +781,12 @@ export class SiRichBox {
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }
 
+  /** The box is gone for good: nothing of it waits to run. What was typed is saved first (commit()), never here. */
+  dispose(): void {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.spellTimer) { clearTimeout(this.spellTimer); this.spellTimer = null; }
+  }
+
   /** Save what was typed, if it changed. */
   commit(): void {
     // (text that couldn't be read isn't saved over)
@@ -556,6 +809,8 @@ export class SiRichBox {
       items.forEach((b, i) => b.classList.toggle('hot', i === next));
       return;
     }
+    // (the caret moves off the “@”: the menu is for what is typed there)
+    if (this.menu && ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) this.closeMenu();
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'Enter' && !this.multiline) { e.preventDefault(); this.commit(); return; }
     if (!mod) return;
@@ -575,9 +830,12 @@ export class SiRichBox {
     const sel = getSelection();
     const node = sel?.anchorNode;
     if (!sel || !node || node.nodeType !== Node.TEXT_NODE) { this.closeMenu(); return; }
-    const before = (node.textContent ?? '').slice(0, sel.anchorOffset);
+    const end = sel.anchorOffset;
+    const before = (node.textContent ?? '').slice(0, end);
     const m = /@([^\s@]*)$/.exec(before);
     if (!m) { this.closeMenu(); return; }
+    // (the "@…" as it is now: what is chosen takes its place, wherever in it the caret has gone since)
+    const start = end - m[0].length;
     const q = m[1].toLowerCase();
     const hits = list.filter((c) => !q || c.label.toLowerCase().startsWith(q) || c.text.toLowerCase().includes(q)).slice(0, 8);
     if (!hits.length) { this.closeMenu(); return; }
@@ -593,9 +851,10 @@ export class SiRichBox {
       b.querySelector('span')!.textContent = c.text;
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', () => {
+        if (!this.el.contains(node) || (node.textContent ?? '').slice(start, end) !== m[0]) { this.closeMenu(); return; }
         const range = document.createRange();
-        range.setStart(node, sel.anchorOffset - m[0].length);
-        range.setEnd(node, sel.anchorOffset);
+        range.setStart(node, start);
+        range.setEnd(node, end);
         range.deleteContents();
         const chip = document.createElement('span');
         chip.className = 'si-mention';
@@ -615,9 +874,17 @@ export class SiRichBox {
     menu.style.left = `${r.left}px`;
     menu.style.top = `${r.bottom + 4}px`;
     popupHost(this.el).append(menu);
+    // (the caret gone from the "@…", by a click or the arrows: nothing to choose for)
+    const moved = (): void => { if (sel.anchorNode !== node || sel.anchorOffset <= start || sel.anchorOffset > end) this.closeMenu(); };
+    document.addEventListener('selectionchange', moved);
+    this.menuGone = () => document.removeEventListener('selectionchange', moved);
   }
 
+  private menuGone: (() => void) | null = null;
+
   private closeMenu(): void {
+    this.menuGone?.();
+    this.menuGone = null;
     this.menu?.remove();
     this.menu = null;
   }

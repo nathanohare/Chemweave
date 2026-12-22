@@ -8,14 +8,15 @@
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
 import { figureHeld } from '../editor/frames';
-import { atomCharge } from '../label-charge';
+import { atomCharge, MAX_CHARGE } from '../label-charge';
 import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, metalFormula } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { drawnComplex, givenPairs } from './given-pairs';
-import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, digitsCountAtoms, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { labelCharge } from '../label-charge';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
@@ -60,7 +61,8 @@ function chargeOf(text: string): number {
 /** The text split into what is written and the charge after it. */
 export function splitCharge(raw: string): { body: string; charge: number } | null {
   let t = raw.trim().replace(/[−–]/g, '-').replace(/[₀-₉]/g, (c) => SUB[c]);
-  // superscript digits and signs at the end are the charge (SO₄²⁻)
+  // superscript digits and signs at the end are the charge (SO₄²⁻), its sign typed on the line too (SO₄²−)
+  if (/[⁰¹²³⁴⁵⁶⁷⁸⁹][+-]$/.test(t)) t = t.slice(0, -1) + (t.endsWith('+') ? '⁺' : '⁻');
   const before = trimEndChars(t, '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻');
   if (before !== t) {
     const q = chargeOf([...t.slice(before.length)].map((c) => SUP[c]).join(''));
@@ -76,9 +78,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   // (a bracket round the charge only with its closing one; brackets in the formula itself are its own: B(C6F5)4 −)
   m = /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
-  // Fe3+, Cu2+: one element with its charge
+  // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
-  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
+  if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
   // BF4−, NBu4+, N+ (a sign only; digits before it count atoms)
   m = /^(.*?)([+-]+)$/.exec(t);
   if (m && m[1]) { const q = chargeOf(m[2]); return Number.isNaN(q) ? null : { body: unbracket(m[1]), charge: q }; }
@@ -87,7 +89,8 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
 
 const unbracket = (s: string) => (/^\[[^\[\]]+\]$/.test(s) ? s.slice(1, -1) : s);
 
-const netCharge = (g: MiniGraph) => g.atoms.reduce((s, a) => s + a.charge, 0);
+/** A structure read from text or SMILES: the sum of its atoms' charges. */
+export const netCharge = (g: MiniGraph): number => g.atoms.reduce((s, a) => s + a.charge, 0);
 
 /** Entries for an ion or a reagent, with their graphs parsed once. */
 const graphs = new Map<string, MiniGraph>();
@@ -467,6 +470,9 @@ export function speciesFormula(sp: Species): string {
   return groupFormula(sp.graph, 0);
 }
 
+/** A charge as a number with its sign: +1, −2. */
+export const signedCharge = (q: number): string => `${q > 0 ? '+' : '\u2212'}${Math.abs(q)}`;
+
 /** The ion's charge as it would be written after it: "−", "2−", "+". */
 export function chargeSign(q: number): string {
   return (Math.abs(q) > 1 ? String(Math.abs(q)) : '') + (q > 0 ? '+' : '−');
@@ -671,10 +677,17 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
 /**
  * An atom's charge as the molfile writes it: its own, or the one its label writes (NMe3+); for a
  * contracted label, the charges its group holds (BF4− as [B-](F)(F)(F)F, as Contract Label keeps
- * them) with any charge of the atom's own on top.
+ * them) with any charge of the atom's own on top; for an abbreviation whose structure has a charge
+ * its text doesn't show (one of the person's own, Tp⁻), that structure's.
  */
 export function ionCharge(a: Atom): number {
-  if (!a.group || !a.label) return atomCharge(a);
+  if (!a.label) return atomCharge(a);
+  if (!a.group) {
+    const g = atomCharge(a) ? null : labelGraph(a.label);
+    const q = g ? netCharge(g) : atomCharge(a);
+    // (a number typed too large to be a charge, O100−, is none, as labelCharge says)
+    return Math.abs(q) > MAX_CHARGE ? 0 : q;
+  }
   return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
 }
 
@@ -760,4 +773,15 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
     out.push({ role: w.role, atoms: it.atoms, ...(cap ? { cap } : {}), species });
   }
   return out;
+}
+
+/**
+ * A label with no bonds that is an ion of two or more charges and several atoms, SO4 with its 2− typed (SO4--) or beside
+ * it (`charge`): its atoms with a charge on each of two oxygens, as the same text in a text box reads. Null for any other label.
+ */
+export function loneIon(label: string, charge: number): MiniGraph | null {
+  const q = charge || labelCharge(label);
+  if (Math.abs(q) < 2 || Math.abs(q) > 4 || (charge && labelCharge(label))) return null;
+  const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
+  return ion && !ion.expected && ion.charge === q && ion.graph.atoms.length > 1 && !ion.graph.atoms.some((m) => m.dummy) ? ion.graph : null;
 }

@@ -22,6 +22,10 @@ const txt = (x: number, y: number, s: string, size = 8, weight = 600) =>
   `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" font-family="system-ui, sans-serif" fill="currentColor" stroke="none" text-anchor="middle">${s}</text>`;
 
 export const COMMAND_ICONS: Record<string, string> = {
+  // ---- the Draw tab (the same tools as in the toolboxes)
+  'draw-select': ICONS.select, 'draw-lasso': ICONS.lasso, 'ink-pen': ICONS['ink-pen'], 'ink-highlighter': ICONS['ink-highlighter'], 'ink-convert': ICONS['ink-convert'], 'ink-eraser': ICONS['ink-eraser'],
+  'toolbox-ink': svg('<rect x="2.5" y="13" width="19" height="8" rx="2"/><path d="M6 17h.01M10 17h.01M14 17h4"/><path d="M9 9l.6-2.4 4.6-4.6 1.8 1.8-4.6 4.6z"/>'),
+  'pen-draws-ink': svg('<path d="M9 17l.8-3.2 8-8a1.3 1.3 0 0 1 1.9 0l.5.5a1.3 1.3 0 0 1 0 1.9l-8 8z"/><path d="M7 21a8 8 0 0 1-3-13M4 4v4h4"/>'),
   // ---- the Canvas ribbon (drawn for this app)
   'smart-scheme': svg('<rect x="2" y="8" width="6" height="8" stroke-dasharray="2 1.6"/><rect x="16" y="8" width="6" height="8" stroke-dasharray="2 1.6"/><path d="M9.5 12h5"/><path d="M13 10l2 2-2 2"/>'),
   'convert-smart-scheme': svg('<rect x="2.5" y="8.5" width="5" height="7" stroke-dasharray="2 1.6"/><rect x="16.5" y="8.5" width="5" height="7" stroke-dasharray="2 1.6"/><path d="M9 12h6M13 10l2 2-2 2"/><path d="M19 2.5l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z" fill="currentColor" stroke="none"/>'),

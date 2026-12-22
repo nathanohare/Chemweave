@@ -3,13 +3,14 @@
 // style) and, as a second choice, for ordinary text as it is typed.
 
 import { elementNumber } from './elements';
-import { trimEndWhere } from '../text/space-runs';
 
 /** How many groups an atom written before R groups carries besides its bond to the structure (N and P may carry three: an amine or phosphine on a metal, or an onium ion). */
 const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, As: 3, B: 2, Al: 2, Ga: 2, O: 1, S: 1, Se: 1 };
 
 /** Text ending in a carbonyl, thiocarbonyl or sulfonyl written as a formula: CO, CS, C(O), C(=O), SO2, SO₂, S(O)2. */
 const AFTER_ACYL = /(?:C[OS]|C\(=?[OS]\)|S(?:O[2₂]|\(=?O\)[2₂]))$/;
+/** The most characters AFTER_ACYL matches (S(=O)₂): only that much of the text before is tested. */
+const ACYL_LONGEST = 6;
 
 /** Groups written as letters before an atom that carries R groups (ArNHR2, PhPR2): each is one group on it. */
 // (and the protecting and other groups written as names (labels.ts NICKNAMES): BocNHR2 is Boc, H and R² on N)
@@ -36,7 +37,11 @@ export function rNumberDigits(text: string): number[] {
   for (const m of text.matchAll(/R(\d+)(?![\d.])/g)) {
     const at = m.index!;
     // the letters just before the R: none (R1, CO2R1, N(R1)2), or the atoms it hangs on (OR1, NR2, CHR2)
-    const letters = text.slice(trimEndWhere(text.slice(0, at), (c) => /[A-Za-z]/.test(c)).length, at);
+    // (walked back by hand: an end-anchored pattern on everything before the R was tried from each
+    // character of it, quadratic in a long run of R1R1R1...)
+    let from = at;
+    while (from > 0 && /[A-Za-z]/.test(text[from - 1])) from--;
+    const letters = text.slice(from, at);
     if (letters) {
       // (a group written before the atom, ArNHR2, PhNHR2, HetNHR2, is a group, not argon: Ar, Het,
       // Ph, Me and the like take one of that atom's places)
@@ -44,7 +49,8 @@ export function rNumberDigits(text: string): number[] {
       if (!toks || toks.join('') !== letters) continue;
       let lead = 0;
       while (lead < toks.length && GROUPS.has(toks[lead])) lead++;
-      const atoms = toks.slice(lead);
+      // (deuterium and tritium are hydrogens: ND in NDR2 as NH in NHR2)
+      const atoms = toks.slice(lead).map((a) => (a === 'D' || a === 'T' ? 'H' : a));
       // (a word, not atoms: left alone; a group alone before R, AcR1 or PhR1, is R¹: the group has
       // no room for R groups to count)
       if (atoms.some((a) => elementNumber(a) === undefined && !GROUPS.has(a))) continue;
@@ -68,7 +74,7 @@ export function rNumberDigits(text: string): number[] {
       // (the N of an amide or sulfonamide, written right after its C=O, C=S or SO2 (CONHR2, CSNHR2,
       // C(O)NHR2, SO2NHR2), is bonded to it: room for two groups, not the three of an amine on a
       // metal or an onium; an N or P after a metal or an O (AuPR3, CuNR3, OPR3) keeps its three)
-      const amide = heavy === 'N' && AFTER_ACYL.test(text.slice(0, at - letters.length) + atoms.slice(0, k).join(''));
+      const amide = heavy === 'N' && AFTER_ACYL.test(text.slice(Math.max(0, from - ACYL_LONGEST), from) + atoms.slice(0, k).join(''));
       const room = heavy === undefined ? 0 : amide ? 2 : R_ROOM[heavy] ?? 0;
       // (groups written just before an N, P or As, with nothing else between: ArNHR2 is Ar, H and
       // R² on N. Their room of three counts an onium's or a metal's fourth bond, which the group

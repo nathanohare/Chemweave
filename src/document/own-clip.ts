@@ -20,7 +20,9 @@ export interface OwnCopy { runs: TextRun[]; paras: ParaStyle[]; objects: Record<
   /** Copied in a header or footer, a note or a text box (not the document's text or a table cell): pasted into a box of the same kind, its figures and fields come back with it. */
   box?: OwnBox;
   /** The text each field showed where it was copied (this window's copy only): a field the box it is pasted into can't hold goes in as that text. */
-  shown?: Record<number, string> }
+  shown?: Record<number, string>;
+  /** Its figures and fields in text the markup view left out when it was copied (a tracked deletion in No Markup): what a paste leaves out is not said of them. */
+  hidden?: number[] }
 
 /** The kinds of box typed into apart from the document's text: a header or footer, a note, a text box. */
 export type OwnBox = 'hf' | 'note' | 'textbox';
@@ -28,7 +30,7 @@ export type OwnBox = 'hf' | 'note' | 'textbox';
 /** The most figures and fields, and references, a copy may bring. */
 const MAX_OBJECTS = 10_000, MAX_REFS = 10_000;
 /** The longest text setting kept, and the longest picture or embedded file (as a data URL). */
-const MAX_STR = 100_000, MAX_DATA = 50_000_000;
+const MAX_STR = 100_000, MAX_DATA = 50_000_000, MAX_INK = 2_000_000;
 /** Places and lengths, in points: far beyond any page. */
 const FAR = 1e6;
 
@@ -50,6 +52,8 @@ const int = (lo: number, hi: number): Spec => ({ int: [lo, hi] });
 const oneOf = (...of: string[]): Spec => ({ oneOf: of });
 const list = (of: Spec, max = 10_000): Spec => ({ list: of, max });
 const obj = (o: Record<string, Spec>, ...need: string[]): Spec => ({ obj: o, need });
+/** A shape's id; a long line of ink's holds all its points. */
+const geoId: Spec = { make: (v) => (typeof v === 'string' && (v.length <= MAX_STR || (v.length <= MAX_INK && /^ink:[\d.]+:[\d,]*$/.test(v))) ? v : undefined) };
 const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(hi, Math.max(lo, v));
 
 /** `v` rebuilt by `s`: undefined when it isn't of its kind. */
@@ -130,7 +134,7 @@ const drawing = obj({
   frame: box, rot: num(-360, 360), flipH: 'bool', flipV: 'bool', fromPicture,
 }, 'kind', 'contents');
 const textbox = obj({
-  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: 'str',
+  kind: oneOf('textbox'), runs, paras, w: num(1), h: num(1), fill: 'str', look: figureLook, wfill: 'str', geo: geoId, clear: num(0, 1),
   // (a text box floats: one whose place doesn't read goes at the left of the paragraph it is pasted into)
   float: { make: (v) => rebuild(v, float) ?? { wrap: 'square', x: 0, y: 0 } },
 }, 'kind', 'runs', 'w', 'float');
@@ -140,14 +144,14 @@ const line = obj({ style: oneOf('none', 'single', 'double', 'dotted', 'dashed'),
 const margins = obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }, 'top', 'bottom', 'left', 'right');
 const justify = oneOf('left', 'center', 'right', 'justify');
 const cell = obj({
-  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', valign: oneOf('center', 'bottom'),
+  runs, paras, align: justify, span: int(1, 1000), rowSpan: int(1, 10_000), fill: 'str', noFill: 'bool', valign: oneOf('center', 'bottom'),
   fig: size, borders: obj({ top: line, bottom: line, left: line, right: line }),
   pad: obj({ top: num(0), bottom: num(0), left: num(0), right: num(0) }),
 }, 'runs');
 const tableData = obj({
   cols: list(num(0), 1000), rows: list(list(cell, 1000)), head: int(0, 10_000), lines: oneOf('acs', 'grid', 'none'), lineW: num(0, 100),
   edges: list(list(obj({ left: num(), top: num(), bottom: num(), right: num() }, 'left', 'top', 'bottom', 'right'), 1000)), edgesKey: 'str',
-  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str',
+  align: list(justify, 1000), size: num(0.5, 4000), title: runs, notes: runs, style: 'str', styleColor: 'str',
   look: obj({ header: 'bool', total: 'bool', bandRows: 'bool', firstCol: 'bool', lastCol: 'bool', bandCols: 'bool' }),
   pad: margins, rowH: list({ orNull: obj({ h: num(0), exact: 'bool' }, 'h') }), noRepeat: 'bool',
   width: { make: (v) => (v === 'auto' ? v : rebuild(v, obj({ pct: num(0, 1000) }, 'pct'))) }, indent: num(), autofit: 'bool',
@@ -236,5 +240,5 @@ export function checkedOwn(v: unknown): OwnCopy | null {
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
-  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
+  return { ...text, objects, ...(references.length ? { references } : {}), ...(typeof v.from === 'string' ? { from: v.from } : {}), ...(Array.isArray(v.hidden) ? { hidden: v.hidden.slice(0, MAX_OBJECTS).filter((x): x is number => Number.isSafeInteger(x)) } : {}), ...(v.box === 'hf' || v.box === 'note' || v.box === 'textbox' ? { box: v.box } : {}) };
 }

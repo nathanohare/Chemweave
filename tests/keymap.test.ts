@@ -9,8 +9,7 @@ import { parseAnalysisPrefs } from '../src/chem/analysis-prefs';
 import { describe, it, expect } from 'vitest';
 import {
   chordOf, displayChord, parseAction, Keymap, DEFAULT_KEYS, CONTEXTS, validAction, actionName, actionsFor,
-  registerToolNames, KeyPress,
-} from '../src/editor/keymap';
+  registerToolNames, KeyPress, setLayout } from '../src/editor/keymap';
 import { parseSettings, settingsText, DEFAULT_SETTINGS } from '../src/settings';
 import { stepUiScale } from '../src/ui/ui-scale';
 
@@ -64,6 +63,164 @@ describe('naming key presses', () => {
     expect(chordOf(press('m', { code: 'KeyM', ctrlKey: true, altKey: true, getModifierState: altGr }))).toBe('Ctrl+Alt+M');
     // German AltGr+0 is }: still typing
     expect(chordOf(press('}', { code: 'Digit0', ctrlKey: true, altKey: true, getModifierState: altGr }))).toBe('}');
+  });
+
+  // The layouts below are the standard Windows ones (Microsoft's keyboard layout charts): what each key types on its own.
+  const ctrl = (key: string, code: string, more: Partial<KeyPress> = {}) => chordOf(press(key, { code, ctrlKey: true, ...more }));
+  it('reads the punctuation a key types on German, French and other keyboards', () => {
+    const does = (chord: string | null, ctx: 'command' | 'sheet' | 'text' = 'command') => DEFAULT_KEYS[ctx][chord ?? '']?.replace(/^(command|text) /, '');
+    // German (and Swiss, Italian, Spanish): - on the US / key, + on the US ] key
+    expect(ctrl('-', 'Slash')).toBe('Ctrl+-');
+    expect(ctrl('+', 'BracketRight')).toBe('Ctrl++');
+    expect(does(ctrl('-', 'Slash'))).toBe('zoom-out');
+    expect(does(ctrl('-', 'Slash'), 'sheet')).toBe('delete-cells');
+    expect(does(ctrl('+', 'BracketRight'))).toBe('zoom-in');
+    expect(does(ctrl('+', 'BracketRight'), 'text')).toBe('sup');
+    expect(ctrl('-', 'Slash', { ctrlKey: false, metaKey: true })).toBe('Ctrl+-');
+    // French: - on the 6 key, a comma on the US M key
+    expect(ctrl('-', 'Digit6')).toBe('Ctrl+-');
+    expect(does(ctrl(',', 'KeyM'))).toBe('preferences');
+    expect(ctrl('=', 'Equal')).toBe('Ctrl+=');
+    // Swedish: + on the US - key; Turkish Q: - on the US = key; Belgian: = on the US / key
+    expect(ctrl('+', 'Minus')).toBe('Ctrl++');
+    expect(ctrl('-', 'Equal')).toBe('Ctrl+-');
+    expect(ctrl('=', 'Slash')).toBe('Ctrl+=');
+    // Dvorak: / [ ] on other keys, and a comma on the US W key (which closed the tab)
+    expect(ctrl('/', 'BracketLeft')).toBe('Ctrl+/');
+    expect(ctrl('[', 'Minus')).toBe('Ctrl+[');
+    expect(ctrl(',', 'KeyW')).toBe('Ctrl+,');
+  });
+
+  it('on a layout for another alphabet, a letter or digit key keeps its US letter or digit', () => {
+    const table = (letters: string) => new Map([...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((l, i) => [`Key${l}`, letters[i]] as const));
+    const presses = () => {
+      // Hebrew types / on Q, Bulgarian (BDS) a comma on Q, Thai Kedmanee - on 3
+      expect(ctrl('/', 'KeyQ')).toBe('Ctrl+Q');
+      expect(ctrl(',', 'KeyQ')).toBe('Ctrl+Q');
+      expect(ctrl('-', 'Digit3')).toBe('Ctrl+3');
+      expect(DEFAULT_KEYS.sheet[ctrl('-', 'Digit3')!]).toBe('command cell-italic');
+      // French and Dvorak, as before
+      expect(ctrl(',', 'KeyM')).toBe('Ctrl+,');
+      expect(ctrl(',', 'KeyW')).toBe('Ctrl+,');
+      expect(ctrl('-', 'Digit6')).toBe('Ctrl+-');
+    };
+    try {
+      // the browser doesn't say which layout it is; it gives another installed one (US); it gives this one (Hebrew)
+      presses();
+      setLayout(table('abcdefghijklmnopqrstuvwxyz'));
+      presses();
+      setLayout(table('שנבגקכעיןחלךצמםפ/רדאוה\'סטז'));
+      presses();
+      // one for Latin letters with a comma on G (BÉPO): the comma counts
+      expect(ctrl(',', 'KeyG')).toBe('Ctrl+G');
+      setLayout(new Map([...table('abcdefghijklmnopqrstuvwxyz'), ['KeyG', ',']]));
+      expect(ctrl(',', 'KeyG')).toBe('Ctrl+,');
+    } finally { setLayout(null); }
+  });
+
+  it('a shortcut the person set under the key\'s old name still works, until they set one under the new', () => {
+    const minus = press('-', { code: 'Slash', ctrlKey: true });
+    const plus = press('+', { code: 'BracketRight', ctrlKey: true });
+    const km = new Keymap({ command: { 'Ctrl+/': 'command save' }, document: { 'Ctrl+]': 'command word-count' } });
+    expect(km.lookup('command', chordOf(minus)!, minus)).toBe('command save');
+    expect(km.lookup('document', chordOf(plus)!, plus)).toBe('command word-count');
+    // (other places keep the key's own command, and so does a US keyboard)
+    expect(km.lookup('sheet', chordOf(minus)!, minus)).toBe('command delete-cells');
+    expect(km.lookup('command', 'Ctrl+-', press('-', { code: 'Minus', ctrlKey: true }))).toBe('command zoom-out');
+    km.bind('command', 'Ctrl+-', 'command print');
+    expect(km.lookup('command', chordOf(minus)!, minus)).toBe('command print');
+    // the French comma key was Ctrl+M: M is on another key there, and keeps its shortcut to itself
+    const french = new Keymap({ command: { 'Ctrl+M': 'command save' } });
+    const comma = press(',', { code: 'KeyM', ctrlKey: true });
+    expect(french.lookup('command', chordOf(comma)!, comma)).toBe('command preferences');
+  });
+
+  it('recording a key for its default command wins over a shortcut set under the key\'s old name', () => {
+    const minus = press('-', { code: 'Slash', ctrlKey: true });
+    const km = new Keymap({ command: { 'Ctrl+/': 'command save' } });
+    // (told that Save lost the key)
+    expect(km.bind('command', 'Ctrl+-', 'command zoom-out', minus)).toBe('command save');
+    expect(km.lookup('command', 'Ctrl+-', minus)).toBe('command zoom-out');
+    // kept in the settings file; the key still shows as its default
+    const again = new Keymap(km.overrides());
+    expect(again.lookup('command', 'Ctrl+-', minus)).toBe('command zoom-out');
+    expect(again.isDefault('command', 'Ctrl+-')).toBe(true);
+    expect(again.actionIsDefault('command', 'command zoom-out')).toBe(true);
+    // Save's own shortcut stays on the key named / (the number pad's)
+    expect(again.lookup('command', 'Ctrl+/', press('/', { code: 'NumpadDivide', ctrlKey: true }))).toBe('command save');
+    // with no such shortcut, a default is not written down
+    const plain = new Keymap({ command: { 'Ctrl+-': 'command print' } });
+    plain.bind('command', 'Ctrl+-', 'command zoom-out', minus);
+    expect(plain.overrides()).toEqual({});
+  });
+
+  it('on a right-to-left layout the bracket keys, which sit swapped, keep their US places', () => {
+    // Israeli standard SI-1452: ] left of [ (X Keyboard Configuration Database, freedesktop.org,
+    // symbols/il, keys AD11 and AD12); Japanese (symbols/jp): [ on AD12, the US ] key
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => [`Key${l}`, l.toLowerCase()] as const);
+    try {
+      // Chrome gives the map of the next layout that has Latin letters (US here)
+      setLayout(new Map([...letters, ['BracketLeft', '['], ['BracketRight', ']']]));
+      expect(ctrl(']', 'BracketLeft')).toBe('Ctrl+[');
+      expect(ctrl('[', 'BracketRight')).toBe('Ctrl+]');
+      // US
+      expect(ctrl('[', 'BracketLeft')).toBe('Ctrl+[');
+      expect(ctrl(']', 'BracketRight')).toBe('Ctrl+]');
+      // the map of the Hebrew layout itself
+      setLayout(new Map([['KeyA', 'ש'], ['BracketLeft', ']'], ['BracketRight', '[']]));
+      expect(ctrl(']', 'BracketLeft')).toBe('Ctrl+[');
+      setLayout(new Map([...letters, ['BracketLeft', '@'], ['BracketRight', '['], ['Backslash', ']']]));
+      expect(ctrl('[', 'BracketRight')).toBe('Ctrl+[');
+      expect(ctrl(']', 'Backslash')).toBe('Ctrl+]');
+    } finally { setLayout(null); }
+    expect(ctrl('[', 'BracketLeft')).toBe('Ctrl+[');
+    expect(ctrl(']', 'BracketRight')).toBe('Ctrl+]');
+  });
+
+  it('text in a document grows and shrinks from every keyboard', () => {
+    const does = (chord: string | null) => DEFAULT_KEYS.document[chord ?? '']?.replace('command ', '');
+    // US: Shift with . and ,; German: the same keys, and the < > key beside Shift
+    expect(does(ctrl('>', 'Period', { shiftKey: true }))).toBe('font-bigger');
+    expect(does(ctrl('<', 'Comma', { shiftKey: true }))).toBe('font-smaller');
+    expect(does(ctrl(':', 'Period', { shiftKey: true }))).toBe('font-bigger');
+    expect(does(ctrl(';', 'Comma', { shiftKey: true }))).toBe('font-smaller');
+    expect(does(ctrl('>', 'IntlBackslash', { shiftKey: true }))).toBe('font-bigger');
+    expect(does(ctrl('<', 'IntlBackslash'))).toBe('font-smaller');
+    expect(does(ctrl(']', 'BracketRight'))).toBe('font-bigger');
+  });
+
+  it('still reads the physical key where the typed mark would mislead', () => {
+    // French and Czech digit keys type letters and marks: they are the digits' shortcuts
+    expect(ctrl('à', 'Digit0')).toBe('Ctrl+0');
+    expect(ctrl('&', 'Digit1')).toBe('Ctrl+1');
+    expect(ctrl('+', 'Digit1')).toBe('Ctrl+1');
+    // the number pad's decimal key types a comma in German: not Ctrl+, (Settings)
+    expect(ctrl(',', 'NumpadDecimal')).toBe('Ctrl+.');
+    // Option+5 types [ on a German Mac
+    expect(chordOf(press('[', { code: 'Digit5', altKey: true }))).toBe('Alt+5');
+    expect(chordOf(press('–', { code: 'Slash', altKey: true }))).toBe('Alt+/');
+    // with Shift the physical key is read, as before
+    expect(ctrl('*', 'BracketRight', { shiftKey: true })).toBe('Ctrl+Shift+]');
+    expect(ctrl('=', 'Digit0', { shiftKey: true })).toBe('Ctrl+Shift+0');
+    expect(ctrl('_', 'Slash', { shiftKey: true })).toBe('Ctrl+Shift+/');
+    expect(ctrl('+', 'Equal', { shiftKey: true })).toBe('Ctrl+Shift+=');
+  });
+
+  it('names every US punctuation key with Ctrl and Alt as before', () => {
+    const us: [string, string, string][] = [
+      ['Equal', '=', '+'], ['Minus', '-', '_'], ['BracketLeft', '[', '{'], ['BracketRight', ']', '}'], ['Semicolon', ';', ':'], ['Quote', "'", '"'],
+      ['Comma', ',', '<'], ['Period', '.', '>'], ['Slash', '/', '?'], ['Backslash', '\\', '|'], ['Backquote', '`', '~'],
+    ];
+    for (const [code, plain, shifted] of us) {
+      expect(ctrl(plain, code)).toBe(`Ctrl+${plain}`);
+      expect(ctrl(shifted, code, { shiftKey: true })).toBe(`Ctrl+Shift+${plain}`);
+      expect(chordOf(press(plain, { code, altKey: true }))).toBe(`Alt+${plain}`);
+      expect(ctrl(shifted, code, { altKey: true, shiftKey: true })).toBe(`Ctrl+Alt+Shift+${plain}`);
+    }
+    [...')!@#$%^&*('].forEach((c, d) => {
+      expect(ctrl(String(d), `Digit${d}`)).toBe(`Ctrl+${d}`);
+      expect(ctrl(c, `Digit${d}`, { shiftKey: true })).toBe(`Ctrl+Shift+${d}`);
+    });
   });
 
   it('ignores a modifier pressed on its own', () => {
@@ -234,7 +391,7 @@ describe('the settings file', () => {
       hotkeys: { command: { 'Ctrl+M': 'command zoom-in' } }, keepHotspotOnBond: false, stickyHotspot: true, fixedLength: true, fixedAngles: false, snapAngleStep: 10 as const, devTools: true, showRoles: false, showAllRoles: true,
       chemTyping: false, autoChemRules: { formula: true, solvent: true, nucleus: false }, stereoItalic: false, boldNumbers: true, autoLinks: false, linkCtrlClick: false, spellCheck: true, chemCheck: false, chemCheckRules: { formula: true, solvent: false, nucleus: true, unit: true, range: true }, exportDpi: 600 as const, exportBackground: 'white' as const, replacements: [['oC', '°C'], ['rxn', 'reaction']] as [string, string][], dictionary: ['Fooxane'],
       modeColours: { style: 'off' as const, drawing: '#3366cc', slides: '#00aa00', sheet: '#1e8a50', document: '#2647a8', design: '#7b3fbf', si: '#aa3366' },
-      nicknames: { Qq: 'CC' }, templates: [], splitWidth: 0.6, slidePaneWidth: 300, notesHeight: 150, slideNotes: false, scrollBars: false, titleBar: 'system' as const, ribbonCollapsed: true, ribbonAutoFold: true, tabsInMenu: false, menusInFile: false, uiScale: 1.25, page: { w: 523, h: 770, grow: false, name: 'a4', across: 2, down: 3 }, welcomed: true, welcomeOff: true, textBar: 'floating' as const, groupTips: false, toolTips: false, toolCells: 'both' as const, canvasRibbon: 'simple' as const, touchMode: 'on' as const, penSketch: true, citeStyle: 'rsc', citeOptions: { lastAuthor: 'none', etAlOver: 5 }, methylStyle: 'Me' as const, axialStyle: 'PM' as const, circledCharges: true, ionCharges: true, saltGroups: true, groupClick: 'item' as const, groupOutline: false, rerouteArrows: false, arrowProducts: false, arrowStartGap: 1.5, arrowEndGap: null, superscriptR: false, superscriptRText: true, unflaggedWedges: 'absolute' as const, alkylLook: 'raised' as const, warnLook: 'corners' as const, bondEnds: 0.5, mapLook: 'custom' as const, mapBox: { fill: '', pattern: 'cross' as const, patternColor: '#112233', border: '#445566', borderWidth: 1.2, text: '#778899', bold: true, shadow: true, rounded: false }, depthShade: { on: true, near: '#000000', far: '#aaaaaa', curve: 'eased' as const, thin: true, thinTo: 0.5 }, linkLook: 'keep' as const, slideTemplate: 'harbor', slideThemes: [{ id: 'mine-1', name: 'Group', group: 'Mine' as const, background: '#fafafa', titleFont: 'Inter', bodyFont: 'Lato', titleColor: '#112233', textColor: '#223344', footerColor: '#778899', accent: '#aa0000', accent2: '#00aa00', decor: 'frame' as const, titleBold: false, titleSlide: { background: '#000000', titleColor: '#ffffff', textColor: '#eeeeee' } }], askWholeDrawing: false,
+      nicknames: { Qq: 'CC' }, templates: [], splitWidth: 0.6, slidePaneWidth: 300, notesHeight: 150, slideNotes: false, scrollBars: false, titleBar: 'system' as const, ribbonCollapsed: true, ribbonAutoFold: true, tabsInMenu: false, menusInFile: false, uiScale: 1.25, page: { w: 523, h: 770, grow: false, name: 'a4', across: 2, down: 3 }, welcomed: true, welcomeOff: true, textBar: 'floating' as const, groupTips: false, toolTips: false, toolCells: 'both' as const, canvasRibbon: 'simple' as const, touchMode: 'on' as const, penInk: true, inkLooks: { pen: { color: '#e53935', width: 3, transparency: 0.25 }, highlighter: { color: '#8bc34a', width: 20, transparency: 0.4 } }, inkSnap: true, citeStyle: 'rsc', citeOptions: { lastAuthor: 'none', etAlOver: 5 }, methylStyle: 'Me' as const, axialStyle: 'PM' as const, circledCharges: true, chargesClear: true, chargesOutside: true, ionCharges: true, saltGroups: true, groupClick: 'item' as const, groupOutline: false, rerouteArrows: false, arrowProducts: false, arrowStartGap: 1.5, arrowEndGap: null, superscriptR: false, superscriptRText: true, unflaggedWedges: 'absolute' as const, alkylLook: 'raised' as const, warnLook: 'corners' as const, bondEnds: 0.5, mapLook: 'custom' as const, mapBox: { fill: '', pattern: 'cross' as const, patternColor: '#112233', border: '#445566', borderWidth: 1.2, text: '#778899', bold: true, shadow: true, rounded: false }, depthShade: { on: true, near: '#000000', far: '#aaaaaa', curve: 'eased' as const, thin: true, thinTo: 0.5 }, linkLook: 'keep' as const, slideTemplate: 'harbor', slideThemes: [{ id: 'mine-1', name: 'Group', group: 'Mine' as const, background: '#fafafa', titleFont: 'Inter', bodyFont: 'Lato', titleColor: '#112233', textColor: '#223344', footerColor: '#778899', accent: '#aa0000', accent2: '#00aa00', decor: 'frame' as const, titleBold: false, titleSlide: { background: '#000000', titleColor: '#ffffff', textColor: '#eeeeee' } }], askWholeDrawing: false,
       palettes: [{ name: 'Group colours', colors: ['#1f5fbf', '#e69f00'] }],
       toolboxes: { ...defaultToolboxes(), locked: false, custom: ['tool:chain', 'cmd:clean-up'] },
       ribbons: { slides: { tabs: ['insert', 'home'], hiddenGroups: ['g:clipboard'], own: { abc: { title: 'Mine', items: ['cmd:clean-up'] } } } },

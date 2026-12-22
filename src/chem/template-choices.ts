@@ -11,7 +11,7 @@
 // same ring count as one: an atom's double bonds are counted, not where they go.
 
 import type { Doc } from '../model';
-import { type Template, type Placement, templatePoints, rematch, placedHDot, templateEnhStereo } from './templates';
+import { type Template, type Placement, templatePoints, placedOrders, placedHDot, templateEnhStereo } from './templates';
 import { atomAt, MERGE_FRACTION } from './chemgeom';
 import { elementNumber } from './elements';
 
@@ -98,11 +98,20 @@ export function drawnSignature(t: Template, pl: Placement): string {
   // &2 turned round is another drawing when it groups other centres together; read as placing reads
   // it, so a hand-edited settings file's odd value is no mark here either)
   const es = t.atoms.map((a) => templateEnhStereo(a[5]));
+  // (each AND or OR group's places gathered once, not once for each of its atoms: a template with
+  // many marked centres is read in time proportional to its atoms)
+  const places = new Map<string, string[]>();
+  es.forEach((e, k) => {
+    if (!e || e.type === 'abs') return;
+    const key = `${e.type}|${e.group ?? 1}`;
+    const l = places.get(key);
+    if (l) l.push(at[k]); else places.set(key, [at[k]]);
+  });
+  const groupText = new Map([...places].map(([key, l]) => [key, l.sort().join(';')]));
   const group = (i: number) => {
     const e = es[i];
     if (!e || e.type === 'abs') return e?.type ?? '';
-    const g = e.group ?? 1;
-    return `${e.type}[${es.flatMap((f, k) => (f && f.type === e.type && (f.group ?? 1) === g ? [at[k]] : [])).sort().join(';')}]`;
+    return `${e.type}[${groupText.get(`${e.type}|${e.group ?? 1}`)}]`;
   };
   const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${group(i)},${t.atoms[i][4] ? grpOf(t.atoms[i][5]) : ''}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a
@@ -159,18 +168,14 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike, ok?: (at
       if (b && drawn.has(b.a1) && drawn.has(b.a2)) edges.set(key(b.a1, b.a2), [b.a1, b.a2, b.order]);
     }
   }
-  // the template's bonds, double bonds moved as placeTemplate moves them next to drawn ones
-  const hasDouble = (id: number) => (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
-  const satisfied = (i: number) => land[i] !== null && hasDouble(land[i]!);
-  const doubles = t.atoms.some((_, i) => satisfied(i)) ? rematch(t, satisfied) : null;
+  // the template's bonds, with the orders placeTemplate gives them
+  const orders = placedOrders(doc, t, land);
   let added = land.some((id) => id === null);
-  t.bonds.forEach(([i, j, order, display], k) => {
+  t.bonds.forEach(([i, j], k) => {
     const a = ids[i], b = ids[j];
-    if (a === b || edges.has(key(a, b))) return;
-    let o = order;
-    if (doubles && (o === 1 || o === 2) && !display) o = doubles.has(k) ? 2 : 1;
-    else if (o === 2 && (satisfied(i) || satisfied(j))) o = 1;
-    edges.set(key(a, b), [a, b, o]);
+    if (a === b || edges.get(key(a, b))?.[2] === orders[k]) return;
+    // (a drawn bond the template makes double is a change too)
+    edges.set(key(a, b), [a, b, orders[k]]);
     added = true;
   });
   if (c.bondFrom !== undefined && !edges.has(key(c.bondFrom, ids[t.attach]))) {

@@ -35,7 +35,7 @@ export interface SiManuscriptHost {
 }
 
 const STATUS_TEXT: Record<string, string> = { [PROBLEM]: '⚠ Check', [NOTE]: 'ℹ Note', [OK]: '✓ Agrees', [DISMISSED]: 'Dismissed' };
-const KIND_OF: Record<string, string> = { '.pdf': 'PDF', '.docx': 'Word', '.cdxml': 'ChemDraw', '.cdx': 'ChemDraw (.cdx)', '.doc': 'Word (.doc)' };
+const KIND_OF: Record<string, string> = { '.pdf': 'PDF', '.docx': 'Word', '.cdxml': 'ChemDraw', '.cdx': 'ChemDraw', '.doc': 'Word (.doc)' };
 export const MS_EXTS = [...MANUSCRIPT_EXTENSIONS, ...CHEMDRAW_EXTENSIONS].map((x) => x.slice(1));
 const extOf = (name: string): string => (/\.[^.]+$/.exec(name)?.[0] ?? '').toLowerCase();
 
@@ -75,9 +75,9 @@ export class SiManuscriptPage {
 
   constructor(private host: SiManuscriptHost, private state: ManuscriptState) {
     const h = el('h2', 'si-title', 'Manuscript Check');
-    addInfo(h, 'Add the manuscript (PDF, Word, or a Chemweave document) and its ChemDraw files (.cdxml): they are compared with the SI compound by compound: IDs, structures, yields, ee/er, dr, names and the conditions in footnotes. The files stay in the project’s “manuscript” folder and are never printed; nothing is sent anywhere. Double-click a result to open the compound at that field; Dismiss hides one that doesn’t apply (it comes back if the values change).');
+    addInfo(h, 'Add the manuscript (PDF, Word, or a Chemweave document) and its ChemDraw files (.cdxml or .cdx): they are compared with the SI compound by compound: IDs, structures, yields, ee/er, dr, names and the conditions in footnotes. The files stay in the project’s “manuscript” folder and are never printed; nothing is sent anywhere. Double-click a result to open the compound at that field; Dismiss hides one that doesn’t apply (it comes back if the values change).');
     const filesHead = el('h3', 'si-sub', 'Files');
-    addInfo(filesHead, 'The ChemDraw files of the schemes give exact structures, labels and values. A .cdx file must first be saved as .cdxml in ChemDraw (File ▸ Save As). Drop files here to add them.');
+    addInfo(filesHead, 'The ChemDraw files of the schemes give exact structures, labels and values. Both .cdxml and .cdx files are read. Drop files here to add them.');
     const results = el('h3', 'si-sub', 'Results');
     this.table.setAttribute('role', 'grid');
     this.table.setAttribute('aria-label', 'Manuscript check results');
@@ -87,11 +87,14 @@ export class SiManuscriptPage {
     this.el.addEventListener('dragleave', () => this.el.classList.remove('si-drop'));
     this.el.addEventListener('drop', (e) => {
       this.el.classList.remove('si-drop');
-      const files = [...(e.dataTransfer?.files ?? [])];
-      if (!files.length) return;
+      const dropped = [...(e.dataTransfer?.files ?? [])];
+      if (!dropped.length) return;
       // (the window's own drop handler opens files as documents: not for files added here)
       e.preventDefault();
       markFilesTaken(e);
+      // (what can't be added is said before any of it is read: a large file of another kind is not loaded for nothing)
+      const files = this.addable(dropped);
+      if (!files.length) return;
       void readDropped(files).then(({ got, failed }) => {
         // (the files that could be read are added; the others are named in one message)
         const why = dropFailureMessage(failed);
@@ -180,7 +183,9 @@ export class SiManuscriptPage {
     } else if (cmd === 'ms-remove') {
       const name = this.state.file;
       if (!name || !this.names.includes(name)) { this.host.flash('Select a file in the list first.'); return; }
-      await this.host.act(`Remove Manuscript File ${name}`, () => removeManuscriptFile(this.p, name));
+      let done = false;
+      await this.host.act(`Remove Manuscript File ${name}`, async () => { await removeManuscriptFile(this.p, name); done = true; });
+      if (!done) return;   // (act said why)
       this.host.flash(`Moved ${name} to Trash (restore from Project ▸ Trash or Undo).`);
       this.state.file = '';
       await this.check(false);
@@ -210,19 +215,25 @@ export class SiManuscriptPage {
     }
   }
 
-  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
-    if (!files.length) return;
-    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+  /** Those of these files that can be added here, by their names; why the others can't is said (none when the project is read-only). */
+  private addable<T extends { name: string }>(files: T[]): T[] {
+    if (!files.length) return [];
+    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return []; }
     const ok = files.filter((f) => MS_EXTS.includes(extOf(f.name).slice(1)));
     const not = files.filter((f) => !ok.includes(f));
     if (not.length) this.host.flash(`${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is' : 'are'} not a PDF, Word or ChemDraw file.`, 6000);
+    return ok;
+  }
+
+  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
+    const ok = this.addable(files);
     if (!ok.length) return;
     const added: string[] = [];
     await this.host.act(ok.length === 1 ? `Add Manuscript File ${ok[0].name}` : `Add ${ok.length} Manuscript Files`, async () => {
       for (const f of ok) added.push(await addManuscriptFile(this.p, f.name, f.bytes, replace));
     });
-    if (added.some((a) => extOf(a) === '.cdx')) this.host.flash('ChemDraw files are read as .cdxml, not .cdx: open the file in ChemDraw, use File ▸ Save As…, choose “CDXML” and add that file.', 9000);
-    else if (added.length) this.host.flash(`Added ${added.join(', ')}.`);
+    // (when one could not be added, the reason stays on the screen)
+    if (added.length && added.length === ok.length) this.host.flash(`Added ${added.join(', ')}.`);
     if (added.length) { this.state.file = added[added.length - 1]; await this.check(false); }
   }
 
@@ -257,7 +268,7 @@ export class SiManuscriptPage {
     for (const name of this.names) {
       const ext = extOf(name);
       const src = sources.find((s) => s.file === name);
-      const bad = ext === '.cdx' || ext === '.doc' || !!src?.error;
+      const bad = ext === '.doc' || !!src?.error;
       const row = el('div', `si-ms-file${bad ? ' si-bad' : ''}`);
       row.setAttribute('role', 'option');
       row.tabIndex = 0;
@@ -270,7 +281,7 @@ export class SiManuscriptPage {
       row.addEventListener('focus', pick);
       rows.push(row);
     }
-    if (!rows.length) rows.push(el('p', 'muted si-note', 'No files yet: add the manuscript (PDF, Word or an open document) and, best, its ChemDraw files (.cdxml) with Add Files, or drop them here.'));
+    if (!rows.length) rows.push(el('p', 'muted si-note', 'No files yet: add the manuscript (PDF, Word or an open document) and, best, its ChemDraw files (.cdxml or .cdx) with Add Files, or drop them here.'));
     this.filesBox.setAttribute('role', 'listbox');
     this.filesBox.setAttribute('aria-label', 'Manuscript files');
     this.filesBox.replaceChildren(...rows);

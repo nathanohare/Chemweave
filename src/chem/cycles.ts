@@ -13,6 +13,7 @@ import { selectionBox, type Measure } from '../editor/arrange';
 import { applyArrange, planArrange, type Scope } from './scheme-arrange';
 import { schemeItems } from './reaction';
 import { arrowTextRefs, labelsOf } from './scheme-layout';
+import { structureMover } from './move-structure';
 import { partsRuns, type TextPart } from './smart-scheme';
 
 /** One step, from a species to the next: its name, short and in full, and what comes in and goes out. */
@@ -269,7 +270,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
       return j.kind === 'fused' && (k === (at0 - 1 + n) % n || k === (at0 + Math.max(2, j.span ?? 2) - 1) % n);
     });
     spec.loops.forEach((loop, li) => {
-      const y = li * 12 * L;
+      const y = li * 24 * L;
       const j = joinOf(li);
       const n = loop.stations.length;
       // the species a loop takes from the one it is joined to: one shared, or a stretch of them
@@ -314,7 +315,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
         scope.arrows.add(r.id);
         arrows.push(r.id);
       });
-      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 3 * L, loop.middleParts).id);
+      // (well above the row: nearer, a wide name such as Pd(II)/Pd(IV) was read as written over a step's arrow)
+      if (loop.middle) scope.captions.add(caption(loop.middle, (n - 1) * 3 * L, y - 6 * L, loop.middleParts).id);
       refs.push(ref);
       stepArrows.push(arrows);
     });
@@ -379,7 +381,7 @@ const scopeSel = (s: Scope) => {
 
 function moveScope(doc: Doc, s: Scope, d: Vec): void {
   if (Math.hypot(d.x, d.y) < 1e-9) return;
-  doc.moveAtoms(s.atoms, d.x, d.y);
+  structureMover(doc)(s.atoms, d);
   for (const id of s.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
   for (const id of s.arrows) {
     const r = doc.arrows.get(id);

@@ -3,6 +3,7 @@
 // Rotate and Flip, Group, Bring Forward and Send Backward, and the Selection Pane's names and
 // hidden figures.
 
+import { isInkObject } from './ink-objects';
 import { floatOf, objectOffsets, type DocObject, type DocText, type Float, type PageSetup } from './document';
 import { pushAll } from '../io/min-max';
 
@@ -161,6 +162,7 @@ export function objectName(t: Pick<DocText, 'objects'>, id: number): string {
   const o = t.objects[id];
   const own = floatOf(o)?.name;
   if (own) return own;
+  if (isInkObject(o)) return `Ink ${id}`;
   if (o?.kind === 'textbox') return `Text Box ${id}`;
   if (o?.kind === 'picture') return o.chart ? `Chart ${id}` : `Picture ${id}`;
   // an icon or shape from Insert, on its own (laptop bench: an icon was listed as "Drawing 1")

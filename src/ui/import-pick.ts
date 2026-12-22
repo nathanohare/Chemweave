@@ -4,6 +4,7 @@
 // the reader on this computer, so nothing else leaves the computer.
 
 import type { FoundPicture } from './import-review';
+import { addInfo } from './info-tip';
 
 /** A page as a small picture, and how its drawings' boxes map onto it. */
 export interface PagePreview {
@@ -50,7 +51,9 @@ export function pickDrawings(o: PickOptions): Promise<Picked | null> {
     const reader = el('select', { className: 'import-reader' });
     for (const r of o.readers) reader.append(el('option', { value: r.value, textContent: r.label }));
     const readWith = el('label', { className: 'import-read-with', hidden: o.readers.length < 2 }, 'Read with ', reader);
-    d.append(el('h2', { textContent: o.title }), el('p', { className: 'muted', textContent: o.note }), status, list,
+    const title = el('h2', { textContent: o.title });
+    if (o.note) addInfo(title, o.note);
+    d.append(title, status, list,
       el('p', { className: 'ask-buttons' }, all, none, readWith, el('span', { className: 'grow' }), cancel, go));
 
     const ticked = new Set<FoundPicture>(o.found);

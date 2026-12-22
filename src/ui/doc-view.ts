@@ -10,12 +10,15 @@ import type { LaidLine } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
 import { figures } from '../document/doc-file';
 import { turnOf } from '../document/arrange';
-import { boxTextTop, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
+import type { InkPreview } from './page-ink';
+import { isInkObject } from '../document/ink-objects';
+import { boxTextTop, drawInk, drawChangeBars, turnAbout, drawDocTable, drawHeaderFooter, drawHfBodies, drawLineNumbers, drawNoteRules, drawPageLook, traceGeo } from '../document/doc-paint';
 import { BOX_PAD, SHADOWS, emptyContents, lookOf, styleOf, type DocText } from '../document/document';
 import { BREAK_NAMES, sectionsOf } from '../document/sections';
+import { rowSpanOf, spanOf } from '../table';
 import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
-import { selectionRects } from '../text/layout';
+import { selectionRects, selectionRectsNear } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
 import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
@@ -29,6 +32,7 @@ const SURROUND = '#d5d8de';
 let surround = getComputedStyle(document.documentElement).getPropertyValue('--surround').trim() || SURROUND;
 addEventListener('surround-changed', (e) => { surround = (e as CustomEvent<string | null>).detail ?? SURROUND; });
 const SELECTION = 'rgba(40, 120, 255, 0.25)';
+const FOUND = 'rgba(255, 200, 0, 0.45)';
 const OBJECT_FRAME = '#2f6fdf';
 /** Header and footer editing's dashed lines and tags (Word's blue). */
 const HF_LINE = '#2b6cb0';
@@ -48,6 +52,8 @@ export interface Overlay {
   framed: number | null;
   /** Found text to show (find and replace). */
   found: [number, number][];
+  /** Found text in table cells (places in the cell's own text). */
+  foundCells?: { id: number; r: number; c: number; start: number; end: number }[];
   /** The text box being typed into, and its selection (in the document's coordinates). */
   editing?: { id: number; cell?: boolean; selection: Rect[] } | null;
   /** Text with comments on it, shaded (more strongly for the comment being looked at). */
@@ -120,6 +126,8 @@ export class DocView {
   perRow = 1;
   /** A figure's area being drawn (Insert > Figure), in the document's points. */
   sketch: Rect | null = null;
+  /** Lines of ink shown moved, or not at all, while the Draw tab's tools drag or rub them out. */
+  inkPreview: InkPreview | null = null;
   /** Figures proposed for a document's structures (the figures preview): their areas, labelled; those left out greyed. */
   proposals: { rect: Rect; on: boolean; label: string }[] | null = null;
   /** Where each proposal's label was drawn (the document's points), to click. */
@@ -645,7 +653,7 @@ export class DocView {
         ctx.fillStyle = c.active ? 'rgba(232, 160, 40, 0.42)' : 'rgba(240, 190, 90, 0.22)';
         for (const r of rectsOn(lay, p, c.start, c.end)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       }
-      ctx.fillStyle = 'rgba(255, 200, 0, 0.45)';
+      ctx.fillStyle = FOUND;
       for (const [a, b] of ov.found) if (inPage(a, b)) for (const r of rectsOn(lay, p, a, b)) ctx.fillRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
       if (ov.also) {
         ctx.fillStyle = SELECTION;
@@ -668,6 +676,28 @@ export class DocView {
         const obj = t.objects[o.id];
         const tb = lay.tables.get(o.id);
         if (obj?.kind === 'table' && tb) drawDocTable(ctx, obj.table, tb, p.index, { color: '#9fb4d8', px: 1 / k, always: this.gridlines }, t.tableStyles, this.showMarks);
+      }
+      // (the found text in their cells, over the cells' shading)
+      ctx.fillStyle = FOUND;
+      for (const h of ov.foundCells ?? []) {
+        const tb = lay.tables.get(h.id), row = tb?.rows[h.r];
+        const table = t.objects[h.id];
+        if (!tb || !row || row.page !== p.index || table?.kind !== 'table') continue;
+        // (a merged cell is as tall as the rows it spans, and one that ends in a row of an exact height cuts off what doesn't fit)
+        const down = rowSpanOf(table.table, h.r, h.c);
+        const high = tb.hs.slice(h.r, h.r + down).reduce((a, b) => a + b, 0);
+        if (!shows(row.y, row.y + high)) continue;
+        const cut = !!table.table.rowH?.[h.r + down - 1]?.exact;
+        const cell = tb.cells[h.r]?.[h.c], m = tb.pads[h.r]?.[h.c];
+        if (!cell || !m) continue;
+        // (where drawDocTable draws the cell's text)
+        const x = row.x + tb.xs[h.c] + m.left, y = row.y + m.top + tb.drop[h.r][h.c] - cell.box.y1;
+        const left = row.x + tb.xs[h.c], right = row.x + tb.xs[h.c + spanOf(table.table, h.r, h.c)];
+        for (const r of selectionRectsNear(cell, h.start, h.end)) {
+          let x1 = x + r.x1, x2 = x + r.x2, y1 = y + r.y1, y2 = y + r.y2;
+          if (cut) { x1 = Math.max(x1, left); x2 = Math.min(x2, right); y1 = Math.max(y1, row.y); y2 = Math.min(y2, row.y + high); }
+          if (x2 > x1 && y2 > y1) ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+        }
       }
       for (const o of lay.objects) if (o.page === p.index && o.wrap !== 'behind' && t.objects[o.id]?.kind !== 'table' && shows(o.y, o.y + o.h)) this.object(ctx, t, o, lay);
       const px = 1 / k;
@@ -1020,6 +1050,9 @@ export class DocView {
   private object(ctx: CanvasRenderingContext2D, t: DocText, o: PlacedObject, lay: DocLayout): void {
     // the structure being drawn in place is painted over the page as it is drawn
     if (this.live?.id === o.id) return;
+    // ink being dragged, or rubbed out
+    const ink = this.inkPreview;
+    if (ink?.ids.has(o.id)) { if (ink.hide) return; o = { ...o, x: o.x + ink.dx, y: o.y + ink.dy }; }
     // a picture turned or flipped (Arrange > Rotate) is drawn so about its middle
     const turn = turnOf(t.objects[o.id]);
     if (!turn) { this.objectBody(ctx, t, o, lay); return; }
@@ -1056,7 +1089,8 @@ export class DocView {
       }
       return;
     }
-    if (obj.kind === 'textbox') {
+    if (isInkObject(obj)) drawInk(ctx, obj, o);
+    else if (obj.kind === 'textbox') {
       if (obj.fill) {
         ctx.fillStyle = obj.fill;
         if (obj.geo) { ctx.beginPath(); traceGeo(ctx, obj.geo, o); ctx.fill(); } else ctx.fillRect(o.x, o.y, o.w, o.h);

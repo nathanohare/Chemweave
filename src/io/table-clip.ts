@@ -2,9 +2,10 @@
 // HTML table or as tab-separated text) become a table when pasted on a drawing or slide; and a
 // table copied from a drawing goes out the same two ways, so Excel and Word get its cells.
 
-import type { TableData, TextRun } from '../model';
-import { htmlToRich, runsHtml } from '../text/html';
-import { fitParas, lineGroups, splitParagraphs } from '../text/paragraphs';
+import type { Contents, TableCell, TableData, TextRun } from '../model';
+import type { DocStyle } from '../style';
+import { htmlToRich, leftOutNote, parasHtml, runsHtml } from '../text/html';
+import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 import { safeColor } from '../render/css-string';
@@ -12,9 +13,43 @@ import { safeColor } from '../render/css-string';
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
  * how many rows it is merged down over. `covered`: a cell another cell's merge reaches into (across
- * or down), which shows nothing of its own.
+ * or down), which shows nothing of its own. `drawing`: the structure in a cell copied from a
+ * spreadsheet here, whose text is its SMILES.
  */
-export interface PastedCell { runs: TextRun[]; span?: number; rowSpan?: number; covered?: true }
+export interface PastedCell { runs: TextRun[]; span?: number; rowSpan?: number; covered?: true; drawing?: CopiedDrawing }
+
+/** A drawing and the style it is drawn in. */
+export interface CopiedDrawing { contents: Contents; style: DocStyle }
+
+/**
+ * The spreadsheet cells copied here last: the mark in their HTML table (COPY_MARK), what went on the
+ * clipboard, and the drawings of the cells with structures, by row and column of the table (`text`:
+ * what the cell says to other programs).
+ */
+export interface CopiedCells { id: string; text: string; html: string; drawings: Map<string, CopiedDrawing & { text: string }> }
+
+let copiedCells: CopiedCells | null = null;
+
+/** Keep the drawings of the cells just copied, for a paste into a document or on a slide (the clipboard holds only their SMILES). */
+export function rememberCopiedCells(c: CopiedCells | null): void { copiedCells = c; }
+
+const oneSpace = (t: string) => t.replace(/\s+/g, ' ').trim();
+
+/** The HTML of the cells copied here last, when the clipboard's text is theirs (a browser gives a Paste command the text alone). */
+export function copiedCellsHtml(text: string): string | null {
+  return copiedCells && text && text.replace(/\r\n?/g, '\n') === copiedCells.text.replace(/\r\n?/g, '\n') ? copiedCells.html : null;
+}
+
+/** The structures of cells copied here put with a table read back from the clipboard: where the table has the copy's mark and the cell still says what it did. */
+function withDrawings(rows: PastedRows, mark: string | null): void {
+  if (!copiedCells || !mark || mark !== copiedCells.id) return;
+  for (const [k, d] of copiedCells.drawings) {
+    const [r, c] = k.split(',').map(Number);
+    const cell = rows[r]?.[c];
+    if (!cell || cell.covered || oneSpace(cell.runs.map((x) => x.text).join('')) !== oneSpace(d.text)) continue;
+    cell.drawing = { contents: d.contents, style: d.style };
+  }
+}
 
 /** The most columns and rows a pasted table keeps: an Excel sheet's (XFD, row 1,048,576). */
 const MAX_PASTE_COLS = 16384, MAX_PASTE_ROWS = 1048576;
@@ -27,6 +62,9 @@ export type PastedRows = PastedCell[][];
 
 /** Rows of a pasted table left out to stay within the paste's limits, by the rows kept. */
 const leftOut = new WeakMap<PastedRows, number>();
+
+/** What a table copied from a document held that its cells couldn't bring (a structure, an equation), said, by the rows. */
+const objectsLeftOut = new WeakMap<PastedRows, string>();
 
 /**
  * How many rows of the copied table were left out to keep the paste within its limits (100,000
@@ -51,10 +89,14 @@ export function copyMarkIn(html: string | null): { copyId?: string; foreign?: bo
   return id ? { copyId: id } : { foreign: true };
 }
 
+/** The attribute a table copied from a drawing, slide or document here carries: its empty rows at the end are part of it. */
+export const OWN_TABLE = 'data-cw-table';
+
 /** A line saying how many rows of a pasted table were left out, or '' when none were. */
 export function rowsLeftOutNote(rows: PastedRows): string {
-  const n = rowsLeftOut(rows);
-  return n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+  const n = rowsLeftOut(rows), objects = objectsLeftOut.get(rows) ?? '';
+  const cut = n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+  return [cut, objects].filter(Boolean).join(' ');
 }
 
 /** The cells of the first table in some HTML, or null when there is none. */
@@ -120,8 +162,9 @@ export function parseHtmlTable(html: string): PastedRows | null {
   }
   // (rows never read, past the limits, are said to have been left out)
   const unread = allTrs.length - rows.length;
-  // Excel ends some rows early; rows of nothing at the end are dropped
-  while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim()))) rows.pop();
+  withDrawings(rows, table.getAttribute(COPY_MARK));
+  // Excel ends some rows early; rows of nothing at the end are dropped (not a table copied here, whose rows are all its own)
+  if (!table.hasAttribute(OWN_TABLE)) while (rows.length && rows[rows.length - 1].every((x) => !x.drawing && !x.runs.some((t) => t.text.trim()))) rows.pop();
   if (!rows.length) return null;
   // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
   const kept = withinCells(rows);
@@ -185,7 +228,7 @@ export function tableHtml(t: TableData, opts: { document?: boolean } = {}): stri
   const look = { font: null, defaultSize: size };
   const out: string[] = [];
   if (t.title?.length) out.push(`<p>${runsHtml(t.title, look)}</p>`);
-  out.push('<table border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">');
+  out.push(`<table ${OWN_TABLE}="1" border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">`);
   // cells a cell above is merged down over, by row and column
   const below = new Set<string>();
   t.rows.forEach((row, r) => {
@@ -202,7 +245,9 @@ export function tableHtml(t: TableData, opts: { document?: boolean } = {}): stri
       const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
       const groups = lineGroups(fitParas(cell.paras, lines.length));
       const align = okAlign(cell.align) ?? (groups.length <= 1 ? okAlign(cell.paras?.[groups[0]?.[0] ?? 0]?.align) : null) ?? okAlign(t.align?.[c]) ?? (opts.document || c === 0 ? 'left' : 'center');
-      const css: string[] = [`text-align:${align}`];
+      // (a cell with a list in it: its paragraphs and lists written as other copied text's, each with its own alignment)
+      const listed = cell.paras?.some((p) => p?.list) ?? false;
+      const css: string[] = [`text-align:${listed ? 'left' : align}`];
       if (t.lines === 'grid') css.push(`border:${rule}`);
       else if (t.lines === 'acs') {
         if (r === 0) css.push(`border-top:${rule}`);
@@ -215,7 +260,7 @@ export function tableHtml(t: TableData, opts: { document?: boolean } = {}): stri
       // a cell of several paragraphs: one <p> each, with its own alignment, and the lines after a
       // line break (Shift+Enter, `soft`) in the paragraph above, after a <br>
       const lineHtml = (k: number) => runsHtml(lines[k], look) || '&nbsp;';
-      const body = groups.length > 1
+      const body = listed ? parasHtml({ runs: cell.runs.filter((x) => x.obj === undefined), paras: fitParas(cell.paras, lines.length) }, { ...look, justify: align as 'left' }) : groups.length > 1
         ? groups.map((g) => {
           const a = okAlign(cell.paras?.[g[0]]?.align);
           return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${g.map(lineHtml).join('<br>')}</p>`;
@@ -231,15 +276,27 @@ export function tableHtml(t: TableData, opts: { document?: boolean } = {}): stri
   return out.join('');
 }
 
-/** A table as tab-separated text, as Excel copies cells (a cell with a line break is quoted). */
+/**
+ * A table as tab-separated text, as Excel copies cells (a cell with a line break is quoted). A list in
+ * a cell keeps its bullets and numbers, each before its item with a space (a tab there would end the cell).
+ */
 export function tableTsv(t: TableData): string {
-  return toDelimited(t.rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join(''))), '\t');
+  const text = (c: TableCell): string => {
+    const plain = c.runs.map((r) => r.text).join('');
+    if (!c.paras?.some((p) => p?.list)) return plain;
+    const lines = plain.split('\n');
+    const paras = fitParas(c.paras, lines.length), marks = listMarkers(paras);
+    return lines.map((l, i) => (paras[i].list ? '  '.repeat(Math.max(0, Math.min(8, paras[i].level ?? 0))) + (marks[i] ? `${marks[i]} ` : '') + l : l)).join('\n');
+  };
+  return toDelimited(t.rows.map((row) => row.map(text)), '\t');
 }
 
 /** A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a single cell or none. */
 export function pastedTable(html: string | null | undefined, text: string | null | undefined): PastedRows | null {
   const rows = (html ? parseHtmlTable(html) : null) ?? (text ? parseTextTable(text) : null);
   if (!rows) return null;
+  const left = leftOutNote(html);
+  if (left) objectsLeftOut.set(rows, left);
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;
 }

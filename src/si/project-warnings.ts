@@ -10,10 +10,10 @@
 
 import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
-import { safeFilename } from './ids';
-import { parseMarkup, mentionsIn, citationsIn } from './markup';
+import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
-import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
+import { computeLabels, textObjects, type SiLabels } from './labels';
+import { ownValue, tableFile } from './tables';
 import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
@@ -68,7 +68,7 @@ async function tableTexts(p: SiProject, owner: string, folder: string, body: str
   const out: TextPlace[] = [];
   for (const para of parseMarkup(body)) {
     if (!para.table) continue;
-    const t = await readJson(p, tablePath(folder, para.table));
+    const t = await readJson(p, await tableFile(p.folder, folder, para.table));
     if (!isObj(t)) continue;
     const cells = tableBody(t);
     if (cells) out.push({ kind: 'table', owner, where: `${where} ▸ table`, text: cells });
@@ -95,9 +95,9 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
   return out;
 }
 
-/** The captions of the figures a text places, one a line ("" when none); not of one whose picture is gone, left out of the document. */
+/** The captions of the figures a text places, one a line ("" when none); also of one whose picture is gone, as its caption still prints. */
 function figureCaptions(t: string, figs: Json): string {
-  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f) && !!text(dict(figs[f]).file)));
+  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
   return [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim()).join('\n');
 }
 
@@ -161,7 +161,10 @@ function textPlace(p: SiProject, t: TextPlace): [string, string] {
   return found ? ['section', found.section.id] : ['', ''];
 }
 
-/** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there. */
+/** What is quoted from a text, cut to about 60 characters. */
+const short = (s: string): string => (s.length > 60 ? `${[...s.slice(0, 118)].slice(0, 59).join('').trimEnd()}…` : s);
+
+/** Figures and tables in General Information's or a Custom section's text whose picture or table file is no longer there, or whose line prints as text. */
 async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   const owners: { key: string; name: string; folder: string; section: SiSection | null }[] = [
@@ -172,14 +175,19 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     const body = o.section ? await p.readSectionText(o.section) : await p.readFrontText('general');
     const place: [string, string] = o.key === 'general' ? ['front', 'general'] : ['section', o.key];
     let figures: Json | null = null;
+    // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
+    for (const m of misplacedObjects(body)) {
+      const marker = `!${m.kind}{${short(m.id)}}`;
+      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place));
+    }
     for (const obj of textObjects(body)) {
       if (obj.kind === 'figure') {
         figures ??= await p.ownerFigures(o.section ?? 'general');
-        const file = text(dict(figures[obj.id]).file);
+        const file = text(dict(ownValue(figures, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
-          out.push(pw('object', `${o.name}: a figure's picture is missing, so the figure is omitted from the SI. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
+          out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
         }
-      } else if (obj.kind === 'table' && !(await p.folder.exists(join(o.folder, 'tables', `${safeFilename(obj.id)}.json`)))) {
+      } else if (obj.kind === 'table' && !(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
         out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));
       }
     }
@@ -210,9 +218,9 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
       let figures: Json | null = null;
       for (const obj of textObjects(body)) {
         if (obj.kind === 'image') placed.get('figure')!.add(obj.id);
-        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict((figures ??= await p.ownerFigures(section ?? 'general'))[obj.id]).file));
+        else if (obj.kind === 'figure') placed.get('figure')!.add(text(dict(ownValue((figures ??= await p.ownerFigures(section ?? 'general')), obj.id)).file));
         else {
-          const t = dict(await readJson(p, tablePath(folder, obj.id)));
+          const t = dict(await readJson(p, await tableFile(p.folder, folder, obj.id)));
           for (const row of Array.isArray(t.rows) ? t.rows : []) for (const cell of Array.isArray(row) ? row : []) placed.get('table')!.add(text(dict(cell).image));
         }
       }

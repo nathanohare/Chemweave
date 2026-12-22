@@ -45,6 +45,9 @@ export const EMPTY_LOOKS = 3;
 export const WATCH_EVERY_MS = 1500;
 export const WATCH_FOR_MS = 10 * 3600e3;
 
+/** How long one look may take before it is given up and the next begins (a share that went away and came back may never answer the first). */
+export const LOOK_LIMIT_MS = 30_000;
+
 /**
  * Look at a file every couple of seconds and hand each save to `changed` once the file has stopped
  * changing (the program may still be writing). The watch ends by itself after a working day, and
@@ -62,22 +65,31 @@ export function watchObjectFile(o: {
   let pending = '';
   // (how many looks in a row have found the stamp `pending`)
   let looks = 0;
+  // (one look at a time: on a network share that has stopped answering, looks would pile up)
+  // (each by a number: one given up, answering after all, changes nothing)
+  let look = 0;
+  let since: number | null = null;
   const until = Date.now() + WATCH_FOR_MS;
   const stop = () => clearInterval(timer);
   const timer = setInterval(() => {
     if (Date.now() > until || !o.alive()) { stop(); return; }
+    if (since !== null && Date.now() - since < LOOK_LIMIT_MS) return;
+    since = Date.now();
+    const mine = ++look;
     void o.stamp().then(async (now) => {
+      if (mine !== look) return;
       if (!now || now === seen) { pending = ''; looks = 0; return; }
       // wait for one more look at the same stamp: the program may still be writing
       if (now !== pending) { pending = now; looks = 1; return; }
       looks++;
       const bytes = await o.read();
+      if (mine !== look) return;
       if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS))) return;
       if (!o.alive()) { stop(); return; }
       seen = now;
       pending = '';
       o.changed(bytes);
-    });
+    }, () => { /* (looked at again at the next look) */ }).finally(() => { if (mine === look) since = null; });
   }, WATCH_EVERY_MS);
   return stop;
 }
