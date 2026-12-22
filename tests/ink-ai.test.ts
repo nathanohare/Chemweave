@@ -237,16 +237,20 @@ describe('what was read, placed', () => {
     doc.edit('c', () => drawThings(doc, [words('Fe3+ salt', box(0, 0)), words('K2CO3', box(0, 200))]));
     expect([...doc.captions.values()].map((c) => c.runs.map((r) => [r.text, !!r.sup, !!r.formula]))).toEqual([[['Fe', false, false], ['3+', true, false], [' salt', false, false]], [['K2CO3', false, true]]]);
   });
+  // (each text as it shows: {…} set as a formula, which lowers its digits; ^n raised)
+  const shown = (t: string) => {
+    const doc = new Doc();
+    doc.edit('c', () => drawThings(doc, [words(t, box(0, 0))]));
+    return [...doc.captions.values()][0].runs.map((r) => (r.sup ? `^${r.text}` : r.formula ? `{${r.text}}` : r.text)).join('');
+  };
   it('sets only formulas as formulas: ranges, times, yields, dates and compound numbers are plain', () => {
-    // (each text as it shows: _n lowered, ^n raised; digits of a formula are lowered by the formula style)
-    const shown = (t: string) => {
-      const doc = new Doc();
-      doc.edit('c', () => drawThings(doc, [words(t, box(0, 0))]));
-      return [...doc.captions.values()][0].runs.map((r) => (r.sup ? `^${r.text}` : r.formula ? `{${r.text}}` : r.text)).join('');
-    };
     for (const t of ['80-90 °C', '80–90 °C', '2-3 h', '85-90%', '85–90% yield', '10/22/2026', '2026-10-22', '1a-c', '1-2', 'C8-12', '12-', '0.1 M', 'THF, rt, 12 h', 'SN2', '-78 °C', '9:1 dr']) expect(shown(t), t).toBe(t);
     // no source needed: which characters of a formula are its counts and its charge, not a value
     expect(['K2CO3 (2 equiv), 80-90 °C', 'Pd(PPh3)4', 'H2, Pd/C', 'CuSO4·5H2O', '2 H2O', 'NH4+', 'SO42-', 'Na+ Cl-', 'CH2Cl2, 2-3 h'].map(shown)).toEqual(['{K2CO3} (2 equiv), 80-90 °C', '{Pd(PPh3)4}', '{H2}, Pd/C', '{CuSO4}·5{H2O}', '2 {H2O}', '{NH4}^+', '{SO4}^2-', 'Na^+ Cl^-', '{CH2Cl2}, 2-3 h']);
+  });
+  it('lowers the count of one group in brackets, of a deuterated solvent and before a charge, and raises both of two ions', () => {
+    // no source needed: which characters of a formula are its counts and its charge, not a value
+    expect(['(COCl)2, DMSO-d6', '(SO4)2-', '(NH4)2SO4', '(COCl)2-mediated', 'd6-DMSO', 'acetone-d6', 'Hg22+', 'O22-', 'Na+/K+', 'H+/OH-', 'Ph-', '(2)', '(R)', 'cat. (5 mol%)'].map(shown)).toEqual(['{(COCl)2}, DMSO-{d6}', '({SO4})2-', '{(NH4)2SO4}', '{(COCl)2}-mediated', '{d6}-DMSO', 'acetone-{d6}', '{Hg2}^2+', '{O2}^2-', 'Na^+/K^+', 'H^+/OH^-', 'Ph-', '(2)', '(R)', 'cat. (5 mol%)']);
   });
   it('gives an arrow the size the drawing\'s style gives arrows', () => {
     const doc = new Doc();

@@ -10,7 +10,7 @@ import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
-import { drawnFormulas } from '../text/chemtext';
+import { drawnFormulas, GROUPS } from '../text/chemtext';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
@@ -31,9 +31,11 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
     // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated)
     if (/^[+\-−](?![A-Za-z0-9])/.test(text.slice(f.end))) how[f.end] = sup;
   }
-  // (an ion of one element or a group with no count, Na+, Cl- and TfO-)
-  for (const m of text.matchAll(/(^|[\s(,·])((?:[A-Z][a-z]?)+)([+\-−])(?![A-Za-z0-9+\-−])/g)) if (m[2].length <= 6) how[m.index! + m[0].length - 1] = sup;
+  // (an ion of one element or a group with no count, Na+, Cl- and TfO-; Ph- is a group with its bond)
+  for (const m of text.matchAll(/(^|[\s(,·/])((?:[A-Z][a-z]?)+)([+\-−])(?![A-Za-z0-9+\-−])/g)) if (m[2].length <= 6 && (m[3] === '+' || !GROUPS.includes(m[2]))) how[m.index! + m[0].length - 1] = sup;
   for (const i of up) how[i] = sup;
+  // (the count before a charge that was told from it: Hg22+, O22-, (SO4)2- has none)
+  for (const m of text.matchAll(/[A-Z][a-z]?\d+(?=\d[+\-−])/g)) if (up.has(m.index! + m[0].length) && !up.has(m.index! + m[0].length - 1)) how.fill(formula, m.index!, m.index! + m[0].length);
   const out: TextRun[] = [];
   for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || how[i + 1] !== how[i]) { out.push({ text: text.slice(from, i + 1), ...how[i], ...look }); from = i + 1; }
   return out;
