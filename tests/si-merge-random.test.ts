@@ -94,6 +94,8 @@ class Run {
     const inTrash = (key: string): boolean => [...before.keys()].some((k) => k.startsWith('trash/') && (k.includes(`/${key.slice(0, key.indexOf(':'))}_`) || key.startsWith(`:${k}`)));
     for (const o of open) if (/(for good|the table|the procedure)$/.test(what) ? o.key.includes(whole!) : what === 'empties the Trash' && inTrash(o.key)) for (const w of this.saidBy(p, JSON.stringify(o))) if (!all.has(w)) this.removed.add(w);
     const ids = whole ? [whole] : scheme && page ? [scheme, ...((JSON.parse(dec(before.get(page))).children ?? []) as string[])] : [];
+    // (and who deletes a thread, the answers in it that they had before them)
+    if (what === 'deletes the comments') for (const w of [...words(dec(other.get(FLAGS))), ...open.filter((c) => c.key.includes(FLAGS)).flatMap((c) => this.saidBy(p, JSON.stringify(c)))]) if (!all.has(w)) this.removed.add(w);
     if (ids.length) for (const w of wordsIn(new Map([...other].filter(([k]) => ids.some((x) => k.includes(x)))))) if (!all.has(w)) this.removed.add(w);
     expect(waits.filter((w) => !all.has(w) && !this.removed.has(w)), `what waited still waits after ${what}`).toEqual([]);
     this.look(p);
@@ -211,6 +213,8 @@ class Run {
       [0.5, () => { const k = path(this.pick(SCHEMES), 'scheme.json'), x = k?.split('/')[3].split('_')[0]; if (!k || !x) return; const e = `trash/t${++this.count}`; for (const one of [x, ...(read(p.files, x, 'scheme.json').children ?? []) as string[]]) { const from = dir(one); if (from) for (const [q, b] of [...p.files]) if (q.startsWith(`${from}/`)) { p.files.delete(q); p.files.set(`${e}/${from.split('/')[3]}${q.slice(from.length)}`, b); } } p.files.set(`${e}/entry.json`, enc('{}')); for (const q of [...p.files.keys()]) if (/^sections\/[^/]+\/section\.json$/.test(q) && JSON.parse(dec(p.files.get(q))).compound_order?.includes(x)) p.json(q, (o) => { o.compound_order = o.compound_order.filter((z: string) => z !== x); }); return `deletes the scheme ${x}`; }],
       [0.5, () => { const v = this.word(); p.files.set('front/cover_text.txt', r() < 0.5 ? new Uint8Array([0xff, 0xfe, 0x00, Math.floor(r() * 256)]) : enc(`cover ${v}`)); return `the cover ${v}`; }],
     ];
+    // (every fourth run is mostly about comments, the ID table, empty rows, procedures and schemes: they meet too seldom otherwise)
+    if (this.seed % 4 === 0) for (const x of acts) if (!/ON\]|id_table|empty|procedure\.txt|SCHEMES|flags|FLAGS/.test(x[1].toString())) x[0] *= 0.15;
     let at = r() * acts.reduce((n, [w]) => n + w, 0);
     const chosen = acts.find(([w]) => (at -= w) < 0) ?? acts[0];
     this.save(p, chosen[1]);

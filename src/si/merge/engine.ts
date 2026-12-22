@@ -553,7 +553,8 @@ export class View {
     }
     if (r.type === 'in' && !all.some(isLive)) return all.find((v) => v.value !== null) ?? all[0];
     if (r.type === 'value' && kindAt(key) === 'quiet') return all.reduce((a, b) => (num(b) > num(a) ? b : a));
-    if (r.type === 'resolved') { const own = this.#mine(all); if (own?.value === null) return own; }
+    // (opened again, or resolved with another comment than the first one's: they have theirs)
+    if (r.type === 'resolved') { const own = this.#mine(all), v = all.find((x) => x.value !== null); if (own && (own.value === null || flagIn(own.value) !== flagIn(v!.value!))) return own; }
     if (FIRST.has(r.type)) return all.find((v) => v.value !== null) ?? all[0];
     return this.#mine(all) ?? all[0];
   }
@@ -903,6 +904,8 @@ function conflictsOf(s: State): Conflict[] {
         if (a.up === b.up && a.dir === b.dir) { move(r.owner.startsWith('s-') ? TREE : listKey(b.list === '-' ? a.up : b.list), r.owner, shown, v); continue; }
       }
       if (r.file && r.type !== 'file' && all.form(r.file) === null) continue;
+      // (what it was in was deleted by someone who had both)
+      if ((r.type === 'line' || r.type === 'cell' || r.type === 'reply' || r.type === 'resolved') && all.val(r.item) === null) continue;
       if (r.type === 'cell' && (all.val(`${r.item}@r/${r.part}`) === null || all.val(`${r.item}@c/${r.col}`) === null)) continue;
       const part = r.type === 'para' || r.type === 'line' || r.type === 'cell' || r.type === 'reply';
       push({ id: `${pair(shown, v)}|${key}`, kind: part ? 'part' : 'value', key: r.item, ...(part ? { part: r.col ? `${r.part}/${r.col}` : r.part } : {}), ...origin(v), base: shownText(s, baseOf(shown, v)), other: shownText(s, v), accept: [put(v)], reject: [put(shown)] }, v.ord);

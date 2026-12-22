@@ -419,6 +419,22 @@ describe('rare orders of doing and going back', () => {
     table((o) => { o.rows.push(o.rows[0].map(() => ({ text: 'NEW ROW' }))); })(a); a.save();
     undo(a, -2); expect([both(), has(a.files, 'NEW ROW')]).toEqual([[true, true], true]);
   });
+  it('a comment is not taken from its field again for a thread that was deleted since', () => {
+    const [a] = team('a');
+    flagged(a, 'ONE'); reply('first')(a); a.save(); resolve(a); undo(a);
+    const opened = a.h.state.entries.length; noThread(a);
+    expect(read(a.files, C).flags.yield.comment).toBe('ONE');
+    expect(undo(a, opened - 1 - a.h.state.entries.length).stuck).not.toEqual([]);
+    expect(read(a.files, C).flags.yield.comment).toBe('ONE');
+  });
+  it('nothing is asked about an answer in a thread that someone deleted knowing it', () => {
+    const [a, b, s] = team('a', 'b', 's');
+    reply('first')(a); a.save(); sync(s, a, b);
+    reply('second')(b); b.save(); noThread(a); s.get(b).get(a); a.get(s);
+    expect(kinds(s)).toHaveLength(1);
+    reply('anew')(a); a.save(); noThread(a); sync(s, a, b);
+    expect([s.open, replies(shared(s)), lostIn(s.h.state)]).toEqual([[], [], []]);
+  });
   it('restoring a version without the comments, that a colleague answered since', () => {
     const [a, b, s] = team('a', 'b', 's');
     flagged(a, 'OPEN'); reply('first')(a); a.save(); sync(s, a, b);

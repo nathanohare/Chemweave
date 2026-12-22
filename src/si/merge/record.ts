@@ -522,6 +522,11 @@ export function undoing(s: State, who: string, e: Entry, which: readonly Change[
   }
   // (a comment that can't go back to its field stays with its thread)
   for (const k of [...w.changes.keys()]) { const v = s.version(k, e.id); if (v?.reg.type === 'resolved' && v.value && flagIn(v.value) && stuck.has(flagOf(v.reg.item))) { w.changes.delete(k); stuck.add(k); } }
+  // (and one is not taken from its field for a thread that was deleted since)
+  for (const k of [...w.changes.keys()]) {
+    const r = regOf(k)!, at = r.type === 'resolved' && view.val(r.item) === null && !w.changes.has(r.item) ? flagOf(r.item) : null;
+    if (at && w.changes.has(at) && view.val(at) !== null) for (const x of [k, at]) { w.changes.delete(x); stuck.add(x); }
+  }
   // (what stays, stays where it is)
   for (const k of [...w.changes.keys()]) if (k.endsWith('@pos')) { const v = s.version(k, e.id), of = k.slice(0, -4); if (v?.reg.file && !v.undo && !v.over.length && !w.changes.has(of) && view.val(of) !== null) { w.changes.delete(k); stuck.add(of); } }
   return { ...w.draft, stuck: [...stuck].sort() };
