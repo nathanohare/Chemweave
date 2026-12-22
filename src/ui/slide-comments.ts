@@ -162,12 +162,6 @@ export class SlideComments {
     if (changed) this.change(list, label);
   }
 
-  /** Delete a comment on a slide that no longer shows. */
-  private removeOn(at: CardSlide, id: number): void {
-    const k = at.deck.slides.indexOf(at.slide), list = at.slide.comments ?? [];
-    if (k >= 0 && list.some((c) => c.id === id)) at.deck.setComments(list.filter((c) => c.id !== id), 'Delete Comment', k);
-  }
-
   /** Whether another slide (or tab) shows than the one a card was made for: comments are numbered on each slide, so its number is another comment there. */
   private gone(at: CardSlide): boolean {
     const d = this.hooks.deck();
@@ -318,7 +312,7 @@ export class SlideComments {
       remove: () => this.remove(id),
       focus: () => { if (this.active !== id) { this.active = id; this.update(); } },
       // a new comment left empty goes as if never made
-      cancelNew: () => { this.editing = null; if (this.draft?.c.id === id) this.draft = null; else if (!at || !this.gone(at)) this.remove(id); else this.removeOn(at, id); this.update(); this.hooks.focus(); },
+      cancelNew: () => { this.editing = null; if (this.draft?.c.id === id) this.draft = null; else if (!at || !this.gone(at)) this.remove(id); this.update(); this.hooks.focus(); },
     };
   }
 

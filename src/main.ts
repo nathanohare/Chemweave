@@ -9493,7 +9493,7 @@ async function zoteroSlides(command: ZoteroCommand): Promise<void> {
     change: (refs, slides) => { d.setRefState(refs, slides, 'Zotero', join); join = true; },
     addRefsSlide: () => { const s = d.insertRefsSlide(d.slides.length, { which: 'shown' }); join = false; return s.id; },
     removeSlide: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0) d.remove([i]); join = false; },
-    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) { finishTyping(); d.go(i); } },
+    goTo: (id) => { const i = d.slides.findIndex((s) => s.id === id); if (i >= 0 && deckNow() === d) { leaveSlideBox(); finishTyping(); d.go(i); } },
     choose: (text, labels) => chooseButtons('Zotero', text, labels, 0),
     activate: () => { void invoke('zotero_activate').catch(() => {}); },
   };
@@ -9522,6 +9522,7 @@ function zoteroSlidesMenu(): void {
 async function referencesSlide(): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
+  leaveSlideBox();
   finishTyping();
   const existing = d.slides.findIndex((s) => s.refList);
   if (existing >= 0) { d.go(existing); void referencesSlideOptions(); return; }
@@ -13810,7 +13811,7 @@ function goToIssue(p: IssuePlace): void {
   }
   if (p.kind !== 'drawing') return;
   const deck = deckNow();
-  if (deck && p.slide !== undefined) { finishTyping(); closeMasterView(); deck.go(p.slide); }
+  if (deck && p.slide !== undefined) { leaveSlideBox(); finishTyping(); closeMasterView(); deck.go(p.slide); }
   // brought into view (zoomed in to it), then picked whole
   if (p.atoms?.length) editor.reveal('atom', p.atoms[0]);
   else if (p.captions?.length) editor.reveal('caption', p.captions[0]);

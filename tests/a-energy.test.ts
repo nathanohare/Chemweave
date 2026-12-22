@@ -74,6 +74,10 @@ describe('Energy Diagram: typed values stay with their own state when another is
     const w = await open();
     w.type(w.energy, '30');
     w.pick(1);
+    expect(w.d.contains(document.activeElement)).toBe(true);
+    // (nor when nothing was being typed)
+    (document.activeElement as HTMLElement).blur();
+    w.pick(0);
     expect(document.activeElement).not.toBe(document.body);
     expect(w.d.contains(document.activeElement)).toBe(true);
   });

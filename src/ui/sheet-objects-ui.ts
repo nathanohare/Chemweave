@@ -124,6 +124,7 @@ export class SheetObjects {
     const sheet = this.sheet, wb = this.view.wb;
     const o = sheet.objects.find((x) => x.id === id);
     if (!o || o.kind === 'picture' || isLine(o)) return;
+    const place = this.view.place();
     this.typing?.remove();
     const b = this.view.chartBox(o);
     const host = this.view.scroller.getBoundingClientRect();
@@ -157,7 +158,8 @@ export class SheetObjects {
       if (keep && cur && text !== (cur.text ?? '')) {
         const now = { ...cur, text: text || undefined }, label = o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape';
         if (here) this.view.replaceObject(now, label);
-        else wb!.edit(label, () => sheet.setObjects(sheet.objects.map((x) => (x.id === id ? now : x))));
+        // (Undo goes back to the sheet it was typed on)
+        else wb!.edit(label, () => sheet.setObjects(sheet.objects.map((x) => (x.id === id ? now : x))), place, () => place);
       }
       this.view.focus();
     };
@@ -167,6 +169,8 @@ export class SheetObjects {
       else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(true); }
     });
     ta.addEventListener('blur', () => finish(true));
+    // (Save's shortcut sends it, so what is typed is in the file)
+    ta.addEventListener('change', () => finish(true));
   }
 
   /** A key typed while an object is picked: letters start typing in a shape, as in Excel. */

@@ -737,10 +737,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     inspNameSlot.append(selNameField.el);
 
     /** What is typed in the boxes above the table is finished while its own state and pathway are still the picked ones. */
-    const finishTyped = (): boolean => {
+    const finishTyped = () => {
       const box = [selNameField.el, activePathField.el, selEnergyInput, selXInput].find((x) => document.activeElement === x);
       box?.blur();
-      return !!box;
     };
 
     // Active pathway RichField in pathway bar
@@ -1959,7 +1958,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       }
 
       // (the keyboard stays with the window, which would else go to the drawing behind it: Delete, or Ctrl+Z)
-      if (finishTyped()) { d.tabIndex = -1; d.focus({ preventScroll: true }); }
+      finishTyped();
+      if (!d.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }); }
       lastJ = hit.path;
       activeCol = hit.col;
       lastName = { i: hit.col, j: hit.path };

@@ -271,6 +271,7 @@ describe('A sheet\'s text box still being typed in when another sheet shows', ()
     let shown = wbs[0];
     const view = {
       get wb() { return shown; },
+      place: () => undefined,
       get sheet() { return shown.sheets[0]; },
       zoom: 1, scroller: document.createElement('div'), focus: () => undefined, chartBox: () => ({ x: 0, y: 0, w: 200, h: 80 }),
       replaceObject: (o: SheetObject) => { const s = shown.sheets[0]; s.setObjects(s.objects.map((x) => (x.id === o.id ? o : x))); },

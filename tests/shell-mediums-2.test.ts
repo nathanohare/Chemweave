@@ -438,8 +438,8 @@ describe('high-severity app fixes (set app)', () => {
     expect(scroll(1)).toBe(true);
     expect(order).toEqual(['leave box', 'finish typing', 'go 1']);
     // Zotero's Go To and an issue's place on a slide too
-    expect(main).toMatch(/goTo: \(id\) => \{ const i = d\.slides\.findIndex\(\(s\) => s\.id === id\); if \(i >= 0 && deckNow\(\) === d\) \{ finishTyping\(\); d\.go\(i\); \} \},/);
-    expect(body('function goToIssue(')).toContain('{ finishTyping(); closeMasterView(); deck.go(p.slide); }');
+    expect(main).toMatch(/goTo: \(id\) => \{ const i = d\.slides\.findIndex\(\(s\) => s\.id === id\); if \(i >= 0 && deckNow\(\) === d\) \{ leaveSlideBox\(\); finishTyping\(\); d\.go\(i\); \} \},/);
+    expect(body('function goToIssue(')).toContain('{ leaveSlideBox(); finishTyping(); closeMasterView(); deck.go(p.slide); }');
   });
 
   it('an SI compound\'s structure is kept as the molfile written for files, so its labels come back as labels', async () => {
