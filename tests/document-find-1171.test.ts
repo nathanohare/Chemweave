@@ -46,6 +46,17 @@ describe('Find: raised and lowered letters', () => {
     expect(find([{ text: 'n', raise: 4 }, { text: 'BuLi' }], 'ⁿBuLi')).toEqual([[0, 5]]);
     expect(find([{ text: 'O' }, { text: '2', raise: -3 }, { text: '-', raise: 4 }], 'O²⁻')).toEqual([]);
   });
+  it('a charge raised by some points on one letter, with more characters than it, is raised', () => {
+    const o: TextRun[] = [{ text: 'O' }, { text: '2-', raise: 4 }];
+    expect(find(o, 'O²⁻')).toEqual([[0, 3]]);
+    expect(find(o, 'O₂')).toEqual([]);
+    expect(replaceable(o, 'O2-', 'O', find(o, 'O'))).toEqual([[0, 1]]);
+  });
+  it('a raised letter is found in each paragraph its run goes on into', () => {
+    const runs: TextRun[] = [{ text: 'BuLi or ' }, { text: 'n\nn', raise: 4 }, { text: 'BuLi' }], text = runs.map((r) => r.text).join('');
+    expect(find(runs, 'ⁿBuLi')).toEqual([[10, 15]]);
+    expect(replaceable(runs, text, 'n', find(runs, 'n'))).toEqual([]);
+  });
   it('a whole line raised or lowered is on its own line, and what is raised in it is raised', () => {
     const line: TextRun[] = [{ text: 'above\n' }, { text: 'CO2 and x', raise: 3 }, { text: '2', raise: 7 }];
     expect(find(line, 'CO₂')).toEqual([[6, 9]]);

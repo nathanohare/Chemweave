@@ -46,7 +46,7 @@ import {
   samePageBorder, MIN_PAPER,
   type WordPane, withFloat,
 } from '../document/document';
-import { asLinked, linkedHf, linkedInFile } from '../document/sections';
+import { asLinked, linkedHf, linkedInFile, withKeptFirst } from '../document/sections';
 import { onlyWithoutNumber } from '../document/hf-bodies';
 import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
@@ -534,6 +534,8 @@ class DocxReader {
   private lastHf: HeaderFooter = defaultHeaderFooter();
   /** The last linked section with only a first page header and footer of its own, as it looks (none since the last section with its own header and footer). */
   private lastFirst?: HeaderFooter;
+  /** Whether a section linked to that one has shown a first page of its own (for one kept by the section it is linked to). */
+  private shownFirst = false;
   /** The first section's header and footer (the document's own). */
   private firstHf: HeaderFooter | null = null;
   /** The bibliography bookmark open, and the one met in the paragraph being read. */
@@ -1547,7 +1549,12 @@ class DocxReader {
     const { hf, linked: none, titlePg } = this.readHeaderFooter(next, prevHf);
     // (one with only a first page header and footer of its own, which a linked section's own Different First
     // Page or Number the First Page can say, is linked, so later changes to the section before still show in it)
-    const as = !none && prevHf && !['header', 'footer'].some((k) => kids(next, `${k}Reference`).some((e) => this.a(e, 'type') !== 'first')) ? asLinked(prevHf, hf, titlePg, undefined, true) : none && prevHf ? linkedInFile(prevHf, this.lastFirst ?? prevHf, !!titlePg) : null;
+    const firstOnly = !none && !['header', 'footer'].some((k) => kids(next, `${k}Reference`).some((e) => this.a(e, 'type') !== 'first'));
+    let as = firstOnly ? asLinked(prevHf, hf, titlePg, undefined, this.objects) : none ? linkedInFile(prevHf, this.lastFirst ?? prevHf, !!titlePg, this.objects) : null;
+    // (or the first page header and footer the section it is linked to kept, where none between has shown another)
+    const kept = !as && firstOnly && !this.shownFirst ? withKeptFirst(prevHf, hf) : null;
+    if (kept && (as = asLinked(kept, hf, titlePg, undefined, this.objects))) Object.assign(prevHf, kept);
+    this.shownFirst = !!as && (this.shownFirst || !!linkedHf(prevHf, as.titlePg, as.firstNumber).firstPage);
     const linked = none || !!as;
     if (!linked) out.hf = hf;
     else Object.assign(out, as);
@@ -4881,7 +4888,7 @@ class DocxReader {
     else if (firstUsed) hf.first = first;
     if (evenUsed) { for (const keep of sameEven) keep(); hf.oddEven = true; hf.even = even; }
     if (Object.keys(bodies).length) hf.bodies = bodies;
-    return { hf, linked: false };
+    return { hf, linked: false, titlePg };
   }
 
   /** Word's Different Odd & Even Pages (settings.xml's w:evenAndOddHeaders, for the whole document). */

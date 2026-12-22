@@ -74,6 +74,10 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
 
 type Place = 'base' | 'sub' | 'sup';
 
+/** The runs with those that go over the end of a paragraph cut there, so each is in one paragraph (for placesOf). */
+const byParagraph = (runs: readonly TextRun[]): readonly TextRun[] =>
+  runs.some((r) => r.raise) ? runs.flatMap((r) => (r.text.includes('\n') ? r.text.split(/(?<=\n)/).map((text) => ({ ...r, text })) : r)) : runs;
+
 /**
  * Where each run is set by hand: subscript or superscript, or lowered or raised (Word's Position) by a point
  * or more from where most of its paragraph's text is (a whole line moved to line up with something is on its
@@ -87,13 +91,15 @@ function placesOf(runs: readonly TextRun[]): (Place | null)[] {
     const end = (to: number): void => {
       let most = 0, base = 0;
       for (const [h, n] of heights) if (n > most || (n === most && Math.abs(h) < Math.abs(base))) { most = n; base = h; }
+      // (text on the line itself: what is raised or lowered there is so from it, however little that is, as the O of O²⁻)
+      if (heights.has(0)) base = 0;
       while (from < to) line[from++] = base; // bounded: from goes up to `to`, one run at a time
       heights = new Map();
     };
     runs.forEach((r, i) => {
-      const nl = r.text.lastIndexOf('\n');
-      const add = (n: number): void => { if (n) heights.set(r.raise ?? 0, (heights.get(r.raise ?? 0) ?? 0) + n); };
-      if (nl >= 0) { add(r.text.indexOf('\n')); end(i + (r.text.indexOf('\n') > 0 ? 1 : 0)); add(r.text.length - nl - 1); } else add(r.text.length);
+      const n = r.text.trim().length, h = r.raise ?? 0;
+      if (n) heights.set(h, (heights.get(h) ?? 0) + n);
+      if (r.text.endsWith('\n')) end(i + 1);
     });
     end(runs.length);
   }
@@ -109,11 +115,11 @@ function placesOf(runs: readonly TextRun[]): (Place | null)[] {
  * formula style (superoxide, as it is usually written); this drops those. A search with no
  * subscript or superscript character is left alone: CH2Cl2 is found however its 2s look.
  */
-export function matchingScripts(runs: readonly TextRun[], query: string, hits: [number, number][]): [number, number][] {
+export function matchingScripts(text: readonly TextRun[], query: string, hits: [number, number][]): [number, number][] {
   const qs = [...query];
   const want = qs.map((c): Place | null => (SUPS.includes(c) || c === '⁺' || c === '⁻' ? 'sup' : SUBS.includes(c) || c === '₊' || c === '₋' ? 'sub' : letterPlace(c)));
   if (!want.some(Boolean) || !hits.length) return hits;
-  const full = runs.map((r) => r.text).join('');
+  const runs = byParagraph(text), full = runs.map((r) => r.text).join('');
   const starts: number[] = [], places = placesOf(runs);
   let at = 0;
   for (const r of runs) { starts.push(at); at += r.text.length; }
@@ -325,12 +331,12 @@ function apart(hits: [number, number][]): [number, number][] {
  * or lowered character (a search for "a" finds the footnote marker of 98ᵃ, which replacing every a
  * must not take away); nor, for a search of one letter, a letter set in superscript or subscript.
  */
-export function replaceable(runs: readonly TextRun[], text: string, query: string, hits: [number, number][]): [number, number][] {
+export function replaceable(all: readonly TextRun[], text: string, query: string, hits: [number, number][]): [number, number][] {
   const plain = [...query].map((c) => !letterPlace(c));
   const kept = hits.filter(([a, b]) => ![...text.slice(a, b)].some((c, i) => plain[i] && letterPlace(c) !== null));
   if (!plain[0] || !/^\p{L}$/u.test(query)) return kept;
   // (both in text order: the runs are passed once)
-  const places = placesOf(runs);
+  const runs = byParagraph(all), places = placesOf(runs);
   let k = 0, end = runs[0]?.text.length ?? 0;
   return kept.filter(([a]) => {
     while (k < runs.length - 1 && end <= a) end += runs[++k].text.length; // bounded: k goes up to the last run

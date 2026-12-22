@@ -9,7 +9,8 @@
 import type { ParaStyle } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
-import { noteLabel, type BreakKind, type DocText, type HeaderFooter, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
+import { contentKey } from './hf-bodies';
+import { noteLabel, type BreakKind, type DocObject, type DocText, type HeaderFooter, type HfZones, type LineNumbers, type PageBorder, type PageNumFormat, type PageSetup, type SectionBreak } from './document';
 
 /** A section as laid out: its paragraphs and its settings, with those it takes from the section before filled in. */
 export interface Section {
@@ -113,11 +114,12 @@ function linkedFirstPage(owner: HeaderFooter, titlePg?: boolean): HeaderFooter {
   return { ...owner, firstPage: true, first: owner.first ?? { header: ['', '', ''], footer: ['', '', ''] }, onFirst: false };
 }
 
-/** Do two headers and footers show the same (a setting left out and one that is off are the same)? */
-export function sameHf(a: HeaderFooter, b: HeaderFooter): boolean {
+/** Do two headers and footers show the same (a setting left out and one that is off are the same)? With `objects`, the same picture or field read twice from a file is the same too. */
+export function sameHf(a: HeaderFooter, b: HeaderFooter, objects?: Record<number, DocObject | undefined>): boolean {
   if (a === b) return true;
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof HeaderFooter>;
-  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
+  return [...keys].every((k) => a[k] === b[k] || (!a[k] && !b[k]) || JSON.stringify(a[k]) === JSON.stringify(b[k])
+    || (!!objects && k === 'bodies' && contentKey(a[k], objects) === contentKey(b[k], objects)));
 }
 
 /** Whether a header and footer have text or anything else of their own for a first page (Word keeps it with Different First Page off too). */
@@ -131,9 +133,9 @@ export const firstPageOf = (hf: HeaderFooter): { titlePg: boolean; firstNumber?:
 /**
  * How a section linked to `owner` shows `hf`: the Different First Page and Number the First Page
  * that say so (the ones given first, when they do), or null where a linked section can't. `file`:
- * `hf` is as a Word or RTF file has it, which leaves out what the section doesn't show.
+ * `hf` is as a Word or RTF file has it, which leaves out what the section doesn't show; its `objects`.
  */
-export function asLinked(owner: HeaderFooter, hf: HeaderFooter, titlePg?: boolean, firstNumber?: boolean, file = false): { titlePg?: boolean; firstNumber?: boolean } | null {
+export function asLinked(owner: HeaderFooter, hf: HeaderFooter, titlePg?: boolean, firstNumber?: boolean, file?: Record<number, DocObject | undefined>): { titlePg?: boolean; firstNumber?: boolean } | null {
   // (its first page's number is the section's, not its header and footer's; the owner's first page header and
   // footer, kept without Different First Page, are not something the section shows; nor is a number there is none of)
   const shown = (h: HeaderFooter): HeaderFooter => {
@@ -147,9 +149,11 @@ export function asLinked(owner: HeaderFooter, hf: HeaderFooter, titlePg?: boolea
     return out;
   };
   const tries: [boolean | undefined, boolean | undefined][] = [[titlePg, firstNumber]];
-  for (const n of [undefined, true, false]) for (const t of [titlePg, undefined, true, false]) tries.push([t, n]);
+  // (from a file, one that says it has no first page of its own before one that says nothing: it stays without
+  // when the section before is given one, as Word's does)
+  for (const n of [undefined, true, false]) for (const t of file ? [titlePg, false, undefined, true] : [titlePg, undefined, true, false]) tries.push([t, n]);
   // (the one that says all of it first)
-  const same = [(h: HeaderFooter) => sameHf(h, { ...hf, start: owner.start }), (h: HeaderFooter) => sameHf(shown(h), shown(hf))];
+  const same = [(h: HeaderFooter) => sameHf(h, { ...hf, start: owner.start }, file), (h: HeaderFooter) => sameHf(shown(h), shown(hf), file)];
   for (const is of file ? same : same.slice(0, 1)) for (const [t, n] of tries) {
     if (is(linkedHf(owner, t, n))) return { ...(t !== undefined ? { titlePg: t } : {}), ...(n !== undefined ? { firstNumber: n } : {}) };
   }
@@ -161,8 +165,19 @@ export function asLinked(owner: HeaderFooter, hf: HeaderFooter, titlePg?: boolea
  * page shows the last first page header and footer written before it, those of a section that looks
  * like `last` (the owner, or a linked one between them with only a first page of its own).
  */
-export function linkedInFile(owner: HeaderFooter, last: HeaderFooter, titlePg: boolean): { titlePg?: boolean; firstNumber?: boolean } {
-  return (titlePg && hasTitlePg(last) ? asLinked(owner, last, true, undefined, true) : null) ?? { titlePg };
+export function linkedInFile(owner: HeaderFooter, last: HeaderFooter, titlePg: boolean, objects: Record<number, DocObject | undefined>): { titlePg?: boolean; firstNumber?: boolean } {
+  return (titlePg && hasTitlePg(last) ? asLinked(owner, last, true, undefined, objects) : null) ?? { titlePg };
+}
+
+/**
+ * The header and footer `owner` of a file's section whose first page goes only without its number, with the
+ * first page header and footer that `hf`, a section after it with only those of its own, has: kept from
+ * before, which the file has room for only where a section shows it. Null where `owner` can't have kept them.
+ */
+export function withKeptFirst(owner: HeaderFooter, hf: HeaderFooter): HeaderFooter | null {
+  if (owner.firstPage || !hasTitlePg(owner) || hasFirst(owner) || !hf.firstPage || !hasFirst(hf)) return null;
+  const { firstHeader, firstFooter } = hf.bodies ?? {};
+  return { ...owner, ...(hf.first ? { first: hf.first } : {}), ...(firstHeader || firstFooter ? { bodies: { ...owner.bodies, ...(firstHeader ? { firstHeader } : {}), ...(firstFooter ? { firstFooter } : {}) } } : {}) };
 }
 
 /**
