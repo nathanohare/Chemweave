@@ -7,7 +7,7 @@
 // the way the still drawing draws them.
 
 import type { Rect, Vec } from '../geom';
-import { exitParam, passParam, perp } from '../geom';
+import { perp } from '../geom';
 import { traceHDot } from '../render/atom-marks';
 import { endTip, joinWideEnds, LINE_MITRE_LIMIT, meetBeside, type EndJoin, type WideEnd } from '../render/bond-joins';
 import { chargeCut } from '../render/renderer';
@@ -15,6 +15,7 @@ import { circleIn, ellipseArc } from '../chem/aromatic';
 import { bondEndPrefs } from '../style';
 import { frame, insetAt, type FrameData, type FrameOptions, type Stroke } from './frame';
 import { marksAlong, type BondLook, type MScene, type MStyle, type RGB } from './scene';
+import { inkCut } from '../chem/label-ink';
 import type { Mapping } from './mapping';
 
 /** Pairs of bonds whose front-to-back order changes, and when to swap them (out of any crossing). */
@@ -204,15 +205,13 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
     ln.ends.slice(0, 2).forEach((k, i) => {
       const bx = F.boxes.get(k);
       if (!bx || bx.alpha <= 0.01 || ln.placed) return;
-      // the box grows out of the atom with the label's opacity, so the bond end travels smoothly;
-      // a bond fading in or out stops at the label's full box, as it is drawn at its own end
+      // the letters grow out of the atom with the label's opacity, so the bond end travels smoothly;
+      // a bond fading in or out stops at the full label, as it is drawn at its own end
       const la = ln.whole ? 1 : Math.min(1, Math.max(0, bx.alpha));
       const anchor = i === 0 ? at0 : at1, far = i === 0 ? at1 : at0;
-      for (const r of bx.rects) {
-        const g: Rect = { x1: anchor.x + la * (r.x1 - anchor.x), y1: anchor.y + la * (r.y1 - anchor.y), x2: anchor.x + la * (r.x2 - anchor.x), y2: anchor.y + la * (r.y2 - anchor.y) };
-        const e = exitParam(anchor, far, g);
-        if (i === 0) t0 = Math.max(t0, e); else t1 = Math.max(t1, e);
-      }
+      const ink = la === 1 ? bx.ink : bx.ink.map((k) => k.map((v, j) => { const o = j % 2 ? anchor.y : anchor.x; return o + la * (v - o); }));
+      const e = inkCut(anchor, far, ink, la * bx.margin);
+      if (i === 0) t0 = e; else t1 = e;
     });
     if (t0 + t1 >= 0.95) { t0 = Math.min(t0, 0.45); t1 = Math.min(t1, 0.45); }
     const d = { x: p1.x - p0.x, y: p1.y - p0.y };
@@ -230,11 +229,11 @@ export function paintFrame(ctx: Ctx, F: FrameData, style: MStyle, t: number, swa
       q0 = { x: p0.x + off * n.x, y: p0.y + off * n.y };
       q1 = { x: p1.x + far * n.x, y: p1.y + far * n.y };
       if (far !== off) {
-        // (a crossed line leaves a label at a slant, so it is stopped at its box again)
+        // (a crossed line leaves a label at a slant, so it is stopped at its letters again)
         const a = q0, b = q1;
         let u = 0, v = 0;
-        if (labelled[0]) for (const r of F.boxes.get(ln.ends[0])!.rects) u = Math.max(u, passParam(a, b, r));
-        if (labelled[1]) for (const r of F.boxes.get(ln.ends[1])!.rects) v = Math.max(v, passParam(b, a, r));
+        if (labelled[0]) { const bx = F.boxes.get(ln.ends[0])!; u = inkCut(a, b, bx.ink, bx.margin); }
+        if (labelled[1]) { const bx = F.boxes.get(ln.ends[1])!; v = inkCut(b, a, bx.ink, bx.margin); }
         // (as far as it slants: crossed lines on their way to level ones)
         const k = Math.min(1, Math.abs(far - off) / (ln.look?.gap || style.gap));
         u *= k; v *= k;

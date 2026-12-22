@@ -9,7 +9,7 @@
 import { applyBase, type Arrow, type ArrowKind, type Atom, type Caption, type Doc, type StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { dot, norm, sub, turnedCorners } from '../geom';
-import { arrowBox, boxOf, isElbow } from '../objects';
+import { arrowBox, boxOf, isElbow, shapeRect } from '../objects';
 import { atomsBox, type Measure } from '../editor/arrange';
 import { figureHeld } from '../editor/frames';
 import { isHidden, shownFragments } from '../live/visible';
@@ -57,7 +57,8 @@ export function schemeItems(doc: Doc, m: Measure, o: { keepHidden?: boolean } = 
   }
   for (const s of doc.shapes.values()) {
     if ((s.kind === 'picture' || s.kind === 'table' || s.holder) && (all || !isHidden(s))) {
-      out.push({ ref: 's' + s.id, box: { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) }, plus: false, atoms: [], shape: s.id });
+      // (a turned picture by its box as it shows; coordinators #1151)
+      out.push({ ref: 's' + s.id, box: shapeRect(s), plus: false, atoms: [], shape: s.id });
     }
   }
   return out;

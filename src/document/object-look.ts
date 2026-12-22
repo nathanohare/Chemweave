@@ -5,6 +5,7 @@
 
 import type { ObjectLook } from '../format-painter';
 import type { DocObject, FigureLook } from './document';
+import { isInkObject } from './ink-objects';
 
 type Lookable = Extract<DocObject, { kind: 'textbox' | 'drawing' | 'picture' }>;
 const lookable = (o: DocObject | undefined): o is Lookable => o?.kind === 'textbox' || o?.kind === 'drawing' || o?.kind === 'picture';
@@ -21,6 +22,8 @@ export function docObjectLook(o: DocObject | undefined): ObjectLook | null {
 export function withObjectLook(o: DocObject | undefined, look: ObjectLook): DocObject | null {
   const sh = look.shape;
   if (!lookable(o) || !sh) return null;
+  // (ink has the one color: the outline's, else the fill's, as on a drawing)
+  if (isInkObject(o)) { const c = sh.color ?? (sh.filled ? sh.fillColor : undefined); return c ? { ...o, fill: c } : null; }
   const next = { ...o } as Lookable;
   if (next.kind === 'textbox' && sh.filled !== undefined) next.fill = sh.filled && sh.fillColor ? sh.fillColor : undefined;
   if (sh.lineWidth !== undefined || sh.color) {

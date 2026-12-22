@@ -420,7 +420,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
  * have it), and more about it behind an "i" beside the title; resolves with the choice picked.
  * Escape, or closing the window, picks `dismiss`.
  */
-export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean }[], dismiss: T, info?: string): Promise<T> {
+export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean; /** Not pressed by the second click of a double-click that began on what was there before the window. */ careful?: boolean }[], dismiss: T, info?: string): Promise<T> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -445,13 +445,18 @@ export function askChoice<T extends string>(title: string, message: string, choi
     };
     let primary: HTMLButtonElement | null = null;
     let focused: HTMLButtonElement | null = null;
+    const shown = performance.now();
     for (const c of choices) {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = c.label;
       if (c.primary) { b.className = 'primary'; primary = b; }
       if (c.focus) focused = b;
-      b.addEventListener('click', () => done(c.value));
+      b.addEventListener('click', (e) => {
+        // (a key press has detail 0; some browsers count the clicks afresh on a new element, so the time counts too)
+        if (c.careful && (e.detail > 1 || (e.detail > 0 && performance.now() - shown < 500))) return;
+        done(c.value);
+      });
       buttons.append(b);
     }
     form.append(h, p, buttons);

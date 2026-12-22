@@ -154,6 +154,56 @@ export function validPick(sites: readonly GenericSite[], pick: GenericPick): boo
   return true;
 }
 
+/** How many steps `placeGroups` takes at most: far more than any real drawing's groups need. */
+const PLACE_STEPS = 20000;
+
+/**
+ * A ring atom for every variable attachment's group at once ('' for the other sites): no ring atom
+ * gives up more hydrogens than it has, and no two atoms are joined twice (a group tied to a ring
+ * through two attachments is bonded to two of its atoms). The choices are gone through, the group
+ * with the fewest left first, so one that can go anywhere never takes the only place another has.
+ * Null when they don't all fit. (Two groups on one attachment may share a CH2 here, where the
+ * formula is all that is asked; `validPick`, for drawing each compound, keeps them apart.)
+ */
+export function placeGroups(sites: readonly GenericSite[]): GenericPick | null {
+  const pick: GenericPick = sites.map(() => '');
+  const left = new Map<number, number>();
+  const joined = new Set<string>();
+  const pair = (p: number, q: number) => (p < q ? `${p},${q}` : `${q},${p}`);
+  const todo = new Map<number, Extract<GenericSite, { kind: 'position' }>>();
+  for (const [i, s] of sites.entries()) {
+    if (s.kind !== 'position') continue;
+    todo.set(i, s);
+    s.ring.forEach((m, j) => left.set(m, s.hydrogens[j]));
+  }
+  let steps = 0;
+  const go = (): boolean => {
+    if (!todo.size) return true;
+    if (++steps > PLACE_STEPS) return false;
+    let next = -1, open: number[] = [];
+    for (const [i, s] of todo) {
+      const can = s.ring.filter((m) => left.get(m)! >= s.order && !joined.has(pair(m, s.sub)));
+      if (!can.length) return false;
+      if (next < 0 || can.length < open.length) { next = i; open = can; }
+    }
+    const s = todo.get(next)!;
+    todo.delete(next);
+    for (const m of open) {
+      const k = pair(m, s.sub);
+      left.set(m, left.get(m)! - s.order);
+      joined.add(k);
+      pick[next] = m;
+      if (go()) return true;
+      left.set(m, left.get(m)! + s.order);
+      joined.delete(k);
+    }
+    pick[next] = '';
+    todo.set(next, s);
+    return false;
+  };
+  return go() ? pick : null;
+}
+
 /** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. */
 export function splitChoices(text: string): string[] {
   return text.split(',').map((s) => s.trim()).filter((s) => s);

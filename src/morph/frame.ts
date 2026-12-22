@@ -9,10 +9,11 @@
 
 import type { BondDisplay } from '../model';
 import type { GlyphRun } from '../chem/labels';
-import { exitParam, type Rect, type Vec } from '../geom';
+import type { Rect, Vec } from '../geom';
 import { chainArc } from '../chem/hapto';
 import { meetBeside } from '../render/bond-joins';
 import { doubleSide, doubleRing, alternating, lookOf, type BondLook, type Face, type MBond, type MLabel, type MScene, type RGB, type MNode, type MCharge, type Glyph, type SecondLook } from './scene';
+import { inkCut, lerpInk, placeInk, unionInk, type Ink } from '../chem/label-ink';
 import { turnAt, type TurnPlan } from './turn';
 import type { Mapping } from './mapping';
 import type { NodeMap } from './match';
@@ -76,7 +77,9 @@ export interface Stroke {
 
 export interface TextPiece { text: string; x: number; y: number; size: number; color: RGB; alpha: number; italic?: boolean; bold?: boolean; underline?: boolean; /** Its font, where it isn't the drawing's label font. */ font?: string }
 export interface LabelBox {
-  rects: Rect[]; alpha: number; at: Vec;
+  rects: Rect[];
+  /** The letters, where bonds stop `margin` short of them. */
+  ink: Ink[]; margin: number; alpha: number; at: Vec;
   /** Its charge's sign: a bond that touches it (`hit`) stops short of it (`cut`), as far as it shows (`alpha`). */
   sign?: { hit: Rect[]; cut: Rect[]; alpha: number };
 }
@@ -404,6 +407,12 @@ function placeGlyphs(texts: TextPiece[], gs: Glyph[], face: Face, at: Vec, color
   });
 }
 
+/** Two labels' outlines part way from one to the other (`t` 0 to 1), so a bond's end travels between them. */
+function blendInk(a: Ink[], b: Ink[], t: number): Ink[] {
+  if (!a.length || !b.length) return a.length ? a : b;
+  return [lerpInk(unionInk(a), unionInk(b), t)];
+}
+
 function unionRel(rs: Rect[]): Rect {
   return rs.reduce((u, r) => ({ x1: Math.min(u.x1, r.x1), y1: Math.min(u.y1, r.y1), x2: Math.max(u.x2, r.x2), y2: Math.max(u.y2, r.y2) }), { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity });
 }
@@ -486,7 +495,7 @@ function still(sc: MScene, key: (k: string) => string, grp: (bid: string) => str
     const L = n.label;
     if (L) {
       placeGlyphs(out.texts, L.glyphs, L, n.p, L.color, 1);
-      out.boxes.set(key(n.key), { rects: L.boxes.map((r) => shiftR(r, n.p)), alpha: 1, at: n.p });
+      out.boxes.set(key(n.key), { rects: L.boxes.map((r) => shiftR(r, n.p)), ink: L.ink.map((k) => placeInk(k, n.p)), margin: L.margin, alpha: 1, at: n.p });
     }
   }
   for (const n of sc.nodes.values()) putSign(out.boxes.get(key(n.key)), n.charge?.sign, n.p, 1);
@@ -672,7 +681,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   const placed = (sc: MScene, bid: string, P: Map<string, Vec>, side: number, centred: boolean, label: (k: string) => MLabel | null | undefined): [Vec, Vec] => {
     const bd = sc.bonds.get(bid)!;
     const at0 = P.get(bd.b)!, at1 = P.get(bd.e)!, l0 = label(bd.b), l1 = label(bd.e);
-    const out = (l: MLabel | null | undefined, at: Vec, far: Vec) => Math.min(0.45, Math.max(0, ...(l?.boxes ?? []).map((r) => exitParam(at, far, shiftR(r, at)))));
+    const out = (l: MLabel | null | undefined, at: Vec, far: Vec) => (l ? Math.min(0.45, inkCut(at, far, l.ink.map((k) => placeInk(k, at)), l.margin)) : 0);
     const q0 = lerpV(at0, at1, out(l0, at0, at1)), q1 = lerpV(at1, at0, out(l1, at1, at0));
     const L = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1e-9;
     const u = { x: (q1.x - q0.x) / L, y: (q1.y - q0.y) / L };
@@ -741,16 +750,16 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
   }
 
   // ---- labels
-  const box = (key: string, rects: Rect[], alpha: number, at: Vec) => {
+  const box = (key: string, rects: Rect[], ink: Ink[], margin: number, alpha: number, at: Vec) => {
     const prev = boxes.get(key);
-    if (!prev || alpha > prev.alpha) boxes.set(key, { rects, alpha, at });
+    if (!prev || alpha > prev.alpha) boxes.set(key, { rects, ink: ink.map((k) => placeInk(k, at)), margin, alpha, at });
   };
   const pushWhole = (n: MNode, P: Map<string, Vec>, key: string, alpha: number) => {
     const L = n.label;
     if (!L || alpha <= 0.01) return;
     const at = P.get(n.key)!;
     placeGlyphs(texts, L.glyphs, L, at, L.color, alpha);
-    box(key, L.boxes.map((r) => shiftR(r, at)), alpha, at);
+    box(key, L.boxes.map((r) => shiftR(r, at)), L.ink, L.margin, alpha, at);
   };
   /**
    * The two labels' glyphs the bonds meet read the same, so that glyph can stay solid and travel.
@@ -774,7 +783,8 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     if (lb && sameLabel(la, lb)) {
       placeGlyphs(texts, la.glyphs, la, at, lerpC(la.color, lb.color, t), 1, lb.glyphs, t);
       const rects = la.boxes.length === lb.boxes.length ? la.boxes.map((r, i) => lerpR(r, lb.boxes[i], t)) : la.boxes;
-      box(ka(a), rects.map((r) => shiftR(r, at)), 1, at);
+      const ink = blendInk(la.ink, lb.ink, t);
+      box(ka(a), rects.map((r) => shiftR(r, at)), ink, lerp(la.margin, lb.margin, t), 1, at);
     } else if (lb && sameAttach(la, lb)) {
       // the atom keeps its place while what hangs off it changes: the glyph the bonds meet stays
       // solid and travels; only the rest dissolves (or travels, when it is the same)
@@ -786,12 +796,13 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
       else { placeGlyphs(texts, ra, la, at, la.color, fadeOut); placeGlyphs(texts, rb, lb, at, lb.color, fadeIn); }
       const ia = la.glyphs.findIndex((g) => g.attach), ib = lb.glyphs.findIndex((g) => g.attach);
       const rA = la.boxes[ia] ?? unionRel(la.boxes), rB = lb.boxes[ib] ?? rA;
-      box(ka(a), [shiftR(lerpR(rA, rB, t), at)], 1, at);
+      box(ka(a), [shiftR(lerpR(rA, rB, t), at)], blendInk(la.ink, lb.ink, t), lerp(la.margin, lb.margin, t), 1, at);
     } else if (lb) {
       pushWhole(na, PA, ka(a), fadeOut);
       // the bond end travels between the two labels' boxes instead of popping
       const rA = unionRel(la.boxes), rB = unionRel(lb.boxes);
-      boxes.set(ka(a), { rects: [shiftR(lerpR(rA, rB, t), at)], alpha: 1, at });
+      const ink = blendInk(la.ink, lb.ink, t);
+      boxes.set(ka(a), { rects: [shiftR(lerpR(rA, rB, t), at)], ink: ink.map((k) => placeInk(k, at)), margin: lerp(la.margin, lb.margin, t), alpha: 1, at });
     } else pushWhole(na, PA, ka(a), fadeOut);
   }
   for (const [b, nb] of B.nodes) {

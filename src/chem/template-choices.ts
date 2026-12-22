@@ -98,11 +98,20 @@ export function drawnSignature(t: Template, pl: Placement): string {
   // &2 turned round is another drawing when it groups other centres together; read as placing reads
   // it, so a hand-edited settings file's odd value is no mark here either)
   const es = t.atoms.map((a) => templateEnhStereo(a[5]));
+  // (each AND or OR group's places gathered once, not once for each of its atoms: a template with
+  // many marked centres is read in time proportional to its atoms)
+  const places = new Map<string, string[]>();
+  es.forEach((e, k) => {
+    if (!e || e.type === 'abs') return;
+    const key = `${e.type}|${e.group ?? 1}`;
+    const l = places.get(key);
+    if (l) l.push(at[k]); else places.set(key, [at[k]]);
+  });
+  const groupText = new Map([...places].map(([key, l]) => [key, l.sort().join(';')]));
   const group = (i: number) => {
     const e = es[i];
     if (!e || e.type === 'abs') return e?.type ?? '';
-    const g = e.group ?? 1;
-    return `${e.type}[${es.flatMap((f, k) => (f && f.type === e.type && (f.group ?? 1) === g ? [at[k]] : [])).sort().join(';')}]`;
+    return `${e.type}[${groupText.get(`${e.type}|${e.group ?? 1}`)}]`;
   };
   const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''},${placedHDot(t.atoms[i][5], pl.mirror) ?? ''},${group(i)},${t.atoms[i][4] ? grpOf(t.atoms[i][5]) : ''}`).sort().join(' ');
   // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a

@@ -56,6 +56,8 @@ function drawGlyphs(ctx: CanvasRenderingContext2D, lay: TextLayout, l: LaidLine,
     const pass = (p: (t: string, x: number, yy: number) => void, dx = 0, dy = 0) => {
       if (g.shown !== undefined) p(g.shown, ox + g.x + dx, y + dy);
       else if (g.spacing) {
+        // (spaces alone draw nothing: an equation's room can be 10,000 of them, each measured from the piece's start)
+        if (!g.text.trim()) return;
         // spaced out (or condensed): each whole character where the spacing puts it
         eachChar(g.text, (ch, k, end) => { if (ch !== ' ') p(ch, ox + g.x + (g.rtl ? g.w - pieceX(lay, g, end) : pieceX(lay, g, k)) + dx, y + dy); });
       } else if (g.spread) {

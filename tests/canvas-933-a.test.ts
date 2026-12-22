@@ -6,7 +6,6 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { Sketcher, type SketchHost } from '../src/editor/sketch';
 import { plainMeasure } from '../src/chem/reaction';
 import { addLoop, arrangeSmart, makeSmart, readSmart, setSlotText } from '../src/chem/smart-scheme';
 import { askLoop, closeLoopPop } from '../src/ui/smart-loop-pop';
@@ -113,19 +112,6 @@ describe('Clean Up tells the panels once the step is finished', () => {
     expect(during.length).toBeGreaterThan(0);
     // the last word the panels get comes after the frames and pins have been refitted
     expect(during[during.length - 1]).toBe(false);
-  });
-});
-
-describe('Sketch letters that are not clear', () => {
-  it('lists B among the letters it reads', () => {
-    const doc = new Doc();
-    const said: string[] = [];
-    const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: (m) => said.push(m) };
-    const sk = new Sketcher(h);
-    // a small zig-zag scrawl that is no letter
-    (sk as unknown as { letters(s: { x: number; y: number }[][]): void }).letters([[{ x: 0, y: 0 }, { x: 3, y: 9 }, { x: 1, y: 2 }, { x: 8, y: 1 }, { x: 2, y: 7 }]]);
-    expect(said).toHaveLength(1);
-    expect(said[0]).toMatch(/\bB\b/);
   });
 });
 

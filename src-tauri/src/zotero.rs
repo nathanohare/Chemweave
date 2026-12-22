@@ -21,6 +21,7 @@ pub struct ZoteroReply {
 /// short time limit; a quarter of an hour covers anyone choosing references.
 #[tauri::command]
 pub async fn zotero_post(endpoint: String, body: String) -> Result<ZoteroReply, String> {
+    crate::test_copy::refuse("Zotero")?;
     let path = match endpoint.as_str() {
         "execCommand" => "/connector/document/execCommand",
         "respond" => "/connector/document/respond",
@@ -58,6 +59,9 @@ pub async fn zotero_post(endpoint: String, body: String) -> Result<ZoteroReply, 
 /// Bring the app's window to the front (Zotero asks when its citation window closes).
 #[tauri::command]
 pub fn zotero_activate(window: tauri::WebviewWindow) {
+    if crate::test_copy::on() {
+        return;
+    }
     #[cfg(desktop)]
     let _ = window.unminimize();
     let _ = window.show();

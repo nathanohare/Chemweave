@@ -1325,9 +1325,9 @@ export function energyPreviewTransform(d: EnergyData, canvasW: number, canvasH: 
 
 /**
  * A shape an energy diagram draws itself (drawn again with it), rather than one put on it by hand:
- * its lines, and the balls and sticks of structures read from files.
+ * its lines, and the balls and sticks of structures read from files (not what was drawn on it with a pen).
  */
-export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo));
+export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo) && sh.name !== 'Ink' && sh.name !== 'Highlighter ink');
 
 /** A shape's look, leaving out where it is, what it is stuck to and its numbers (a copy's are its own). */
 const lookOf = (sh: Shape): string => {
