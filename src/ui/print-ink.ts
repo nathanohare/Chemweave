@@ -266,7 +266,8 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
     if ((compared -= grounds.length) < 0) break;
     const parent = run[0].el.parentElement, base = parent && matrixOf(parent);
     if (!base) continue;
-    const box = run.reduce((b, m) => ({ x1: Math.min(b.x1, m.box.x1), y1: Math.min(b.y1, m.box.y1), x2: Math.max(b.x2, m.box.x2), y2: Math.max(b.y2, m.box.y2) }), run[0].box);
+    const box = { ...run[0].box };
+    for (const { box: b } of run) { box.x1 = Math.min(box.x1, b.x1); box.y1 = Math.min(box.y1, b.y1); box.x2 = Math.max(box.x2, b.x2); box.y2 = Math.max(box.y2, b.y2); }
     // (a mark counts under a white one, which shows on a black bond)
     const near = grounds.filter((g) => g.order < run[0].order && (!g.mark || white) && meets(g, box));
     const layers: Layer[] = [];
