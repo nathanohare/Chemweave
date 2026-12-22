@@ -85,7 +85,7 @@ import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, DROP_TAB_LEFT,
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
-import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
+import { compareMode, nmrQuality, nmrSpectrumMhz, pngBlob, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
 import { nmrAutoPredict, nmrRange, nmrRangeMessage, nmrRangeNoteMs, nmrRangeProblems, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
@@ -301,7 +301,7 @@ import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeyHandler, fileKeyAction, historyKeyHandler, isTypingField, leaveTypedBox, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -1331,6 +1331,8 @@ function showToolStatus(): void {
   // (the first tool is picked before the tabs exist: its hint comes once they do)
   if (!statusReady) { queueMicrotask(() => { statusReady = true; showToolStatus(); }); return; }
   if (stepHintOn || (ws.active.mode === 'sheet' || ws.active.mode === 'document') && !splitDrawing) return;
+  // (an SI project's own line, its compounds, flags and warnings, unless a structure is being drawn for it)
+  if (ws.active.mode === 'si' && !splitDrawing && !cellEdit) return;
   // while text is typed: the keys that work in it
   if (typingKeys) {
     const keys = typingKeys.split(' · ').map((k): [string, string] => { const i = k.indexOf(': '); return [k.slice(0, i), k.slice(i + 2)]; });
@@ -1881,12 +1883,12 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     if (isEmpty(got.doc)) { flash('There is nothing to paste.'); return; }
     // on slides, structures can take the slide master's bond length; elsewhere they keep their size
     const deck = deckNow();
-    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(got.doc, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, below the title
     const area = slideContentArea(), b = got.doc.bounds(), L = typicalBondLength(got.doc);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(got.doc, doc.style, L * k);
+      if (k < 0.999) fitPasted(got.doc, doc.style, L * k, doc.textStyles);
     }
     // (a stereo group number the drawing already uses: renumber it or keep it, as the person picks;
     // where the paste goes is taken first, as the window moves the pointer off the page)
@@ -1898,7 +1900,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
     const keep = pick === 'keep';
     const before = historyMark();
     // (anything that fails on the way is undone, and the CDXML copied beside it pasted instead: review F1e-R01)
-    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined), keep);
+    const done = await pasteDrawing(doc, got.doc, () => point, (sel) => { editor.sel = sel; editor.placeClear(placingPage(), !chosen); }, (alt) => fitPasted(alt, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles), keep);
     if ('error' in done) { editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }; editor.changed(); flash(done.error, 8000); return; }
     editor.sel = done.sel;
     // (a ChemDraw copy's element lists, read as plain labels or atoms, are said, as opening the file
@@ -3289,7 +3291,7 @@ async function show3dModel(): Promise<void> {
   if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
   const ids = [...doc.fragmentOf(root)];
   // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
-  const ex = drawnOutMolfile(doc, ids);
+  const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
   const oneUnit = hasNumbered(doc, ids);
@@ -3301,11 +3303,12 @@ async function show3dModel(): Promise<void> {
   const request = ++model3dRequest;
   if (!viewer3d) viewer3d = new (await import('./ui/viewer3d')).Viewer3d((m) => flash(m));
   if (request !== model3dRequest) return;
-  viewer3d.showBusy('3-D Model');
+  const building = viewer3d.showBusy('3-D Model');
   try {
     viewer3d.tools = conformerTools(ex.molblock);
     const m = await model3d.build(ex.molblock, 12, 1);
-    if (request !== model3dRequest) return;
+    // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
+    if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
       if (oneUnit) { flash('This view can\'t be placed on the page: the model has every unit of the structure\'s numbered repeat group, and the drawing has one. Draw the units out to place it.', 8000); return; }
@@ -3339,7 +3342,7 @@ async function show3dModel(): Promise<void> {
       }
     }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
   } catch (e) {
-    if (request !== model3dRequest) return;
+    if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.close();
     flash((e as Error).message || 'Could not build a 3-D model of this structure.');
   }
@@ -4107,7 +4110,7 @@ const nmrPanel = new NmrPanel({
   redraw: () => editor.requestOverlay(),
   copy: (text) => navigator.clipboard.writeText(text),
   flash: (text, ms) => flash(text, ms),
-  copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]),
+  copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob(png) })]),
   placePicture: (png) => placePicture(png, 'image/png', null),
   importedTables: () => knowledgeBaseHost.readImported(),
   saveSpectra: (mol, entries) => saveSpectraToLibrary(mol, entries),
@@ -4837,12 +4840,12 @@ const liveHost: LiveHost = {
     try { src = readCdxml(cdxml).doc; } catch (e) { throw new Error(`The drawing couldn't be read: ${e instanceof Error ? e.message : String(e)}`); }
     if (isEmpty(src)) throw new Error('The drawing to add is empty.');
     const deck = deckNow();
-    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(src, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     // a scheme too big for the slide's content area is made smaller to fit it, as a paste is
     const area = slideContentArea(), b = src.bounds(), L = typicalBondLength(src);
     if (area && b && L) {
       const k = Math.min(1, (0.95 * (area.x2 - area.x1)) / Math.max(1, b.x2 - b.x1), (0.95 * (area.y2 - area.y1)) / Math.max(1, b.y2 - b.y1));
-      if (k < 0.999) fitPasted(src, doc.style, L * k);
+      if (k < 0.999) fitPasted(src, doc.style, L * k, doc.textStyles);
     }
     // (in place of the selected structures, centred where they were; else where a paste goes)
     const frags = replace && editor.sel.atoms.size ? chosenStructures() : [];
@@ -5293,6 +5296,9 @@ async function engineLayouts(): Promise<Map<number, Vec>[]> {
 /** Said when Clean Up leaves a structure as drawn since its repeat group would not stay the same. */
 const BRACKETS_HELD = 'Left as drawn: that layout can\'t keep the same atoms inside the repeat brackets.';
 
+/** Said when it left some of the structures as drawn for that and laid out the rest. */
+const SOME_HELD = 'One or more structures were left as drawn: this layout can\'t keep the same atoms inside their repeat brackets.';
+
 /** Structure > Clean Up Structure. Pressed again on the same structures, it steps through other ways of laying them out. */
 async function cleanUpStructures(): Promise<void> {
   // (the engine's layouts are for the drawing showing when it was asked: review F319)
@@ -5303,7 +5309,8 @@ async function cleanUpStructures(): Promise<void> {
   if (r === 'kept') flash('Left as drawn: no tidy layout keeps the geometry of its ring double bond or chiral axis.', 5000);
   else if (r === 'brackets') flash(BRACKETS_HELD, 5000);
   else if (!r) flash('Nothing to clean up: the structures are already tidy.');
-  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). Clean Up again for the next, or Clean Up Options… to see them all.`, 4000);
+  else if (r.k > 0) flash(`${r.label} (${r.k + 1} of ${r.of}). ${editor.bracketsHeld ? SOME_HELD : 'Clean Up again for the next, or Clean Up Options… to see them all.'}`, editor.bracketsHeld ? 6000 : 4000);
+  else if (editor.bracketsHeld) flash(SOME_HELD, 6000);
 }
 
 /**
@@ -5327,9 +5334,11 @@ async function smartClean(): Promise<void> {
   const seeds = await engineLayouts();
   if (here.left() || picked.changed()) return;
   const r = editor.smartCleanScheme(seeds);
-  if (!r) flash('Nothing to clean up: the structures and the scheme are already tidy.');
-  else if (r === 'tidied') flash('Scheme tidied. Smart Clean again to fit each arrow to its own text.', 4000);
-  else if (r === 'fitted') flash('Each arrow fitted to its own text. Smart Clean again to make them all the same length.', 4000);
+  const held = editor.bracketsHeld ? SOME_HELD : '';
+  if (!r) flash(held || 'Nothing to clean up: the structures and the scheme are already tidy.', held ? 6000 : undefined);
+  else if (r === 'tidied') flash(`Scheme tidied. ${held || 'Smart Clean again to fit each arrow to its own text.'}`, held ? 6000 : 4000);
+  else if (r === 'fitted') flash(`Each arrow fitted to its own text. ${held || 'Smart Clean again to make them all the same length.'}`, held ? 6000 : 4000);
+  else if (held) flash(held, 6000);
 }
 
 /** Arrow Type: make the selected arrows reaction, mechanism or plain arrows. */
@@ -5367,7 +5376,8 @@ async function cleanUpChoices(): Promise<void> {
   };
   const got = await askCleanUpOption(labels, preview);
   if (!got) return;
-  if (!editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror)) && editor.bracketsHeld) flash(BRACKETS_HELD, 5000);
+  const did = editor.applyCleanUp(pickOf(got.option, got.turn, got.mirror));
+  if (editor.bracketsHeld) flash(did ? SOME_HELD : BRACKETS_HELD, did ? 6000 : 5000);
 }
 
 /**
@@ -15418,7 +15428,13 @@ const COMMANDS: Record<string, () => unknown> = {
   'arrow-symmetric-join': () => { const j = editor.pickedJoin(); if (!j || !editor.setJoinKind(j.id, j.join, 'symmetric')) flash(WHY.joinHandle); },
   'arrow-shape-u': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('u')) flash('The selected arrows are U-turns already.'); },
   'arrow-shape-loop': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.setArrowShape('loop')) flash('The selected arrows are loops already.'); },
-  'arrow-reverse': () => { if (!editor.reverseArrows()) flash(WHY.curved); },
+  'arrow-reverse': async () => {
+    if (!editor.reverseNeedsPairs) { if (!editor.reverseArrows()) flash(WHY.curved); return; }
+    const here = sameDrawing('Reverse Direction');
+    const { stepPairs } = await import('./morph/step-pairs');
+    if (here.left()) return;
+    editor.reverseArrows((id) => stepPairs(doc, id, renderer));
+  },
   'arrow-smooth-path': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.tidyPaths('smooth')) flash('The selected arrows have no sharp corners.'); },
   'arrow-simplify-path': () => { if (!pickedCurved()) flash(WHY.curved); else if (!editor.tidyPaths('simplify')) flash('The selected arrows can\'t be drawn with fewer bends.'); },
   'flip-arrow-bend': () => { if (!editor.flipArrowBend()) flash(WHY.curved); },
@@ -16065,10 +16081,18 @@ window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || !sheetActive() || cellEdit || (e.target as HTMLElement | null)?.closest?.('dialog, .menu, #backstage')) return;
   sheetMode?.escapeCopy();
 });
-// Undo and Redo in the SI Project tab, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
-// on the keys set for them (a text box keeps its own undo while typing)
+// Undo and Redo in the SI Project tab, in a document's Find box, and in Slide Sorter and Notes Page view (which keep the slide's own keys off),
+// on the keys set for them (a text box keeps its own undo while something typed in it can be undone; on a slide's notes, always)
+watchFieldTyping();
+historyKeys.of = (e) => {
+  const chord = chordOf(e);
+  const action = chord ? keymap.lookup('command', chord, e) : null;
+  const verb = action ? parseAction(action).arg : '';
+  return verb === 'undo' || verb === 'redo' ? verb : null;
+};
 const slidesCovered = () => ws.active.mode === 'slides' && (sorterOn || notesView.shown) && !shows?.presenter.running && !shows?.presenterView.running;
-window.addEventListener('keydown', historyKeyHandler({ active: () => ws.active.mode === 'si' || slidesCovered(), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
+const inDocFind = (e: KeyboardEvent) => docActive() && !!(e.target as HTMLElement | null)?.closest?.('.doc-find');
+window.addEventListener('keydown', historyKeyHandler({ active: (e) => ws.active.mode === 'si' || inDocFind(e) || slidesCovered(), fieldKeeps: (el, redo) => ws.active.mode === 'slides' || fieldKeepsUndo(el, redo), lookup: (c, e) => keymap.lookup('command', c, e), undo: () => undo(), redo: () => redo() }));
 window.addEventListener('keyup', (e) => {
   if (e.key !== 'Alt') return;
   const alone = altAlone;
@@ -16518,7 +16542,7 @@ splitInsert.addEventListener('click', async () => {
     sheetMode?.putStructure(part.contents());
   } else {
     const deck = deckNow();
-    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined);
+    fitPasted(part, doc.style, deck?.master.fitPasted ? deck.master.drawing.bondLength : undefined, doc.textStyles);
     const here = sameDrawing('The structure', 'inserted');
     if (!(await labelsAllowPaste(part, 'inserted')) || here.left()) return;
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
@@ -22937,6 +22961,7 @@ const slideText = new SlideTextRibbon($('#ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 const designText = new SlideTextRibbon($('#design-ribbon'), {
   format: (f) => editor.formatText(f),
@@ -22946,6 +22971,7 @@ const designText = new SlideTextRibbon($('#design-ribbon'), {
   say: (msg) => flash(msg),
   box: (c) => editor.setTextBox(c),
   boxLook: () => editor.textBoxLook(),
+  alignLook: () => editor.alignTextLook(),
 });
 /** The text groups of the ribbon showing (Presentation or Design) follow the text being edited. */
 const textRibbonNow = () => (ws.active.mode === 'slides' ? slideText : ws.active.mode === 'design' ? designText : null);

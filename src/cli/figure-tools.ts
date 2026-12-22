@@ -260,7 +260,7 @@ const OUTPUT_PROPS = {
 };
 const INPUT_PROPS = {
   input: { type: 'string', description: `A drawing to start from (${IN_EXTENSIONS.join(', ')}); left out, a new empty drawing.` },
-  index: { type: 'integer', minimum: 0, description: 'For an input of several drawings (an SD or SMILES file\'s records, a PowerPoint file\'s slides, a Word file\'s figures): which one, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
+  index: { type: ['integer', 'string'], minimum: 0, description: 'For an input of several drawings (an SD or SMILES file\'s records, a PowerPoint file\'s slides, a Word file\'s figures): which one, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
 };
 
 const SETTINGS_HELP = 'Settings by type (all optional unless said): '
@@ -319,7 +319,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
         index: INPUT_PROPS.index,
         structure: { type: ['integer', 'string'], minimum: 1, description: 'Which structure of the drawing, counting from 1 (default 1): the "structure" number read_drawing gives each one.' },
         flag: { type: 'string', enum: ['abs', 'rel', 'rac', 'none'] },
-        groups: { type: ['array', 'string'], description: 'The groups, or their JSON text.', items: { type: 'object', properties: { type: { type: 'string', enum: ['abs', 'and', 'or', 'none'] }, group: { type: 'integer', minimum: 1 }, atoms: { type: ['array', 'string'], items: { type: 'integer', minimum: 1 } } }, required: ['type'] } },
+        groups: { type: ['array', 'string'], description: 'The groups, or their JSON text.', items: { type: 'object', properties: { type: { type: 'string', enum: ['abs', 'and', 'or', 'none'] }, group: { type: ['integer', 'string'], minimum: 1 }, atoms: { type: ['array', 'string'], items: { type: ['integer', 'string'], minimum: 1 } } }, required: ['type'] } },
         ...OUTPUT_PROPS,
       },
       required: ['input', 'output'],
@@ -346,7 +346,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
         ...OUTPUT_PROPS,
         v3000: { type: 'boolean', description: 'Molfiles, SD and RXN files as V3000 (default false: V2000 unless it can\'t hold the structure).' },
         chemdraw_objects: { type: 'boolean', description: 'PowerPoint and Word: structures as ChemDraw objects (default false: pictures).' },
-        dpi: { type: 'number', minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
+        dpi: { type: ['number', 'string'], minimum: 10, maximum: 2400, description: 'PNG only: dots per inch (default 300).' },
         background: { type: 'string', description: 'PNG only: a CSS color behind the drawing, such as "white" (default transparent).' },
       },
       required: ['input', 'output'],
@@ -382,9 +382,9 @@ export const FIGURE_TOOLS: FigureTool[] = [
       properties: {
         original: { type: 'string', description: 'The file as it was written first.' },
         copy: { type: 'string', description: 'The file another program saved from it.' },
-        original_index: { type: 'integer', minimum: 0, description: 'Which drawing of the original, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
-        copy_index: { type: 'integer', minimum: 0, description: 'Which drawing of the copy (a record, a slide, a Word figure), by its place in the file counting from 0 (default 0).' },
-        tolerance: { type: 'number', minimum: 0, description: 'How far, in points, an object may move or change size and still be the same (default 3).' },
+        original_index: { type: ['integer', 'string'], minimum: 0, description: 'Which drawing of the original, by its place in the file counting from 0, as read_drawing lists it (default 0).' },
+        copy_index: { type: ['integer', 'string'], minimum: 0, description: 'Which drawing of the copy (a record, a slide, a Word figure), by its place in the file counting from 0 (default 0).' },
+        tolerance: { type: ['number', 'string'], minimum: 0, description: 'How far, in points, an object may move or change size and still be the same (default 3).' },
         all: { type: 'boolean', description: 'List the objects that are the same too (default false).' },
       },
       required: ['original', 'copy'],

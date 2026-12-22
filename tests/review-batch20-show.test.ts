@@ -290,7 +290,7 @@ describe('F790: a zoom that comes back', () => {
     a.follow('#slide=6');
     player.i = 6;
     expect(player.beforeNextSlide!()).toBe(true);
-    expect(player.zoom).toHaveBeenLastCalledWith(1, rect, true);
+    expect(player.zoom).toHaveBeenLastCalledWith(1, rect, true, undefined);
   });
 
   it('is forgotten by Last Slide', () => {
