@@ -402,10 +402,12 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
 }
 
 /**
- * How many cells a chart reads for all its series together: a whole column four times, and each cell typed in many times
- * over, so a chart takes no more than its data does. A series past that shows no numbers; its references stay as they are.
+ * How many cells a chart reads for all its series together, in proportion to the values its workbook holds: enough for each
+ * series' own cells and the categories they share, and for whole columns of a sheet. A chart's own data (a chart in a
+ * drawing, slide or document) is smaller, so fewer empty cells of it are read. A series past that shows no numbers; its
+ * references stay as they are.
  */
-const chartLook = (wb: Workbook): { left: number } => ({ left: 4 * MAX_REF_CELLS + 16 * wb.sheets.reduce((n, s) => n + s.cells.size, 0) });
+const chartLook = (wb: Workbook): { left: number } => ({ left: (wb.forChart ? 2 : 16) * MAX_REF_CELLS + 4 * wb.sheets.reduce((n, s) => n + s.values.size, 0) });
 
 /** The cells of a reference as refValues reads them, each as `read` gives it. */
 function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHidden: boolean, leaveOut: Map<Sheet, Set<number>> | undefined, read: (v: Value, s: Sheet, row: number, col: number) => T, /** How many more cells the chart may look at. */ look: { left: number } = { left: Infinity }): T[] | null {
@@ -707,9 +709,37 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   // (the series' names first, then each reference once for all its series, so long categories shared by many
   // series don't use up what may be looked at)
   const nameTexts = seriesNames(wb, home, chart), look = chartLook(wb);
-  // (labels are written out for each series that has them: long ones that many share, no more than this in all)
-  let labelChars = 4 * MAX_LEVEL_CHARS;
-  const label = (t: string): string => ((labelChars -= t.length) < 0 ? '' : t);
+  // (categories many series share, and the numbers 1, 2, 3… of series with none, are read and kept once for all of them)
+  type Cats = Pick<SeriesData, 'xs' | 'cats' | 'texts' | 'catFmt'>;
+  const shared = new Map<string, Cats>(), counted = new Map<number, Cats>();
+  const countOf = (n: number): Cats => {
+    let c = counted.get(n);
+    if (!c) counted.set(n, (c = { xs: Array.from({ length: n }, (_, j) => j + 1), cats: Array.from({ length: n }, (_, j) => String(j + 1)) }));
+    return c;
+  };
+  // (the characters of the labels drawn in a format: past as many, categories are drawn as they are)
+  let drawn = 0;
+  const catsOf = (f: string, each?: (s: Sheet, row: number, col: number) => void): Cats => {
+    const known = each ? undefined : shared.get(f);
+    // (each series' use of them counts, as each is drawn and saved with its own)
+    if (known) { look.left -= known.cats.length; return known; }
+    const xv = refValues(wb, f, home, chart.showHidden, leaveOut, each, as, look) ?? [];
+    const c: Cats = { xs: xv.map(toNum), cats: xv.map(cellLabel) };
+    // (read again only where a label can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
+    if (!isXY(chart.kind) && look.left > 0 && drawn <= MAX_LEVEL_CHARS && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
+      const texts = refRead(wb, f, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
+        if (drawn > MAX_LEVEL_CHARS) return '';
+        if (c.catFmt === undefined && typeof v === 'number') c.catFmt = at.styleAt(row, col)?.numFmt ?? '';
+        const t = cellText(at, row, col, v, axisFmt);
+        if (typeof v !== 'string') drawn += t.length;
+        return t;
+      }) ?? c.cats;
+      if (!c.catFmt) delete c.catFmt;
+      if (drawn <= MAX_LEVEL_CHARS && texts.some((t, j) => t !== c.cats[j])) c.texts = texts;
+    }
+    if (!each) shared.set(f, c);
+    return c;
+  };
   const names = new Map<string, Piece[]>(), looksIn = new Map<string, Map<string, Piece[]>>();
   for (const s of chart.series) if (nameIsRef(s)) looked += labelLooks(wb, s.name, home, names, MAX_LOOKS - looked);
   const looksOfRef = (f: string): Map<string, Piece[]> => {
@@ -723,21 +753,13 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     const linked = !!s.labels && !s.labelFmt, fmts: (string | undefined)[] = [];
     const fmtOf = (sh: Sheet, row: number, col: number): void => { fmts.push(sh.styleAt(row, col)?.numFmt); };
     const ofX = chart.kind === 'scatter' && !!s.labelX;
-    const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as, look) ?? [];
-    const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut, linked && ofX ? fmtOf : undefined, as, look) ?? [] : null;
-    const ys = yv.map(toNum);
-    const xs = xv ? xv.map(toNum) : ys.map((_, j) => j + 1);
-    const cats = xv ? xv.map((v) => label(cellLabel(v))) : ys.map((_, j) => String(j + 1));
-    const d: SeriesData = { name: nameTexts[i], xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
-    // (read again only where a label can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
-    if (xv && !isXY(chart.kind) && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
-      const texts = refRead(wb, s.x, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
-        if (d.catFmt === undefined && typeof v === 'number') d.catFmt = at.styleAt(row, col)?.numFmt ?? '';
-        return label(cellText(at, row, col, v, axisFmt));
-      }, look) ?? cats;
-      if (!d.catFmt) delete d.catFmt;
-      if (texts.some((t, j) => t !== cats[j])) d.texts = texts;
-    }
+    let ys = (refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as, look) ?? []).map(toNum);
+    // (not shared where each series notes the formats of its own x cells)
+    let c = s.x ? catsOf(s.x, linked && ofX ? fmtOf : undefined) : null;
+    // (a series that is past the limit has no numbers and no categories, rather than some of them)
+    if (look.left <= 0) { ys = []; if (c) c = countOf(0); }
+    const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
+    const xv = !!c, { cats } = d;
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
     // many categories would take up all memory; counted by the cells each level reads, every row,
     // hidden and filtered ones too, not only the categories shown)

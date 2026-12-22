@@ -3,17 +3,13 @@
 // text stays the same size) as in Word and PowerPoint, rather than stretching a picture.
 
 import type { SeriesData } from '../sheet/chart';
-import { ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
+import { BoxCache, ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
 
-const data = new WeakMap<ChartBox, SeriesData[]>();
+const data = new BoxCache<SeriesData[]>(boxData, (d) => d.reduce((n, s) => n + s.ys.length + s.cats.length, 0));
 
-/** The box's series (worked out once: boxes are never changed in place). */
-export function chartBoxData(b: ChartBox): SeriesData[] {
-  let d = data.get(b);
-  if (!d) { d = boxData(b); data.set(b, d); }
-  return d;
-}
+/** The box's series. */
+export const chartBoxData = (b: ChartBox): SeriesData[] => data.get(b);
 
 /** Draw the chart into the box x, y, w × h (in the context's units, points). */
 export function paintChartBox(ctx: CanvasRenderingContext2D, b: ChartBox, x: number, y: number, w: number, h: number): void {

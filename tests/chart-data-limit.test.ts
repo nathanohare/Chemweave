@@ -2,7 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Series } from '../src/sheet/chart';
 import { chartData } from '../src/sheet/chart';
-import { ChartBox, boxBook, boxData, newChartBox } from '../src/sheet/chart-box';
+import { BoxCache, ChartBox, boxBook, boxData, newChartBox } from '../src/sheet/chart-box';
+import { Workbook } from '../src/sheet/workbook';
+import { cachesOf } from '../src/io/office-chart';
+import { JSDOM } from 'jsdom';
 
 /** A column chart of `cells`, with the series `of` makes from the first. */
 function box(cells: string[][], of: (first: Series) => Series[]): ChartBox {
@@ -45,11 +48,52 @@ describe('the data of a chart with many series', () => {
     expect(data[19].ys[1999]).toBe(1999 + 20);
   });
 
+  it('is whole for a spreadsheet\'s arrays, whose values one formula gives', () => {
+    const wb = new Workbook();
+    wb.sheet.setInput(0, 0, '=SEQUENCE(100000,31)');
+    const col = (c: number) => (c < 26 ? '' : 'A') + String.fromCharCode(65 + (c % 26));
+    const first = newChartBox('column', 200, 120, [['Catalyst', 'Yield (%)'], ['A', '78']]).chart;
+    const data = chartData(wb, wb.sheet, { ...first, series: Array.from({ length: 30 }, (_, i) => ({ ...first.series[0], name: undefined, x: '=Sheet1!$A$1:$A$100000', y: `=Sheet1!$${col(i + 1)}$1:$${col(i + 1)}$100000` })) });
+    expect(new Set(data.map((s) => `${s.ys.length} ${s.cats.length}`))).toEqual(new Set(['100000 100000']));
+    // (the last row's 31st number)
+    expect(data[29].ys[99_999]).toBe(3_100_000);
+    expect(data[29].cats[99_999]).toBe(String(3_100_000 - 30));
+  }, 60_000);
+
+  it('has long labels that many series share, on every one of them', () => {
+    const long = 'Catalyst '.repeat(100);
+    const b = box(Array.from({ length: 20_000 }, (_, r) => [long + (r % 2), '1']), (s) => Array.from({ length: 8 }, () => ({ ...s, name: undefined, x: '=Sheet1!$A$1:$A$20000', y: '=Sheet1!$B$1:$B$20000' })));
+    expect(boxData(b).map((s) => [s.cats[0], s.cats[19_999]])).toEqual(Array.from({ length: 8 }, () => [long + 0, long + 1]));
+  });
+
   it('has formulas that fill cells up to a limit for the chart', () => {
     const two = (n: number) => box([[`=SEQUENCE(${n})`, `=SEQUENCE(${n})`]], (s) => ['A', 'B'].map((c) => ({ ...s, ...plain, y: `=Sheet1!$${c}$1:$${c}$${n}` })));
     expect(boxData(two(1000)).map((s) => s.ys[999])).toEqual([1000, 1000]);
     const big = boxBook(two(600_000)).sheet;
     expect(big.values.size).toBeLessThan(700_000);
     expect(String(big.value(0, 1))).toContain('#SPILL!');
+    // (an array worked out again counts once)
+    const again = boxBook(box([['=SEQUENCE(600000,1,INDIRECT("B1"))', '1']], (s) => [s])).sheet;
+    expect(again.value(599_999, 0)).toBe(600_000);
   }, 60_000);
+
+  it('is kept for the last few large charts, and read again for the others', () => {
+    let made = 0;
+    const cache = new BoxCache((b) => ({ of: b, n: ++made }), () => 1_500_000);
+    const boxes = [1, 2, 3].map(() => box([['', '1']], (s) => [s]));
+    const [a, b, c] = boxes.map((x) => cache.get(x));
+    expect(cache.get(boxes[1])).toBe(b);
+    expect(cache.get(boxes[2])).toBe(c);
+    expect(cache.get(boxes[0])).toMatchObject({ of: a.of, n: 4 });
+  });
+
+  it('takes the numbers cached in a file up to a limit for all its charts', () => {
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    const doc = new (new JSDOM('').window.DOMParser)().parseFromString(`<c:chartSpace xmlns:c="${C}"><c:numRef><c:f>Sheet1!$B$1:$B$100</c:f><c:numCache><c:ptCount val="100"/><c:pt idx="99"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:chartSpace>`, 'text/xml');
+    const file = { left: 150 }, cut = { values: 0 };
+    expect(cachesOf(doc, cut, file).map((x) => x.values.length)).toEqual([100]);
+    expect(cut.values).toBe(0);
+    expect(cachesOf(doc, cut, file)).toEqual([]);
+    expect(cut.values).toBe(100);
+  });
 });

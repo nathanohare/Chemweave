@@ -3088,6 +3088,9 @@ const DYNAMIC_REF = /\b(?:INDIRECT|OFFSET)\s*\(/i;
 const VOLATILE_PASSES = 4;
 /** How many formulas are worked out at most in the passes after those (references that never settle, such as OFFSET by a random number, use it once per graph). */
 const CHAIN_WORK = 10_000;
+/** The most cells arrays fill in a chart's own data, all its formulas together. */
+const MAX_CHART_SPILL = 1_000_000;
+
 /** Where an array spilled, to compare. */
 const spillText = (r: Range | undefined): string => (r ? `${r.r1},${r.c1},${r.r2},${r.c2}` : '');
 /** How many links between formulas are followed at most to order the ones using INDIRECT and OFFSET (settleVolatile); past it they keep the order they had. */
@@ -3255,10 +3258,12 @@ export class Workbook {
   date1904 = false;
   /** Names defined for cells, values and formulas (Formulas > Name Manager). */
   names: DefinedName[] = [];
-  /** The most cells its formulas may fill with arrays in all (a chart's own data has a limit; a workbook has none but its sheets' size). */
-  spillMost = Infinity;
+  /** It holds a chart's own data (a chart in a drawing, slide or document), which its formulas may fill with at most MAX_CHART_SPILL cells of arrays; a workbook has no such limit. */
+  forChart = false;
   /** The cells filled with arrays since every cell was last worked out. */
   private spilled = 0;
+  /** An array was past the limit while every cell is being worked out: the formulas after it aren't worked out. */
+  private spillFull = false;
   /**
    * A macro-enabled workbook's (.xlsm) VBA project, kept byte for byte and saved back into .xlsm
    * files. It is never run or changed here; null when the workbook has no macros.
@@ -3887,6 +3892,7 @@ export class Workbook {
     this.blocks.clear();
     this.graph = null;
     this.spilled = 0;
+    this.spillFull = false;
     const sheetIndex = new Map(this.sheets.map((s, i) => [s, i] as const));
     // where arrays spilled last time
     const lastSpills = new Map<Sheet, Map<number, Range>>();
@@ -4060,6 +4066,7 @@ export class Workbook {
       done[i] = true;
       for (const j of dependents[i]) if (--indeg[j] === 0) queue.push(j);
     }
+    this.spillFull = false;
     if (queue.length < nodes.length) {
       for (let i = 0; i < nodes.length; i++) if (!done[i] && !nodes[i].link) nodes[i].s.values.set(nodes[i].key, ERR.circ());
     }
@@ -4928,6 +4935,7 @@ export class Workbook {
     this.watching = !!this.tableWatch?.nodes.has(n);
     try {
       if (tree instanceof CellError) v = tree;
+      else if (this.spillFull) v = ERR.spill("The chart's data would be too large");
       else if (n.def) v = this.withNames(() => evaluate(tree, host));
       else {
         const a = this.withNames(() => evaluateArg(tree, host));
@@ -4960,6 +4968,7 @@ export class Workbook {
     this.forgetRunningSums();
     const R = s.spills.get(key);
     if (R) {
+      this.spilled -= (R.r2 - R.r1 + 1) * (R.c2 - R.c1 + 1);
       for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
         const k = keyOf(r, c);
         if (k === key || s.spillOwner.get(k) !== key) continue;
@@ -4987,7 +4996,7 @@ export class Workbook {
       s.spillWanted.set(key, R);
       return ERR.spill('The array runs off the edge of the sheet');
     }
-    if (this.spilled + h * w > this.spillMost) return ERR.spill("The chart's data would be too large");
+    if (this.forChart && this.spilled + h * w > MAX_CHART_SPILL) { this.spillFull = true; return ERR.spill("The chart's data would be too large"); }
     const inTheWay = (k: number): boolean => {
       if (k === key) return false;
       const c = s.cells.get(k);

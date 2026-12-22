@@ -73,21 +73,46 @@ export const boxSheetName = (b: ChartBox): string => b.sheet ?? 'Sheet1';
 /** Points to the chart's own pixels (96 to the inch), and back. */
 export const PX_PER_PT = 96 / 72;
 
-const books = new WeakMap<ChartBox, { wb: Workbook; sheet: Sheet }>();
-
-/** The chart's data as a workbook (worked out once for each box: boxes are never changed in place). */
-export function boxBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
-  let got = books.get(b);
-  if (!got) {
-    const wb = new Workbook([boxSheetName(b)]);
-    if (b.autoChem === false) wb.autoChem = false;
-    wb.spillMost = MAX_BOX_SLOTS;
-    const sheet = wb.sheet;
-    wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
-    got = { wb, sheet };
-    books.set(b, got);
+/**
+ * Something worked out for each box, once (boxes are never changed in place). Of the large ones only the last
+ * few are kept, up to KEPT_CELLS cells in all, and the others are worked out again when they are asked for: the
+ * charts of a file together take no more memory than a few of them.
+ */
+export class BoxCache<T extends object> {
+  private made = new WeakMap<ChartBox, T>();
+  private large: { box: WeakRef<ChartBox>; size: number }[] = [];
+  constructor(private make: (b: ChartBox) => T, private sizeOf: (t: T) => number) {}
+  get(b: ChartBox): T {
+    let got = this.made.get(b);
+    if (got) return got;
+    got = this.make(b);
+    this.made.set(b, got);
+    const size = this.sizeOf(got);
+    if (size < 50_000) return got;
+    this.large.push({ box: new WeakRef(b), size });
+    let sum = this.large.reduce((n, x) => n + x.size, 0);
+    while (sum > KEPT_CELLS && this.large.length > 1) {
+      const old = this.large.shift()!, box = old.box.deref();
+      if (box) this.made.delete(box);
+      sum -= old.size;
+    }
+    return got;
   }
-  return got;
+}
+const KEPT_CELLS = 4_000_000;
+
+const books = new BoxCache<{ wb: Workbook; sheet: Sheet }>(makeBook, ({ sheet }) => sheet.values.size);
+
+/** The chart's data as a workbook. */
+export const boxBook = (b: ChartBox): { wb: Workbook; sheet: Sheet } => books.get(b);
+
+function makeBook(b: ChartBox): { wb: Workbook; sheet: Sheet } {
+  const wb = new Workbook([boxSheetName(b)]);
+  if (b.autoChem === false) wb.autoChem = false;
+  wb.forChart = true;
+  const sheet = wb.sheet;
+  wb.build(() => b.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
+  return { wb, sheet };
 }
 
 /** The series made ready to draw. */

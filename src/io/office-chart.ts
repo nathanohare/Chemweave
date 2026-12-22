@@ -174,14 +174,15 @@ function pointCount(v: string | null | undefined, pts: Element[], cut?: { values
 const MAX_POINTS = 100_000;
 
 /** The numbers and labels a chart part cached beside each of its references. */
-export function cachesOf(doc: Document, cut?: { values: number }): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }, /** What is left for all the charts of a file. */ file: { left: number } = { left: FILE_TOTAL }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   let budget = CACHE_TOTAL;
   const room = (n: number): boolean => {
-    if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
+    if (n > budget || n > file.left) { budget = 0; if (cut) cut.values += n; return false; }
     budget -= n;
+    file.left -= n;
     return true;
   };
   // a newer chart: each block of data's numbers and labels, with their references
@@ -254,6 +255,15 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
 }
 
 const CACHE_TOTAL = 1_000_000;
+/** The most cached values all the charts of a file keep. */
+const FILE_TOTAL = 8_000_000;
+const fileLeft = new WeakMap<PackageReader, { left: number }>();
+/** What is left of them for a file's charts still to be read. */
+function leftOf(pkg: PackageReader): { left: number } {
+  let left = fileLeft.get(pkg);
+  if (!left) fileLeft.set(pkg, (left = { left: FILE_TOTAL }));
+  return left;
+}
 
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
@@ -279,7 +289,7 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   // (and whether some of its numbers were too many to keep: the reader says so)
   const cut = { values: 0 };
   // (its labels as the file has them: our own chart is shown from our copy of it, with its formulas as chemistry)
-  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut), cut), autoChem: false };
+  let box: ChartBox = { ...boxFromCaches(got.chart, cachesOf(doc, cut, leftOf(pkg)), cut), autoChem: false };
   // (its data workbook as embedded, with its formulas and other sheets, kept to save back while the
   // chart's data is unchanged; not when its references had to be moved to fit the cached values
   // on one sheet, as they no longer name the workbook's cells: coordinators #736)
