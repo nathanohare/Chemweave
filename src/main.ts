@@ -8746,9 +8746,11 @@ function fitSoon(): void {
   if (fitQueued) return;
   fitQueued = requestAnimationFrame(() => { fitQueued = 0; fitTabs(); });
 }
-/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs and its tabs. */
+/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs. */
 const fitWatch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitSoon()) : null;
 function watchFit(el: Element | null): void { if (el) fitWatch?.observe(el); }
+/** A ribbon's tabs coming and going: its list of tabs has no box of its own (display: contents), so no change of size tells. */
+const tabsWatch = new MutationObserver(() => fitSoon());
 // (the window narrower or wider, the menu bar's or a ribbon's tabs wider or narrower, the fonts loaded: fitted again)
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
@@ -15936,7 +15938,7 @@ function placeOneRow(): void {
     const tablist = row.querySelector(':scope > .rb-tablist')!;
     // (its ribbon's tabs coming and going, an object's own among them, fit the row again)
     watchFit(row);
-    watchFit(tablist);
+    tabsWatch.observe(tablist, { subtree: true, childList: true, attributeFilter: ['hidden'] });
     if (qa.previousElementSibling !== tablist) tablist.after(qa);
     if (search.previousElementSibling !== (tabsInMenu ? tabsEl : qa) || search.parentElement !== row) qa.after(search);
   }
