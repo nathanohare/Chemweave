@@ -123,6 +123,15 @@ describe('a value stays with its row', () => {
       expect(tableOf(shared(s)).find((r) => r.includes('TYPED'))![0]).toMatch(/^Tolu/);
     }
   });
+  it('when what only the first column says was put in the second', () => {
+    const files = start(HEAD, ['Toluene', '', ''], ['Benzene', '', '']);
+    for (const first of [0, 1]) {
+      const [a, b, s] = team(files, 'a', 'b', 's');
+      table(a, (o) => { for (const r of o.rows.slice(1)) [r[0], r[1]] = [r[1], r[0]]; }).save(); table(b, (o) => { o.rows[1][2].text = 'TYPED'; }).save();
+      sync(s, both(a, b)[first]);
+      expect([s.open.length, tableOf(shared(s))[1]]).toEqual([0, ['', 'Toluene', 'TYPED']]);
+    }
+  });
   it('two who put other compounds there are asked which, and two who sort it alike are not', () => {
     const files = start(NUMBERED, ['1', 'Toluene', ''], ['2', 'Benzene', '']);
     for (const alike of [true, false]) for (const first of [0, 1]) {

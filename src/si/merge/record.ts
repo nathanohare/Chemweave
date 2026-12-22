@@ -424,11 +424,16 @@ function rowsOf(olds: readonly (readonly string[])[], news: readonly (readonly s
   const pair = (i: number, j: number): void => { out[j] = i; left.delete(i); };
   // what is in one row of each only, column by column
   const votes = olds.map(() => new Map<number, number>()), back = news.map(() => new Map<number, number>());
+  const vote = (i: number, j: number): void => { votes[i].set(j, (votes[i].get(j) ?? 0) + 1); back[j].set(i, (back[j].get(i) ?? 0) + 1); };
   for (let c = 0; c < width; c++) {
     const at = (l: readonly (readonly string[])[]): Map<string, number> => { const m = new Map<string, number>(); l.forEach((r, i) => { if (!none(r[c], c)) m.set(r[c], m.has(r[c]) ? -1 : i); }); return m; };
     const now = at(news);
-    for (const [t, i] of at(olds)) { const j = now.get(t) ?? -1; if (i < 0 || j < 0) continue; votes[i].set(j, (votes[i].get(j) ?? 0) + 1); back[j].set(i, (back[j].get(i) ?? 0) + 1); }
+    for (const [t, i] of at(olds)) { const j = now.get(t) ?? -1; if (i >= 0 && j >= 0) vote(i, j); }
   }
+  // (or in one row of the whole table, in another column now)
+  const once = (l: readonly (readonly string[])[]): Map<string, [number, number] | null> => { const m = new Map<string, [number, number] | null>(); l.forEach((r, i) => r.forEach((t, c) => { if (!none(t, c)) m.set(t, m.has(t) ? null : [i, c]); })); return m; };
+  const there = once(news);
+  for (const [t, a] of once(olds)) { const b = there.get(t); if (a && b && a[1] !== b[1]) vote(a[0], b[0]); }
   const top = (m: ReadonlyMap<number, number>): number | null => { const l = [...m].sort((a, b) => b[1] - a[1]); return l.length && (l.length === 1 || l[0][1] > l[1][1]) ? l[0][0] : null; };
   for (const x of stretches(from, to)) if (x.b1 - x.b0 === 1 && x.x1 - x.x0 === 1 && from[x.b0] === to[x.x0]) pair(x.b0, x.x0);
   news.forEach((_, j) => { const i = out[j] === null ? top(back[j]) : null; if (i !== null && left.has(i) && top(votes[i]) === j) pair(i, j); });
