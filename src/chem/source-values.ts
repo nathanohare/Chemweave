@@ -226,6 +226,8 @@ const COMMERCIAL = /\b(?:commercial|technical) (?:grades?|products?|materials?|f
  * "4E", "5EC", "200-E", "Tordon 101 mixture"), or by a trade name PubChem's flash points use.
  */
 const PRODUCT = /\b(?:herbicides?|insecticides?|miticides?|acaricides?|fungicides?|weed killers?|growth regulator|emulsifiable|\d{1,3}(?:\.\d)?[- ]?EC?(?![\w.+-])|tordon|abate|prowl|isobac|mitc-fume|dursban)\b/i;
+/** An ignition temperature written where a flash point should be: "Ignition temperature >300 °C", "Ignites in air at about 752 °F". */
+const IGNITION = /\bignit(?:es|ion temperature)\b/i;
 /** One reading in two units, the second in brackets or after a slash: "174 °F/ 345 °C", "106-109 °F /(41.11-42.78 °C)/". */
 const TWO_UNITS = /(?:^|[^\d.,])([-−]?\d{1,5}(?:\.\d{1,4})?) ?(?:°|deg\.?)? ?([CF]) ?[(/=] ?[(/]? ?(?:[<>~] ?)?([-−]?\d{1,5}(?:\.\d{1,4})?)(?: ?(?:to|[-–−]) ?([-−]?\d{1,5}(?:\.\d{1,4})?))? ?(?:°|deg\.?)? ?([CF])\b/gi;
 /** Whether a part gives one reading as two that are over 5 °C apart, so one of them is a misprint and nothing says which. */
@@ -238,7 +240,7 @@ function unitsDisagree(part: string): boolean {
 }
 /**
  * A flash point's text without the parts that are not the compound's own: a solution's (withoutSolutions), a
- * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), and a
+ * commercial product's ("66 °C (OPEN CUP); COMMERCIAL GRADE IS 8 °C", "82 °F (CLOSED CUP) /DURSBAN 4E/"), an ignition temperature, and a
  * reading whose °F and °C disagree. A zero written for the O of an open cup is no temperature ("252 °F 0C"),
  * where the reading before it isn't 0 °C itself ("32 °F 0C").
  */
@@ -248,7 +250,7 @@ export const ownFlash = (text: string): string => withoutSolutions(oneSpace(text
     return Math.abs(toCelsius(whole, u)) <= 1 ? all : `${all.slice(0, -2)}OC`;
   }))
   .split(/;|, ?(?=(?:pure|commercial|technical)\b)/i)
-  .filter((part) => !COMMERCIAL.test(part.split(/\d/)[0]) && !PRODUCT.test(part) && !unitsDisagree(part)).join(';');
+  .filter((part) => !COMMERCIAL.test(part.split(/\d/)[0]) && !PRODUCT.test(part) && !IGNITION.test(part) && !unitsDisagree(part)).join(';');
 
 /** A salt of a metal that forms ions only: solid at room temperature, with no vapor and no boiling point near water's. */
 const METAL_SALT = /\[(?:Li|Na|K|Rb|Cs|Mg|Ca|Sr|Ba|Al)\+/;
