@@ -324,4 +324,18 @@ describe('F824: a second click on Export leaves no menu behind to swallow Escape
     expect(seen).toHaveBeenCalled();
     document.removeEventListener('keydown', seen);
   });
+  it('leaves Escape to a window opened over the open menu (coordinators #1531)', () => {
+    viewer();
+    button('Export ▾').click();
+    const d = document.createElement('dialog');
+    document.body.append(d);
+    d.showModal();
+    d.classList.add('is-modal'); // (as src/ui/modal-guard.ts marks it)
+    const esc = () => { const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+    expect(esc()).toBe(false);
+    expect(document.querySelectorAll('.v3d-menu')).toHaveLength(1);
+    d.remove();
+    expect(esc()).toBe(true);
+    expect(document.querySelectorAll('.v3d-menu')).toHaveLength(0);
+  });
 });

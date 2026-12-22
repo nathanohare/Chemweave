@@ -54,6 +54,7 @@ export function headingUnit(heading: string): { label: string; unit: string } | 
   // (no heading is this long: a cell of thousands of spaces before a bracket is not searched,
   // as the pattern below would take time growing with the square of its length)
   if (h.length > 255) return null;
+  // redos-ok: 255 characters at most (checked above)
   const m = /^(.*?)\s*\(([^()]+)\)$/.exec(h);
   if (m && m[2] in UNIT_DECIMALS) return { label: m[1], unit: m[2] };
   if (h in UNIT_DECIMALS) return { label: h, unit: h };

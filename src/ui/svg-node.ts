@@ -17,6 +17,7 @@ const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').re
 
 /** The picture `markup` describes, built element by element; null when it has no <svg> at its root. */
 export function svgNode(markup: string): SVGSVGElement | null {
+  // redos-ok: an attribute needs a name after its spaces, so the spaces at a tag's end are read twice at most
   const token = /<(\/?)([a-zA-Z]+)((?:\s+[\w:-]+="[^"]*")*)\s*(\/?)>|([^<]+)/g;
   const attr = /([\w:-]+)="([^"]*)"/g;
   let root: SVGSVGElement | null = null;
