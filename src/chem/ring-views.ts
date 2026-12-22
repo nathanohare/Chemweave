@@ -1046,13 +1046,14 @@ export function sheetView(doc: Doc, ids: number[], xy?: Vec[]): Vec[] | null {
 /**
  * The unit normal (toward the reader) of a stereocentre drawn flat, its bonds in or near one plane, in
  * a drawing with depths; null for one with a 3-D shape's angles, or whose bonds' depths aren't all
- * known. `hand`: the handedness its depths alone would give (drawnHand's sign), 0 when truly flat: a
+ * known, and for a carbon with a double bond, which is flat in space (its wedge shows a biaryl's or allene's axis). `hand`: the handedness its depths alone would give (drawnHand's sign), 0 when truly flat: a
  * group carried as a flat piece on a chair has its first bond a little off its plane, which says
  * nothing about its configuration.
  */
 export function flatCentre(doc: Doc, id: number): { n: V3; hand: number } | null {
   const o = doc.atoms.get(id)!, nbrs = doc.neighbors(id).sort((a, b) => a.id - b.id);
   if (nbrs.length < 3 || nbrs.length > 4 || o.depth === undefined || nbrs.some((a) => a.depth === undefined)) return null;
+  if (o.z === 6 && (doc.adj.get(id) ?? []).some((bid) => [1.5, 2].includes(doc.bonds.get(bid)!.order))) return null;
   const v = nbrs.map((a): V3 => { const d: V3 = [a.x - o.x, a.y - o.y, a.depth! - o.depth!], l = Math.hypot(...d) || 1; return [d[0] / l, d[1] / l, d[2] / l]; });
   let n: V3 | null = null, area = 0.1, off = 0;
   for (let i = 0; i < v.length; i++) {
