@@ -1762,7 +1762,7 @@ export class SheetView {
     const out: string[] = [];
     for (const para of text.split('\n')) {
       let line = '';
-      for (const word of (para.match(/\S*\s|\S+$/g) ?? [para]).flatMap(widePieces)) {
+      for (const word of (para.match(/\S+\s?|\s/g) ?? [para]).flatMap(widePieces)) {
         if (line && this.textWidth(line + word, font) <= width) { line += word; continue; }
         if (line) out.push(line.trimEnd());
         line = word;

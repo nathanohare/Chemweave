@@ -4,6 +4,7 @@
 // steps are kept with the workbook, so Refresh reads the data again and runs the same steps on
 // it. Everything here is pure: reading the file or page is the caller's job.
 
+import { trimChars } from '../text/space-runs';
 import { CellError, ERR, Value, compareValues, isError, numberText, readTyped, maxOf } from './values';
 import { readDateTime } from './dates';
 import { parseDelimited } from './csv';
@@ -90,7 +91,7 @@ export function newQueryName(base: string, taken: string[]): string {
 
 /** A name Excel takes for a table: letters, digits, _ and . only, starting with a letter or _. */
 export function tableNameFor(name: string, taken: string[]): string {
-  let b = name.replace(/[^A-Za-z0-9_.]+/g, '_').replace(/^_+|_+$/g, '') || 'Query';
+  let b = trimChars(name.replace(/[^A-Za-z0-9_.]+/g, '_'), '_') || 'Query';
   if (!/^[A-Za-z_]/.test(b)) b = '_' + b;
   // names that read as cell references (A1, R1C1) aren't allowed
   if (/^[A-Za-z]{1,3}\d+$/.test(b) || /^[RC]$/i.test(b)) b = '_' + b;

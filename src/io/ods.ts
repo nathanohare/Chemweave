@@ -334,14 +334,22 @@ function readStyles(docs: (Document | null)[]): Styles {
     }
   }
   // the parent's settings first, then the style's own (a loop of parents is cut where it repeats)
-  const resolved = (name: string, seen: Set<string>): Record<string, unknown> => {
-    const o = own.get(name);
-    if (!o || seen.has(name)) return {};
-    seen.add(name);
-    return { ...(o.parent ? resolved(o.parent, seen) : {}), ...o.s };
+  // (the nearest 100 at most, a real file's going a few deep: a damaged file can base tens of thousands
+  // each on the next, which overflowed the stack when read by calling itself)
+  const resolved = (name: string): Record<string, unknown> => {
+    const levels: Record<string, unknown>[] = [];
+    const seen = new Set<string>();
+    for (let at: string | null = name; at !== null && levels.length < 100 && !seen.has(at);) {
+      const o = own.get(at);
+      if (!o) break;
+      seen.add(at);
+      levels.push(o.s);
+      at = o.parent;
+    }
+    return Object.assign({}, ...levels.reverse()) as Record<string, unknown>;
   };
   for (const name of own.keys()) {
-    const all = resolved(name, new Set());
+    const all = resolved(name);
     const s: CellStyle = {};
     for (const [k, v] of Object.entries(all)) if (v !== false && v !== null) (s as Record<string, unknown>)[k] = v;
     out.cells.set(name, s);

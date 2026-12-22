@@ -6,7 +6,7 @@
 import { sdTitle } from '../io/sd-text';
 import { Doc, isWedge, type Atom, type Contents, type Shape } from '../model';
 import { addChiralFlag, flagOwners, isChiralFlag, removeStructureFlags, type ChiralFlag } from '../chem/chiral-flag';
-import { minOf } from '../io/min-max';
+import { minOf, pushAll } from '../io/min-max';
 import { ACS_1996, type DocStyle } from '../style';
 import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
@@ -374,7 +374,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
           };
         }
       }
-      if (d) partial.push(...(narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
+      if (d) pushAll(partial, (narrowedOf.get(d) ?? []).map((n) => `record ${i + 1}: ${n}`));
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}), ...(numbering ? { numbering } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
@@ -416,7 +416,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
-      partial.push(...(narrowedOf.get(d) ?? []));
+      pushAll(partial, narrowedOf.get(d) ?? []);
     } else which.push('its structure');
   }
   return { drawings, failed: which.length, unread: { count: which.length, which, ...(partial.length ? { partial } : {}) }, total, ...(empty.length ? { empty } : {}), ...(notes.length ? { notes } : {}) };

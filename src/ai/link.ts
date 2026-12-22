@@ -9,6 +9,7 @@
 // only to the service it is for; in a browser it stays in this tab, or in this browser's storage
 // if the person asks for it to be remembered.
 
+import { trimEndChars } from '../text/space-runs';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { shownUrl, webHost } from '../web-error';
 
@@ -84,7 +85,7 @@ export interface AiQuestion {
 /** The address requests go to (no trailing slash). */
 export function aiBase(p: AiPrefs): string {
   if (p.provider === 'none') return '';
-  return (p.provider === 'compatible' ? p.base : PROVIDERS[p.provider].base).replace(/\/+$/, '');
+  return trimEndChars((p.provider === 'compatible' ? p.base : PROVIDERS[p.provider].base), '/');
 }
 
 export function aiModel(p: AiPrefs): string {

@@ -483,6 +483,7 @@ const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
 import { dragPress } from './ui/drag-press';
 import { withoutBom } from './text/bom';
+import { trimEndChars } from './text/space-runs';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -8767,9 +8768,11 @@ function fitSoon(): void {
   if (fitQueued) return;
   fitQueued = requestAnimationFrame(() => { fitQueued = 0; fitTabs(); });
 }
-/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs and its tabs. */
+/** What changing size means the tabs must be fitted again: the file tabs, the menu bar, and each ribbon's row of tabs. */
 const fitWatch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => fitSoon()) : null;
 function watchFit(el: Element | null): void { if (el) fitWatch?.observe(el); }
+/** A ribbon's tabs coming and going: its list of tabs has no box of its own (display: contents), so no change of size tells. */
+const tabsWatch = new MutationObserver(() => fitSoon());
 // (the window narrower or wider, the menu bar's or a ribbon's tabs wider or narrower, the fonts loaded: fitted again)
 watchFit(tabsEl);
 watchFit(document.querySelector('header'));
@@ -11870,7 +11873,7 @@ function cdxmlOnClipboard(text: string): Doc | null {
 
 /** What's on the clipboard for a paste into a sheet. Drawings (from here or ChemDraw) stay structures. */
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
-  const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
+  const dec = (b: Uint8Array) => trimEndChars(new TextDecoder().decode(b), '\0');
   // (with what the paste says about a ChemDraw copy's element lists, read as plain labels or atoms)
   const drawingOf = (d: Doc): Pick<ClipboardCells, 'drawing' | 'drawingNote'> => {
     fitPasted(d, sheetStyle());
@@ -15960,7 +15963,7 @@ function placeOneRow(): void {
     const tablist = row.querySelector(':scope > .rb-tablist')!;
     // (its ribbon's tabs coming and going, an object's own among them, fit the row again)
     watchFit(row);
-    watchFit(tablist);
+    tabsWatch.observe(tablist, { subtree: true, childList: true, attributeFilter: ['hidden'] });
     if (qa.previousElementSibling !== tablist) tablist.after(qa);
     if (search.previousElementSibling !== (tabsInMenu ? tabsEl : qa) || search.parentElement !== row) qa.after(search);
   }
