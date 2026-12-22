@@ -44,6 +44,8 @@ const NS = {
   xml: 'http://www.w3.org/XML/1998/namespace',
 };
 const MIME = 'application/vnd.oasis.opendocument.text';
+/** The gray of a text box's shadow: black as see-through as each of the two is (SHADOWS), on white, which tells them apart when read. */
+const SHADOW_GRAY = { soft: '#a6a6a6', hard: '#808080' };
 
 export { isOdt } from './doc-sniff';
 
@@ -959,6 +961,12 @@ class OdtReader {
     const lineW = border.includes('solid') ? border.map((v) => points(v)).find((v) => v !== null) ?? null : null;
     const lineColor = border.find((v) => /^#[0-9a-f]{6}$/i.test(v));
     const lineLook = lineW !== null && lineW > 0 ? { frame: Math.min(lineW, 72), ...(lineColor && lineColor.toLowerCase() !== '#000000' ? { frameColor: lineColor.toLowerCase() } : {}) } : null;
+    // its shadow ("color x y", with a blur as text-shadow has it, ODF 1.3 Part 3, 20.349 style:shadow): the soft one, as saved
+    // here in a lighter gray than the hard one's, or one with a blur
+    const sh = (get('style', 'shadow') ?? '').trim();
+    const shade = /#([0-9a-f]{6})/i.exec(sh)?.[1] ?? '', lengths = sh.split(/\s+/).map((v) => points(v)).filter((v) => v !== null);
+    const shadow = !sh || sh === 'none' || !lengths.some((v) => v !== 0) ? undefined
+      : (lengths[2] ?? 0) > 0 || shade.toLowerCase() === SHADOW_GRAY.soft.slice(1) ? 'soft' as const : 'hard' as const;
     // (its size within a page's, and its place within a page's size either way of where it is measured from: a damaged file can give any)
     const w = boxLen(points(attr(frame, 'svg', 'width')) ?? points(attr(box, 'fo', 'min-width')), 1, 144);
     const h0 = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
@@ -975,7 +983,7 @@ class OdtReader {
       kind: 'textbox', runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], w, ...(h ? { h } : {}),
       float: { ...float, ...(name && !/^Text Box \d+$/.test(name) ? { name } : {}) },
       ...(fill && /^#[0-9a-f]{6}$/i.test(fill) ? { fill: fill.toLowerCase() } : {}),
-      ...(lineLook ? { look: lineLook } : {}),
+      ...(lineLook || shadow ? { look: { ...lineLook, ...(shadow ? { shadow } : {}) } } : {}),
       ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
     };
     // (inside a link, as a picture is: the box keeps the link it was in)
@@ -1652,7 +1660,7 @@ class OdtWriter {
       o.fill ? `draw:fill="solid" draw:fill-color="${esc(o.fill)}" fo:background-color="${esc(o.fill)}"` : 'draw:fill="none"',
       // its line (Format > Line) as the frame's border and stroke (ODF 1.3 Part 3, 20.183 fo:border, 20.155 draw:stroke), and its shadow (20.349 style:shadow)
       ...(line ? [`draw:stroke="solid" svg:stroke-width="${pt(line.w)}" svg:stroke-color="${esc(line.color)}" fo:border="${pt(line.w)} solid ${esc(line.color)}"`] : ['draw:stroke="none" fo:border="none"']),
-      ...(o.look?.shadow ? [`style:shadow="#808080 ${pt(SHADOWS[o.look.shadow].off)} ${pt(SHADOWS[o.look.shadow].off)}"`] : []),
+      ...(o.look?.shadow ? [`style:shadow="${SHADOW_GRAY[o.look.shadow]} ${pt(SHADOWS[o.look.shadow].off)} ${pt(SHADOWS[o.look.shadow].off)}"`] : []),
       `fo:padding-left="${pt(BOX_PAD.x)}" fo:padding-right="${pt(BOX_PAD.x)}" fo:padding-top="${pt(BOX_PAD.y)}" fo:padding-bottom="${pt(BOX_PAD.y)}"`,
     ];
     const key = g.join(' ');
