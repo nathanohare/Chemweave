@@ -81,7 +81,7 @@ import { endAt, startAt } from '../chem/arrow-ends';
 import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnEnd, endCentre, endPointToward, handStart, headEnd, isAtomSymbol, PAIR_HALF, PAIR_SIZE, DOT_SIZE, unpairedOn, pairsOn, isLonePair, pairBox, pairOwner, pairWay, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolDir, symbolPin, symbolSpot, tailEnd, signReach, symbolShown, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
-import { chargesByAtoms, signSize } from '../chem/charge-signs';
+import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
 import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
@@ -4824,7 +4824,7 @@ export class Editor {
     const size = this.symbolSize(kind);
     let at = p, dir = { x: 0, y: -1 };
     if (atom && aim) { dir = symbolDir(doc, this.measure(), atom.id, aim); at = symbolAt(doc, this.measure(), atom.id, dir, size); }
-    else if (atom) ({ at, dir } = this.openSpot(atom, size));
+    else if (atom) ({ at, dir } = this.openSpot(atom, size, signed));
     if (atom && isPairKind(kind)) { this.placeLonePair(atom, aim ? dir : undefined, kind); return; }
     doc.edit('Symbol', () => {
       this.sel = emptySel();
@@ -4948,14 +4948,14 @@ export class Editor {
     return null;
   }
 
-  /** The most open place round an atom for a symbol this big, clear of other symbols and short captions near it. */
-  private openSpot(atom: Atom, size: number): { at: Vec; dir: Vec } {
+  /** The most open place round an atom for a symbol this big, clear of other symbols and short captions near it; a charge's `sign` goes above it, to the right if it can. */
+  private openSpot(atom: Atom, size: number, sign = false): { at: Vec; dir: Vec } {
     const doc = this.doc;
     const L = doc.style.bondLength;
     const taken: Vec[] = [];
     for (const s of doc.shapes.values()) if (s.kind === 'symbol') { const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }; if (dist(c, atom) < 0.8 * L) taken.push(c); }
     for (const c of doc.captions.values()) { const b = this.r.captionBox(c); const m = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }; if (dist(m, atom) < 0.8 * L && plainText(c.runs).length <= 3) taken.push(m); }
-    return symbolSpot(doc, this.measure(), atom.id, taken, size);
+    return sign ? { at: chargeSpot(doc, this.measure(), atom.id, size, taken), dir: { x: 0, y: -1 } } : symbolSpot(doc, this.measure(), atom.id, taken, size);
   }
 
   /**
@@ -4965,7 +4965,7 @@ export class Editor {
    * (the Style panel's Charge box) circles only a charge that is circled already.
    */
   setCharge(id: number, charge: number, circled = this.options.circledCharges): void {
-    applyCharge(this.doc, id, charge, circled, (a, size) => this.openSpot(a, size).at);
+    applyCharge(this.doc, id, charge, circled, (a, size) => this.openSpot(a, size, true).at);
   }
 
   /**
