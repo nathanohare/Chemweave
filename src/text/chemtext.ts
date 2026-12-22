@@ -15,7 +15,7 @@ const ELEMENTS = ('H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr
   + 'Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce '
   + 'Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra '
   + 'Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr D T').split(' ');
-export const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
+const GROUPS = ['Me', 'Et', 'Pr', 'Bu', 'Ph', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', 'Cp', 'Boc',
   'Cbz', 'Fmoc', 'Piv', 'Tol', 'Mes', 'TMS', 'TES'];
 // (TBS and TIPS need no entry: they read as the elements T, B, S and T, I, P, S. No entry may
 // be readable as a run of other units, or a long word could take the matcher a long time.)
@@ -151,7 +151,7 @@ export function drawnFormulas(text: string): Found[] {
   const t = text.replace(/(^|[\s(·⋅•])(\d+)(?=[A-Z[(])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
   const gases = [...t.matchAll(/(^|[\s(,/])([HDNOF]2)(?![^\s),;/])/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
   // (a formula of its own: "(2)" and "(R)2" are none, and the 2 of (SO4)2- may be its charge)
-  const counted = [...t.matchAll(/(^|[\s,/·])(\((?:[A-Z][a-z]?\d*){2,}\)\d+)(?![A-Za-z0-9(]|[+\-−](?![A-Za-z0-9]))/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
+  const counted = [...t.matchAll(/(^|[\s,/·(["“])(\((?:[A-Z][a-z]?\d*){2,}\)\d+)(?![A-Za-z0-9(]|[+\-−–](?![A-Za-z0-9]))/g)].map((m) => ({ start: m.index! + m[1].length, end: m.index! + m[0].length, text: m[2] }));
   const labels = [...t.matchAll(DEUTERATED), ...t.matchAll(DEUTERATED_PREFIX)].flatMap((m) => {
     const d = /d\d+/.exec(m[0]);
     return d ? [{ start: m.index! + d.index, end: m.index! + d.index + d[0].length, text: d[0] }] : [];

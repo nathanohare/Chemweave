@@ -10,11 +10,14 @@ import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
-import { drawnFormulas, GROUPS } from '../text/chemtext';
+import { drawnFormulas } from '../text/chemtext';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
 export interface InkThing { item: InkItem; box: Rect; molblock?: string | null; line?: { tail: Vec; head: Vec; sweep: number }; contents?: Contents }
+
+/** What is an anion with a minus after it, where another word (Ph-, TBS-, E/Z-, N-) has a bond or a hyphen. */
+const ANION = /^(?:F|Cl|Br|I|X|H|CN|NC|SCN|NCS|OCN|NCO|OH|SH|HS|Cp|(?:Tf|Ts|Ms|Ac|Bz|Bn|Me|Et|Pr|Bu|Ph|Ar|R|H|Cl)[OS]|O(?:Tf|Ts|Ms|Ac|Bz|Bn|Me|Et|Pr|Bu|Ph|Ar|R))$/;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
@@ -25,14 +28,16 @@ export function unsureCharges(item: InkItem): string {
 const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   // (a charge written on the line, as in Fe3+, is raised with its digits)
   const up = new Set(chargeDigitEdits(text, () => false).flatMap((e) => Array.from({ length: e.end - e.start }, (_, i) => e.start + i)));
-  const how: (Partial<TextRun> | undefined)[] = Array.from({ length: text.length }), formula = { formula: true }, sup = { sup: true };
+  const how: (Partial<TextRun> | undefined)[] = Array.from({ length: text.length }), formula = { formula: true }, sup = { sup: true }, isotope = { italic: true }, count = { sub: true };
   for (const f of drawnFormulas(text)) {
+    // (the d6 of DMSO-d6: an italic d, its count lowered)
+    if (f.text[0] === 'd') { how[f.start] = isotope; how.fill(count, f.start + 1, f.end); continue; }
     how.fill(formula, f.start, f.end);
     // (the sign after it, NH4+ and BF4-, but not the hyphen of K2CO3-mediated)
     if (/^[+\-−](?![A-Za-z0-9])/.test(text.slice(f.end))) how[f.end] = sup;
   }
-  // (an ion of one element or a group with no count, Na+, Cl- and TfO-; Ph- is a group with its bond)
-  for (const m of text.matchAll(/(^|[\s(,·/])((?:[A-Z][a-z]?)+)([+\-−])(?![A-Za-z0-9+\-−])/g)) if (m[2].length <= 6 && (m[3] === '+' || !GROUPS.includes(m[2]))) how[m.index! + m[0].length - 1] = sup;
+  // (an ion of one element or a group with no count, Na+, Cl- and TfO-, and the second of Na+/K+)
+  for (const m of text.matchAll(/(^|[\s(,·/])((?:[A-Z][a-z]?)+)([+\-−])(?![A-Za-z0-9+\-−])/g)) if ((m[3] === '+' ? m[2].length <= 6 : ANION.test(m[2])) && (m[1] !== '/' || /[+\-−]/.test(text[m.index! - 1]))) how[m.index! + m[0].length - 1] = sup;
   for (const i of up) how[i] = sup;
   // (the count before a charge that was told from it: Hg22+, O22-, (SO4)2- has none)
   for (const m of text.matchAll(/[A-Z][a-z]?\d+(?=\d[+\-−])/g)) if (up.has(m.index! + m[0].length) && !up.has(m.index! + m[0].length - 1)) how.fill(formula, m.index!, m.index! + m[0].length);
