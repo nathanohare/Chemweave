@@ -1014,6 +1014,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   // (pairs given to each metal so far, by the metal's id)
   const took = new Map<number, number>();
+  /** The pairs labels bridging two metals give (bridgingPairs). */
+  const bridging = new Set<number>();
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (isMetalAtom(a) || charged.has(id)) continue;
@@ -1033,9 +1035,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       // (SPh, SH or PPh2 bridging two metals: an ordinary bond to one and its lone pair given to the other, as the drawn
       // atom's are, not a sulfur or phosphorus of a higher valence that takes a hydrogen)
-      for (const b of bridgingPairs(doc, a, mb.filter((x) => !joinedLater.has(x.id) && !dative.has(x.id)))) {
-        if (files && stereoSense({ ...b, ...stand?.bonds.get(b.id) })) continue;
+      const lines = mb.filter((x) => !joinedLater.has(x.id) && !dative.has(x.id));
+      for (const b of bridgingPairs(doc, a, lines, (x) => ({ ...x, ...stand?.bonds.get(x.id) }), took)) {
+        const m = b.a1 === id ? b.a2 : b.a1;
         dative.add(b.id);
+        bridging.add(b.id);
+        took.set(m, (took.get(m) ?? 0) + 1);
         if (files) fileDonor.add(b.id);
       }
       continue;
@@ -1077,6 +1082,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a labelled donor too, THF on AlCl3: its first atom, the one bonded, takes the + charge)
     // (not a file's label donor: as before, the file holds the bond as drawn, a coordination bond)
     if ((files && fileDonor.has(bid)) || !ATE.has(metalZ(doc.atoms.get(acceptor)!)) || isMetalAtom(d)) continue;
+    // (nor a bridging SPh's to an aluminum with three bonds or fewer, this one counted: no fourth bond makes it an ate complex)
+    if (bridging.has(bid) && doc.degree(acceptor) + (atomLabelGraph(doc.atoms.get(acceptor)!, 1)?.bonds.filter((x) => x.a === 0 || x.b === 0).length ?? 0) < 4) continue;
     dative.delete(bid);
     // (a bond to a later atom of a label, the N of CH2NH2, gives its + charge to that atom, written with the
     // label's atoms below, not to the label's first atom, which the bond isn't at)
@@ -1106,7 +1113,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     g.atoms.forEach((ga, k) => {
       const missing = ga.hCount !== undefined && hasImplicitH(ga.z) ? implicitHydrogens(ga.z, used[k], ga.charge) - ga.hCount : 0;
       // (hydrogens written on an element the engine counts otherwise, PbH4 or SnH4: kept by its valence)
-      const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k]) : undefined;
+      const stated = missing <= 0 && !ga.dummy ? statedValence(ga, used[k])
+        // (an oxide's metal in a low state, Al2O or Mg2O, which the engine fills with hydrogens; metalOxide)
+        ?? (ga.hCount === 0 && !ga.charge && used[k] > 0 && isMetal(ga.z) && !hasImplicitH(ga.z) ? Math.round(used[k]) : undefined) : undefined;
       const ang = k * 2.4, r = k === 0 ? 0 : 0.35 + 0.05 * k;
       const sym = ga.dummy ? generic : SYMBOLS[ga.z] || generic;
       atoms.push({
@@ -1204,7 +1213,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // a bare label is (shownValence), so a reader adds none, Me3Pb not Me3PbH; outside review of PR #1232)
       // (not one given the charge of an ate complex here, the Al⁻ of a chloride bridge, which is left as it was)
       const bare = !a.label && !hapticValence.has(id) && !charged.has(id) && STATED_H(a.z) && !hasImplicitH(a.z)
-        ? shownValence(doc, id, SYMBOLS[a.z], a.z, a.charge, dative, hapticKekule, kekule) : undefined;
+        ? shownValence(doc, id, SYMBOLS[a.z], a.z, a.charge, dative, hapticKekule, kekule)
+          // (one bonded only to a bridging SPh that gives it its pair: no bond of its own, and no hydrogens)
+          ?? ((doc.adj.get(id) ?? []).every((b) => bridging.has(b)) && doc.degree(id) ? 0 : undefined)
+        : undefined;
       atoms.push({
         sym: rg ? 'R#' : sym, x, y, charge: a.charge + (charged.get(id) ?? 0), iso, rad, ...(opts.maps && a.mapNo ? { map: a.mapNo } : {}), ...(hapticValence.has(id) ? { val: hapticValence.get(id)! } : stated !== undefined ? { val: stated } : bare !== undefined ? { val: bare } : {}),
         ...(rg ? { rg: +rg[1] } : aliases && dummyLabel ? { alias: a.label! } : {}), ...((files || opts.enhanced) && a.enhStereo ? { enh: a.enhStereo } : {}),

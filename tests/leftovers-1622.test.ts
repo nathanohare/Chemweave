@@ -32,7 +32,7 @@ describe('a ligand typed as a label that bridges two metals', () => {
     let id = 0;
     doc.edit('p', () => {
       id = doc.addAtom(14, 10, 6, { label }).id;
-      metals.forEach((m, k) => doc.addBond(id, doc.addAtom(28 * k, 0, m === 'Al' ? 13 : 46).id));
+      metals.forEach((m, k) => doc.addBond(id, doc.addAtom(28 * k, 0, ({ Al: 13, Mg: 12 } as Record<string, number>)[m] ?? 46).id));
     });
     return { doc, id };
   };
@@ -43,10 +43,30 @@ describe('a ligand typed as a label that bridges two metals', () => {
     expect(formula(toMolfile(doc, doc.atoms.keys()).molblock)).toBe(want);
     expect(formula(toMolfile(doc, doc.atoms.keys(), '', { files: true }).molblock)).toBe(want);
   });
-  it('gives its pair along one line, the one to aluminum when there is one, as ChemDraw files and Contract Label read it', () => {
+  // (the same with main-group metals, as in trimeric dimethylaluminum methoxide: the bridge has only its own hydrogens)
+  it.each([['OMe', ['Al', 'Al'], 'CH3Al2O'], ['NMe2', ['Al', 'Al'], 'C2H6Al2N'], ['OMe', ['Mg', 'Mg'], 'CH3Mg2O'], ['SPh', ['Al', 'Al'], 'C6H5Al2S']] as const)('%s between %j gains no hydrogen', (label, metals, want) => {
+    const { doc } = bridged(label, [...metals]);
+    for (const files of [false, true]) expect(formula(toMolfile(doc, doc.atoms.keys(), '', { files }).molblock), String(files)).toBe(want);
+  });
+  it('SPh between Pd and AlMe2, and OMe between two AlMe2, have the drawn hydrogens only', () => {
+    const between = (label: string, ends: string[]) => {
+      const doc = new Doc();
+      doc.edit('p', () => {
+        const id = doc.addAtom(14, 10, 6, { label }).id;
+        ends.forEach((m, k) => doc.addBond(id, m === 'Pd' ? doc.addAtom(28 * k, 0, 46).id : doc.addAtom(28 * k, 0, 6, { label: m }).id));
+      });
+      return [false, true].map((files) => formula(toMolfile(doc, doc.atoms.keys(), '', { files }).molblock));
+    };
+    expect(between('SPh', ['Pd', 'AlMe2'])).toEqual(['C8H11AlPdS', 'C8H11AlPdS']);
+    expect(between('OMe', ['AlMe2', 'AlMe2'])).toEqual(['C5H15Al2O', 'C5H15Al2O']);
+  });
+  it('gives its pair to the transition metal beside an aluminum, and never along a wedged line', () => {
     const { doc, id } = bridged('SMe', ['Al', 'Pd']);
-    const given = headDonations(doc, doc.atoms.get(id)!);
-    expect([...given].map((b) => { const x = doc.bonds.get(b)!; return doc.atoms.get(x.a1 === id ? x.a2 : x.a1)!.z; })).toEqual([13]);
+    const to = () => [...headDonations(doc, doc.atoms.get(id)!)].map((b) => { const x = doc.bonds.get(b)!; return doc.atoms.get(x.a1 === id ? x.a2 : x.a1)!.z; });
+    expect(to()).toEqual([46]);
+    const pd = [...doc.bonds.values()].find((b) => [b.a1, b.a2].some((x) => doc.atoms.get(x)!.z === 46))!;
+    doc.edit('w', () => { doc.updateBond(pd.id, { display: 'wedge' }); });
+    expect(to()).toEqual([13]);
   });
   it('on one metal is an ordinary bond', () => {
     const { doc, id } = bridged('SPh', ['Pd']);
@@ -62,6 +82,7 @@ describe('tin(II)', () => {
     expect(orders('H2SnSnH2')).toEqual([2]);
     expect(orders('H3SnSnH3')).toEqual([1]);
     expect(orders('HSiSiH')).toEqual([3]);
+    expect(orders('HSnSiH')).toEqual([3]);
   });
 });
 
@@ -79,6 +100,21 @@ describe('a spiro atom in the ring', () => {
       [c8, c5] = [six[0], six[3]];
     });
     expect([...possibleStereocentres(doc, doc.atoms.keys())].sort()).toEqual([c8, c5].sort());
+  });
+  it('2-methyl-1-oxaspiro[4.5]decane has one, the carbon with the methyl', () => {
+    // (the cyclohexane's two branches are alike and it has no group of its own, so C5 is no center)
+    const doc = new Doc();
+    let c2 = 0;
+    doc.edit('p', () => {
+      const at = (x: number, y: number, z = 6) => doc.addAtom(x, y, z).id;
+      const six = [0, 1, 2, 3, 4, 5].map((k) => at(14 * Math.cos(Math.PI + k * Math.PI / 3), 14 * Math.sin(Math.PI + k * Math.PI / 3)));
+      const five = [six[3], at(24, 10, 8), at(36, 6), at(36, -6), at(24, -10)];
+      six.forEach((x, k) => doc.addBond(x, six[(k + 1) % 6]));
+      five.forEach((x, k) => doc.addBond(x, five[(k + 1) % 5]));
+      doc.addBond(five[2], at(48, 14));
+      c2 = five[2];
+    });
+    expect([...possibleStereocentres(doc, doc.atoms.keys())]).toEqual([c2]);
   });
 });
 

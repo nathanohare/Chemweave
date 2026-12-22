@@ -259,9 +259,11 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   };
   const partner = (i: number): boolean => {
     const other = (k: number) => k !== i && (full.has(k) || ring.has(k));
-    if (blocks[i].some((block) => block.some(other))) return true;
+    // (a spiro atom: in the ring its two like branches are of, not its other one, whose center it is no partner of)
+    const own = blocks[i].length > 1 ? blocks[i].filter((block) => likePair(i, block)) : blocks[i];
+    if (own.some((block) => block.some(other))) return true;
     const seen = new Set(blocks[i]);
-    const todo = blocks[i].map((block) => ({ block, turns: 0 }));
+    const todo = own.map((block) => ({ block, turns: 0 }));
     for (const { block, turns } of todo) for (const s of block) {
       if (s === i || blocks[s].length !== 2 || !likePair(s, block)) continue;
       const next = blocks[s].find((b) => b !== block)!;

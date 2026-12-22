@@ -9,6 +9,7 @@ import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { formulaFromJson } from '../src/chem/formula';
 import { labelGraph } from '../src/chem/labels';
+import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { readSpecies, speciesFormula } from '../src/chem/species';
 import { groupFormula } from '../src/chem/group-formula';
 
@@ -30,7 +31,8 @@ const hill = (f: string) => [...f.matchAll(/[A-Z][a-z]?\d*/g)].map((x) => x[0]).
 
 const OXIDES = ['Mn2O7', 'Re2O7', 'Tc2O7', 'Ta2O5', 'Nb2O5', 'Au2O3', 'Bi2O3', 'Fe3O4', 'Co3O4', 'Mn3O4', 'Pb3O4', 'Mn2O3', 'Rh2O3',
   'In2O3', 'Ga2O3', 'Tl2O3', 'La2O3', 'Y2O3', 'Sc2O3', 'V2O3', 'Ti2O3', 'V2O4', 'U3O8', 'ReO3', 'UO3', 'Sb2O3', 'Sb2O5', 'Sb2O4', 'Pb2O3', 'As2O3', 'As2O5', 'B2O3',
-  'Fe2O3', 'Al2O3', 'Cr2O3', 'V2O5', 'CrO3', 'OsO4', 'Fe2S3', 'Al2S3', 'Bi2S3', 'Sb2S3'];
+  'Fe2O3', 'Al2O3', 'Cr2O3', 'V2O5', 'CrO3', 'OsO4', 'Fe2S3', 'Al2S3', 'Bi2S3', 'Sb2S3',
+  'Yb2O3', 'Er2O3', 'Lu2O3', 'Dy2O3', 'Nd2O3'];
 
 describe('a neutral metal oxide typed alone has no hydrogens', () => {
   it.each(OXIDES)('%s', (label) => {
@@ -54,7 +56,22 @@ describe('a neutral metal oxide typed alone has no hydrogens', () => {
     expect(states('Mn2O7')).toEqual([7, 7]);
     expect(states('Fe3O4')).toEqual([2, 3, 3]);
     expect(states('V2O4')).toEqual([4, 4]);
+    // (uranium(V) twice and uranium(VI): K. O. Kvashnina et al., Phys. Rev. Lett. 2013, 111, 253002)
     expect(states('U3O8')).toEqual([5, 5, 6]);
+  });
+
+  it('and the tooltip gives the same formula', () => {
+    for (const label of ['Mn2O7', 'Er2O3', 'BaO2']) {
+      const doc = new Doc();
+      let id = 0;
+      doc.edit('p', () => { id = doc.addAtom(0, 0, 6, { label }).id; });
+      const a = doc.atoms.get(id)!;
+      expect(labelTipBonds(doc, a), label).toEqual([0]);
+      expect(JSON.stringify(labelTip(label, labelTipBonds(doc, a))), label).toContain(hill(label));
+    }
+  });
+  it('one in a low state, with one oxygen, gains none either', () => {
+    for (const l of ['Al2O', 'Ga2S', 'In2S', 'Pb2O']) expect(drawn(l), l).toBe(hill(l));
   });
 });
 
@@ -67,7 +84,7 @@ describe('dioxyhalides', () => {
 });
 
 describe('peroxides', () => {
-  it.each(['MgO2', 'CaO2', 'BaO2'])('%s is the metal ion and a peroxide', (label) => {
+  it.each(['MgO2', 'CaO2', 'SrO2', 'BaO2', 'ZnO2'])('%s is the metal ion and a peroxide', (label) => {
     expect(drawn(label)).toBe(hill(label));
     expect(readSpecies(label)!.graph.atoms.map((a) => a.charge)).toEqual([2, -1, -1]);
   });

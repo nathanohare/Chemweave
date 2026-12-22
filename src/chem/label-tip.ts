@@ -3,13 +3,14 @@
 // abbreviations, its full name.
 
 import { groupFormula } from './group-formula';
-import { LONE_PAIR, drawnComplex, givenPairs, labelGivesPair } from './given-pairs';
+import { LONE_PAIR, drawnComplex, givenPairs, headDonations, labelGivesPair } from './given-pairs';
 import { bridgeOrder, diatomicBridge } from './diatomic-bridge';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, labelJoinAt, nameStandsForGroup, type MiniGraph } from './labels';
 import { withLabelCharge } from './label-own-marks';
 import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmilesOf } from './group-smiles';
 import { hapticReading } from './molfile';
+import { metalOxide } from './metal-oxides';
 import { metalEnds } from './later-joins';
 
 import { ligandByAbbr } from './ligands';
@@ -162,8 +163,10 @@ export function labelTipJoins(doc: Doc, a: Atom): number[] {
 export function labelTipBonds(doc: Doc, a: Atom): number[] {
   const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
   // (the lines along which the label gives a metal its lone pair, by the molfile writer's rule: a
-  // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't)
-  const donor = (b: Bond) => labelGivesPair(doc, a, b);
+  // C=NH's N on a metal gives its pair, NH3 with a + of its own on Al− doesn't; and the second line of an
+  // SPh bridging two metals)
+  const shared = headDonations(doc, a);
+  const donor = (b: Bond) => labelGivesPair(doc, a, b) || shared.has(b.id);
   // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2: none of its valence, as the writer and the electron count read it)
   const all = bonds.reduce((t, b) => t + joinValence(b), 0);
   const gives = (b: Bond) => { const at = b.a1 === a.id ? b.beginAttach : b.endAttach; return !!a.label && !a.group && !!at && otherIsMetal(doc, b, a.id) && labelJoinAt(a.label, all, at, joinValence(b), true).gives; };
@@ -180,5 +183,7 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
   const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
   if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
+  // (a metal's oxide on its own, Mn2O7, is a whole compound, with no bond to give)
+  if (a.label && !a.group && metalOxide(a.label)) return [0];
   return [1];
 }

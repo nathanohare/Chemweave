@@ -3,15 +3,17 @@
 // one before it, puts every oxygen on the last metal with a bond to spare, which the valence rule fills
 // with hydrogens the formula doesn't have.
 
-import { GROUP_LIKE, elementNumber, isMetal, tablePosition } from './elements';
+import { GROUP_LIKE, elementNumber, hasImplicitH, isMetal, tablePosition } from './elements';
 import type { MiniAtom, MiniBond, MiniGraph } from './labels';
 
 /** The most metals whose oxides are drawn: M2O7, M3O4 and M3O8. */
 const MOST_METALS = 3;
+/** Metals whose MO2 is a peroxide (Greenwood and Earnshaw, 2nd ed., chapters 5 and 29). */
+const PEROXIDES: ReadonlySet<string> = new Set(['Mg', 'Ca', 'Sr', 'Ba', 'Zn', 'Cd']);
 /** The metalloids whose oxides and sulfides are read as the metals' are, B2O3 and As2S3. */
 const METALLOIDS: ReadonlySet<number> = new Set([5, 33, 51]);
-/** Groups 8 to 12, by the highest state their simple oxides reach: RuO4, RhO2 and IrO3, PtO3, Au2O3, HgO. */
-const LATE = [8, 6, 6, 3, 2];
+/** Groups 8 to 12, by the highest state of their simple oxides: RuO4 and OsO4, IrO2, PtO2, Au2O3, HgO. */
+const LATE = [8, 4, 4, 3, 2];
 
 /**
  * The highest oxidation state an element's neutral oxide is read with: the group number for groups 2 to 7
@@ -33,9 +35,10 @@ function highestState(z: number): number {
  * three metals are joined by bridging oxygens and the rest are oxo: O3Mn–O–MnO3, O=Ta(=O)–O–Ta(=O)=O, O=Fe–O–Fe–O–Fe=O
  * (iron(II) between two iron(III)), as V2O5 and Al2O3 are drawn. Solids drawn so stand for their formula unit.
  *
- * Null for an oxide of more metals than are drawn (V6O13): left unread, with a warning, not given hydrogens.
+ * Null for an oxide of more metals than are drawn (V6O13), or of a p-block metal in a state between its two
+ * (Sn2O3): left unread, with a warning, not given hydrogens.
  * Undefined for any other text, and for a count of oxygens no neutral oxide has: WO4 and Cr2O7 are ions
- * whose charge is missing, BaO2 a peroxide.
+ * whose charge is missing. MgO2, CaO2, SrO2, BaO2, ZnO2 and CdO2 are peroxides, the metal ion and O2 2−.
  */
 export function metalOxide(label: string): MiniGraph | null | undefined {
   const m = /^([A-Z][a-z]?)(\d{0,3})(O|Se|S)(\d{0,3})(?:(F|Cl|Br|I)(\d?))?$/.exec(label.trim());
@@ -48,6 +51,10 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
   const halogens = halogen ? count(m[6]) : 0;
   // (one oxygen and its halogens, VOCl3, POCl3, are read right as they are, and CuOCl may be a hypochlorite)
   if (halogen && (metals !== 1 || oxygens < 2)) return undefined;
+  if (metals === 1 && !halogen && oxygens === 2 && other === 8 && PEROXIDES.has(m[1])) {
+    const ion = (el: number, charge: number): MiniAtom => ({ z: el, charge, aromatic: false, dummy: false, hCount: 0 });
+    return { atoms: [ion(z, 2), ion(8, -1), ion(8, -1)], bonds: [{ a: 1, b: 2, order: 1 }] };
+  }
   // (nor two oxygens on one metal: TiO2 and MnO2 are read O=M=O already)
   if (metals === 1 && !halogen && oxygens < 3) return undefined;
   if (metals > MOST_METALS) return isMetal(z) && oxygens > 1 ? null : undefined;
@@ -59,7 +66,9 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
     atoms.push(atom(el));
     for (const i of to) { bonds.push({ a: i, b: atoms.length - 1, order }); state[i] += order; }
   };
-  const group = tablePosition(z)!.col;
+  const place = tablePosition(z)!;
+  // (the f-block's elements are all read as group 3's: its places in the table run on under the other groups)
+  const group = place.row > 7 ? 3 : place.col;
   if (group === 14 && metals === 3 && oxygens === 4) {
     // (red lead: lead(IV) with an oxygen pair to each lead(II), as neither has a state between them)
     for (const end of [0, 0, 2, 2]) join(other, [1, end], 1);
@@ -75,8 +84,10 @@ export function metalOxide(label: string): MiniGraph | null | undefined {
     for (let i = 0; i < oxo; i++) join(other, [order[i % metals]], 2);
   }
   for (let i = 0; i < halogens; i++) join(halogen!, [0], 1);
-  if (!state.every((s) => s <= highestState(z))) return undefined;
+  // (MnO3 is manganate with its charge missing)
+  if (!state.every((s) => s <= highestState(z)) || (z === 25 && metals === 1)) return undefined;
   // (a p-block element's states go by twos: tin is 2 or 4, bismuth 3 or 5; one drawn between would take a hydrogen)
-  if (group > 12 && state.some((s) => (s - group) % 2)) return metals > 1 ? null : undefined;
+  // (but not lead's or thallium's in Pb2O, whose valence the molfile writer states)
+  if (group > 12 && state.some((s) => (s - group) % 2) && (oxygens > 1 || hasImplicitH(z))) return metals > 1 && oxygens > 1 ? null : undefined;
   return { atoms, bonds };
 }
