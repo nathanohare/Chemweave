@@ -4160,7 +4160,6 @@ html.touch-ui .toolbox.vertical .tb-swatches { grid-template-columns: repeat(4, 
 .pad-row { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .pad-row button { flex: none; min-width: 44px; height: 42px; padding: 0 6px; font: 600 var(--fs-xl) Arial, 'Liberation Sans', sans-serif; border-color: var(--line); background: var(--panel); border-radius: var(--r-panel); touch-action: manipulation; }
 .pad-row button:active { background: var(--accent-soft); border-color: var(--accent); }
-.pad-row button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .pad-close { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-xl); line-height: 1; }
 html.touch-ui #flash { bottom: 150px; }
 /* File > Import > From PDF, From Picture: the review screen */
