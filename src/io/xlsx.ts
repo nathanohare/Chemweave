@@ -25,7 +25,7 @@ import { GRID_NAME, gridOf, gridNameXml, crossRefs, readGridName, restoreSheet, 
 import { officeTarget, linkFromTarget } from '../links';
 import { Workbook, Sheet, Structure, makeStructure, CellStyle, ColumnDef, Filter, Condition, CompareOp, Border, BorderStyle, Side, mergesOffTables } from '../sheet/workbook';
 import { parseCellRef, keyOf, rowOf, colOf, colName, cellName, parseRange, quoteSheet, Range, MAX_COLS, rangesOverlap, rangeName, inRange, MAX_ROWS, sheetNameProblem, fixSheetName } from '../sheet/refs';
-import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs } from '../sheet/formula';
+import { normalizeFormula, shiftFormula, tokenize, renameSheetInFormula, mapRefs, formulaRefs } from '../sheet/formula';
 import { callsName, fileFormula, legacyFormula, needsDynamic, readFileFormula } from '../sheet/array-formulas';
 import { formulaParts, mapPlain } from '../sheet/formula-parts';
 import { DefinedName, isBuiltInName } from '../sheet/names';
@@ -646,6 +646,8 @@ export interface ModelSheet {
   dashboard?: Dashboard;
   /** The stand-in's cells and the values they were saved with, to tell cells added or changed in Excel. */
   standIn?: [number, Wrote][];
+  /** The stand-in's charts as Excel was given them, to tell them from charts added in Excel (by their data, not only their names). */
+  tileCharts?: Chart[];
   /** Data tables and PivotTables as this program holds them (with their ids, which charts point at). */
   dataTables?: DataTable[];
   pivots?: PivotTable[];
@@ -1091,6 +1093,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     if (own.dashboard) ms.dashboard = own.dashboard;
     const standWrote: [number, Wrote][] | null = standIn ? [] : null;
     if (standWrote) ms.standIn = standWrote;
+    if (standIn?.sheet.charts.length) ms.tileCharts = standIn.sheet.charts.map(({ file: _file, ...c }) => c);
     if (s.dataTables.length) ms.dataTables = s.dataTables;
     // (and a PivotTable's own parts)
     if (s.pivots.length && !own.dashboard) ms.pivots = s.pivots.map(({ file: _file, ...p }) => p);
@@ -2335,6 +2338,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   leftOut.workbook(pkg, wbPath, sheetEls.map((el) => rels.get(rAttr(el, 'id') ?? '')?.type ?? ''), keepConnections);
   const keptQueries = new Set<string>();
   const definedNames = kids(kid(root, 'definedNames'), 'definedName');
+  // (Excel saves a histogram's or box chart's references as hidden names of its own, _xlchart.v1.0 and so on, each naming the cells)
+  const chartNames = new Map(definedNames.map((d) => [d.getAttribute('name') ?? '', d.textContent ?? '']).filter(([n]) => /^_xlchart\./i.test(n)) as [string, string][]);
+  const chartNameRef = (f: string): string => { const cells = chartNames.get(f.replace(/^=/, '')); return cells ? `=${cells}` : f; };
   const nameSet = new Set(definedNames.map((d) => (d.getAttribute('name') ?? '').toUpperCase()));
   const nameCase = new Map(definedNames.map((d) => [(d.getAttribute('name') ?? '').toUpperCase(), d.getAttribute('name') ?? '']));
 
@@ -2999,10 +3005,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!mine || dupId) foreignCharts.push(made);
         }
         // (on a dashboard's stand-in, the charts added in Excel: they go to the sheet beside it, with the cells they read)
-        if (ms?.dashboard) {
-          const own = new Set(ms.dashboard.tiles.flatMap((t) => (t.kind === 'chart' ? [`Chart ${t.chart.id}`] : [])));
-          dashCharts.set(s, charts.filter((c) => !own.has(frameNames.get(c) ?? '')));
-        }
+        if (ms?.dashboard) dashCharts.set(s, addedToStandIn(ms, charts, frameNames, standInRef(ms, s.name, mover), chartNameRef));
         if (charts.length) s.setCharts(charts);
       }
       // a dashboard: the stand-in Excel was given goes, and the dashboard comes back
@@ -3324,6 +3327,58 @@ const stableText = (v: unknown): string => {
   }
   return JSON.stringify(v) ?? 'null';
 };
+
+/** The most series a stand-in chart kept in the saved model is looked at with (a chart of more was not written here). */
+const MAX_STAND_IN_SERIES = 1000;
+
+/** A stand-in chart's reference as Excel has it now: its sheet by the name it has now, its cells where Excel moved them. */
+const standInRef = (ms: ModelSheet, name: string, m: Mover) => (f: string): string => {
+  const at = { row: 0, col: 0 };
+  const now = renameSheetInFormula(f, ms.name, name);
+  return moveFormula(now, name, at, at, m) ?? now;
+};
+
+/**
+ * A stand-in's chart kept in the saved model, as Excel's file says it when nothing charted was changed there: read back from
+ * what was written (a histogram has no labels, a combo chart of columns alone is a column chart), its references as `refNow`
+ * has them. Null when it can't be one written here (a damaged or made-up one): its tile's chart is then known by name only.
+ */
+function standInChart(k: Chart | undefined, tile: Chart, refNow: (f: string) => string): Chart | null {
+  if (!k || typeof k !== 'object' || k.kind !== tile.kind || !Array.isArray(k.series) || !k.series.length || k.series.length > MAX_STAND_IN_SERIES) return null;
+  const ref = (t: unknown) => { if (typeof t !== 'string' || !t.startsWith('=')) return false; const got = formulaRefs(t); return got.length === 1 && !got[0].broken; };
+  const fine = (x: Series) => !!x && typeof x === 'object' && ref(x.y) && (x.x === undefined || ref(x.x)) && (x.size === undefined || ref(x.size))
+    && (x.fit === undefined || (!!x.fit && typeof x.fit === 'object' && excelFitKind(x.fit) !== '?'));
+  if (!k.series.every(fine)) return null;
+  const read = asExcelReads(k);
+  return read && mapChartRefs(read, refNow);
+}
+
+/**
+ * The charts on a dashboard's stand-in that Excel added (not the stand-in's own, made for its tiles' charts). One of its own
+ * is the frame named for its tile's chart that charts the same cells as the stand-in was given, else (renamed in Excel's
+ * Selection Pane) one charting the same cells as a stand-in chart no other frame is; each stand-in chart is claimed once,
+ * so a copy made in Excel is an added one, and so is one of its own set to chart other cells there. A file saved before the
+ * stand-in's charts were kept goes by the names only. `refNow`: a kept reference as Excel has it now (standInRef);
+ * `named`: a reference by one of Excel's hidden chart names as the cells it names (chartNameRef).
+ */
+function addedToStandIn(ms: ModelSheet, charts: Chart[], names: Map<Chart, string>, refNow: (f: string) => string, named: (f: string) => string): Chart[] {
+  const tiles = ms.dashboard!.tiles.flatMap((t) => (t.kind === 'chart' ? [t.chart] : []));
+  const kept: Chart[] = Array.isArray(ms.tileCharts) ? ms.tileCharts.slice(0, tiles.length) : [];
+  // each tile's chart by its frame's name, with the stand-in chart it was given (null: not known)
+  const left = new Map<string, Chart | null>(tiles.map((t) => [`Chart ${t.id}`, standInChart(kept.find((k) => k?.id === t.id), t, refNow)]));
+  const same = (k: Chart, c: Chart) => sameChartData(k, isChartEx(c.kind) ? mapChartRefs(c, named) : c, excelFitKind);
+  const ours = new Set<Chart>();
+  for (const c of charts) {
+    const name = names.get(c) ?? '', k = left.get(name);
+    if (k === null || (k && same(k, c))) { ours.add(c); left.delete(name); }
+  }
+  for (const c of charts) {
+    if (ours.has(c)) continue;
+    const hit = [...left].find(([, k]) => !!k && same(k, c));
+    if (hit) { ours.add(c); left.delete(hit[0]); }
+  }
+  return charts.filter((c) => !ours.has(c));
+}
 
 /** A chart's print, to tell whether it was changed here: all of it but where it sits, its size and its alt text (which its part doesn't hold). */
 function keptChartPrint(c: Chart): string {
