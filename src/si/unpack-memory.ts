@@ -7,7 +7,7 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder, isAppFile } from './folder';
-import { fitName, isDeviceName, windowsSafeName } from './ids';
+import { bumpedName, fitName, isDeviceName, windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
 export { windowsSafeName };
 
@@ -64,6 +64,43 @@ export function entryPath(name: string): string | null {
   return parts.map(safeSegment).join('/');
 }
 
+/** The folders at the project's top that Chemweave puts its own files in, and leaves out of its copies by those very names (as si_file.rs OWN_FOLDERS). */
+const OWN_FOLDERS: readonly string[] = ['build', 'snapshots'];
+
+/**
+ * Which of OWN_FOLDERS a project file holds at its project's top, and the folder that top is in
+ * (null: the top of the zip), in lower case. Where names in any letter case are one file (Windows,
+ * macOS), a Build/ of the person's own beside build/ would be unpacked into it and lost with it at
+ * the next save, so the desktop app gives it a name of its own; the web version gives it the same one.
+ * `folders`: the zip's entries for folders, as an empty build/ is one too.
+ */
+function ownFoldersIn(paths: readonly (readonly string[])[], folders: readonly (readonly string[])[]): { root: string | null; own: ReadonlySet<string> } {
+  let atTop = false;
+  const tops = new Set<string>();
+  for (const parts of paths) {
+    if (parts.length > 2 || parts[parts.length - 1].toLowerCase() !== PROJECT_FILE) continue;
+    if (parts.length === 1) atTop = true; else tops.add(parts[0].toLowerCase());
+  }
+  const root = !atTop && tops.size === 1 ? [...tops][0] : null;
+  const own = new Set<string>();
+  const depth = root === null ? 0 : 1;
+  for (const parts of paths) {
+    if (parts.length > depth + 1 && OWN_FOLDERS.includes(parts[depth]) && (root === null || parts[0].toLowerCase() === root)) own.add(parts[depth]);
+  }
+  for (const parts of folders) {
+    if (parts.length > depth && OWN_FOLDERS.includes(parts[depth]) && (root === null || parts[0].toLowerCase() === root)) own.add(parts[depth]);
+  }
+  return { root, own };
+}
+
+/** The name a folder at the project's top gets when it is one of `own` in other letter case (Build/ beside build/): with "_" in front; null for any other folder. */
+function ownFolderName(parts: readonly string[], depth: number, { root, own }: { root: string | null; own: ReadonlySet<string> }): string | null {
+  if (depth !== (root === null ? 0 : 1) || (root !== null && parts[0].toLowerCase() !== root)) return null;
+  const name = parts[depth];
+  // (ASCII letters only, as folder.ts sharedSpecialFolder)
+  return !own.has(name) && /^[a-z]+$/i.test(name) && own.has(name.toLowerCase()) ? `_${name}` : null;
+}
+
 /**
  * Unpack `bytes` (the file `name`) into a new folder in memory, which shows `where` as its name.
  * Throws SiUnpackError when it is not a zip, holds no project, or is too big.
@@ -76,6 +113,8 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   let total = 0;
   let tooBig = false;
   let badName = '';
+  // (the entries for folders in one of Chemweave's own at the top: only those are kept, however many the zip has)
+  const folders: string[][] = [];
   try {
     unzipSync(bytes, {
       filter: (f) => {
@@ -84,7 +123,11 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
         // the web version would lose that file, and a later save with it)
         // (only a whole name: "private/__proto__" is an ordinary key)
         if (rawEntryParts(f.name)?.join('/') === '__proto__') badName = f.name;
-        if (entryPath(f.name) === null) return false;
+        if (entryPath(f.name) === null) {
+          const dir = /[\\/]$/.test(f.name) ? rawEntryParts(`${f.name}x`)?.slice(0, -1).slice(0, 2) : null;
+          if (dir?.some((d) => OWN_FOLDERS.includes(d))) folders.push(dir);
+          return false;
+        }
         total += zipEntryBytes(f);
         if (total > maxBytes) tooBig = true;
         return false;
@@ -142,6 +185,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (other files keep the zip's order)
   const rank = (e: PlannedEntry): number => (e.parts[e.parts.length - 1] === PROJECT_FILE ? (e.plain ? 2 : 1) : 0);
   planned.sort((a, b) => rank(b) - rank(a));
+  const own = ownFoldersIn(planned.map((p) => p.parts), folders);
+  // (a name as it is kept, before it is told apart from the others there)
+  const want = (parts: readonly string[], depth: number): string => (depth + 1 < parts.length ? ownFolderName(parts, depth, own) : null) ?? safeSegment(parts[depth]);
   const reserved = new Set<string>();
   const mappedDirs = new Set<string>();
   const dirMap = new Map<string, string>();
@@ -152,7 +198,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     for (const idx of active) {
       const p = planned[idx];
       const raw = p.parts[depth];
-      if (safeSegment(raw) === raw) {
+      if (want(p.parts, depth) === raw) {
         const childKey = joinKey(p.mappedKey, raw);
         reserved.add(childKey);
         if (depth + 1 < p.parts.length) mappedDirs.add(childKey);
@@ -162,7 +208,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
       const p = planned[idx];
       if (depth + 1 >= p.parts.length) continue;
       const raw = p.parts[depth];
-      const n = safeSegment(raw);
+      const n = want(p.parts, depth);
       let chosen: string;
       if (n === raw) {
         chosen = n;
@@ -178,13 +224,13 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
           let bump = bumps.get(startKey) ?? 0;
           let found: [string, string] | null = null;
           while (bump <= 1000) {
-            const cand = bump > 0 ? fitName('_'.repeat(bump) + base) : base;
+            const cand = bumpedName(base, bump);
             const candKey = joinKey(p.mappedKey, cand);
             if (!reserved.has(candKey)) { found = [cand, candKey]; break; }
             bump += 1;
           }
           // (refused rather than left out, so a later save never loses the folder)
-          if (!found) throw new SiUnpackError(`${name} could not be opened: no name Windows can make was left for its folder "${raw}".`);
+          if (!found) throw new SiUnpackError(`${name} could not be opened: no name was left for its folder "${raw}".`);
           bumps.set(startKey, bump);
           reserved.add(found[1]);
           mappedDirs.add(found[1]);
@@ -214,14 +260,13 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
       let n = bumps.get(relKey) ?? 0;
       if (!fileChanged && n === 0) n = 1;
       for (;;) {
-        chosenLast = n > 0 ? fitName('_'.repeat(n) + safeLast) : safeLast;
+        chosenLast = bumpedName(safeLast, n);
         chosenKey = joinKey(p.mappedKey, chosenLast);
         if (!reserved.has(chosenKey) && !written.has(chosenKey) && !mappedDirs.has(chosenKey)) break;
         n += 1;
-        // (the count is kept, so the next copy of the same name gives up at once, and a name cut to
-        // 255 that no longer changes with more "_" gives up too)
+        // (the count is kept, so the next copy of the same name gives up at once)
         // (refused rather than left out, so a later save never loses the file)
-        if (n > 1000 || fitName('_'.repeat(n) + safeLast) === chosenLast) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p.parts.join('/')}".`);
+        if (n > 1000) throw new SiUnpackError(`${name} could not be opened: no name was left for its file "${p.parts.join('/')}".`);
       }
       bumps.set(relKey, n);
     }

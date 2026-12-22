@@ -534,6 +534,12 @@ export class SiRichBox {
   /** What was typed could not be saved: it is saved again when the box is next left (or the page goes). */
   unsaved(): void { this.last = null; }
 
+  /** The box is gone for good: nothing of it waits to run. What was typed is saved first (commit()), never here. */
+  dispose(): void {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (this.spellTimer) { clearTimeout(this.spellTimer); this.spellTimer = null; }
+  }
+
   /** Save what was typed, if it changed. */
   commit(): void {
     // (text that couldn't be read isn't saved over)
@@ -556,6 +562,8 @@ export class SiRichBox {
       items.forEach((b, i) => b.classList.toggle('hot', i === next));
       return;
     }
+    // (the caret moves off the “@”: the menu is for what is typed there)
+    if (this.menu && ['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) this.closeMenu();
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'Enter' && !this.multiline) { e.preventDefault(); this.commit(); return; }
     if (!mod) return;
@@ -575,7 +583,8 @@ export class SiRichBox {
     const sel = getSelection();
     const node = sel?.anchorNode;
     if (!sel || !node || node.nodeType !== Node.TEXT_NODE) { this.closeMenu(); return; }
-    const before = (node.textContent ?? '').slice(0, sel.anchorOffset);
+    const end = sel.anchorOffset;
+    const before = (node.textContent ?? '').slice(0, end);
     const m = /@([^\s@]*)$/.exec(before);
     if (!m) { this.closeMenu(); return; }
     const q = m[1].toLowerCase();
@@ -594,8 +603,11 @@ export class SiRichBox {
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', () => {
         const range = document.createRange();
-        range.setStart(node, sel.anchorOffset - m[0].length);
-        range.setEnd(node, sel.anchorOffset);
+        // (where the “@” was typed, not where the caret is now)
+        // (and only while what was typed is still there: the text can have changed under the menu)
+        if (!node.isConnected || (node.textContent ?? '').slice(end - m[0].length, end) !== m[0]) { this.closeMenu(); return; }
+        range.setStart(node, end - m[0].length);
+        range.setEnd(node, end);
         range.deleteContents();
         const chip = document.createElement('span');
         chip.className = 'si-mention';

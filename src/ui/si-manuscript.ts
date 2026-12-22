@@ -86,11 +86,14 @@ export class SiManuscriptPage {
     this.el.addEventListener('dragleave', () => this.el.classList.remove('si-drop'));
     this.el.addEventListener('drop', (e) => {
       this.el.classList.remove('si-drop');
-      const files = [...(e.dataTransfer?.files ?? [])];
-      if (!files.length) return;
+      const dropped = [...(e.dataTransfer?.files ?? [])];
+      if (!dropped.length) return;
       // (the window's own drop handler opens files as documents: not for files added here)
       e.preventDefault();
       markFilesTaken(e);
+      // (what can't be added is said before any of it is read: a large file of another kind is not loaded for nothing)
+      const files = this.addable(dropped);
+      if (!files.length) return;
       void readDropped(files).then(({ got, failed }) => {
         // (the files that could be read are added; the others are named in one message)
         const why = dropFailureMessage(failed);
@@ -179,7 +182,9 @@ export class SiManuscriptPage {
     } else if (cmd === 'ms-remove') {
       const name = this.state.file;
       if (!name || !this.names.includes(name)) { this.host.flash('Select a file in the list first.'); return; }
-      await this.host.act(`Remove Manuscript File ${name}`, () => removeManuscriptFile(this.p, name));
+      let done = false;
+      await this.host.act(`Remove Manuscript File ${name}`, async () => { await removeManuscriptFile(this.p, name); done = true; });
+      if (!done) return;   // (act said why)
       this.host.flash(`Moved ${name} to Trash (restore from Project ▸ Trash or Undo).`);
       this.state.file = '';
       await this.check(false);
@@ -209,12 +214,18 @@ export class SiManuscriptPage {
     }
   }
 
-  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
-    if (!files.length) return;
-    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+  /** Those of these files that can be added here, by their names; why the others can't is said (none when the project is read-only). */
+  private addable<T extends { name: string }>(files: T[]): T[] {
+    if (!files.length) return [];
+    if (this.p.readOnly) { this.host.flash('This SI project is open read-only.'); return []; }
     const ok = files.filter((f) => MS_EXTS.includes(extOf(f.name).slice(1)));
     const not = files.filter((f) => !ok.includes(f));
     if (not.length) this.host.flash(`${not.map((f) => `“${f.name}”`).join(', ')} ${not.length === 1 ? 'is' : 'are'} not a PDF, Word or ChemDraw file.`, 6000);
+    return ok;
+  }
+
+  private async add(files: { name: string; bytes: Uint8Array }[], replace = false): Promise<void> {
+    const ok = this.addable(files);
     if (!ok.length) return;
     const added: string[] = [];
     await this.host.act(ok.length === 1 ? `Add Manuscript File ${ok[0].name}` : `Add ${ok.length} Manuscript Files`, async () => {
