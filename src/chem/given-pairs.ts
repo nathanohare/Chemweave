@@ -3,7 +3,7 @@
 // read as chemistry (species.ts) and for drawn labels (the molfile, the label's tooltip, files).
 
 import { isMetalAtom, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { hasImplicitH, implicitHydrogens, isMetal, lowestValence, maxValence, metalFormula } from './elements';
+import { hasImplicitH, implicitHydrogens, isMetal, leadingMetal, lowestValence, maxValence, metalFormula } from './elements';
 import { diatomicBridge } from './diatomic-bridge';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, atomLabelGraph, diatomicOrder, isCarbonylLabel, kekulize, labelDonates, parseSmiles, formulaGroups, tokenize, type MiniGraph } from './labels';
@@ -33,18 +33,43 @@ export function labelGivesPair(doc: Doc, a: Atom, b: Bond, opts: { files?: boole
   return labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
 }
 
+/** Nitrogen, oxygen, phosphorus, sulfur, arsenic and selenium: the first atom of an amido, alkoxide, phosphido or thiolate that bridges metals. */
+const BRIDGING: ReadonlySet<number> = new Set([7, 8, 15, 16, 33, 34]);
+
+/**
+ * Of the single lines `lines` from a label's first atom to metals, those along which it gives a lone pair because its
+ * lowest valence is already full: the second of an SPh, OH or PPh2 bridging two metals (Crabtree, The Organometallic
+ * Chemistry of the Transition Metals, 6th ed., section 2.1: a bridging halide, thiolate or phosphido is an X ligand to
+ * one metal and an L ligand to the other). One to aluminum or the like, an acceptor, gives first.
+ */
+export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[]): Bond[] {
+  if (!a.label || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
+  const others = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !outsideValence(b) && !lines.includes(b));
+  // (its bonds to other atoms, and to a metal it already gives a pair to or meets at another atom, are not counted here: none)
+  if (others.some((b) => otherIsMetal(doc, b, a.id))) return [];
+  const drawn = others.reduce((s, b) => s + b.order, 0);
+  const g = atomLabelGraph(a, drawn + 1), head = g?.atoms[0];
+  if (!g || !head || head.dummy || head.charge || head.aromatic || !BRIDGING.has(head.z)) return [];
+  const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
+  const room = (lowestValence(head.z) ?? 0) - used;
+  const acceptor = (b: Bond) => { const m = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!; return Number([13, 31, 49, 81].includes((m.label ? leadingMetal(m.label) : null) ?? m.z)); };
+  return room < 1 ? [] : [...lines].sort((x, y) => acceptor(x) - acceptor(y)).slice(room);
+}
+
 /**
  * Lines from a label's first atom to a metal that take none of the donor's valence: a drawn dative
  * bond, or a line along which the label gives its lone pair (labelGivesPair, as in a file).
  */
 export function headDonations(doc: Doc, a: Atom): Set<number> {
-  const out = new Set<number>();
+  const out = new Set<number>(), plain: Bond[] = [];
   if (!a.label) return out;
   for (const id of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(id)!;
     const at = b.a1 === a.id ? b.beginAttach : b.endAttach;
     if (!at && otherIsMetal(doc, b, a.id) && (b.display === 'dative' || labelGivesPair(doc, a, b, { files: true }))) out.add(b.id);
+    else if (!at && otherIsMetal(doc, b, a.id) && !outsideValence(b)) plain.push(b);
   }
+  for (const b of bridgingPairs(doc, a, plain)) if (!stereoSense(b)) out.add(b.id);
   return out;
 }
 

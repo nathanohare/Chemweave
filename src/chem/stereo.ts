@@ -278,7 +278,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
     // bonds) is held one way round by its bridges, unless it is a ring fusion (decalin): its third
     // ring neighbour, beside the alike pair, another such atom bonded straight to it.
     const ringNbrs = nb[i].filter(([j]) => inRing(i, j)).map(([j]) => j);
-    if (ringNbrs.length >= 3 && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
+    // (not a spiro atom, whose ring bonds are two in each of its ring systems: 8-methyl-1-oxaspiro[4.5]decane's C5)
+    if (blocks[i].some((block) => ringNbrs.filter((j) => block.includes(j)).length >= 3) && !ringNbrs.some((j) => cls[j] !== undefined && (full.has(j) || ring.has(j)) && !nb[i].some(([k]) => k !== j && cls[k] === cls[j]))) continue;
     out.add(ids[i]);
   }
   return out;

@@ -18,7 +18,7 @@ import { flatStandIn, puckeredSixRing } from './ring-views';
 import { IN_LINE_SINE, cisTrans3d, type V3 } from './perspective';
 import { loneIon, readSpecies } from './species';
 import { diatomicBridge } from './diatomic-bridge';
-import { givenPairs, labelGivesPair } from './given-pairs';
+import { bridgingPairs, givenPairs, labelGivesPair } from './given-pairs';
 import { chiralPrefs, flagOwners, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { expandNumbered, repeatGroups, type RepeatExpansion, type RepeatGroup } from './polymer';
 import { cleanUp } from './cleanup';
@@ -1028,6 +1028,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // label with a + charge of its own, nor in a file a wedged, hashed or wavy line; outside review of PR #1232)
       for (const b of mb) {
         if (joinedLater.has(b.id) || !labelGivesPair(doc, a, b, { files, look: { ...b, ...stand?.bonds.get(b.id) } })) continue;
+        dative.add(b.id);
+        if (files) fileDonor.add(b.id);
+      }
+      // (SPh, SH or PPh2 bridging two metals: an ordinary bond to one and its lone pair given to the other, as the drawn
+      // atom's are, not a sulfur or phosphorus of a higher valence that takes a hydrogen)
+      for (const b of bridgingPairs(doc, a, mb.filter((x) => !joinedLater.has(x.id) && !dative.has(x.id)))) {
+        if (files && stereoSense({ ...b, ...stand?.bonds.get(b.id) })) continue;
         dative.add(b.id);
         if (files) fileDonor.add(b.id);
       }
