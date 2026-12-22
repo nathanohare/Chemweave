@@ -362,7 +362,7 @@ To start a reaction quickly, select a structure and press Ctrl+→ (or Ctrl+←,
 
 - **Add ID Label**: puts the next compound number under the structure, ready to type over.
 - **Add Caption**: an empty caption under the structure, ready to type.
-- **Attach Descriptors (Formula, Mass)**: the formula and masses under the structure. They follow it when you move it and update when you change it. Select them to choose the side and gap, which values are shown (formula, exact mass, MW, m/z, elemental analysis, HRMS) and the ion, or clear **Update when the structure changes** to keep text you typed yourself.
+- **Attach Descriptors (Formula, Mass)**: the formula and masses under the structure. They follow it when you move it and update when you change it. Select them to choose the side and gap, which values are shown (formula, exact mass, MW, m/z, elemental analysis, HRMS) and the ion, or clear **Update when the structure changes** to keep text you typed yourself. For a text box read as chemistry (DMAP), the button in the Analysis panel is **Add Descriptors**: they are added under the text once, and don't follow it or update.
 
 These follow the structure when it moves. Several stack up: ID label first, then caption, then descriptors. New ones take the look and place set for ID labels and for linked captions in **File ▸ Drawing Style**. Select one to change it in the Style panel: **Kind** makes it an ID label or a caption, **Sits** and **Gap** move it, and **Alignment** above or below the structure also lines it up there (Center puts it in the middle, or under the structure's focal point if it has one; Left and Right line up its edge with the structure's). **Reset to Default Style** gives it the drawing style's formatting and position again.
 

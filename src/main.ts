@@ -18415,7 +18415,7 @@ $('#analysis-body').addEventListener('click', (e) => {
     flash(kind === 'formula' ? 'Added under the text. It doesn\'t follow the text or update when the text changes. Double-click to edit.' : 'Added under the text. Double-click to edit.');
   };
   if (!frag || (!frag.size && !texts.length)) return;
-  if (kind === 'formula' && frag.size) { void attachDescriptors([frag]); return; }
+  if (kind === 'formula') { if (frag.size) { void attachDescriptors([frag]); return; } }
   if (kind === 'cas') {
     const st = r?.smiles ? casStateOf(r.smiles) : null;
     if (st?.kind !== 'found') return;
