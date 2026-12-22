@@ -16,7 +16,7 @@ import { arrowPoints, isCurved } from '../objects';
 import { hasImplicitH, implicitHydrogens, SYMBOLS } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
-import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, type PushEnd } from './mechanism';
+import { ARROW_GAP_MAX, arrowRules, drawnEnd, isAtomSymbol, isLonePair, pairOwner, symbolAt, symbolAtom, symbolPin, symbolSpot, unpairedOn, type PushEnd } from './mechanism';
 import { pairCount, pairDirs } from './lone-pairs';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
@@ -191,7 +191,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     // or loses a bond or a pair is no longer one (:CCl2 + Cl⁻ gives the carbanion CCl3⁻)
     const carbene = a.radical === 'singlet' || a.radical === 'triplet';
     const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
-    const e = electronsOf(doc, id);
+    const e = electronsOf(doc, id, true);
     after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
     if (!e || !Number.isInteger(charge)) continue;
     const about = { arrows: arrowsAt([id]), atoms: [id] };
@@ -203,13 +203,13 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
       else if (e.nb === 1 && dnA < -1) text = `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.`;
       else text = `More arrows start at ${who} than it has lone pairs for.`;
       // a backwards arrow: from where electrons are wanted to where they are
-      const back = (gaveTo.get(id) ?? []).some((o) => { const eo = electronsOf(doc, o); return !!eo && eo.nb >= 2; });
+      const back = (gaveTo.get(id) ?? []).some((o) => { const eo = electronsOf(doc, o, true); return !!eo && eo.nb >= 2; });
       if (back) text += ' Is the arrow drawn the wrong way around? It should run from the electrons to where they go.';
       say('error', text, about);
       continue;
     }
     if (a.z === 1 && nb + 2 * (bonds + e.h) > 2) { say('error', 'This hydrogen would have two bonds. An arrow should take the electrons of its old bond away (from its bond to an atom).', about); continue; }
-    const shell = nb + 2 * (bonds + e.h);
+    const shell = nb + 2 * (bonds + e.h) + e.dative;
     if (OCTET.has(a.z) && shell > 8) {
       const n = bonds + e.h;
       const pi = (doc.adj.get(id) ?? []).some((bid) => (doc.bonds.get(bid)?.order ?? 0) >= 2);
@@ -438,12 +438,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // dots): the pair nearest where an arrow from this atom starts is counted last, and goes first
       const ownPairs = list.filter(isLonePair);
       const used = new Set<number>();
+      let unpaired = unpairedOn(doc, id);
       for (const st of reading.steps) {
         const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
         if (!tail) continue;
         // (the pair of this atom nearest the tail: the tail starts the gap it was drawn with beyond the pair's
         // dots, which today's Settings may not give, so any gap Settings allows is allowed on top of the half bond)
         let best: Shape | undefined, bestD = 0.5 * L + ARROW_GAP_MAX;
+        // (a radical's fishhook takes its unpaired electron, not a pair, unless it starts nearer one of its pairs than its dot)
+        if (st.k === 1 && unpaired > 0) {
+          const dots = list.filter((s) => s.symbol === 'Electron').map((s) => dist(centre(s), tail)), pair = Math.min(...ownPairs.map((s) => dist(centre(s), tail)));
+          if (!dots.length || Math.min(...dots) <= pair) { unpaired--; continue; }
+        }
         for (const s of ownPairs) { const d = dist(centre(s), tail); if (!used.has(s.id) && d < bestD) { bestD = d; best = s; } }
         if (best) used.add(best.id);
       }
@@ -473,7 +479,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
           : { x1: at.x - half, y1: at.y - half, x2: at.x + half, y2: at.y + half };
         // stuck to its atom, so it can be picked and moves with it
         const sh = out.addShape({ kind: 'symbol', symbol: kind, ...box });
-        const pin = symbolPin(out, sh);
+        // (to this atom, however far out a large label puts it)
+        const pin = makePin(out, 'atom', [id], at, shapeAxis(sh));
         if (pin) out.updateShape(sh.id, { pin });
       };
       // (a radical's dot is spaced with its pairs)

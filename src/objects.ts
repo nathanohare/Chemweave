@@ -108,7 +108,9 @@ export function arrowEllipse(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'ellipse'>
   const P = (q: Vec) => chordPoint(r.tail, r.head, q);
   const center = P(e.center), major = P(e.major), minor = P(e.minor);
   const u = sub(major, center), v = sub(minor, center), bez = r.bez.map(P);
-  const tol = 1e-3 * Math.max(1, dist(r.tail, r.head));
+  // (a file's two decimals put the ends a little off the ellipse, so the arc from the other end, of an arrow turned round, is
+  // up to 0.07 pt from the one it was read with)
+  const tol = Math.max(0.08, 1e-3 * dist(r.tail, r.head));
   // the way its curve goes, not worked out again from its ends (for half an ellipse they don't say)
   for (const way of [1, -1] as const) {
     const pts = ellipseArcPoints(center, u, v, r.tail, r.head, e.angular, way);
