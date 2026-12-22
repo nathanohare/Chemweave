@@ -189,7 +189,7 @@ function arrowDetails(a: Arrow, box: Box): Record<string, unknown> {
   return {
     head: back ? a.tailStyle : a.headStyle, tail: back ? a.headStyle : a.tailStyle, headType: a.headType, line: a.line,
     ...(a.equilibrium ? { equilibrium: true } : {}), ...(a.noGo ? { noGo: a.noGoKind ?? 'cross' } : {}), ...(a.dipole ? { dipole: true } : {}),
-    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
+    ...(a.elbow || a.bez?.length ? { ...(a.elbow ? { elbow: true } : {}), curve: arrowCurve(a, box) } : a.sweep ? { curved: r2(((fromHead ? -a.sweep : a.sweep) * 180) / Math.PI) } : {}), ...(a.shaftSpacing ? { shafts: 2 } : {}), ...(a.hidden ? { hidden: true } : {}), ...(col(a.color) ? { color: col(a.color) } : {}),
   };
 }
 
@@ -214,6 +214,7 @@ function shapeDetails(s: Shape): Record<string, unknown> {
     ...(s.dashed ? { dashed: true } : {}), ...(s.dotted ? { dotted: true } : {}),
     ...(s.lineWidth !== undefined ? { lineWidth: r2(s.lineWidth) } : {}),
     ...(s.lineTransparency ? { lineTransparency: r2(s.lineTransparency) } : {}),
+    ...(s.hidden ? { hidden: true } : {}), ...(s.link ? { link: s.link } : {}),
     ...(s.kind === 'picture' ? { content: contentHash(s.src) } : {}),
   };
 }

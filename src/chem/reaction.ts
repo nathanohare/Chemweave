@@ -368,7 +368,7 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
   if (!per || per.doc !== doc || per.arrows.length !== arrows.length || per.arrows.some((a, i) => a !== arrows[i])) {
     per = { doc, arrows, by: new Map() };
     for (const a of arrows) {
-      if (!isStepArrow(doc, a)) continue;
+      if (!isShownStep(doc, a)) continue;
       const st = rolesOf(a, items, bond);
       // (an arrow not yet a step, one with nothing at one end, claims nothing)
       if (!isStep(st)) continue;
@@ -445,6 +445,9 @@ export function chartArrow(doc: Doc, arrowId: number): boolean {
 export function isStepArrow(doc: Doc, r: Arrow): boolean {
   return isStepArrowAmong(r, doc.chartArrowIds());
 }
+
+/** A step arrow (isStepArrow) that shows: not one hidden in the Selection Pane, alone, with its ChemDraw object or with its figure. */
+export const isShownStep = (doc: Doc, r: Arrow): boolean => isStepArrow(doc, r) && !isHidden(r) && !figureHeld(doc).hidden.arrows.has(r.id);
 
 /** isStepArrow with the chart arrows given: an arrow as it was, with the charts' arrows as they were (a file's, as read). */
 export function isStepArrowAmong(r: Arrow, chartArrowIds: ReadonlySet<number>): boolean {

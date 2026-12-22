@@ -34,7 +34,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, repeatsToWrite, savedMolf
 // (first written here: the readers that import it from here still can)
 export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
-import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
+import { isShownStep, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, captionReading, captionSpecies, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
@@ -2835,7 +2835,8 @@ export function docToScene(doc: Doc, o: { multicentres?: boolean; textSpecies?: 
     const mol = readMolfile(ex.molblock, { keepSup: true });
     return mol ? { ...mol, ...(role ? { role } : {}) } : null;
   };
-  const step = steps[0];
+  // (an RXN file holds one step: the first that shows, before a hidden one)
+  const step = steps.find((x) => isShownStep(doc, x.arrow)) ?? steps[0];
   if (step) {
     const put = (refs: string[], role: FRole) => {
       for (const r of refs) {

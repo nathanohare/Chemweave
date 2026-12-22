@@ -2,7 +2,7 @@
 // pictures, shapes and tables, and which structures and schemes become one picture each.
 // Kept apart from the PowerPoint writer so animations can use it without loading the writer.
 
-import type { Doc, Caption, Shape, Arrow, OleMark } from '../model';
+import { takesAction, type Doc, type Caption, type Shape, type Arrow, type OleMark } from '../model';
 import type { Rect } from '../geom';
 import { layoutText, PPT_SINGLE, type Measure } from '../text/layout';
 import { arialWidth } from '../text-metrics';
@@ -121,7 +121,8 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
     if (sh.smart || sh.holder) { items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ...(sh.piece !== undefined ? { piece: sh.piece } : {}) }); continue; }
     // design shapes stay PowerPoint shapes even beside structures (boxes round a structure, flasks under one),
     // and so do boxes, ovals and lines drawn in PowerPoint (a white box over part of a scheme)
-    if (sh.kind === 'geo' || (sh.ppt && (sh.kind === 'rect' || sh.kind === 'oval' || sh.kind === 'line'))) { geos.push(hiddenWith(sh)); continue; }
+    // (and a box or oval with an action on a click, which a picture has no place for)
+    if (sh.kind === 'geo' || (sh.link && takesAction(sh)) || (sh.ppt && (sh.kind === 'rect' || sh.kind === 'oval' || sh.kind === 'line'))) { geos.push(hiddenWith(sh)); continue; }
     // ring fills sit under their structure, in its picture (and so does an orbital's sphere or
     // ring, whose settings its picture's ChemDraw data keeps)
     const chem = sh.kind === 'bracket' || sh.kind === 'symbol' || sh.kind === 'ring' || (sh.kind === 'oval' && !!sh.orb);

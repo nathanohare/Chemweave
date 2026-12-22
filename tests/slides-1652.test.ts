@@ -27,6 +27,9 @@ import { writeCdxml } from '../src/io/cdxml-write';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { figureHeld } from '../src/editor/frames';
+import { isShownStep } from '../src/chem/reaction';
+import { pushArrowsOf } from '../src/chem/push-electrons';
+import { writeRxnFile } from '../src/io/chem-formats';
 import { LayersPanel } from '../src/ui/layers-panel';
 import { StylePanel } from '../src/ui/style-panel';
 import type { Selection } from '../src/editor/editor';
@@ -120,10 +123,10 @@ describe('a see-through outline', () => {
   }
 
   it('made in PowerPoint is read, on a box with no fill too', () => {
-    const sp = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Rectangle 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(100, 100, 160, 80)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="38100"><a:solidFill><a:srgbClr val="4472C4"><a:alpha val="25000"/></a:srgbClr></a:solidFill></a:ln></p:spPr></p:sp>`;
+    const sp = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Rectangle 1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(100, 100, 160, 80)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="50800"><a:solidFill><a:srgbClr val="4472C4"><a:alpha val="25000"/></a:srgbClr></a:solidFill></a:ln></p:spPr></p:sp>`;
     const s = readPptx(powerPointDeck(() => sp)).slides[0].contents.shapes[0];
     expect(s.lineTransparency).toBeCloseTo(0.75, 5);
-    expect(s.lineWidth).toBeCloseTo(3, 2);
+    expect(s.lineWidth).toBeCloseTo(4, 2);
     expect(s.filled).toBeFalsy();
   });
 
@@ -196,5 +199,73 @@ describe('an arrow hidden in the Selection Pane', () => {
     expect(doc.arrows.get(id)!.hidden).toBe(true);
     doc.undo();
     expect(doc.arrows.get(id)!.hidden).toBeFalsy();
+  });
+});
+
+describe('what else reads a hidden arrow, a plain box with an action and a see-through outline', () => {
+  /** A one-atom molecule (by atomic number) on each side of an arrow. */
+  const step = (x: Doc, y: number, left: number, right: number, hidden?: true) => {
+    x.addAtom(40, y - 3, left); x.addAtom(240, y - 3, right);
+    return x.addArrow({ ...ARROW, tail: { x: 80, y: y - 3 }, head: { x: 200, y: y - 3 }, ...(hidden ? { hidden } : {}) }).id;
+  };
+
+  it('a hidden curved arrow pushes no electrons', () => {
+    const d = made((x) => { x.addArrow({ ...ARROW, sweep: 120 }); x.addArrow({ ...ARROW, sweep: 120, hidden: true }); });
+    expect(pushArrowsOf(d, d.arrows.keys())).toHaveLength(1);
+  });
+
+  it('an RXN file gets the step that shows, not a hidden one drawn before it', () => {
+    const d = made((x) => { step(x, 60, 9, 17, true); step(x, 300, 7, 8); });
+    const shown = made((x) => { step(x, 300, 7, 8); });
+    const body = (t: string) => t.split('\n').slice(4).join('\n');
+    expect(body(writeRxnFile(d).text)).toBe(body(writeRxnFile(shown).text));
+  });
+
+  it('a hidden arrow is not a reaction step', () => {
+    let id = 0;
+    const d = made((x) => { id = step(x, 60, 9, 17); });
+    expect(isShownStep(d, d.arrows.get(id)!)).toBe(true);
+    d.edit('Hide', () => d.updateArrow(id, { hidden: true }));
+    expect(isShownStep(d, d.arrows.get(id)!)).toBe(false);
+  });
+
+  it('a box with an action beside a structure is saved as a box with its action', async () => {
+    const d = made((x) => {
+      const a = x.addAtom(110, 120).id, b = x.addAtom(125, 130).id;
+      x.addBond(a, b, 1);
+      x.addShape({ ...BOX, x1: 100, y1: 110, x2: 140, y2: 140, link: '#next' });
+    });
+    const bytes = await save(d.contents());
+    expect(slideXml(bytes)).toContain('jump=nextslide');
+    expect(open(bytes).shapes.filter((s) => s.kind === 'rect').map((s) => s.link)).toEqual(['#next']);
+  });
+
+  it('a PowerPoint text box with a see-through outline stays a text box', () => {
+    const sp = `<p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(100, 100, 160, 40)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FFF2CC"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="4472C4"><a:alpha val="50000"/></a:srgbClr></a:solidFill></a:ln></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>Step 1</a:t></a:r></a:p></p:txBody></p:sp>`;
+    const c = readPptx(powerPointDeck(() => sp)).slides[0].contents;
+    expect(c.captions.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Step 1']);
+    expect(c.shapes.some((s) => s.kind === 'geo')).toBe(false);
+  });
+
+  it('Hide All leaves a figure\'s own arrows to the figure, so showing the figure shows them', () => {
+    let arrow = 0, frame = 0;
+    const doc = made((x) => {
+      arrow = x.addArrow(ARROW).id;
+      frame = x.addShape({ ...BOX, x1: 40, y1: 260, x2: 240, y2: 340, energy: { levels: [] }, frame: { atoms: [], captions: [], arrows: [arrow], shapes: [], padX: 4, padY: 4, fit: false } } as unknown as Omit<Shape, 'id'>).id;
+    });
+    const section = document.createElement('section');
+    const panel = new LayersPanel(section, { select: () => {}, selected: () => [], edit: (label, f) => doc.edit(label, f) });
+    panel.show(doc, true);
+    [...section.querySelectorAll('button')].find((b) => /Hide All/.test(b.title + b.textContent))!.click();
+    expect(doc.shapes.get(frame)!.hidden).toBe(true);
+    expect(doc.arrows.get(arrow)!.hidden).toBeFalsy();
+  });
+
+  it('a transparency out of range in a saved file is brought into range', async () => {
+    const d = made((x) => { x.addShape({ ...BOX, lineTransparency: 0.4 }); });
+    const c = d.contents();
+    c.shapes[0].lineTransparency = 7;
+    const back = open(await save(c)).shapes[0];
+    expect(back.lineTransparency ?? 0).toBeLessThanOrEqual(1);
   });
 });

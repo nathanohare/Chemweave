@@ -18,7 +18,7 @@ import { restoreSteps } from './step-tag';
 import { fromDataUrl } from '../render/images';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_REL, readCommentAuthors, readLegacyComments, readModernComments } from './pptx-comments';
-import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
+import { Doc, Caption, Shape, TextRun, ParaStyle, Arrow, Contents, Placeholder, Justify, enhancedGroupsFrom, usedStereoGroups, stripBase, takesAction, type TableCell, type TableData, type PictureFx, type BackgroundRemoval, type PictureLook, type Frame, type ShapeMath, type Media, type OleMark, type OrbitalTag } from '../model';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { PPT_STYLE_IDS, slideCellLook, themeStyleColor, unstyledRuns } from '../deck/table-styles';
 import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, sharedBorders, type Borders } from './cdxml-table';
@@ -3054,14 +3054,16 @@ class Reader {
       const geoTag = ownTags[TAG.geo];
       // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
-      // (so is one with a see-through outline, made in PowerPoint: a filled box draws an outline here only in another color)
-      const seeLine = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && fillClear(kid(spPr, 'ln')) > 0;
+      // (so is one with a see-through outline of its fill's own color, made in PowerPoint: a filled box draws an outline here only in
+      // another color; not a text box, which stays one)
+      const seen = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
+      const seeLine = !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
       const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
       // are read as what they are below: #702)
-            const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
+      const designGeo = this.design && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !(ownTags[TAG.shape] && !fancy);
       // (a box or oval made in PowerPoint with an action on a click, used as a button: a design
-      // shape, which keeps its action and has Action Settings here; a plain box has no action. Not
+      // shape, which keeps its action and has Action Settings here; a plain box's is read with its tag. Not
       // a text box, nor a text box, table title or footnotes saved here: they stay what they are,
       // as for designGeo above)
       const clicked = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] &&
@@ -3458,6 +3460,8 @@ class Reader {
         if (Math.abs(look.width - plain) > 0.01) sh.lineWidth = +look.width.toFixed(2);
       }
     }
+    // (a link only where a click can go to it)
+    if (sh.link && !takesAction(sh as Shape)) delete sh.link;
     if (sh.kind !== 'line') this.ownClick(sh, kid(nv, 'cNvPr'), typeof saved?.pr === 'string');
     const made = doc.addShape(sh);
     if (typeof saved?.sid === 'number') this.saveId('s', saved.sid, made.id);
@@ -4596,7 +4600,7 @@ function markOle(doc: Doc, from: number, ole: OleMark): void {
 
 /**
  * Arrows made from `from` on with nothing else, from a hidden picture (split-slide's hiddenArrow): hidden
- * themselves, as arrows are here, with the picture's name on a single one. False when there is anything else.
+ * themselves, as arrows are here, with the picture's name on a single one. False when there is anything else, or several under one name.
  */
 function hideArrows(doc: Doc, from: number, pane: { name?: string; hidden?: boolean }): boolean {
   if (!pane.hidden) return false;
@@ -4606,7 +4610,9 @@ function hideArrows(doc: Doc, from: number, pane: { name?: string; hidden?: bool
     const r = doc.arrows.get(id);
     if (r) arrows.push(r);
   }
-  for (const r of arrows) doc.updateArrow(r.id, { hidden: true, ...(pane.name && arrows.length === 1 ? { name: pane.name } : {}) });
+  // (a name for several of them stays with what they were together)
+  if (pane.name && arrows.length > 1) return false;
+  for (const r of arrows) doc.updateArrow(r.id, { hidden: true, ...(pane.name ? { name: pane.name } : {}) });
   return arrows.length > 0;
 }
 
@@ -5096,6 +5102,7 @@ function plainShapeFields(s: Record<string, unknown>): Partial<Shape> {
     if (!want || v === null || typeof v !== want || (want === 'number' && !Number.isFinite(v))) continue;
     out[k] = v;
   }
+  if (typeof out.lineTransparency === 'number') { if (out.lineTransparency > 0) out.lineTransparency = Math.min(1, out.lineTransparency); else delete out.lineTransparency; }
   if (out.orb) { const orb = soundOrbital(out.orb); if (orb) out.orb = orb; else delete out.orb; }
   // a d-orbital splitting diagram's choices made sound (a label that isn't text would stop it drawing)
   if (out.plate) out.plate = soundPlateDSplit(out.plate);

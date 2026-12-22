@@ -21,6 +21,7 @@ import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shown
 import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
 import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { paintedBox, shapeBox, shapeHit, shapeMid, shapeTurn } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
@@ -544,7 +545,7 @@ export class SlideFrames {
     };
     const out: { s: Shape; q: Vec }[] = [];
     for (const s of this.doc.shapes.values()) {
-      if (s.hidden || !this.showing(done, 'shapes', s.id, fired)) continue;
+      if (isHidden(s) || !this.showing(done, 'shapes', s.id, fired)) continue;
       const q = this.unmoved('shapes', s.id, p, done, fired);
       if (inBox(s, q)) out.push({ s, q });
     }

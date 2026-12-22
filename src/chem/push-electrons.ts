@@ -18,6 +18,8 @@ import { groupNumber } from './electrons';
 import { ARROW_GAP_MAX, headEnd, isAtomSymbol, isLonePair, pairOwner, pushEndAt, symbolAtom, symbolPin, symbolSpot, tailEnd, type PushEnd } from './mechanism';
 import { sproutDir } from './chemgeom';
 import { arrowKind, plainMeasure } from './reaction';
+import { figureHeld } from '../editor/frames';
+import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
@@ -137,9 +139,10 @@ function electronsOf(doc: Doc, id: number): Electrons | null {
   return { v, h, bonds, nb: v - a.charge - bonds - h };
 }
 
-/** The arrows among these that push electrons, in the order they were drawn. */
+/** The arrows among these that push electrons and show, in the order they were drawn. */
 export function pushArrowsOf(doc: Doc, ids: Iterable<number>): Arrow[] {
-  return [...ids].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isPushArrow(r)).sort((a, b) => a.id - b.id);
+  const hidden = figureHeld(doc).hidden.arrows;
+  return [...ids].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isPushArrow(r) && !isHidden(r) && !hidden.has(r.id)).sort((a, b) => a.id - b.id);
 }
 
 /**

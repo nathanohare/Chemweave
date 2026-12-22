@@ -8,7 +8,7 @@ import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
+import { atomsShiftedBy, moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isShownStep, itemFinder, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, arrowPoints, sweepThrough } from '../objects';
@@ -119,7 +119,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
   for (const r of doc.arrows.values()) if (r.step) for (const ref of [...r.step.reactants, ...r.step.products, ...r.step.above, ...r.step.below, ...(r.step.plusses ?? []), ...(r.step.inside ?? [])]) species.add(ref);
   for (const r of doc.arrows.values()) {
     // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
-    if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
+    if (!(all || scope.arrows.has(r.id)) || !isShownStep(doc, r)) continue;
     // roles kept with the arrow (by hand, by an earlier arrangement or tidy, or from the file) stay,
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)

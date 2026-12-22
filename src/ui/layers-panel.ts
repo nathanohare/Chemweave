@@ -147,10 +147,13 @@ export class LayersPanel {
     if (!doc) return;
     // (a part of a ChemDraw object hides with its object, below, not by its own Hide as well: Show
     // All still clears a Hide of its own)
+    // (and a figure's text and arrows hide with the figure: hidden on their own as well, they would stay hidden when it is shown again)
+    const fig = { captions: new Set<number>(), arrows: new Set<number>() };
+    if (hide) for (const s of doc.shapes.values()) if (isFigureFrame(s)) { for (const id of s.frame!.captions) fig.captions.add(id); for (const id of s.frame!.arrows) fig.arrows.add(id); }
     const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin && !(hide && x.ole));
-    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
+    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole) && !fig.captions.has(x.id));
     // (and ChemDraw objects from PowerPoint, every part of each)
-    const arrows = [...doc.arrows.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
+    const arrows = [...doc.arrows.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole) && !fig.arrows.has(x.id));
     const oles = new Set<number>();
     for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);
     if (!shapes.length && !caps.length && !arrows.length && !oles.size) return;
@@ -179,7 +182,7 @@ export class LayersPanel {
     if (!order.length && !top.length) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = this.pane ? 'Text boxes, structures, pictures and shapes on the slide are listed here.' : 'Shapes, pictures and tables on the page are listed here.';
+      p.textContent = this.pane ? 'Text boxes, structures, arrows, pictures and shapes on the slide are listed here.' : 'Shapes, pictures and tables on the page are listed here.';
       this.list.replaceChildren(p);
       return;
     }

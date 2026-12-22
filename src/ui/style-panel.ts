@@ -666,8 +666,10 @@ export class StylePanel {
     if (l || box) this.subheading('Border');
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
     if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
-    const outlined = any(hasOutline);
-    if (outlined) this.number('Outline Transparency (%)', Math.round(lineClear(outlined) * 100), 5, 0, 100, (v) => set('Outline Transparency', hasOutline, () => ({ lineTransparency: v ? Math.min(1, v / 100) : undefined })), 'How much shows through the outline: 0 is solid');
+    // (ink has a line of its own, not an outline)
+    const seeThrough = (x: Shape) => hasOutline(x) && !isInk(x);
+    const outlined = any(seeThrough);
+    if (outlined) this.number('Outline Transparency (%)', Math.round(lineClear(outlined) * 100), 5, 0, 100, (v) => set('Outline Transparency', seeThrough, () => ({ lineTransparency: v ? Math.min(1, v / 100) : undefined })), 'How much shows through the outline: 0 is solid');
     if (l) {
       const dashed = this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
       // (whichever shape was selected first: a box before a line doesn't hide the line's setting)

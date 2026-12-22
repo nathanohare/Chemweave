@@ -448,7 +448,6 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   if (typeof v.name === 'string') s.name = v.name;
   if (v.hidden === true) s.hidden = true;
   if (typeof v.lineTransparency === 'number' && v.lineTransparency > 0 && v.lineTransparency <= 1) s.lineTransparency = v.lineTransparency;
-  if (typeof v.link === 'string' && v.link && s.kind !== 'geo' && takesAction(s)) s.link = v.link;
   const h = v.holder as { runs?: unknown } | undefined;
   if (h && typeof h === 'object') s.holder = runsOk(h.runs) ? { runs: h.runs } : {};
   if (Array.isArray(v.madeLabels)) {
@@ -462,4 +461,6 @@ export function shapeMoreIn(s: Shape, v: Record<string, unknown>, ref: RefIn): v
   }
   const pin = pinIn(v.pin, ref);
   if (pin) s.pin = pin;
+  // (once its frame is known: a diagram's frame takes none)
+  if (typeof v.link === 'string' && v.link && s.kind !== 'geo' && takesAction(s)) s.link = v.link;
 }

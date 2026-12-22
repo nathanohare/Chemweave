@@ -8,6 +8,7 @@ import type { Doc, MorphStep } from '../model';
 export { setTurnMorph } from './turn-pairing';
 import type { Rect, Vec } from '../geom';
 import type { Renderer } from '../render/renderer';
+import { isHidden } from '../live/visible';
 import { itemFinder, reactionSteps, schemeItems, plainMeasure, arrowFrame, inFrame, type Item } from '../chem/reaction';
 import type { Measure } from '../editor/arrange';
 import { sceneOf, type MScene } from './scene';
@@ -139,7 +140,7 @@ function mechanismLinks(doc: Doc, drawn: Item[]): Map<string, Set<string>> {
     out.get(a)!.add(b); out.get(b)!.add(a);
   };
   for (const r of doc.arrows.values()) {
-    if (r.step || !(r.sweep || r.bez?.length)) continue;
+    if (r.step || !(r.sweep || r.bez?.length) || isHidden(r)) continue;
     const from = at(r.tail, r.pin?.tail), to = at(r.head, r.pin?.head);
     const ends = [...from, ...to];
     for (const a of ends) for (const b of ends) join(a, b);

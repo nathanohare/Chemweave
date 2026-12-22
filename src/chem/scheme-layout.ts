@@ -295,6 +295,7 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
         for (const ref of refs) note(stored, ref, over);
       }
     }
+    if (isHidden(r) || figureHeld(doc).hidden.arrows.has(r.id)) continue;
     if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
     const { above, below } = rolesOf(r, items, bond, doc);
     for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
