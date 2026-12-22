@@ -54,6 +54,21 @@ describe('contents and index options', () => {
   });
 });
 
+describe('an index entry in an endnote', () => {
+  it('has the same page in Draft as in Print Layout', () => {
+    const pages = (kinds: string[]) => {
+      const f = new DocFile(doc({ runs: [{ text: 'Aldol' }, objectRun(1), { text: '\n' }, objectRun(2), { text: '\nlast' }], paras: [{}, {}, { pageBreak: true }],
+        objects: { 1: { kind: 'note', end: true, runs: [{ text: 'See aldol' }], paras: [{ xe: [{ main: 'Aldol' }] }] }, 2: { kind: 'index' } } as unknown as DocText['objects'] }));
+      let got = '';
+      for (const kind of kinds) { f.view = { kind } as DocFile['view']; const lay = f.layout(); got = lay.text.lines.map((l) => l.pieces.map((p) => p.text).join('')).join('|'); }
+      return /Aldol[^|]*?(\d+)/.exec(got.slice(got.indexOf('|')))?.[1];
+    };
+    expect(pages(['print'])).toBe('2');
+    expect(pages(['draft'])).toBe('2');
+    expect(pages(['print', 'draft'])).toBe('2');
+  });
+});
+
 describe('structures and pictures in a text box', () => {
   const inBox = (w: number, h: number, more: object = {}, float: Float = { wrap: 'square', x: 0, y: 0 }) => doc({
     runs: [objectRun(1), { text: 'Body text' }], paras: [{}],
@@ -134,6 +149,21 @@ describe('structures and pictures in a text box', () => {
     expect(cols.lay.cols.n).toBe(2);
     expect(cols.pic.w).toBeLessThanOrEqual(cols.lay.textW);
     expect(cols.pic.w).toBeGreaterThan(cols.lay.textW - 10);
+  });
+
+  it('fit their footnote on a page with sections of two widths', () => {
+    const d = newDocument(), page = d.page;
+    for (let n = 30; n < 60; n++) {
+      const lines = Array.from({ length: n }, (_, i) => `line ${i}`).join('\n');
+      const paras = Array.from({ length: n + 1 }, () => ({}) as ParaStyle);
+      paras[n] = { section: { kind: 'continuous', page: { ...page, left: 200, right: 200 } } } as ParaStyle;
+      const lay = layouter().layout(doc({ page, runs: [{ text: 'Text' }, objectRun(1), { text: `\n${lines.split('\n').slice(1).join('\n')}\nNarrow` }, objectRun(3), { text: ' and more' }], paras,
+        objects: { 1: { kind: 'note', runs: [objectRun(2)] }, 2: picture(2000, 100), 3: { kind: 'note', runs: [objectRun(4)] }, 4: picture(2000, 300) } }));
+      for (const [note, pic] of [[1, 2], [3, 4]]) {
+        const at = lay.notes.get(note)!, p = lay.objects.find((o) => o.id === pic)!;
+        expect([n, pic, p.x + p.w <= at.x + at.w + 0.01, p.h <= at.h]).toEqual([n, pic, true, true]);
+      }
+    }
   });
 
   it('fit a box or a cell with their frame', () => {

@@ -217,6 +217,15 @@ describe('a list on the clipboard', () => {
     expect(pastedTable(html, text)).toBeNull();
   });
 
+  it.each([
+    ['[1]', '[1]\tDoe\n[2]\tRoe'], ['1', '1\tDoe\n2\tRoe'], ['Step 1:', 'Step 1:\tDoe\nStep 2:\tRoe'], ['(一)', '(一)\tDoe\n(二)\tRoe'], ['1. and then a line with a tab', '1.\tDoe\n2.\tRoe\nYield\t85%'],
+  ])('is not taken for a table with numbers such as %s', (_name, text) => {
+    const lines = text.split('\n').slice(0, 2).map((l) => l.split('\t'));
+    const word = lines.map(([n, x]) => `<p class=MsoListParagraph style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>${n}<span>&nbsp;&nbsp; </span></span><![endif]>${x}<o:p></o:p></p>`).join('\n');
+    expect(pastedTable(`${word}<p>Yield 85%</p>`, text)).toBeNull();
+    expect(pastedTable(`<ol>${lines.map(([, x]) => `<li><p>${x}</p></li>`).join('')}</ol>`, text)).toBeNull();
+  });
+
   it('leaves tables as they are', () => {
     const cells = [['a', 'b'], ['c', 'd']];
     const got = (html: string | null, text: string | null) => pastedTable(html, text)?.map((r) => r.map((c) => c.runs.map((x) => x.text).join('')));

@@ -296,7 +296,7 @@ const HF_COMMANDS = /^(hf-(?!picture$|close$)|numbers-|page-number-format$)/;
 const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|small-caps$|all-caps$|sub$|sup$|formula$|stereo-italic$|raise-charges$|highlight$|bullets$|numbering$|indent$|outdent$)|case-|change-case$|clear-(char-)?formatting$|line-|font-(bigger|smaller)$)/;
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
-const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|mark-entry$|mark-citation$|spelling-grammar$)/;
+const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|zotero-cite$|mark-entry$|mark-citation$|spelling-grammar$)/;
 
 /**
  * Commands that put a number, field, reference or citation into the text, and what they put there:
@@ -572,6 +572,10 @@ export class DocumentMode {
       hfChange: (change) => this.hfChange(change),
       styleChange: (change) => this.styleChange(change),
       editFigure: (id) => this.editFigure(id),
+      block: () => {
+        const b = this.file?.box?.cell ? this.rangeNow() : null, o = b ? this.file!.t.objects[this.cellRange!.id] : undefined;
+        return b && o?.kind === 'table' ? { id: this.cellRange!.id, cells: blockCells(o.table, b) } : null;
+      },
       picked: () => this.pickedObject() ?? (this.file?.box && !this.file.box.cell ? this.file.box.id : null),
       setScale: (id, k) => this.setScale(id, k),
       setWrap: (id, w) => this.setWrap(id, w),
@@ -1359,7 +1363,7 @@ export class DocumentMode {
     const again = redo && !b ? this.hfRedo : null;
     this.hfRedo = null;
     if (again && f.ed.nextRedo === again.step) {
-      f.reopen();
+      // (opened anew: closed with nothing typed, it is again as it was)
       if (!this.startHf(again.page, again.kind)) this.changed('selection');
       return;
     }
@@ -4286,11 +4290,24 @@ export class DocumentMode {
     return over !== null && floatOf(f.t.objects[over]) ? null : edge;
   }
 
-  /** How a table in the text is aligned between the margins (centered, both sides move when its right edge is moved); undefined for one that isn't in the text itself. */
+  /** How a table is aligned between the margins, or in the cell or box it is in (centered, both sides move when its right edge is moved). */
   private tableAlign(f: DocFile, id: number): ParaStyle['align'] {
-    const at = objectOffsets(f.t.runs).get(id);
-    const ps = at === undefined ? undefined : f.t.paras[paraAt(f.ed.text, at)] ?? {};
-    return ps && (ps.align ?? styleOf(f.t, ps).align);
+    const within = (runs: TextRun[], paras: ParaStyle[] | undefined): ParaStyle['align'] | null => {
+      const at = objectOffsets(runs).get(id);
+      if (at === undefined) return null;
+      const ps = paras?.[paraAt(rt.plainText(runs), at)] ?? {};
+      return ps.align ?? styleOf(f.t, ps).align;
+    };
+    const own = within(f.t.runs, f.t.paras);
+    if (own !== null) return own;
+    // (a table in a cell, text box or note is aligned as its paragraph there)
+    for (const o of Object.values(f.t.objects)) {
+      for (const x of o.kind === 'table' ? o.table.rows.flat() : o.kind === 'textbox' || o.kind === 'note' ? [o] : []) {
+        const there = within(x.runs, x.paras);
+        if (there !== null) return there;
+      }
+    }
+    return undefined;
   }
 
   /** A column's border dragged and let go: the columns beside it changed, in one step of Undo, with typing left where it was. */
@@ -6769,7 +6786,7 @@ export class DocumentMode {
   private insertNote(end: boolean): void {
     const f = this.file!;
     if (f.box) {
-      this.host.flash(`${end ? 'Endnotes' : 'Footnotes'} go in the document's text: click in the text first (not in a text box, table cell or note).`, 6000);
+      this.host.flash(`${end ? 'Endnotes' : 'Footnotes'} go in the document's text: click in the text first (not in a text box, table cell, note, header or footer).`, 6000);
       return;
     }
     const st = noteStyle(f.t);

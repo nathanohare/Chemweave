@@ -48,8 +48,8 @@ export interface ShownParas {
   firstLine?: Set<number>;
   /** The views without pages: footnotes go after the text, with the endnotes. */
   notesAtEnd?: boolean;
-  /** The views without pages: each paragraph's page number as printed, and how many pages there are. */
-  printed?: { numbers: string[]; count: number };
+  /** The views without pages: each paragraph's page number as printed, how many pages there are, and the pages the endnotes are on. */
+  printed?: { numbers: string[]; count: number; ends: Map<number, string> };
 }
 
 /** Whether something in a document's text shows page numbers (a contents, an index, a page field), so the views without pages need the printed ones. */
@@ -570,6 +570,7 @@ export class DocLayouter {
   layout(t: DocText, only?: ShownParas): DocLayout {
     if (only?.printed) {
       this.tocPages = only.printed.numbers;
+      this.notePages = only.printed.ends;
       this.pageCount = only.printed.count;
       return this.layoutOnce(t, only);
     }
@@ -886,13 +887,13 @@ export class DocLayouter {
     const noteLay = (id: number, w: number): TextLayout | null => {
       const k = `${id}|${w}`;
       let l = noteLays.get(k);
+      const o = t.objects[id];
+      const label = o?.kind === 'note' ? fields.get(id) ?? '' : '';
+      // (beside its number, in the width of the section it is in; each time, as the sizes are those of the width asked for last)
+      if (o?.kind === 'note' && l !== null && o.runs.some((r) => r.obj !== undefined)) fitIn(o.runs, w - this.noteLabelRoom(label, nst));
       if (l === undefined) {
-        const o = t.objects[id];
         l = null;
         if (o?.kind === 'note') {
-          const label = fields.get(id) ?? '';
-          // (beside its number, in the width of the section it is in)
-          fitIn(o.runs, w - this.noteLabelRoom(label, nst));
           l = this.noteText(t, o.runs, o.paras, label, w, fields, maths, sizes);
         }
         noteLays.set(k, l);

@@ -14,7 +14,8 @@ import {
 } from '../document/document';
 import { changeAllSections, changeSection, differentFirstPage, hasOddEven, numberFirstPage, pageNumText, sectionAt, sectionsOf, setOddEven, type Section, type SectionPatch } from '../document/sections';
 import { spanOf } from '../table';
-import { paraAt } from '../text/paragraphs';
+import * as rt from '../richtext';
+import { fitParas, paraAt, paraCount } from '../text/paragraphs';
 import { ALIGNS, PanelFields, buildParaRows, fieldLength, indentsFit, parseLength, showLength } from './para-rows';
 
 export interface DocPanelHost {
@@ -27,6 +28,8 @@ export interface DocPanelHost {
   /** The same for a change to a style, which reaches the text of the cell, box, note or header typed into. */
   styleChange?(change: () => void): void;
   editFigure(id: number): void;
+  /** The cells of a table dragged across, whose text the paragraph settings change together (null: only where the caret is). */
+  block?(): { id: number; cells: { r: number; c: number }[] } | null;
   /** The figure or picture picked on its own. */
   picked(): number | null;
   setScale(id: number, scale: number): void;
@@ -407,6 +410,10 @@ export class DocPanel {
 
   /** Whether these indents leave each selected paragraph room for its text where it is: a column, or the table cell, text box, note, header or footer typed into. */
   indentsOk(f: DocFile, patch: Partial<ParaStyle>): boolean {
+    const block = this.host.block?.(), o = block ? f.t.objects[block.id] : undefined;
+    if (block && o?.kind === 'table') {
+      return block.cells.every(({ r, c }) => { const width = this.cellRoom(f, block.id, r, c), x = o.table.rows[r][c]; return width === null || fitParas(x.paras, paraCount(rt.plainText(x.runs))).every((p) => indentsFit(width, p, { ...p, ...patch })); });
+    }
     const ed = f.textEd, width = this.textRoom(f);
     const [a, b] = ed.selectedParas();
     return ed.t.paras.slice(a, b + 1).every((p) => indentsFit(width, p, { ...p, ...patch }));
@@ -416,13 +423,17 @@ export class DocPanel {
   private textRoom(f: DocFile): number {
     const b = f.box, o = b ? f.t.objects[b.id] : undefined;
     if (b?.hf) { const p = this.section(f.t).page; return Math.max(MIN_TEXT, p.w - p.left - p.right); }
-    if (b?.cell && o?.kind === 'table') {
-      const { r, c } = b.cell, tb = f.layout().tables.get(b.id), m = tb?.pads[r]?.[c];
-      if (tb && m) return tb.xs[c + spanOf(o.table, r, c)] - tb.xs[c] - m.left - m.right;
-    }
+    const cell = b?.cell ? this.cellRoom(f, b.id, b.cell.r, b.cell.c) : null;
+    if (cell !== null) return cell;
     if (b && o?.kind === 'textbox') return o.w - 2 * BOX_PAD.x;
     if (b && o?.kind === 'note') return f.layout().notes.get(b.id)?.w ?? f.layout().textW;
     return this.columnRoom(this.section(f.t).page);
+  }
+
+  /** How wide the text of a table's cell is; null when it isn't on the pages. */
+  private cellRoom(f: DocFile, id: number, r: number, c: number): number | null {
+    const o = f.t.objects[id], tb = f.layout().tables.get(id), m = tb?.pads[r]?.[c];
+    return o?.kind === 'table' && tb && m ? tb.xs[c + spanOf(o.table, r, c)] - tb.xs[c] - m.left - m.right : null;
   }
 
   /** How wide a column is on a page set up so. */

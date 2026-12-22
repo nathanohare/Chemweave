@@ -98,7 +98,7 @@ export class DocFile {
    * Each paragraph's page number and the number of pages, as last laid out on pages, and the text
    * they are of: what the views without pages show in a contents, an index or a page field.
    */
-  private numbers: { t: DocText; numbers: string[]; count: number } | null = null;
+  private numbers: { t: DocText; numbers: string[]; count: number; ends: Map<number, string> } | null = null;
   /** Lays the pages out in another markup view than the screen's, for File > Print. */
   private markupPrinter: DocLayouter | null = null;
   /** How the document is shown (View > Views): Print Layout unless another view is chosen. */
@@ -139,12 +139,6 @@ export class DocFile {
   private quietly(t: DocText, kind: string | null): void {
     this.quiet = true;
     try { this.ed.update(t, kind); } finally { this.quiet = false; }
-  }
-
-  /** Redo of a header's or footer's opening, which is no change made either (the caller goes on typing there). */
-  reopen(): void {
-    this.quiet = true;
-    try { this.ed.redo(); } finally { this.quiet = false; }
   }
 
   /** How tracked changes show (Review > Display for Review), on the screen and when printed. */
@@ -553,23 +547,23 @@ export class DocFile {
     paragraphPages.set(t, numbers);
     pageTotals.set(t, lay.pages.length);
     endnotePages.set(t, layouter.endPages(t, lay));
-    this.numbers = { t, numbers, count: lay.pages.length };
+    this.numbers = { t, numbers, count: lay.pages.length, ends: endnotePages.get(t)! };
   }
 
   /**
    * The printed page numbers a view without pages shows. The pages aren't laid out again for every
    * key typed: until freshNumbers does it, the last ones are shown, each still at its own paragraph.
    */
-  private shownNumbers(t: DocText): { numbers: string[]; count: number } {
+  private shownNumbers(t: DocText): { numbers: string[]; count: number; ends: Map<number, string> } {
     if (!this.numbers) this.printed(t);
-    const { t: was, numbers, count } = this.numbers!;
+    const { t: was, numbers, count, ends } = this.numbers!;
     const more = was === t ? 0 : t.paras.length - numbers.length;
-    if (!more) return { numbers, count };
+    if (!more) return { numbers, count, ends };
     // (paragraphs put in or taken out: the numbers after them move along)
     const a = rt.plainText(was.runs), b = rt.plainText(t.runs);
     let i = 0, p = 0;
     for (; i < a.length && a[i] === b[i]; i++) if (a[i] === '\n') p++;
-    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count };
+    return { numbers: more > 0 ? [...numbers.slice(0, p), ...Array.from({ length: more }, () => numbers[p] ?? ''), ...numbers.slice(p)] : [...numbers.slice(0, p), ...numbers.slice(p - more)], count, ends };
   }
 
   /** The view shows page numbers from before the last changes to the text (freshNumbers brings them up to date). */

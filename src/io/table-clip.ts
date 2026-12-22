@@ -251,15 +251,41 @@ export function tableTsv(t: TableData): string {
 /** Whether HTML holds a list: a web page's items, or Word's paragraphs in a list (mso-list:l0 level1 lfo1). */
 export const holdsList = (html: string | null | undefined): boolean => !!html && !/<table[\s>]/i.test(html) && /<li[\s>]|mso-list\s*:\s*l\d/i.test(html);
 
+/** Whether HTML holds a list and no picture: the picture Word or a page puts beside it is only one of the list, so its text is pasted. */
+export const listOnly = (html: string | null | undefined): boolean => holdsList(html) && !/<(?:img|v:imagedata)[\s/>]/i.test(html!);
+
 /** Whether each line of a list's plain text with a tab in it has it after a bullet or number (•, o, 1., a), (iv), 1.2), not between cells, as a page's text beside its menu may. */
 const tabsAfterMarks = (text: string): boolean => text.split(/\r?\n/).every((l) => !l.includes('\t') || /^\s*(?:o|[^\s\w]{1,2}|\(?[\w.]{1,12}[.)]|\d{1,3}(?:\.\d{1,3}){1,8})\t/.test(l));
+
+/**
+ * Whether plain text is the list beside it in HTML: every tab in it is after a bullet or number, or a
+ * line of it is an item of the list, whatever its numbers look like ([1], Step 1:).
+ */
+function listText(html: string, text: string): boolean {
+  if (!text.includes('\t') || tabsAfterMarks(text)) return true;
+  const bare = (s: string) => s.replace(/\s+/g, '');
+  const items = new Set<string>();
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  const walk = page.createTreeWalker(page, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let line = '';
+  const done = () => { if (line) items.add(line); line = ''; };
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) { // bounded: each node of the copied page once
+    if (n.nodeType === Node.ELEMENT_NODE) { if (/^(?:P|LI|UL|OL|DIV|BR|PRE)$/.test(n.nodeName)) done(); }
+    else if (inList(n.parentElement)) line += bare(n.nodeValue ?? '');
+  }
+  done();
+  return text.split(/\r?\n/).some((l) => l.includes('\t') && (items.has(bare(l)) || items.has(bare(l.slice(l.indexOf('\t'))))));
+}
+
+/** Whether an element is in an item of a list, a web page's or Word's. */
+const inList = (el: Element | null): boolean => !!el?.closest('li') || /mso-list\s*:\s*l\d/i.test(el?.closest('p')?.getAttribute('style') ?? '');
 
 /**
  * A table from what's on the clipboard: an HTML table if there is one, else tab-separated text; null for a
  * single cell or none, or for a list, whose plain text has a tab after each bullet or number.
  */
 export function pastedTable(html: string | null | undefined, text: string | null | undefined): PastedRows | null {
-  const rows = (html ? parseHtmlTable(html) : null) ?? (text && !(holdsList(html) && tabsAfterMarks(text)) ? parseTextTable(text) : null);
+  const rows = (html ? parseHtmlTable(html) : null) ?? (text && !(html && holdsList(html) && listText(html, text)) ? parseTextTable(text) : null);
   if (!rows) return null;
   const cells = rows.reduce((n, r) => n + r.length, 0);
   return cells >= 2 ? rows : null;

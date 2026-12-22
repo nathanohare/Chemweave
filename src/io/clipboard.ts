@@ -21,7 +21,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { NOTHING_TO_COPY } from '../editor/can-run';
-import { hasMolfile, holdsList, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
+import { hasMolfile, listOnly, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, type TableData } from '../model';
 import { withoutBook } from '../sheet/chart-box';
@@ -1386,8 +1386,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
   const table = structureNotCells(text, htmlText) ? null : pastedTable(htmlText, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
-  // (a list is text, though Word puts a picture of it beside it)
-  if (text.trim() && holdsList(htmlText)) return fromText(text, htmlText);
+  // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
+  if (text.trim() && listOnly(htmlText)) return fromText(text, htmlText);
   // a metafile with lines and text (a spectrum or chart from MestReNova or Excel) stays sharp, so it
   // beats a PNG of the same thing; a metafile that only wraps a photo, or can't be shown, does not
   if (emf && (emfToSvg(emf[1])?.vectors ?? 0) > 0) return { kind: 'picture', mime: 'image/x-emf', bytes: emf[1] };
@@ -1458,9 +1458,9 @@ export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<
     }
     return fromText(text);
   }
-  // (a list is text, though Word puts a picture of it beside it)
+  // (a list is text, though Word puts a picture of it beside it; one copied with a picture is pasted as the picture)
   const listHtml = e.clipboardData?.getData('text/html');
-  if (text.trim() && holdsList(listHtml)) return fromText(text, listHtml);
+  if (text.trim() && listOnly(listHtml)) return fromText(text, listHtml);
   const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
   // (a drawing with no structures copied in another window here puts no text beside its picture: read the clipboard for
   // the drawing before taking the picture, as the Paste menu does)
@@ -1530,7 +1530,7 @@ export async function readWebClipboard(cells = false, seen?: { html?: string }):
   const table = structureNotCells(text, html) ? null : pastedTable(html, text);
   if (table) return { kind: 'table', rows: table };
   if (looksLikeChemistry(text)) return fromText(text);
-  if (text.trim() && holdsList(html)) return fromText(text, html);
+  if (text.trim() && listOnly(html)) return fromText(text, html);
   for (const it of items) {
     const type = it.types.find((t) => t.startsWith('image/'));
     if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);

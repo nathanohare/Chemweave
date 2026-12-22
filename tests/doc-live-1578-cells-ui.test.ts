@@ -139,10 +139,38 @@ describe('inserting while typing in a table cell', () => {
     const zoteroPost = async (_e: string, b: string) => { got.push(b); const [command, args] = steps[Math.min(i++, steps.length - 1)]; return { status: 200, text: JSON.stringify({ command, arguments: args }) }; };
     const { dm, f } = await docMode(doc(grid([['a', 'b']])), { zoteroPost, flash: () => {} });
     (dm as unknown as { startCell(id: number, r: number, c: number): boolean }).startCell(1, 0, 0);
-    await (dm as unknown as { zotero(c: string): Promise<void> }).zotero('addEditCitation');
+    dm.run('zotero-cite');
+    await vi.waitFor(() => expect(got.length).toBeGreaterThan(2));
+    await settle();
     expect(got[2]).toContain('not in a table cell');
     expect(Object.values(f.t.objects).map((o) => o.kind)).toEqual(['table']);
     expect(words(f)).toEqual([['a', 'b']]);
+  }, 60000);
+
+  it('puts a Zotero citation in the text in the cell, where the caret is', async () => {
+    const steps: [string, (id: string) => unknown[]][] = [['Application.getActiveDocument', () => []], ['Document.insertField', () => ['doc-1', 'Http', 0]],
+      ['Field.setText', (id) => ['doc-1', id, '(Doe, 2020)', false]], ['Document.complete', () => ['doc-1']]];
+    let i = 0, id = '', done = false;
+    const zoteroPost = async (_e: string, b: string) => {
+      id = /"id":"?(\w+)/.exec(b)?.[1] ?? id;
+      const [command, args] = steps[Math.min(i, steps.length - 1)];
+      done = i++ >= steps.length;
+      return { status: 200, text: JSON.stringify({ command, arguments: args(id) }) };
+    };
+    const { dm, f, ta } = await docMode(doc(grid([['ab', 'c']])), { zoteroPost, flash: () => {} });
+    (dm as unknown as { startCell(id: number, r: number, c: number): boolean }).startCell(1, 0, 0);
+    f.box!.ed.select(1, 1);
+    dm.run('zotero-cite');
+    await vi.waitFor(() => expect(i).toBeGreaterThanOrEqual(steps.length));
+    await settle();
+    expect(done).toBe(false);
+    expect(body(f)).toBe(`before\n${CH}\nafter`);
+    expect(words(f)[0][0]).toBe(`a${CH}b`);
+    expect(Object.values(f.t.objects).map((o) => o.kind)).toEqual(['table', 'cite']);
+    // (typing goes on there, with the citation as Zotero gave it)
+    type(ta, 'x');
+    expect(words(f)[0][0]).toBe(`a${CH}xb`);
+    expect(JSON.stringify(f.t.objects)).toContain('(Doe, 2020)');
   }, 60000);
 
   const start = async () => { const s = await open(doc(grid([['Date: ', 'b'], ['c', 'd']]))); into(s, 0, 0); return s; };
@@ -496,6 +524,16 @@ describe('a column\'s border dragged with the mouse', () => {
     expect(table(s.f).cols).toEqual([100, 60, 140]);
   }, 60000);
 
+  it('knows how a table in a cell is aligned there', async () => {
+    const inner = grid([['x', 'y']], [40, 40]);
+    const holder: TableCell = { runs: [{ text: CH, obj: 2 }], paras: [{ align: 'right' }] };
+    const d = doc(grid([[holder, 'b']], [200, 100]));
+    const s = await open({ ...d, objects: { ...d.objects, 2: { kind: 'table', table: inner } } } as Partial<DocText>);
+    const align = (id: number) => (s.dm as unknown as { tableAlign(f: DocFile, id: number): string | undefined }).tableAlign(s.f, id);
+    expect(align(2)).toBe('right');
+    expect(align(1)).not.toBe('right');
+  }, 60000);
+
   it('leaves typing in a text box or footnote where it was', async () => {
     for (const o of [{ kind: 'note', runs: [{ text: 'a note' }] }, { kind: 'textbox', runs: [{ text: 'a box here' }], w: 100, h: 40 }]) {
       const d = doc(grid([['a', 'b', 'c']]));
@@ -583,6 +621,18 @@ describe('a block of cells chosen by dragging across them', () => {
     expect(aligns).toEqual([['', '', ''], ['right,right', 'right', ''], ['right', 'right', '']]);
     s.dm.run('case-upper');
     expect(words(s.f)).toEqual([['a', 'b', 'c'], ['ONE\nTWO', '', 'x'], ['THREE', 'FOUR', 'y']]);
+  }, 60000);
+
+  it('takes an indent only when every one of the cells has room for it', async () => {
+    const s = await start();
+    s.f.ed.update({ ...s.f.t, objects: { 1: { kind: 'table', table: { ...table(s.f), cols: [200, 40, 60] } } } } as DocText);
+    block(s, [1, 0], [2, 1]);
+    const indent = (v: string) => { const el = document.querySelector<HTMLInputElement>('#doc-ind-left')!; el.value = v; el.dispatchEvent(new Event('change')); };
+    const all = () => table(s.f).rows.slice(1).flatMap((r) => r.slice(0, 2).map((c) => c.paras?.[0]?.indent ?? 0));
+    indent('1');
+    expect(all()).toEqual([0, 0, 0, 0]);
+    indent('0.1');
+    expect(all()).toEqual([7.2, 7.2, 7.2, 7.2]);
   }, 60000);
 
   it('takes a command\'s key with no Ctrl in it, as Shift+F3', async () => {
