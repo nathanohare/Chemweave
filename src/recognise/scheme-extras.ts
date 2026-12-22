@@ -299,12 +299,17 @@ export function captionsFrom(lines: ReadLine[], p: Pixels, marks: Mark[]): Found
     const sure = (w: { t: string; box: WordBox; c: number }) => w.c >= SURE_WORD || (sureLine && (w.c >= 30 || (DASH.test(w.t) && marks.some((m) => holds(w.box, m) && isDash(m)))));
     // (a word given for bare paper is nothing)
     const words = l.words.filter((w) => w.t.trim() && (sure(w) || marks.some((m) => holds(w.box, m))));
-    // a temperature's minus the reader gave no word for
+    // a temperature's minus, or the equals sign before it, the reader gave no word for
     for (let i = words.length - 1; i >= 0; i--) {
       const [x1, y1, , y2] = words[i].box, h = y2 - y1 + 1;
       if (!/^\d+(\.\d+)?($|°)/.test(words[i].t) || !/^\d[\d.]*°/.test(words[i].t + (words[i + 1]?.t ?? ''))) continue;
       const m = marks.find((k) => isDash(k) && k.x2 < x1 && x1 - k.x2 <= 0.6 * h && k.x2 - k.x1 < h && k.y1 > y1 + 0.25 * h && k.y2 < y2 - 0.15 * h);
-      if (m && !words.some((w) => holds(w.box, m))) words.splice(i, 0, { t: '-', box: [m.x1, m.y1, m.x2, m.y2], c: 100 });
+      if (!m || words.some((w) => holds(w.box, m))) continue;
+      // (one of two level strokes, one over the other, is an equals sign's: T = 25 °C is not T -25 °C)
+      const off = 0.3 * (m.x2 - m.x1 + 1);
+      const twin = marks.find((k) => k !== m && isDash(k) && Math.abs(k.x1 - m.x1) <= off && Math.abs(k.x2 - m.x2) <= off && k.y2 >= y1 && k.y1 <= y2);
+      if (!twin) words.splice(i, 0, { t: '-', box: [m.x1, m.y1, m.x2, m.y2], c: 100 });
+      else if (!words.some((w) => holds(w.box, twin))) words.splice(i, 0, { t: '=', box: [Math.min(m.x1, twin.x1), Math.min(m.y1, twin.y1), Math.max(m.x2, twin.x2), Math.max(m.y2, twin.y2)], c: 100 });
     }
     let cur: Piece | null = null;
     // signs read since the last word: the caption's when another word follows them, or they belong to a word beside them

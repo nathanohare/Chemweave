@@ -270,6 +270,10 @@ describe('signs and unsure words in a line of conditions', () => {
       expect(got[0].x).toBe(10);
       expect(got[0].marks).toHaveLength(5);
     }
+    // the two strokes of an equals sign the reader gave no word for are that sign, never a minus
+    const eq = blank(200, 50);
+    const T = word(eq, 5, 20, 1); fill(eq, 16, 23, 21, 23); fill(eq, 16, 26, 21, 26); const n25 = word(eq, 25, 20, 2), deg25 = word(eq, 45, 20, 2);
+    expect(text(read(eq, [{ t: 'T', box: T, c: 95 }, { t: '25', box: n25, c: 95 }, { t: '°C', box: deg25, c: 90 }]))[0]).toMatch(/^T ?= ?25 °C$/);
     // after another word too, and a range stays a range
     const q = blank(200, 50);
     const thf = word(q, 10, 20, 3); fill(q, 40, 24, 44, 25); const a = word(q, 47, 20, 2), b = word(q, 67, 20, 2);

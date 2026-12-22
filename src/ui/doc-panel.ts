@@ -7,6 +7,7 @@ import { isInkObject } from '../document/ink-objects';
 import { addInfo, setInfo } from './info-tip';
 import type { Justify, ParaStyle } from '../model';
 import { groupOf, unaligned, withFloats } from '../document/arrange';
+import { floatTop } from '../document/doc-layout';
 import { FloatBox, PINNED_ICON } from './float-box';
 import type { DocFile } from '../document/doc-file';
 import {
@@ -293,20 +294,20 @@ export class DocPanel {
       this.host.setFloat(id, { ...at, xFrom: from === 'page' ? 'page' : undefined, x: from === 'page' ? abs : abs - pg.left });
       return;
     }
-    const at = [...lay.floatTops.entries()].find(([, t]) => t.page === placed.page);
+    const at = [...lay.paraTops.entries()].find(([, t]) => t.page === placed.page);
     // y on the page, then from the new place
     const at0 = (() => {
       if (cur.yFrom === 'page') return cur.y;
       if (cur.yFrom === 'margin') return cur.y + pg.top;
       const para = this.anchorPara(f, id);
-      const top = para !== null ? lay.floatTops[para] : at?.[1];
+      const top = para !== null ? floatTop(lay, para, id) : at?.[1];
       return (top ? top.y - pageTop : pg.top) + cur.y;
     })();
     if (from === 'page') this.host.setFloat(id, { ...cur, yFrom: 'page', y: at0 });
     else if (from === 'margin') this.host.setFloat(id, { ...cur, yFrom: 'margin', y: at0 - pg.top });
     else {
       const para = this.anchorPara(f, id);
-      const top = para !== null ? lay.floatTops[para] : null;
+      const top = para !== null ? floatTop(lay, para, id) : null;
       this.host.setFloat(id, { ...cur, yFrom: undefined, y: at0 - (top ? top.y - pageTop : pg.top) });
     }
   }

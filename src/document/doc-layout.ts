@@ -294,8 +294,8 @@ export interface DocLayout {
   maths: Map<number, PlacedMath>;
   /** The top of each paragraph (after its space above), in the document's coordinates, and its page. */
   paraTops: { y: number; page: number }[];
-  /** The tops floating figures are measured from (Float.y from a paragraph): paraTops, but for the paragraph of a figure whose own room moved it (layoutRound). */
-  floatTops: { y: number; page: number }[];
+  /** By figure, for those whose own room moved their paragraph down (layoutRound): the top it was measured from. See floatTop. */
+  aheadTops: Map<number, { para: number; y: number; page: number }>;
   /** The page size, and the width of the text between the margins. */
   pageW: number;
   pageH: number;
@@ -325,6 +325,12 @@ function geometry(page: PageSetup): Geometry {
   const cs = columnsOf(page, fullW);
   const colX = Array.from({ length: cs.n }, (_, c) => c * (cs.w + cs.gap));
   return { page, fullW, textW: cs.w, cs, colX, textH: Math.max(36, page.h - page.top - page.bottom) };
+}
+
+/** The top a floating figure in a paragraph is measured from (Float.y from a paragraph): the paragraph's, but for a figure whose own room moved it. */
+export function floatTop(lay: Pick<DocLayout, 'paraTops' | 'aheadTops'>, para: number, id: number): { y: number; page: number } | undefined {
+  const ahead = lay.aheadTops.get(id);
+  return ahead?.para === para ? ahead : lay.paraTops[para];
 }
 
 /** An equation as laid out: drawn with its baseline `ascent` below the top of its box. */
@@ -619,19 +625,18 @@ export class DocLayouter {
    * paragraph it floats from (that paragraph is further down the page, as beside one carried over
    * from the page before): those lines then go round it, as Word's do. The figure stays where the
    * first layout put it, though the room made for it can move its own paragraph down, so this
-   * always settles (DocLayout.floatTops are the tops it is measured from). A figure the longer text
+   * always settles (DocLayout.aheadTops has the top it is measured from). A figure the longer text
    * now reaches is looked at in turn. A document without such a figure is laid out once.
    */
   private layoutRound(t: DocText, only?: ShownParas): DocLayout {
     let lay = this.layoutOnce(t, only);
     const known: AheadFloat[] = [];
-    // (the tops of the paragraphs of figures placed by an earlier layout; any other figure is measured from the last one's)
-    const placed = new Map<number, DocLayout['floatTops'][number]>();
+    // (the tops the figures placed by an earlier layout were measured from; any other figure, also one in the same paragraph, is measured from the last one's)
+    const placed: DocLayout['aheadTops'] = new Map();
     for (let pass = 0; pass < AHEAD_PASSES && this.ahead.length; pass++) {
       known.push(...this.ahead);
-      for (const a of this.ahead) if (!placed.has(a.para)) placed.set(a.para, lay.paraTops[a.para]);
-      const next = this.layoutOnce(t, only, known);
-      lay = { ...next, floatTops: next.paraTops.map((top, i) => placed.get(i) ?? top) };
+      for (const a of this.ahead) placed.set(a.id, { para: a.para, ...lay.paraTops[a.para] });
+      lay = { ...this.layoutOnce(t, only, known), aheadTops: placed };
     }
     return lay;
   }
@@ -1309,6 +1314,8 @@ export class DocLayouter {
         for (let moved = true; moved && hs.length;) {
           moved = false;
           for (const r of rects) {
+            // (not one beside this column)
+            if (r.x2 <= colX[col] || r.x1 >= colX[col] + textW) continue;
             if (r.wrap === 'topBottom' && r.y1 < cursor + hs[0] - 0.01 && r.y2 > cursor + 0.01) { cursor = r.y2; moved = true; }
           }
         }
@@ -1550,7 +1557,7 @@ export class DocLayouter {
     stackFloats(objects, t);
     // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
     for (const o of objects.slice()) objects.push(...boxObjects(t, { boxes, sizes, notes }, o));
-    return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, floatTops: paraTops, pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
+    return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
   }
 
   /**

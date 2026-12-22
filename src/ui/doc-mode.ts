@@ -89,7 +89,7 @@ import { traceImage } from './trace';
 import { OriginalNotes } from './doc-original-notes';
 import { openMakeEditableWindow } from './make-editable-dialog';
 import type { StyleChoice } from '../recognise/editable';
-import { shownSize, type DocLayout } from '../document/doc-layout';
+import { floatTop, shownSize, type DocLayout } from '../document/doc-layout';
 import { openChartPane, chartPoints } from './chart-editor';
 import { checkChartPaneNow, flushChartPaneNow, reloadChartPaneNow } from './chart-pane-hub';
 import { aspectCrop, pictureFormat } from './picture-dialog';
@@ -341,7 +341,7 @@ const boxesOf = (f: DocFile, ids: number[]): FloatBoxAt[] => ids.flatMap((id): F
   const [l, t] = lookExtentOf(f.t.objects[id]);
   if (o) return [{ id, x: o.x - l, y: o.y - t }];
   const fl = floatOf(f.t.objects[id]), at = objectOffsets(f.t.runs).get(id);
-  const top = at !== undefined ? lay.floatTops[paraAt(f.ed.text, at)] : undefined;
+  const top = at !== undefined ? floatTop(lay, paraAt(f.ed.text, at), id) : undefined;
   const pg = top && lay.pages[top.page];
   if (!fl || !pg) return [];
   const y = fl.yFrom === 'page' ? pg.top : fl.yFrom === 'margin' ? pg.top + pg.setup.top : top.y;
@@ -4639,7 +4639,8 @@ export class DocumentMode {
   private typingAgain(): void {
     const f = this.file;
     const b = f?.box;
-    if (!f || !b) return;
+    // (a protected document turned the change away: the typing goes on as it was, with its Redo)
+    if (!f || !b || f.ed.turnedAway) return;
     if (!b.hf) { if (b.cell) this.cellAgain(); else this.boxAgain(); return; }
     const { page, kind } = b.hf;
     const { start, end } = b.ed;
@@ -5060,7 +5061,7 @@ export class DocumentMode {
     const at = objectOffsets(f.t.runs).get(id);
     const para = at !== undefined ? paraAt(f.ed.text, at) : 0;
     const [el, et] = lookExtentOf(o);
-    const top = lay.floatTops[para];
+    const top = lay.paraTops[para];
     const x = placed ? placed.x - el - this.pageLeft(lay, placed.page) : 0;
     const y = placed && top ? placed.y - et - top.y : 0;
     this.setFloat(id, { wrap, x, y });
@@ -5071,7 +5072,7 @@ export class DocumentMode {
   /** The paragraph starting on a page that is beside a height (the last one above it, else the page's first), past paragraph `after`; -1 for none. */
   private paraOnPage(lay: DocLayout, page: number, y: number, after = -1): number {
     let to = -1;
-    lay.floatTops.forEach((pt, i) => { if (i > after && pt.page === page && (to < 0 || (pt.y <= y + 0.5 && pt.y > lay.floatTops[to].y))) to = i; });
+    lay.paraTops.forEach((pt, i) => { if (i > after && pt.page === page && (to < 0 || (pt.y <= y + 0.5 && pt.y > lay.paraTops[to].y))) to = i; });
     return to;
   }
 
@@ -5079,7 +5080,7 @@ export class DocumentMode {
   private paraBeside(lay: DocLayout, x: number, y: number): number {
     const para = paraAt(this.file!.ed.text, offsetAt(lay.text, x, y));
     const page = pageAtY(lay, y);
-    if (!lay.floatTops[para] || lay.floatTops[para].page === page) return para;
+    if (!lay.paraTops[para] || lay.paraTops[para].page === page) return para;
     const to = this.paraOnPage(lay, page, y);
     if (to < 0) this.noParaOn(page);
     return to < 0 ? para : to;
@@ -5133,11 +5134,10 @@ export class DocumentMode {
       const y = (all[0]?.y ?? 0) + dy;
       const to = p ? this.paraOnPage(lay, page, y, after) : -1;
       if (!p || to < 0) break;
-      const top = lay.floatTops[to].y;
-      const r = (v: number) => Math.round(v * 100) / 100;
+            const r = (v: number) => Math.round(v * 100) / 100;
       this.anchorTo(to, all.map((b) => {
         const { align: _a, ...fl } = floatOf(f.t.objects[b.id])!;
-        const y0 = fromPara(fl) ? top : p.top + (fl.yFrom === 'margin' ? p.setup.top : 0);
+        const y0 = fromPara(fl) ? floatTop(lay, to, b.id)!.y : p.top + (fl.yFrom === 'margin' ? p.setup.top : 0);
         return { id: b.id, fl: { ...fl, x: r(b.x + dx - (fl.xFrom === 'page' ? p.x : this.pageLeft(lay, page))), y: r(b.y + dy - y0) } };
       }));
       const now = boxesOf(f, [all[0].id])[0];
@@ -5194,16 +5194,16 @@ export class DocumentMode {
     // the paragraph whose top is the last one above the dragged figure's top on its page
     let to = lead.from;
     let best = -Infinity;
-    lay.floatTops.forEach((pt, i) => { if (pt.page === lead.page && pt.y <= lead.topY + 0.5 && pt.y > best) { best = pt.y; to = i; } });
+    lay.paraTops.forEach((_, i) => { const pt = floatTop(lay, i, id)!; if (pt.page === lead.page && pt.y <= lead.topY + 0.5 && pt.y > best) { best = pt.y; to = i; } });
     if (best === -Infinity) {
       // above every paragraph's top on its page: the first paragraph on the page
-      const first = lay.floatTops.findIndex((pt) => pt.page === lead.page);
+      const first = lay.paraTops.findIndex((pt) => pt.page === lead.page);
       if (first >= 0) to = first;
     }
     // (the group's other members to that paragraph too, in the same step, so the group never comes apart)
     if (members.every((m) => m.from === to)) return;
     // (the dragged figure first in the paragraph, so it stays selected)
-    this.anchorTo(to, [lead, ...members.filter((m) => m !== lead)].map((m) => ({ id: m.x, fl: { ...m.fl, y: m.topY - lay.floatTops[to].y } })));
+    this.anchorTo(to, [lead, ...members.filter((m) => m !== lead)].map((m) => ({ id: m.x, fl: { ...m.fl, y: m.topY - floatTop(lay, to, m.x)!.y } })));
   }
 
   /** Insert > Shapes: a shape from the library, as a drawing in the text at the caret (double-click to change it). */
@@ -5241,7 +5241,7 @@ export class DocumentMode {
     const ed = f.ed;
     const para = this.paraBeside(lay, r.x1, r.y1);
     const start = paraRange(ed.text, para).start;
-    const top = lay.floatTops[para];
+    const top = lay.paraTops[para];
     const rd = (x: number) => Math.round(x * 100) / 100;
     const id = nextObjectId(f.t);
     const N = styleOf(f.t, {});
@@ -5287,7 +5287,7 @@ export class DocumentMode {
     };
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: box } } as DocText, 'Insert Text Box');
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
-    if (line && lay.floatTops[p] && lay.floatTops[p].page !== page) this.floatOnPage(page, [{ id, x: this.pageLeft(lay, page), y: line.y - (line.above ?? line.ascent) }]);
+    if (line && lay.paraTops[p] && lay.paraTops[p].page !== page) this.floatOnPage(page, [{ id, x: this.pageLeft(lay, page), y: line.y - (line.above ?? line.ascent) }]);
     this.startBox(id);
   }
 
@@ -5307,7 +5307,7 @@ export class DocumentMode {
     const start = paraRange(ed.text, para).start;
     const id = nextObjectId(f.t);
     const rd = (x: number) => Math.round(x * 100) / 100;
-    const top = lay.floatTops[para];
+    const top = lay.paraTops[para];
     const fig: DocObject = {
       kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] },
       frame: { x: 0, y: 0, w: rd(w), h: rd(h) },
@@ -6302,10 +6302,11 @@ export class DocumentMode {
   private putObject(id: number, next: DocObject, label: string | null): boolean {
     const f = this.file;
     if (!f) return false;
+    const changed = (): DocText => ({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText);
     // (all that was typed there undone: its step, which changes nothing, goes first)
     const b = f.box;
-    if (label !== null && b && !b.hf && b.recorded && b.ed.t === b.start) this.typingAgain();
-    if (!f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, label)) return false;
+    if (label !== null && b && !b.hf && b.recorded && b.ed.t === b.start && f.ed.allows(changed())) { f.ed.turnedAway = false; this.typingAgain(); }
+    if (!f.ed.update(changed(), label)) return false;
     if (label !== null) this.typingAgain();
     return true;
   }

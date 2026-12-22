@@ -84,6 +84,8 @@ export class TextEditing {
    */
   guard: ((before: RichText, after: RichText) => boolean) | null = null;
   refused: () => void = () => {};
+  /** Whether the last change made was turned away. */
+  turnedAway = false;
   /** Where the text last typed or pasted here ends (-1: none since it was opened). */
   typedTo = -1;
   /** How much of the last tracked deletion stayed in place, struck through. */
@@ -244,7 +246,8 @@ export class TextEditing {
    * what it did asks this first (update, replace, replaceSelection, setParas and fix answer it too).
    */
   private commit(kind: string | null, t: RichText, anchor: number, focus = anchor): boolean {
-    if (this.guard && !this.guard(this.t, t)) { this.refused(); return false; }
+    this.turnedAway = !!this.guard && !this.guard(this.t, t);
+    if (this.turnedAway) { this.refused(); return false; }
     if (kind !== null) {
       // a command that changes nothing (Decrease Indent at no indent, a look already set) makes no
       // step of Undo, so Undo never seems to do nothing; a change it goes on to make (kind null)
@@ -267,6 +270,9 @@ export class TextEditing {
     this.onChange('text');
     return true;
   }
+
+  /** Whether a changed text would be let through (a protected document turns some away). */
+  allows(t: RichText): boolean { return !this.guard || this.guard(this.t, t); }
 
   /** Put a changed text in place as one undo step (a document's style or a figure changed); kind null adds to the last step. False when it was refused (commit). */
   update(t: RichText, kind: string | null = 'edit', anchor = this.anchor, focus = this.focus): boolean {

@@ -358,14 +358,26 @@ describe('Text carried over from the page before goes round a figure beside it',
     // (picture 5 is measured from the page and lies over the first paragraph; 6 floats from the third)
     const { dm, f } = await start([{ text: `${long(12)}\n` }, objectRun(5, {}), { text: `${long(3)}\n` }, objectRun(6, {}), { text: long(3) }], { 5: pic({ yFrom: 'margin', x: 60, y: 30 }), 6: pic({ x: 200, y: 0 }) }, 3);
     const lay = f.layout(), was = at(f, 6);
-    expect(lay.paraTops[2]).toEqual(lay.floatTops[2]);
-    expect(was.y).toBeCloseTo(lay.floatTops[2].y, 1);
+    expect(lay.aheadTops.has(6)).toBe(false);
+    expect(was.y).toBeCloseTo(lay.paraTops[2].y, 1);
     pick(f, 6);
     inner(dm).setWrap(6, 'inline');
     const inLine = at(f, 6);
     inner(dm).setWrap(6, 'square');
     expect(at(f, 6).page).toBe(was.page);
     expect(at(f, 6).y).toBeCloseTo(inLine.y, 0);
+  }, 60000);
+  it('another figure in the same paragraph stays where it is when its "from" is changed', async () => {
+    // (picture 5 lies over the first paragraph, and its room moves its own paragraph down; 6 is in that paragraph too)
+    const { dm, f } = await start([{ text: `${long(12)}\n` }, objectRun(5, {}), objectRun(6, {}), { text: long(3) }], { 5: pic({ x: 60, y: -60 }), 6: pic({ x: 300, y: 10 }) }, 2);
+    expect(f.layout().aheadTops.has(5)).toBe(true);
+    const panel = (dm as never as { panel: { refrom(axis: string, from: string): void } }).panel;
+    for (const id of [6, 5]) for (const from of ['margin', 'page', 'para']) {
+      const was = at(f, id).y;
+      pick(f, id);
+      panel.refrom('y', from);
+      expect(at(f, id).y, `${id} from ${from}`).toBeCloseTo(was, 0);
+    }
   }, 60000);
   it('a document without such a figure is laid out once, one with it twice, wherever it lies', async () => {
     const { DocLayouter } = await import('../src/document/doc-layout');
@@ -479,5 +491,41 @@ describe('A group moves as one', () => {
       f.ed.redo();
       expect(f.t).toBe(after);
     }
+  }, 60000);
+});
+
+describe('a Top and Bottom figure in the right column', () => {
+  it('leaves the text of the left column where it is', async () => {
+    const tops = async (float?: Partial<Float>) => {
+      const { f } = await start([...(float ? [objectRun(5, {})] : []), { text: long(80) }], float ? { 5: pic(float) } : {}, 1);
+      f.ed.update({ ...f.t, page: { ...f.t.page, cols: 2 } } as DocText);
+      return f.layout();
+    };
+    const plain = await tops(), x = plain.cols.x[1];
+    const lay = await tops({ wrap: 'topBottom', xFrom: 'margin', yFrom: 'margin', x, y: 0 });
+    expect(plain.cols.n).toBe(2);
+    expect(lay.text.lines[0].y).toBeCloseTo(plain.text.lines[0].y, 1);
+    // (in its own column the text goes below it)
+    const over = await tops({ wrap: 'topBottom', xFrom: 'margin', yFrom: 'margin', x: 0, y: 0 });
+    expect(over.text.lines[0].y).toBeGreaterThan(plain.text.lines[0].y + 70);
+  }, 60000);
+});
+
+describe('a change a protected document turns away while a table cell is typed into', () => {
+  it('leaves the cell open, with its Redo', async () => {
+    const table = { cols: [200], rows: [[{ runs: [{ text: 'Cell' }], paras: [{}] }]] };
+    const { dm, f } = await start([objectRun(9, {}), { text: '\n' }, objectRun(5, {}), { text: 'After' }], { 5: pic({}), 9: { kind: 'table', table } }, 2, { flash: () => {} });
+    (dm as never as { startCell(id: number, r: number, c: number): boolean }).startCell(9, 0, 0);
+    const b = f.box!;
+    b.ed.setCaret(4);
+    b.ed.replace(4, 4, [{ text: 's' }]);
+    b.ed.undo();
+    expect(b.ed.canRedo).toBe(true);
+    f.ed.guard = () => false;
+    const m = dm as never as { setFloat(id: number, fl: Float): void; putObject(id: number, next: unknown, label: string): boolean };
+    m.setFloat(5, { wrap: 'square', x: 50, y: 0 });
+    expect(m.putObject(5, { ...f.t.objects[5], w: 50 }, 'Resize')).toBe(false);
+    expect(f.box).toBe(b);
+    expect(b.ed.canRedo).toBe(true);
   }, 60000);
 });
