@@ -6,7 +6,7 @@ Fixed: Spreadsheet: an array or a range given as a criterion, a rank or an index
 Fixed: Spreadsheet: SUMPRODUCT and LOOKUP formulas with a condition on a range, read from an Excel file saved without dynamic arrays, no longer get an @ that changed their answer.
 Fixed: Spreadsheet: AND and OR leave out empty cells and cells holding text when cells are named one by one, as they do in a range.
 Fixed: Spreadsheet: SUM and the like leave out text in a single cell given by a defined name or a LET variable, instead of showing #VALUE!.
-Changed: Spreadsheet: thousands of lookups or COUNTIF and SUMIF formulas over one table work out many times faster.
+Changed: Spreadsheet: thousands of lookups or COUNTIF and SUMIF formulas over one table calculate many times faster.
 Fixed: Spreadsheet: SUMPRODUCT, XLOOKUP and MATCH accept a condition on a whole column beside another whole column, as in =SUMPRODUCT(--(B:B="Pd"),C:C).
 Fixed: Spreadsheet: formulas read sheet names and defined names with accented, Greek and other letters without quotes (=Übersicht!A1*2), and those names can be defined.
 Fixed: Spreadsheet: Fill ▸ Series with AutoFill goes on from text (S1, S2, S3) instead of doing nothing.

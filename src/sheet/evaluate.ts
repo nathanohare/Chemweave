@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, pairedValues, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS } from './fn-criteria';
@@ -240,6 +240,13 @@ const agg = (f: (xs: number[]) => Value): Fn => (args) => {
   return isError(xs) ? xs : f(xs);
 };
 
+/** SUM and the others that needn't have the numbers in a list: `f` takes each into what is made so far (null at the start) with how many times it comes, `end` gives the answer. */
+const tally = (f: (so: number, x: number, n: number) => number, start: number, end: (so: number, count: number) => Value): Fn => (args) => {
+  let so = start, count = 0;
+  const bad = eachNumber(args, (x, n) => { so = f(so, x, n); count += n; });
+  return bad ?? end(so, count);
+};
+
 const num1 = (f: (x: number) => Value): Fn => (args) => {
   const x = numArg(args, 0);
   return isError(x) ? x : tidyValue(f(x));
@@ -363,11 +370,11 @@ const FUNCTIONS: Record<string, FnDef> = {
       return lineStat((p) => p.intercept + p.slope * x)([args[1], args[2]], host);
     },
   },
-  SUM: { min: 1, max: 255, fn: agg((xs) => xs.reduce((s, x) => s + x, 0)) },
-  PRODUCT: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((s, x) => s * x, 1) : 0)) },
-  AVERAGE: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : ERR.div0())) },
-  MIN: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((a, b) => (b < a ? b : a)) : 0)) },
-  MAX: { min: 1, max: 255, fn: agg((xs) => (xs.length ? xs.reduce((a, b) => (b > a ? b : a)) : 0)) },
+  SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
+  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
+  AVERAGE: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s, count) => (count ? s / count : ERR.div0())) },
+  MIN: { min: 1, max: 255, fn: tally((a, x) => (x < a ? x : a), Infinity, (a, count) => (count ? a : 0)) },
+  MAX: { min: 1, max: 255, fn: tally((a, x) => (x > a ? x : a), -Infinity, (a, count) => (count ? a : 0)) },
   MEDIAN: { min: 1, max: 255, fn: agg(median) },
   STDEV: STATS_FUNCTIONS['STDEV.S'],
   COUNT: {

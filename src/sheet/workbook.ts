@@ -39,7 +39,7 @@ import { TableDef, tableCellLook, type TableCellLook } from './table-styles';
 import { CellNote, copyNote } from './notes';
 import { Validation, ValidationHost, validationAt } from './validation';
 import type { SheetObject } from './sheet-objects';
-import { adjustRule, adjustRuleElsewhere, adjustTemplate, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind } from './rule-moves';
+import { adjustRule, adjustRuleElsewhere, adjustTemplate, changeOf, followIn, followParts, moveRules, CONDITIONAL, VALIDATION, type BlockMove, type Kind, type LineMoves } from './rule-moves';
 import { PageSetup, shiftSetup } from './page-setup';
 import { DataTable, dataTableCell } from './what-if';
 import { PivotTable } from './pivot';
@@ -426,7 +426,6 @@ interface Change {
   after: unknown;
 }
 
-/** Where the selection was, so undo and redo can show what changed. */
 /** Where a block of cells is after rows or columns go in or out: stretched, shrunk or moved with its cells (null: none left). */
 function rangeAfter(r: Range, { axis, at, count }: SheetChange): Range | null {
   const edge = axis === 'row' ? MAX_ROWS : MAX_COLS;
@@ -449,6 +448,7 @@ function rangeAfter(r: Range, { axis, at, count }: SheetChange): Range | null {
   return axis === 'row' ? { ...r, r1: nlo, r2: nhi } : { ...r, c1: nlo, c2: nhi };
 }
 
+/** Where the selection was, so undo and redo can show what changed. */
 export interface Place { sheet: Sheet; sel: Range }
 
 interface Entry {
@@ -485,6 +485,9 @@ export interface RangeStyle { range: Range; style: CellStyle }
 
 /** Up to this many places where formatted rows and columns cross take a cell each; more are kept as blocks. */
 const FEW_CROSSINGS = 256;
+
+/** Up to this many formatted blocks are looked through one by one; more are found by their rows, in bands of BAND rows. */
+const FEW_BLOCKS = 32, BAND = 64;
 
 const span = (from: number, to: number): number[] => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i);
 
@@ -692,11 +695,45 @@ export class Sheet {
   /** The formatting a formatted block keeps for a cell, when it is in one (the last block on top). */
   rangeStyleAt(row: number, col: number): CellStyle | undefined {
     const list = this.rangeStyles;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const R = list[i].range;
-      if (row >= R.r1 && row <= R.r2 && col >= R.c1 && col <= R.c2) return list[i].style;
+    const holds = (i: number) => inRange(list[i].range, row, col);
+    if (list.length <= FEW_BLOCKS) {
+      for (let i = list.length - 1; i >= 0; i--) if (holds(i)) return list[i].style;
+      return undefined;
     }
-    return undefined;
+    const { low, tall } = this.blocksByRow();
+    let top = -1;
+    for (const at of [low.get(Math.floor(row / BAND)), tall]) {
+      if (at) for (let j = at.length - 1; j >= 0 && at[j] > top; j--) if (holds(at[j])) { top = at[j]; break; }
+    }
+    return top < 0 ? undefined : list[top].style;
+  }
+
+  /**
+   * The formatted blocks by the rows they are in, for a sheet with thousands of them (one for every
+   * other row of a banded table, say): the places in rangeStyles of those at most BAND rows high
+   * under each band of rows they touch, and of the taller ones in one list.
+   */
+  private blocksByRow(): { of: RangeStyle[]; low: Map<number, number[]>; tall: number[] } {
+    const of = this.rangeStyles;
+    if (this.blockRows?.of === of) return this.blockRows;
+    const low = new Map<number, number[]>(), tall: number[] = [];
+    of.forEach(({ range: { r1, r2 } }, i) => {
+      if (r2 - r1 >= BAND) { tall.push(i); return; }
+      for (let b = Math.floor(r1 / BAND); b <= Math.floor(r2 / BAND); b++) { const at = low.get(b); if (at) at.push(i); else low.set(b, [i]); }
+    });
+    return (this.blockRows = { of, low, tall });
+  }
+  private blockRows: { of: RangeStyle[]; low: Map<number, number[]>; tall: number[] } | null = null;
+
+  /** The formatted blocks a range meets. */
+  private blocksOver(r: Range): RangeStyle[] {
+    const list = this.rangeStyles;
+    const first = Math.floor(r.r1 / BAND), last = Math.floor(r.r2 / BAND);
+    if (list.length <= FEW_BLOCKS || last - first >= list.length) return list.filter((x) => rangesOverlap(x.range, r));
+    const { low, tall } = this.blocksByRow();
+    const at = new Set(tall);
+    for (let b = first; b <= last; b++) for (const i of low.get(b) ?? []) at.add(i);
+    return [...at].map((i) => list[i]).filter((x) => rangesOverlap(x.range, r));
   }
 
   /** What a cell typed into an empty one starts with: its block's formatting, else its row's, else its column's. */
@@ -1184,15 +1221,14 @@ export class Sheet {
       return out;
     });
     const rowRuns = alike(rows, (row) => this.rowStyles.get(row)), colRuns = alike(cols, (col) => this.colStyles.get(col));
-    const box: Range = { r1: rowRuns[0][0], c1: colRuns[0][0], r2: rowRuns[rowRuns.length - 1][1], c2: colRuns[colRuns.length - 1][1] };
-    const kept = this.rangeStyles.filter((x) => rangesOverlap(x.range, box));
     // (all laid at once: each on its own reads and compares every block of the sheet)
     const lay: RangeStyle[] = [];
     for (const [r1, r2] of rowRuns) for (const [c1, c2] of colRuns) {
-      const range: Range = { r1, c1, r2, c2 };
-      if (kept.some((x) => rangesOverlap(x.range, range))) { this.layRange(range, change, false, true); continue; }
       const next = change(this.lineStyle(r1, c1) ?? this.wb.normalStyle);
-      if (!same(r1, c1, next)) lay.push({ range, style: next ?? {} });
+      if (same(r1, c1, next)) continue;
+      // (only the part no block is kept for yet)
+      const free = this.blocksOver({ r1, c1, r2, c2 }).reduce<Range[]>((parts, x) => parts.flatMap((p) => rangeMinus(p, x.range)), [{ r1, c1, r2, c2 }]);
+      for (const range of free) lay.push({ range, style: next ?? {} });
     }
     if (lay.length) this.setRangeStyles([...this.rangeStyles, ...lay]);
   }
@@ -1461,9 +1497,8 @@ export class Sheet {
    * blocks. With `onlyKept`, only where a block's formatting is already kept (whole rows and
    * columns, whose own formatting takes the rest). The block is cut where what it shows changes
    * (at the edges of other blocks and at formatted rows and columns), so each part is worked out once.
-   * With `onlyNew`, only where no block's formatting is kept yet.
    */
-  private layRange(r: Range, next: (st: CellStyle | undefined) => CellStyle | undefined, onlyKept: boolean, onlyNew = false): void {
+  private layRange(r: Range, next: (st: CellStyle | undefined) => CellStyle | undefined, onlyKept: boolean): void {
     const R: Range = { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, MAX_ROWS - 1), c2: Math.min(r.c2, MAX_COLS - 1) };
     const over = this.rangeStyles.filter((x) => rangesOverlap(x.range, R));
     if (onlyKept && !over.length) return;
@@ -1484,7 +1519,7 @@ export class Sheet {
       const parts: { c1: number; c2: number; style: CellStyle; key: string }[] = [];
       for (let i = 0; i < X.length - 1; i++) {
         const had = this.rangeStyleAt(Y[j], X[i]);
-        if (had ? onlyNew : onlyKept) continue;
+        if (!had && onlyKept) continue;
         const under = had ?? this.lineStyle(Y[j], X[i]) ?? this.wb.normalStyle;
         const style = next(under) ?? {};
         // (nothing to keep where nothing was and nothing is set)
@@ -1512,7 +1547,7 @@ export class Sheet {
       open = next2;
     }
     // blocks wholly under the new ones are gone
-    const list = [...this.rangeStyles.filter((x) => onlyNew || !within(x.range, R)), ...made.map(({ range, style }) => ({ range, style }))];
+    const list = [...this.rangeStyles.filter((x) => !within(x.range, R)), ...made.map(({ range, style }) => ({ range, style }))];
     if (JSON.stringify(list) !== JSON.stringify(this.rangeStyles)) this.setRangeStyles(list);
   }
 
@@ -1895,27 +1930,43 @@ export class Sheet {
    * formatted row or column that isn't all in the block take the plain look over it, as in Excel;
    * with `keepLines` they show the row's or column's again (a report put in afresh).
    */
-  clear(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents', keepLines = false): void {
-    if (what === 'all' || what === 'notes') for (const k of [...this.notes.keys()]) if (inRange(r, rowOf(k), colOf(k))) this.put('notes', this.notes, k, undefined);
+  clear(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents', keepLines = false, skip?: (row: number) => boolean): void {
+    if (what === 'all' || what === 'notes') for (const k of [...this.notes.keys()]) if (inRange(r, rowOf(k), colOf(k)) && !skip?.(rowOf(k))) this.put('notes', this.notes, k, undefined);
     if (what === 'notes') return;
+    // (the cells left as they are keep the look their column or block gives them, which goes)
+    if (skip && what !== 'contents') for (const k of this.keysIn(r)) {
+      const row = rowOf(k), col = colOf(k), c = this.cells.get(k)!;
+      if (!skip(row) || c.style) continue;
+      const look = this.rangeStyleAt(row, col) ?? (r.r1 === 0 && r.r2 >= MAX_ROWS - 1 && !this.rowStyles.get(row) ? this.colStyles.get(col) : undefined);
+      if (look) this.setCell(row, col, { ...c, style: look });
+    }
     // every formatted column in the range, also those past the cells in use
     if (what !== 'contents' && r.r1 === 0 && r.r2 >= MAX_ROWS - 1) for (const c of [...this.colStyles.keys()]) if (c >= r.c1 && c <= r.c2) this.setColStyle(c, undefined);
     // and the formatting kept for empty cells there
     if (what !== 'contents') this.cutLayer(r);
     // and every formatted row
-    if (what !== 'contents' && r.c1 === 0 && r.c2 >= MAX_COLS - 1) for (const row of [...this.rowStyles.keys()]) if (row >= r.r1 && row <= r.r2) this.setRowStyle(row, undefined);
+    if (what !== 'contents' && r.c1 === 0 && r.c2 >= MAX_COLS - 1) for (const row of [...this.rowStyles.keys()]) if (row >= r.r1 && row <= r.r2 && !skip?.(row)) this.setRowStyle(row, undefined);
     for (const k of this.keysIn(r)) {
+      if (skip?.(rowOf(k))) continue;
       const c = this.cells.get(k)!;
       if (what === 'all') this.setCell(rowOf(k), colOf(k), undefined);
       else if (what === 'contents') this.setCell(rowOf(k), colOf(k), { style: c.style });
       // only the formatting goes: a Compound card or an array formula stays what it is
       else this.setCell(rowOf(k), colOf(k), { ...c, style: undefined, runs: undefined });
     }
-    if (what !== 'contents' && !keepLines) this.layPlain(r);
+    if (what !== 'contents' && !keepLines) this.layPlain(r, skip);
     // clearing a property column's header and cells together takes the property column away
     if (what !== 'formats') {
       for (const [col, d] of [...this.colDefs]) if (col >= r.c1 && col <= r.c2 && r.r1 <= d.firstRow - 1 && r.r2 >= this.lastDataRow) this.setColDef(col, undefined);
     }
+  }
+
+  /** Clear a block as the commands do: the rows a filter hides stay as they are. */
+  clearShown(r: Range, what: 'contents' | 'formats' | 'all' | 'notes' = 'contents'): void {
+    const out = this.filteredOut();
+    let hides = false;
+    for (const row of this.hiddenRows.keys()) if (row >= r.r1 && row <= r.r2 && out(row)) { hides = true; break; }
+    this.clear(r, what, false, hides ? out : undefined);
   }
 
   /** The look of a cell with no formatting at all: the workbook's Normal style. */
@@ -2300,6 +2351,16 @@ export class Sheet {
 
   // ---------------------------------------------------------------- fill
 
+  /** Is a cell of a block one of those hidden under a merged cell (all but its top left one)? */
+  underMerge(area: Range): (row: number, col: number) => boolean {
+    const byRow = new Map<number, Range[]>();
+    for (const m of this.merges) {
+      if (!rangesOverlap(m, area)) continue;
+      for (let r = Math.max(m.r1, area.r1); r <= Math.min(m.r2, area.r2); r++) { const at = byRow.get(r); if (at) at.push(m); else byRow.set(r, [m]); }
+    }
+    return (row, col) => !!byRow.get(row)?.some((m) => col >= m.c1 && col <= m.c2 && (m.r1 !== row || m.c1 !== col));
+  }
+
   /**
    * Fill from a block into a larger one that extends it down, up, right or left (Ctrl+D,
    * Ctrl+R, and dragging the fill handle). Formulas move as they would when copied. With
@@ -2325,8 +2386,7 @@ export class Sheet {
     const srcLen = from.length;
     if (!srcLen) return;
     // (the hidden cells under a merged block take nothing: it would sit there unseen)
-    const merges = this.merges.filter((m) => rangesOverlap(m, dst));
-    const under = (r: number, c: number) => merges.some((m) => inRange(m, r, c) && (m.r1 !== r || m.c1 !== c));
+    const under = this.underMerge(dst);
     for (let l = 0; l < lines; l++) {
       if (!vertical && out(src.r1 + l)) continue;
       // the source cells of this column (or row), in order
@@ -2343,7 +2403,7 @@ export class Sheet {
       const targets: [number, number][] = [...before.map((x, i): [number, number] => [x, i - before.length]), ...after.map((x, i): [number, number] => [x, srcLen + i])];
       for (const [x, pos] of targets) {
         const [r, c] = vertical ? [x, src.c1 + l] : [src.r1 + l, x];
-        if (merges.length && under(r, c)) continue;
+        if (under(r, c)) continue;
         const idx = ((pos % srcLen) + srcLen) % srcLen;
         const s = srcCells[idx];
         let input = s.input;
@@ -2451,7 +2511,7 @@ export class Sheet {
     const cfs = ruled(CONDITIONAL, this.condFormats), vs = ruled(VALIDATION, this.validations);
     if (JSON.stringify(cfs) !== JSON.stringify(this.condFormats)) this.setCondFormats(cfs);
     if (JSON.stringify(vs) !== JSON.stringify(this.validations)) this.setValidations(vs);
-    this.wb.adjustOtherRules(chs);
+    this.wb.adjustOtherRules({ sheet: this.name, axis: 'row', cuts: m.cuts(), ref: (r, on) => m.ref(r, on, this.name) });
     if (this.ole?.length) this.assign('ole', moveList(this.ole, (o) => steps.reduce((x, st) => shiftOle(x, 'row', st.at, st.count), o)));
     if (this.pageSetup) {
       const ps = steps.reduce((x, st) => shiftSetup(x, 'row', st.at, st.count), this.pageSetup);
@@ -2849,17 +2909,6 @@ export class Sheet {
   filteredOut(): (row: number) => boolean {
     const rows = this.hiddenRows.size && this.filter ? this.filterRows() : null;
     return rows ? (row) => row >= rows.r1 && row <= rows.r2 && this.hiddenRows.has(row) : () => false;
-  }
-
-  /** The parts of a block that a filter doesn't hide rows between (the whole block when it hides none there). */
-  shownParts(r: Range): Range[] {
-    const out = this.filteredOut();
-    const hid = [...this.hiddenRows.keys()].filter((row) => row >= r.r1 && row <= r.r2 && out(row)).sort((a, b) => a - b);
-    const parts: Range[] = [];
-    let from = r.r1;
-    for (const row of hid) { if (row > from) parts.push({ ...r, r1: from, r2: row - 1 }); from = row + 1; }
-    if (from <= r.r2) parts.push({ ...r, r1: from });
-    return parts;
   }
 
   /** Hide the rows that fail the filter's conditions and show the rest (as Excel, once, not as cells change). */
@@ -3523,16 +3572,16 @@ export class Workbook {
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
     this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), { colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true });
-    this.adjustOtherRules([ch]);
+    this.adjustOtherRules(changeOf(ch));
   }
 
   /** The rules on other sheets that read the changed one, after its rows or columns moved (its own are done with their ranges). */
-  adjustOtherRules(chs: SheetChange[]): void {
+  adjustOtherRules(moves: LineMoves): void {
     for (const s of this.sheets) {
-      if (s.name === chs[0]?.sheet) continue;
-      const cfs = s.condFormats.flatMap((cf) => chs.reduce<CondFormat[]>((l, ch) => l.flatMap((x) => adjustRuleElsewhere(CONDITIONAL, x, s.name, ch)), [cf]));
+      if (s.name === moves.sheet) continue;
+      const cfs = s.condFormats.flatMap((cf) => adjustRuleElsewhere(CONDITIONAL, cf, s.name, moves));
       if (JSON.stringify(cfs) !== JSON.stringify(s.condFormats)) s.setCondFormats(cfs);
-      const vs = s.validations.flatMap((v) => chs.reduce<Validation[]>((l, ch) => l.flatMap((x) => adjustRuleElsewhere(VALIDATION, x, s.name, ch)), [v]));
+      const vs = s.validations.flatMap((v) => adjustRuleElsewhere(VALIDATION, v, s.name, moves));
       if (JSON.stringify(vs) !== JSON.stringify(s.validations)) s.setValidations(vs);
     }
   }

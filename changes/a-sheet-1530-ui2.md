@@ -1,4 +1,4 @@
-Fixed: Spreadsheet: picking the same picture or shape again after a chart or a dashboard shows its own settings in the side panel, not the chart's.
+Fixed: Spreadsheet: selecting the same picture or shape again after a chart or a dashboard shows its own settings in the side panel, not the chart's.
 Fixed: Spreadsheet: Borders go on every block of cells selected with Ctrl+click, not only the last one.
 Fixed: Spreadsheet: Link, Remove Link, Reset to Calculated, Copy as SMILES, Hide and Show Rows and Columns, Row Height and Column Width work on every block selected with Ctrl+click.
 Fixed: Spreadsheet: Convert Column to Values keeps the column's number format and the subscripts in its formulas.

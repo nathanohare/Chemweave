@@ -93,7 +93,7 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
   // (for a target of 0 what the formula's numbers are like shows in that step: a start that is 0 but for rounding is an answer)
   if (target === 0 && ga !== 0) { gb = g(b); steps++; }
   const scale = Math.max(...[ga, 100 * (gb - ga)].map((v) => (Number.isFinite(v) ? Math.abs(v) : 0)));
-  const tolerance = seekTolerance(target, scale, most, 1e-3), near = seekTolerance(target, scale, most, 1e-2);
+  const tolerance = seekTolerance(target, scale, most, 1e-3);
   if (Math.abs(ga) <= tolerance) return { ...best, found: true, steps };
   if (steps === 1) { gb = g(b); steps++; }
   better(b, gb + target);
@@ -129,6 +129,5 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
     a = b; ga = gb; b = next; gb = gn;
     if (lo !== null && hi !== null && Math.abs(hi - lo) <= 1e-15 * Math.max(1, Math.abs(hi))) break;
   }
-  // (nothing nearer to be had, a formula that goes in steps say: within `most`, and a hundredth)
-  return { ...best, found: Math.abs(best.y - target) <= near, steps };
+  return { ...best, found: Math.abs(best.y - target) <= tolerance, steps };
 }

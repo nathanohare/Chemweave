@@ -480,8 +480,8 @@ export function chartOfColumns(res: Resolved, kind: Chart['kind'], x: string | u
   }));
   return {
     id, kind, series,
-    x: { ...(kind === 'scatter' && x ? { title: x } : {}), grid: false },
-    y: { ...(series.length === 1 && kind === 'scatter' ? { title: ys[0] } : {}), grid: kind !== 'pie' },
+    x: { ...(kind === 'scatter' && x ? { title: x } : {}), grid: kind === 'bar' },
+    y: { ...(series.length === 1 && kind === 'scatter' ? { title: ys[0] } : {}), grid: kind !== 'pie' && kind !== 'bar' },
     legend: series.length > 1 || kind === 'pie' ? 'right' : 'none',
     ...(series.length === 1 && kind !== 'scatter' ? { title: ys[0] } : {}),
     at: { row: 0, col: 0, dx: 0, dy: 0 }, w: 480, h: 290,

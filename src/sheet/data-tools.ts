@@ -5,7 +5,7 @@
 
 import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { valueInput } from './workbook';
-import { Range, keyOf, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
+import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } from './formula';
 import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
@@ -520,6 +520,8 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
   let filled = 0;
   // (records the filter hides are passed over, as Fill Down passes over them)
   const out = s.filteredOut();
+  // (nor do the cells hidden under a merged one take a value: it would sit there unseen)
+  const under = s.underMerge(openEnded ? { r1: R.r1, c1: R.c1, r2: along ? R.r2 : MAX_ROWS - 1, c2: along ? MAX_COLS - 1 : R.c2 } : R);
   const shown: number[] = [];
   const rowAt = (i: number): number => {
     for (let r = shown.length ? shown[shown.length - 1] + 1 : R.r1; shown.length <= i; r++) if (r >= MAX_ROWS || !out(r)) shown.push(r);
@@ -583,6 +585,7 @@ export function fillSeries(s: Sheet, R: Range, o: SeriesOptions): number {
       last = v;
       const [r, c] = at(i);
       if (r >= MAX_ROWS || c >= MAX_COLS) break;
+      if (under(r, c)) continue;
       const old = s.cell(r, c);
       // (a new value, as typing one: the old one's Compound card, structure and text looks go with it)
       s.setCell(r, c, { input: String(v), style: old?.style ?? style, link: old?.link });
@@ -816,6 +819,25 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
   }
   return target;
 }
+
+/** Does a copied block hold something to see at a place: typing, a structure, or a value shown with no cell of its own (a spilled one, a property's)? */
+export function blockHolds(b: CellBlock, i: number, j: number): boolean {
+  const x = b.cells[i]?.[j];
+  return !!x?.input || !!x?.structure || (b.shown?.[i]?.[j] ?? '') !== '';
+}
+
+/** The merged cells of a block that several cells pasted over it would leave something unseen under (`holds`: is there something at a row and column of the block). */
+export function coveredMerges(s: Sheet, target: Range, holds: (i: number, j: number) => boolean): Range[] {
+  return s.merges.filter((m) => {
+    for (let r = Math.max(m.r1, target.r1); r <= Math.min(m.r2, target.r2); r++) for (let c = Math.max(m.c1, target.c1); c <= Math.min(m.c2, target.c2); c++) {
+      if ((r !== m.r1 || c !== m.c1) && holds(r - target.r1, c - target.c1)) return true;
+    }
+    return false;
+  });
+}
+
+/** What a paste that leaves a merged cell as it is says. */
+export const underMergeText = (m: Range): string => `${rangeName(m)} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge & Center, Unmerge Cells), or use Paste.`;
 
 /** What a cell holds after an operation with a pasted input: a number, or a formula joining the two. */
 function combineInputs(s: Sheet, r: number, c: number, pasted: string | undefined, op: Exclude<PasteOp, 'none'>): string | null {

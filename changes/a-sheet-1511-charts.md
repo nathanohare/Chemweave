@@ -13,4 +13,4 @@ Fixed: Spreadsheet: rows hidden by a table's filter are left out of every dashbo
 Fixed: Spreadsheet: flipped shapes from an Excel file are drawn flipped on the sheet, in print and in pictures.
 Fixed: Spreadsheet: tables in Excel's styles Dark 8 to Dark 11 show their formatting, and the four styles are in the gallery.
 Fixed: Spreadsheet: changing a theme's colors or fonts again no longer adds another "(custom)" to its name, and the Colors menu marks the colors in use.
-Fixed: Spreadsheet: a value picked from a drop-down list of rounded numbers is no longer circled as invalid.
+Fixed: Spreadsheet: a value selected from a drop-down list of rounded numbers is no longer circled as invalid.

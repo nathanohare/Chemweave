@@ -14,7 +14,7 @@ import { SheetValidation } from '../src/ui/sheet-validation-ui';
 import { withKind } from '../src/ui/sheet-chart-ui';
 import { chartFromRange } from '../src/sheet/chart';
 import { sourceText } from '../src/sheet/query';
-import { parseRange } from '../src/sheet/refs';
+import { MAX_COLS, MAX_ROWS, parseRange } from '../src/sheet/refs';
 import type { Sheet } from '../src/sheet/workbook';
 import type { SheetModeHost } from '../src/ui/sheet-mode';
 
@@ -81,6 +81,28 @@ describe('a filtered list keeps its hidden records', () => {
   });
 });
 
+describe('a filtered list keeps its hidden records, of what Home clears', () => {
+  it('Clear All, and Clear Formats of whole columns', () => {
+    const o = filtered();
+    o.wb.edit('look', () => o.s.patchStyle({ r1: 0, c1: 1, r2: MAX_ROWS - 1, c2: 1 }, { bold: true }));
+    const priv = o.priv as unknown as { run(name: string): boolean };
+    o.select('B1:B1048576');
+    priv.run('clear-formats');
+    expect([1, 2, 3, 4, 5].map((r) => !!o.s.styleAt(r, 1)?.bold)).toEqual([false, true, false, true, false]);
+    o.select('B2:B6');
+    priv.run('clear-all');
+    expect(column(o.s, 'B1:B6')).toEqual(['n', '', '20', '', '40', '']);
+  });
+
+  it('Delete on whole rows of a long list is quick', () => {
+    const o = open([['Key', 'n'], ...Array.from({ length: 12000 }, (_, i) => [i % 2 ? 'b' : 'a', i])]);
+    o.wb.edit('filter', () => o.s.setFilter({ range: R('A1:B12001'), conditions: { 0: { kind: 'values', allowed: ['a'] } } }));
+    o.view.select({ r1: 1, c1: 0, r2: 12000, c2: MAX_COLS - 1 }, { r: 1, c: 0 });
+    o.view.clearSelection();
+    expect(column(o.s, 'B2:B5')).toEqual(['', '1', '', '3']);
+  }, 5000);
+});
+
 describe('several cells pasted over a merged block', () => {
   const pasted = async (what: 'all' | 'values') => {
     const o = open([[1, 2], [3, 4]]);
@@ -105,6 +127,30 @@ describe('several cells pasted over a merged block', () => {
     expect([column(o.s, 'D1:D2'), column(o.s, 'E1:E2')]).toEqual([['', ''], ['', '']]);
     expect(o.s.merges).toEqual([R('D1:E2')]);
     expect(o.flashes.at(-1)).toMatch(/D1:E2 is merged/);
+  });
+
+  it('are refused by Paste Special ▸ Values too, and shown by its All', async () => {
+    const o = await pasted('values');
+    o.select('A1:B2');
+    await o.priv.copy();
+    o.select('D1:E2');
+    const priv = o.priv as unknown as { pasteWith(x: object): Promise<void> };
+    await priv.pasteWith({ what: 'values' });
+    expect(column(o.s, 'E1:E2')).toEqual(['', '']);
+    expect(o.flashes.at(-1)).toMatch(/D1:E2 is merged/);
+    await priv.pasteWith({ what: 'all' });
+    expect([o.s.merges, column(o.s, 'E1:E2')]).toEqual([[], ['2', '4']]);
+  });
+
+  it('are refused when they are what one formula spilled', async () => {
+    const o = open([['=SEQUENCE(1,2)']]);
+    o.wb.edit('merge', () => o.s.merge(R('A3:B3')));
+    o.select('A1:B1');
+    await o.priv.copy();
+    o.select('A3:B3');
+    await o.priv.paste(null, 'values');
+    expect(column(o.s, 'B3:B3')).toEqual(['']);
+    expect(o.flashes.at(-1)).toMatch(/A3:B3 is merged/);
   });
 });
 
@@ -213,5 +259,7 @@ describe('a query\'s source as listed', () => {
       expect(text).toContain('example.org/runs.csv');
       expect(text).not.toMatch(/secret|abc123/);
     }
+    for (const pass of ['s@cret', 's/cret', 's?cret', 's#cret']) expect(sourceText({ kind: 'web', url: `https://user:${pass}@example.org/runs.csv`, table: 0 } as never)).toBe('Web: https://example.org/runs.csv (table 1)');
+    expect(sourceText({ kind: 'web', url: 'https://example.org/@list/runs.csv', table: 0 } as never)).toContain('example.org/@list/runs.csv');
   });
 });

@@ -3,7 +3,7 @@
 // insert for each group would move the cells below, and rewrite every formula, once a group.
 
 import { MAX_ROWS } from './refs';
-import { mapRefs } from './formula';
+import { mapRefs, type RefToken } from './formula';
 
 export class RowMoves {
   private constructor(
@@ -59,15 +59,21 @@ export class RowMoves {
 
   /** A formula on sheet `home` kept pointing at the same cells of `sheet` (as adjustFormula does for one insert or delete). */
   formula(text: string, home: string, sheet: string): string {
-    return mapRefs(text, (r) => {
-      if (r.broken || r.kind === 'cols' || (r.sheet ?? home).toLowerCase() !== sheet.toLowerCase()) return r;
-      if (!r.b) {
-        const row = this.row(r.a.row);
-        return row === null ? { ...r, broken: true } : { ...r, a: { ...r.a, row } };
-      }
-      // (a block typed backwards, A10:A5, is the same block put in order; each row number keeps its place's $)
-      const s = this.span(Math.min(r.a.row, r.b.row), Math.max(r.a.row, r.b.row));
-      return s ? { ...r, a: { ...r.a, row: s[0] }, b: { ...r.b, row: s[1] } } : { ...r, broken: true };
-    });
+    return mapRefs(text, (r) => this.ref(r, home, sheet));
   }
+
+  /** One reference of a formula on sheet `home`, the same way. */
+  ref(r: RefToken, home: string, sheet: string): RefToken {
+    if (r.broken || r.kind === 'cols' || (r.sheet ?? home).toLowerCase() !== sheet.toLowerCase()) return r;
+    if (!r.b) {
+      const row = this.row(r.a.row);
+      return row === null ? { ...r, broken: true } : { ...r, a: { ...r.a, row } };
+    }
+    // (a block typed backwards, A10:A5, is the same block put in order; each row number keeps its place's $)
+    const s = this.span(Math.min(r.a.row, r.b.row), Math.max(r.a.row, r.b.row));
+    return s ? { ...r, a: { ...r.a, row: s[0] }, b: { ...r.b, row: s[1] } } : { ...r, broken: true };
+  }
+
+  /** The rows from which on what is there moves another way than what is above. */
+  cuts(): number[] { return [...new Set(this.inserting ? this.at : this.at.flatMap((r) => [r, r + 1]))]; }
 }

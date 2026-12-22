@@ -647,7 +647,12 @@ function pick(t: QTable, keep: number[]): QTable {
 /** The source described in a line, for the Queries & Connections list. */
 export function sourceText(src: QuerySource): string {
   // (an address without its name and password, and what follows its ?, where keys are)
-  const web = (url: string) => { const [, start, rest, more] = /^([a-z]+:\/\/)?(?:[^/?#@]*@)?([^?#]*)([?#]?)/i.exec(url)!; return `${start ?? ''}${rest}${more ? '?…' : ''}`; };
+  // (a password with a / ? # or @ of its own isn't an address any more: all up to the last @ goes)
+  const reads = (url: string) => { try { return !!new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`); } catch { return false; } };
+  const web = (url: string) => {
+    const [, start, rest, more] = (reads(url) ? /^([a-z]+:\/\/)?(?:[^/?#]*@)?([^?#]*)([?#]?)/i : /^([a-z]+:\/\/)?(?:.*@)?([^?#]*)([?#]?)/i).exec(url)!;
+    return `${start ?? ''}${rest}${more ? '?…' : ''}`;
+  };
   const file = (f: string) => f.replace(/^.*[\\/]/, '');
   switch (src.kind) {
     case 'text': return `Text/CSV: ${/^https?:/i.test(src.file) ? web(src.file) : file(src.file)}`;

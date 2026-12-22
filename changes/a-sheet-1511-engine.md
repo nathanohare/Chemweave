@@ -1,5 +1,5 @@
 Fixed: Spreadsheet: Cut and Paste no longer turns a number typed with a unit (5 mg) into text or converts it when the cell's number format was changed since; Merge Cells, which moves a value, doesn't either.
-Fixed: Spreadsheet: A formula is worked out again after typing in a column that only an array's spilled results reach; it kept its old value before.
+Fixed: Spreadsheet: A formula is recalculated after typing in a column that only an array's spilled results reach; it kept its old value before.
 Fixed: Spreadsheet: Bold, a fill or a number format can be taken off a single cell in a formatted row, column or large block, including a cell pasted there from another program.
 Fixed: Spreadsheet: Borders and Increase Indent on a whole row keep the fill and number format of the formatted columns it crosses.
 Fixed: Spreadsheet: Cutting a cell that a property column reads changes the formula of that row only; the other rows keep reading their own cells.

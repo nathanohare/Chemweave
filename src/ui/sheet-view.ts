@@ -3418,7 +3418,7 @@ export class SheetView {
     const wb = this.wb!;
     const s = wb.sheet;
     const areas = this.areas();
-    wb.edit('Clear', () => { for (const r of areas) for (const part of s.shownParts(r)) s.clear(part, 'contents'); }, this.place());
+    wb.edit('Clear', () => { for (const r of areas) s.clearShown(r, 'contents'); }, this.place());
     this.copied = null;
     this.host.cancelCopy?.(true);
     this.metricsKey = '';

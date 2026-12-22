@@ -216,29 +216,40 @@ export function flat(a: Arg): Value[] {
 /** The numbers among the arguments, as SUM sees them: in blocks only numbers count; typed arguments are read as numbers. */
 export function numbers(args: Arg[], skipErrors = false): number[] | CellError {
   const out: number[] = [];
+  let over = false;
+  const bad = eachNumber(args, (x, n) => {
+    if (n > 1 && out.length + n > MAX_ARRAY) { over = true; return; }
+    for (let k = 0; k < n; k++) out.push(x);
+  }, skipErrors);
+  return bad ?? (over ? ERR.num('The array would be too large') : out);
+}
+
+/**
+ * The same numbers one after another, each with how many times it comes there: once, but for what the
+ * empty rows of a whole column worked out give, a million of them at a time (SUM needn't list them).
+ */
+export function eachNumber(args: Arg[], each: (x: number, n: number) => void, skipErrors = false): CellError | null {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (isBlock(a)) {
       for (const row of a.block) for (const v of row) {
-        if (typeof v === 'number') out.push(v);
+        if (typeof v === 'number') each(v, 1);
         else if (isError(v) && !skipErrors) return v;
       }
       for (const { i: r, j, n } of pastHeld(a)) {
         const v = at(a, r, j);
         if (isError(v) && !skipErrors) return v;
-        if (typeof v !== 'number') continue;
-        if (out.length + n > MAX_ARRAY) return ERR.num('The array would be too large');
-        for (let k = 0; k < n; k++) out.push(v);
+        if (typeof v === 'number') each(v, n);
       }
     } else {
       if (a === null) continue;
-      if (omitted(args, i)) { out.push(0); continue; }
+      if (omitted(args, i)) { each(0, 1); continue; }
       const x = toNumber(a);
       if (isError(x)) { if (!skipErrors) return x; continue; }
-      out.push(x);
+      each(x, 1);
     }
   }
-  return out;
+  return null;
 }
 
 /** The empty slots (as in ROUND(A1,)) of the arguments a function is given, by position. */

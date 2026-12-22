@@ -13,7 +13,7 @@ import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { Workbook, Sheet, Structure, CellStyle, CellBlock, Cell, Condition, CompareOp, makeStructure, growToMerges, moveFits, filterConditionError, copyRange, valueInput } from '../sheet/workbook';
 import { printedCells } from '../sheet/print-range';
-import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, rangeName, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
+import { Range, MAX_ROWS, MAX_COLS, fitsOnSheet, colName, colIndex, cellName, parseRange, parseCellRef, keyOf, rowOf, colOf, inRange, rangesOverlap, SHIFT_OFF_SHEET } from '../sheet/refs';
 import { showsChem } from '../sheet/cell-text';
 import { cellTextHtml } from '../sheet/cell-html';
 import { canHoldRuns, looksOf, runsFrom, runsOf, typedText } from '../sheet/rich-text';
@@ -52,7 +52,7 @@ import { pickBlock } from '../sheet/block-pick';
 import { tableNames } from '../sheet/query-sheet';
 import { nameProblem } from '../sheet/names';
 import { cellMarks } from '../sheet/print-marks';
-import { pasteSpecial, goToSpecial, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
+import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
 import { SheetPivots } from './sheet-pivot-ui';
@@ -903,8 +903,8 @@ export class SheetMode {
       // (clearing cells cancels a pending Cut, as Delete does: a Paste would move the blanks)
       // (as in Excel, an edit ends a pending Cut)
       // (every area of the selection, in one step, as the formatting commands go over them)
-      case 'clear-all': this.edit('Clear', (s) => { for (const a of v.areas()) s.clear(a, 'all'); }); this.endCut(); break;
-      case 'clear-formats': this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clear(a, 'formats'); }); this.endCut(); break;
+      case 'clear-all': this.edit('Clear', (s) => { for (const a of v.areas()) s.clearShown(a, 'all'); }); this.endCut(); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => { for (const a of v.areas()) s.clearShown(a, 'formats'); }); this.endCut(); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -2765,9 +2765,18 @@ export class SheetMode {
       this.host.flash('The copied cells don\'t fit there: they would run past the edge of the sheet. Select a cell further up or to the left.', 6000);
       return;
     }
+    // several cells over a merged block: as a plain paste, shown by unmerging it where all of the cells is pasted
+    const area: Range = { r1: at.row, c1: at.col, r2: at.row + rowsIn - 1, c2: at.col + colsIn - 1 };
+    const puts = o.what !== 'widths' && o.what !== 'validation' && o.what !== 'formats' && o.what !== 'notes' && rowsIn * colsIn > 1;
+    const covered = puts ? coveredMerges(s, area, (i, j) => (o.transpose ? blockHolds(block, j, i) : blockHolds(block, i, j))) : [];
+    const unmerges = o.what === 'all' || o.what === 'no-borders';
+    if (covered.length && !unmerges) { this.host.flash(underMergeText(covered[0]), 7000); return; }
     const src = fromClip ? { sheet: this.clip!.sheet, range: this.clip!.range } : null;
     let target: Range = { r1: at.row, c1: at.col, r2: at.row, c2: at.col };
-    if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => { target = pasteSpecial(sh, at, block, o, src); }, R, false, () => target)) return;
+    if (!this.editSheet(s, o.transpose ? 'Paste Transposed' : 'Paste Special', (sh) => {
+      if (covered.length) sh.setMerges(sh.merges.filter((m) => !covered.includes(m)));
+      target = pasteSpecial(sh, at, block, o, src);
+    }, R, false, () => target)) return;
     if (this.book === wb && v.sheet === s) v.select(target, { r: target.r1, c: target.c1 });
   }
 
@@ -2828,16 +2837,8 @@ export class SheetMode {
     }
     // several cells pasted over a merged block: what would sit unseen under it is shown by unmerging it, as
     // Excel does (Paste Values changes no cells' layout: it says why it can't)
-    const holds = (r: number, c: number) => { const x = b.cells[(r - top) % b.rows]?.[(c - left) % b.cols]; return !!x?.input || !!x?.structure; };
-    const covers = (m: Range): boolean => {
-      for (let r = Math.max(m.r1, top); r <= Math.min(m.r2, target.r2); r++) for (let c = Math.max(m.c1, left); c <= Math.min(m.c2, target.c2); c++) if ((r !== m.r1 || c !== m.c1) && holds(r, c)) return true;
-      return false;
-    };
-    const covered = cut || what === 'formats' || b.rows * b.cols === 1 ? [] : s.merges.filter((m) => rangesOverlap(m, target) && covers(m));
-    if (covered.length && what === 'values') {
-      this.host.flash(`${rangeName(covered[0])} is merged, so values pasted there would be hidden. Unmerge it first (Home, Merge & Center, Unmerge Cells), or use Paste.`, 7000);
-      return;
-    }
+    const covered = cut || what === 'formats' || b.rows * b.cols === 1 ? [] : coveredMerges(s, target, (i, j) => blockHolds(b, i % b.rows, j % b.cols));
+    if (covered.length && what === 'values') { this.host.flash(underMergeText(covered[0]), 7000); return; }
     // (one cell pasted over a filtered list goes in the records that show)
     const out = b.rows === 1 && timesR > 1 ? s.filteredOut() : () => false;
     if (!this.editSheet(s, cut ? 'Move' : 'Paste', (sh) => {

@@ -11,7 +11,7 @@ Fixed: Spreadsheet: the lists of a dashboard chart's right-click menu, such as C
 Fixed: Spreadsheet: Axes… is grayed for treemaps, Sankey charts and decomposition trees, which have no axes.
 Fixed: Spreadsheet: choosing Colors in the chart panel recolors series that have a color of their own, as the Colors menu does.
 Fixed: Spreadsheet: Custom (From Cells) error bars leaves the other series' fixed, percent and standard deviation bars as they are.
-Fixed: Spreadsheet: after a table style is picked, the first Escape closes the window that opens.
+Fixed: Spreadsheet: after a table style is selected, the first Escape closes the window that opens.
 Fixed: Spreadsheet: Format as Table without headers no longer moves cells beside the table down a row; a message says what to do instead.
 Fixed: Spreadsheet: Convert to Range keeps the fill and other formatting that empty cells take from their column or row, and the stripes of a table with hidden rows.
 Fixed: Spreadsheet: the window for a formatting rule's formula names the cell the formula is read from when the rule is on several blocks.

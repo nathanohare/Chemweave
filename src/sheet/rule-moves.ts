@@ -189,12 +189,18 @@ export function adjustTemplate(text: string, on: string, ch: SheetChange, first:
   });
 }
 
+/** Rows or columns of a sheet moved, in one or many places at once: from which ones on they move another way, and where a reference (of a formula on sheet `on`) goes. */
+export interface LineMoves { sheet: string; axis: 'row' | 'col'; cuts: number[]; ref: (r: RefToken, on: string) => RefToken }
+
+/** Rows or columns put in or taken out at one place, as LineMoves. */
+export const changeOf = (ch: SheetChange): LineMoves => ({ sheet: ch.sheet, axis: ch.axis, cuts: ch.count < 0 ? [ch.at, ch.at - ch.count] : [ch.at], ref: (r, on) => adjustRef(r, on, ch) });
+
 /**
  * A rule on another sheet than the changed one, after rows or columns go in or out there: its own
  * cells stay, so the ones that read past the change read further on, the ones that read what was
  * taken out read #REF!, and the others stay as they were. The rule is parted where that changes.
  */
-export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, on: string, ch: SheetChange): T[] {
+export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>, rule: T, on: string, ch: LineMoves): T[] {
   const row = ch.axis === 'row', key = row ? 'row' : 'col', abs = row ? 'absRow' : 'absCol';
   const home = kind.home(rule.ranges);
   // the first of the rule's own rows (or columns) from which on a corner of a reference is at the change, or past what was taken out
@@ -206,7 +212,7 @@ export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>
     if (r.kind === (row ? 'cols' : 'rows')) continue;
     for (const c of r.b ? [r.a, r.b] : [r.a]) {
       if (c[abs]) continue;
-      for (const at of ch.count < 0 ? [ch.at, ch.at - ch.count] : [ch.at]) cuts.add(home[key] + at - c[key]);
+      for (const at of ch.cuts) cuts.add(home[key] + at - c[key]);
     }
   }
   if (!reads) return [rule];
@@ -219,7 +225,7 @@ export function adjustRuleElsewhere<T extends { ranges: Range[] }>(kind: Kind<T>
     if (band.r1 > band.r2 || band.c1 > band.c2) continue;
     const ranges = rule.ranges.filter((r) => rangesOverlap(r, band)).map((r) => overlap(r, band));
     if (!ranges.length) continue;
-    const part = kind.map(onRanges(kind, rule, ranges), (f) => mapRefs(f, (r) => adjustRef(r, on, ch)));
+    const part = kind.map(onRanges(kind, rule, ranges), (f) => mapRefs(f, (r) => ch.ref(r, on)));
     // (joined with the part before where both read alike)
     const last = parts[parts.length - 1];
     if (last && textsOf(kind, onRanges(kind, last, ranges)).join('\n') === textsOf(kind, part).join('\n')) {

@@ -11,7 +11,10 @@ import { newChartBox, sameBoxData } from '../src/sheet/chart-box';
 import { chartOfColumns, kpiValue, newDashboard, resolveSource, tileMask, type ChartTile, type Dashboard, type KpiTile, type SlicerTile, type Tile } from '../src/sheet/dashboard';
 import { newTable } from '../src/sheet/table-styles';
 import { fillSeries } from '../src/sheet/data-tools';
-import { parseRange } from '../src/sheet/refs';
+import { goalSeek } from '../src/sheet/what-if';
+import { addSubtotals } from '../src/sheet/outline';
+import { newCondFormatId } from '../src/sheet/conditional';
+import { MAX_COLS, MAX_ROWS, parseRange } from '../src/sheet/refs';
 
 const R = (t: string) => parseRange(t)!;
 /** Rows of cells typed from a sheet's cell, A1 when not given. */
@@ -38,6 +41,18 @@ describe('arrays worked out from whole columns', () => {
   it('SUM does too', () => {
     expect(at('=SUM(--(A:A=""))')).toBe(1048576 - 3);
   });
+  it('over more columns than an array can list', () => {
+    // five whole empty columns: 5 x 1048576 cells
+    expect(at('=SUM(--(D:H=""))')).toBe(5 * 1048576);
+    expect(at('=MAX(--(D:H=""))')).toBe(1);
+    expect(at('=AVERAGE(--(D:H="x"))')).toBe(0);
+  });
+  it('a hundred such sums are quick to recalculate', () => {
+    const wb = new Workbook(['Data']);
+    type(wb.sheet, Array.from({ length: 200 }, (_, i) => [2, 3, i < 100 ? '=SUM($A:$A*$B:$B)' : '']));
+    for (let i = 0; i < 4; i++) type(wb.sheet, [[2 + i]]);
+    expect(wb.sheet.value(50, 2)).toBe(199 * 6 + 5 * 3);
+  });
 });
 
 describe('Solver', () => {
@@ -61,7 +76,21 @@ describe('Solver', () => {
   });
 });
 
+describe('Goal Seek', () => {
+  it('does not call a value half a percent off found', () => {
+    expect(goalSeek(() => 0.01005, 0.01, 1).found).toBe(false);
+  });
+});
+
 describe('gridlines of a new chart', () => {
+  it('a dashboard\'s bar chart too', () => {
+    const wb = new Workbook(['Data', 'Dash']);
+    type(wb.sheet, [['Metal', 'Yield'], ['Pd', 80], ['Ni', 60]]);
+    const c = chartOfColumns(resolveSource(wb, { range: 'Data!A1:B3' })!, 'bar', 'Metal', ['Yield'], 1);
+    expect([!!c.x.grid, !!c.y.grid]).toEqual([true, false]);
+  });
+
+
   it.each([['bar', true, false], ['column', false, true], ['line', false, true]] as const)('%s: across its values', (kind, x, y) => {
     const wb = new Workbook(['Data']);
     type(wb.sheet, [['Metal', 'Yield'], ['Pd', 80], ['Ni', 60]]);
@@ -127,5 +156,45 @@ describe('fills pass over', () => {
     wb.edit('merge', () => s.merge(R('A3:A4')));
     wb.edit('fill', () => s.fill(R('A1:A1'), R('A1:A6'), false));
     expect(inputs(s, 'A1:A6').flat()).toEqual(['7', '7', '7', '', '7', '7']);
+    wb.edit('series', () => { fillSeries(s, R('A1:A6'), { by: 'columns', type: 'linear', step: 1 } as never); });
+    expect(inputs(s, 'A1:A6').flat()).toEqual(['7', '8', '9', '', '11', '12']);
+  });
+
+  it('thousands of merged blocks, quickly', () => {
+    const wb = new Workbook(['Data']), s = wb.sheet, n = 24000;
+    type(s, [[1, 2, 3, 4]]);
+    wb.edit('merge', () => s.setMerges(Array.from({ length: n / 4 }, (_, i) => ({ r1: 4 * i + 2, r2: 4 * i + 3, c1: 0, c2: 0 }))));
+    wb.edit('fill', () => s.fill(R('A1:D1'), { r1: 0, c1: 0, r2: n - 1, c2: 3 }, false));
+    expect(inputs(s, `A${n - 1}:B${n}`)).toEqual([['1', '2'], ['', '2']]);
+  });
+});
+
+describe('formatting on a sheet with thousands of formatted rows', () => {
+  it('goes on whole rows a second time, quickly, and where they cross a formatted column', () => {
+    const wb = new Workbook(['Data']), s = wb.sheet, n = 4000;
+    wb.edit('look', () => {
+      for (let r = 0; r < n; r += 2) s.setRowStyle(r, { fill: '#EEEEEE' });
+      s.patchStyle({ r1: 0, c1: 2, r2: MAX_ROWS - 1, c2: 2 }, { bold: true });
+    });
+    const rows = { r1: 0, c1: 0, r2: n - 1, c2: MAX_COLS - 1 };
+    wb.edit('Italic', () => s.patchStyle(rows, { italic: true }));
+    wb.edit('Underline', () => s.patchStyle(rows, { underline: true }));
+    const look = (r: number, c: number) => { const { bold, italic, underline, fill } = s.styleAt(r, c) ?? {}; return [!!bold, !!italic, !!underline, fill]; };
+    expect(look(3000, 2)).toEqual([true, true, true, '#EEEEEE']);
+    expect(look(3001, 2)).toEqual([true, true, true, undefined]);
+    expect(look(3000, 5)).toEqual([false, true, true, '#EEEEEE']);
+    expect(look(n + 5, 2)).toEqual([true, false, false, undefined]);
+  }, 5000);
+});
+
+describe('Subtotal, with a rule on another sheet reading the list', () => {
+  it('keeps each of its cells reading the cell it read, quickly', () => {
+    const wb = new Workbook(['Data', 'Other']), [s, other] = wb.sheets, groups = 1500;
+    type(s, [['Key', 'n'], ...Array.from({ length: groups * 2 }, (_, i) => [`k${String(i >> 1).padStart(5, '0')}`, i])]);
+    wb.edit('rule', () => other.setCondFormats([{ id: newCondFormatId(), ranges: [{ r1: 1, c1: 0, r2: groups * 2, c2: 0 }], rule: { kind: 'formula', formula: '=Data!B2>5', look: {} } } as never]));
+    wb.edit('Subtotal', () => { addSubtotals(s, { r1: 0, c1: 0, r2: groups * 2, c2: 1 }, { by: 0, fn: 9, cols: [1] } as never); });
+    // the last row of the list went down by a row for each group before its own
+    const last = other.condFormats.find((c) => c.ranges.some((r) => r.r2 === groups * 2))! as { ranges: { r1: number }[]; rule: { formula?: string } };
+    expect(last.rule.formula).toBe(`=Data!B${last.ranges[0].r1 + 1 + groups - 1}>5`);
   });
 });
