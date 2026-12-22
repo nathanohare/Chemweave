@@ -3,7 +3,7 @@
 // Rotate and Flip, Group, Bring Forward and Send Backward, and the Selection Pane's names and
 // hidden figures.
 
-import { floatOf, objectOffsets, withFloat, type DocObject, type DocText, type Float, type PageSetup } from './document';
+import { cellHolding, floatOf, objectOffsets, withFloat, type DocObject, type DocText, type Float, type PageSetup } from './document';
 
 /** Position's nine places, as Word's gallery has them: row (top, middle, bottom) then column (left, centre, right). */
 export type PositionPlace = `${'top' | 'middle' | 'bottom'}-${'left' | 'center' | 'right'}`;
@@ -132,6 +132,15 @@ export function grouped(t: DocText, ids: number[]): DocText {
   let g = 1;
   while (used.has(g) && !all.some((id) => floatOf(t.objects[id])?.group === g)) g++;
   return withFloats(t, all.map((id) => [id, { group: g }]));
+}
+
+/** Why a figure can't float on the page, in words for a message; null when it can. */
+export function staysInLine(t: DocText, id: number): string | null {
+  const o = t.objects[id];
+  if (o?.kind === 'picture' && o.embed) return 'Embedded objects stay in line with the text, as Word keeps them.';
+  if (cellHolding(t, id)) return 'A structure or picture in a table cell stays in its line.';
+  if (!objectOffsets(t.runs).has(id)) return 'A structure or picture in a header, footer, note or text box stays in its line.';
+  return null;
 }
 
 /**

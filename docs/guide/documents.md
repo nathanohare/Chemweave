@@ -135,7 +135,7 @@ A floating item can be dragged anywhere, to another page too, and moves with the
 
 On the **Layout** tab, **Arrange** (folded into one **Arrange ▾** button when the window is narrow):
 
-- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line (not offered for a text box, which always floats). A group goes to the place, or into the line, as one. A figure in a table cell and an embedded object stay in their line.
+- **Position ▾** puts the figure selected at one of nine places on the page (top, middle or bottom; left, center or right) with **Square** wrapping. **In Line with Text** puts it back in the line (not offered for a text box, which always floats). A group goes to the place as one; **In Line with Text** puts all its figures in the text, and a text box in it stays floating. A figure in a table cell, header, footer, note or text box stays in its line, as does an embedded object.
 - **Bring Forward ▾** and **Send Backward ▾** put one floating figure over or under another, a step at a time or to the front or back of all.
 - **Rotate ▾** turns a picture 90° right or left, flips it, or turns it by any angle (**More Rotation Options…**).
 - **Selection Pane** lists every floating figure, front first. Click a name to pick it, Ctrl+click to pick more, double-click to rename it. The eye hides a figure from its page (it stays in the document); **Show All** and **Hide All** do every one; ▲ and ▼ change the order of the figure selected in the list.

@@ -8,3 +8,8 @@ Fixed: Document: Group no longer joins figures selected earlier in a Selection P
 Fixed: Document: Position no longer offers In Line with Text for a text box, which always floats.
 Fixed: Document: a figure keeps its Selection Pane name when Wrap Text puts it in line with the text and back.
 Fixed: Document: a figure centered or lined up between the margins stays where it is when the panel's "… from" is changed, and Across shows where it is.
+Fixed: Document: text goes round a figure placed beside lines of a paragraph that began on the page before, instead of running under it.
+Fixed: Document: Position keeps a figure on its page when its paragraph began on the page before.
+Fixed: Document: Position and Wrap Text leave a figure in a header, footer, note or text box in its line and say so, instead of drawing it over the text.
+Fixed: Document: Insert ▸ Text Box in a paragraph that began on the page before puts the box on the page you are typing on.
+Fixed: Document: Across and Down in the panel move a group of figures as one.

@@ -3,9 +3,9 @@
 // lists the figures floating on the pages to pick, rename, hide or group.
 
 import type { DocFile } from '../document/doc-file';
-import { cellHolding, floatOf, lookExtent, lookOf, withFloat, type DocObject, type DocText, type Float } from '../document/document';
+import { floatOf, lookExtent, lookOf, withFloat, type DocObject, type DocText, type Float } from '../document/document';
 import {
-  floatingIds, groupOf, grouped, inLine, objectName, placeName, positioned, restackedGroup, stackOrder, turned, unaligned, ungrouped, withFloats,
+  floatingIds, groupOf, grouped, inLine, objectName, placeName, positioned, restackedGroup, stackOrder, staysInLine, turned, unaligned, ungrouped, withFloats,
   POSITION_PLACES, type PositionPlace, type Restack, type Turn,
 } from '../document/arrange';
 import { ask } from './ask';
@@ -20,6 +20,8 @@ export interface DocArrangeHost {
   pick(id: number): void;
   /** Pick no figure on the page. */
   unpick(): void;
+  /** Keep figures just placed from the margins (the first one picked) on the page they were on, in the step of Undo before. */
+  keepOnPage(page: number, ids: number[]): void;
   /** Take a figure out of its line (Wrap Text), keeping where it shows. */
   float(id: number): void;
   flash(msg: string, ms?: number): void;
@@ -90,8 +92,8 @@ export class DocArrangeUI {
     const f = this.host.file();
     const o = f?.t.objects[id];
     if (!f || !o) return;
-    if (cellHolding(f.t, id)) { this.host.flash('A structure or picture in a table cell stays in its line.'); return; }
-    if (o.kind === 'picture' && o.embed) { this.host.flash('Embedded objects stay in line with the text, as Word keeps them.'); return; }
+    const why = staysInLine(f.t, id);
+    if (why) { this.host.flash(why); return; }
     const placed = f.layout().objects.find((x) => x.id === id);
     const size = f.layout().sizes.get(id) ?? (placed ? { w: placed.w, h: placed.h } : null);
     if (!size) return;
@@ -124,6 +126,8 @@ export class DocArrangeUI {
       return [x, { x: unaligned(g, s + l + r, page).x + pg.x + page.left + fl.x - boxes[0].x1, y: g.y + pg.top + page.top + fl.y - boxes[0].y1 }];
     });
     this.update(withFloats({ ...f.t, objects: { ...f.t.objects, [id]: moved } }, rest), 'Position');
+    // (in a line on a later page than its paragraph starts on: that page's place, not the one before's)
+    if (placed) this.host.keepOnPage(placed.page, [id, ...others]);
     // (a picture hidden in Word, shown here while in the line: hidden once it floats, as in Word)
     if (floatOf(moved)?.hidden && !floatOf(o)) this.host.flash('This figure is hidden in Word. Show it in the Selection Pane.');
   }
