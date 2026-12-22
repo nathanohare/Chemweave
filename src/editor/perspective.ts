@@ -6,6 +6,7 @@
 
 import { isWedge, type BondDisplay, type Doc } from '../model';
 import { toMolfile, type MolExport } from '../chem/molfile';
+import { bracketedCopy, followBrackets } from '../chem/bracket-refit';
 import { layerByDepth } from '../chem/crossing';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
@@ -343,6 +344,8 @@ export class PerspectiveTurn {
   lastGood: M3 = IDENT;
   /** What the drawing meant before (a SMILES per structure), to check it still does after. */
   before: Promise<(string | null)[]> | null = null;
+  /** The structures with repeat brackets as they were before the turn, to put the brackets round them again (null: none; undefined: not looked for yet). */
+  private bracketed: Doc | null | undefined;
 
   constructor(readonly pieces: Piece[]) {
     this.centre = centroid(pieces.flatMap((p) => p.start));
@@ -357,6 +360,7 @@ export class PerspectiveTurn {
    */
   apply(doc: Doc, turn: M3, final = false): number {
     let unshown = 0;
+    if (this.bracketed === undefined) this.bracketed = bracketedCopy(doc, new Set(this.atomIds));
     for (const piece of this.pieces) {
       // (a sheet is never left exactly edge-on, where its wedges would be for neither face)
       let R = piece.solid || !piece.normal ? turn : clearOfEdge(turn, piece.normal, piece.width ?? 0);
@@ -394,6 +398,7 @@ export class PerspectiveTurn {
         }
       }
     }
+    followBrackets(doc, this.bracketed);
     layerByDepth(doc, this.atomIds);
     return unshown;
   }

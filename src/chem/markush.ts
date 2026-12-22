@@ -14,6 +14,9 @@ import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { makePin, pointShape, repinned, shapeAxis } from './pins';
+import { bracketedCopy, bracketsAt } from './bracket-refit';
+import { heldGroups } from './move-structure';
+import { newBracketPair } from '../editor/groups';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -582,6 +585,7 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
   const flag = structureFlag(doc, src);
   // what is stuck to the source, taken before the copies add their own
   const stuck = [...doc.shapes.values()].filter((s) => s !== flag && !isChiralFlag(s) && (s.pin ? s.pin.ref.length > 0 && s.pin.ref.every((a) => src.has(a)) || (s.pin.on === 'atom' && src.has(s.pin.ref[0])) : !!s.ring?.length && s.ring.every((a) => src.has(a))));
+  const bracketed = bracketedCopy(doc, src);
   const maps = variants.map(() => new Map<number, number>());
   const made = variants.map((v, k) => copyVariant(doc, v, 0, 0, maps[k]));
   const m = measure();
@@ -649,9 +653,32 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       // (stuck to atoms the variant moved, as a group turned onto another ring atom: it goes where they are)
       if (copy.pin) doc.updateShape(copy.id, repinned(doc, copy));
     }
+    if (bracketed) copyBrackets(doc, bracketed, ids, { x: dx, y: dy });
     if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
   });
   return made;
+}
+
+/**
+ * The source's repeat brackets drawn round a copy's own atoms (`ids`: the source's atoms to the copy's; `d`: how far the
+ * copy is from it, for an atom that has no copy: an R group a whole group was put in for). A pair none of whose
+ * atoms are in the copy is left out.
+ */
+function copyBrackets(doc: Doc, source: Doc, ids: ReadonlyMap<number, number>, d: { x: number; y: number }): void {
+  const at = (id: number) => {
+    const c = ids.get(id), a = c === undefined ? undefined : doc.atoms.get(c), was = source.atoms.get(id);
+    return a ?? (was && { x: was.x + d.x, y: was.y + d.y });
+  };
+  const ends = bracketsAt(source, at), pairs = new Map<number, number>();
+  for (const g of heldGroups(source)) {
+    if (!g.inner.some((id) => ids.has(id))) continue;
+    for (const sid of g.shapes) {
+      const { id: _id, bracketPair, ...rest } = structuredClone(source.shapes.get(sid)!);
+      for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack', 'pin'] as const) delete (rest as Record<string, unknown>)[f];
+      if (bracketPair !== undefined && !pairs.has(bracketPair)) pairs.set(bracketPair, newBracketPair(doc));
+      doc.addShape({ ...rest, ...ends.get(sid), ...(bracketPair !== undefined ? { bracketPair: pairs.get(bracketPair)! } : {}) });
+    }
+  }
 }
 
 /** The choices typed for an element list that aren't elements (Me in [Cl, Me]). */

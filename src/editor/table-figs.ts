@@ -10,9 +10,9 @@ import { cellMovedTo, forgetShifts, partAt, rowSpanOf, spanOf, type TableLayout 
 import { selectionBox, type Measure, type Selection } from './arrange';
 import { followPins, hasPins, mapArrowPins } from '../chem/pins';
 import { refitRingFills } from '../chem/ring-fill';
-import { structureMover } from '../chem/move-structure';
+import { repeatBracketsOf, structureMover } from '../chem/move-structure';
 
-const atomsOnly = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+const atomsOnly = (atoms: Set<number>, brackets: Iterable<number> = []): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) });
 const mid = (b: Rect): Vec => ({ x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
 
 /** The middle of a structure's atoms (what decides which cell it is in). */
@@ -164,11 +164,12 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       if (had) for (const id of f) had.add(id);
       else held.set(k, f);
     }
-    // the room each cell needs now
+    // the room each cell needs now (with the structure's repeat brackets, which stand out past its atoms)
+    const bracketsOf = held.size ? repeatBracketsOf(doc) : null, brackets = new Map([...held].map(([k, f]) => [k, bracketsOf!(f)]));
     let next: TableData = t;
     const rows = t.rows.map((row, r) => row.map((cell, c) => {
       const f = held.get(`${r},${c}`);
-      const b = f && selectionBox(doc, atomsOnly(f), m);
+      const b = f && selectionBox(doc, atomsOnly(f, brackets.get(`${r},${c}`)), m);
       const fig = b ? figureRoom(b, L) : undefined;
       if (!fig && !cell.fig) return cell;
       if (fig && cell.fig && Math.abs(fig.w - cell.fig.w) < 0.5 && Math.abs(fig.h - cell.fig.h) < 0.5) return cell;
@@ -191,7 +192,7 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
     // each structure centred in its room
     for (const fig of fin.figs) {
       const f = held.get(`${fig.r},${fig.c}`);
-      const b = f && selectionBox(doc, atomsOnly(f), m);
+      const b = f && selectionBox(doc, atomsOnly(f, brackets.get(`${fig.r},${fig.c}`)), m);
       if (!f || !b) continue;
       const want = { x: s.x1 + (fig.box.x1 + fig.box.x2) / 2, y: s.y1 + (fig.box.y1 + fig.box.y2) / 2 };
       const now = mid(b);

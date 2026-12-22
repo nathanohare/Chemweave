@@ -50,15 +50,21 @@ function frameOf(doc: Doc, ref: number[], hand0 = 1): Frame | null {
 }
 
 /**
+ * How many bonds from an atom the one that tells a mirror image apart is looked for: past any straight run people
+ * draw (a polyyne's), and few enough that a straight chain of thousands of atoms isn't walked for each symbol on it.
+ */
+const FRAME_BONDS = 12;
+
+/**
  * The atom that tells a mirror image apart for a frame from atom `a` toward `b`: the nearest one by
  * bonds (a's own neighbours first, then b's, then theirs) that isn't in line with them. None where
- * the whole structure is one straight line, which looks the same in a mirror.
+ * the structure is one straight line for FRAME_BONDS bonds, which looks the same in a mirror.
  */
 function offLine(doc: Doc, a: number, b: number): number | undefined {
   const o = doc.atoms.get(a)!, d = sub(doc.atoms.get(b)!, o), l = len(d);
   const seen = new Set([a, b]);
   let ring = [a, b];
-  while (ring.length) {
+  for (let k = 0; k < FRAME_BONDS && ring.length; k++) {
     const next: number[] = [];
     for (const id of ring) for (const n of doc.neighbors(id).map((x) => x.id).sort((x, y) => x - y)) {
       if (seen.has(n)) continue;
@@ -69,6 +75,32 @@ function offLine(doc: Doc, a: number, b: number): number | undefined {
     ring = next;
   }
   return undefined;
+}
+
+/** Whether atom `c` is within FRAME_BONDS bonds of `a` or `b`, by the bonds there are now. */
+function joined(doc: Doc, a: number, b: number, c: number): boolean {
+  const seen = new Set([a, b]);
+  let ring = [a, b];
+  for (let k = 0; k < FRAME_BONDS && ring.length; k++) {
+    const next: number[] = [];
+    for (const id of ring) for (const { id: n } of doc.neighbors(id)) {
+      if (n === c) return true;
+      if (!seen.has(n)) { seen.add(n); next.push(n); }
+    }
+    ring = next;
+  }
+  return false;
+}
+
+/**
+ * Whether the atoms that only frame a pin are still part of its structure: the one its atom is bonded to, and the one
+ * that tells the mirror image apart. One whose bond was cut may be moved by itself, and says nothing of how the
+ * structure lies any more.
+ */
+function framed(doc: Doc, pin: Pin): boolean {
+  const [a, b, c] = pin.ref;
+  if (pin.on === 'atom' && b !== undefined && !doc.bondBetween(a, b)) return false;
+  return c === undefined || joined(doc, a, b, c);
 }
 
 /** The atoms that frame a point on an atom, a bond or a gap: its own, then one for direction and one for handedness. */
@@ -192,6 +224,8 @@ function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = 
   const f = frameOf(doc, pin.ref, pin.hand);
   // an atom that framed it is gone (but not the ones it is on): framed afresh where it is
   if (!f) return { pin: makePin(doc, pin.on, pinAtoms(pin), now, axis) ?? undefined };
+  // an atom that framed it was cut off its structure: framed afresh by atoms still in it, on the side it is on
+  if (!framed(doc, pin)) return reframed(doc, pin, now, axis);
   const at = placed(f, pin);
   // the way it should point now, its atoms having turned
   const along = pin.dir && axis ? add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y)) : null;
@@ -205,6 +239,18 @@ function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = 
     return { pin };
   }
   return { pin: { ...pin, was: at, hand: f.hand, ...(pin.dir ? { turn } : {}) }, at, flipped: f.hand !== pin.hand, ...(along ? { axis: along } : {}) };
+}
+
+/** A pin framed afresh (settle), one of its framing atoms having been cut off: where the atoms it is on put it now. */
+function reframed(doc: Doc, pin: Pin, now: Vec, axis: Vec | null): Outcome {
+  const own = pin.ref[1] !== undefined && (pin.on !== 'atom' || doc.bondBetween(pin.ref[0], pin.ref[1])) ? frameOf(doc, pin.ref.slice(0, 2)) : null;
+  // (the bond that turned it is gone: it stays where it is, unless its atom moved in the same change)
+  if (!own) return { pin: makePin(doc, pin.on, pinAtoms(pin), now, axis) ?? undefined };
+  // (which side of its line it is on is as it was: the atom that told is no longer asked)
+  const f: Frame = { ...own, v: mul(perp(own.u), pin.hand), hand: pin.hand };
+  const at = placed(f, pin), along = pin.dir && axis ? add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y)) : null;
+  const made = makePin(doc, pin.on, pinAtoms(pin), at, along ?? axis) ?? undefined;
+  return dist(at, now) <= EPS && (!along || dist(along, axis!) <= 1e-6) ? { pin: made } : { pin: made, at, ...(along ? { axis: along } : {}) };
 }
 
 const swapHalf = (h: Arrow['headStyle']): Arrow['headStyle'] => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);

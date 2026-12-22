@@ -21,7 +21,7 @@ import { SYMBOLS } from './elements';
 import { inkReach, type Ink } from './label-ink';
 import { arrowDrawn, atomDrawn, atomPickable } from '../editor/frames';
 import { throughPoints } from '../arrow-path';
-import { RADICAL_DOT, radicalDotSpots } from '../render/radical-dots';
+import { RADICAL_DOT, radicalDotSpots, radicalSigns } from '../render/radical-dots';
 
 /**
  * Where an electron-pushing arrow starts or ends: an atom, a bond, a drawn lone pair, radical
@@ -752,6 +752,13 @@ function pairStarts(doc: Doc, m: Measure, id: number, c1: Vec): ArrowStart[] {
 /** A radical's unpaired electron, where its dot is drawn with no symbol of its own (one read from a SMILES or molfile). */
 function radicalStarts(doc: Doc, m: Measure, id: number): ArrowStart[] {
   const a = doc.atoms.get(id)!;
+  // (the dot of a radical cation's or anion's symbol, drawn at the symbol's first point: left on any side but toward its sign)
+  const ion = radicalSigns(doc, a).find((s) => (s.symbol === 'RadicalCation' || s.symbol === 'RadicalAnion') && !s.hidden && !s.ole?.hidden);
+  if (ion) {
+    const p = { x: ion.x1, y: ion.y1 }, sign = norm(sub({ x: ion.x2, y: ion.y2 }, p));
+    const ways = dotWays(norm(sub(p, a))).filter((d) => angleBetween(d, sign) > 60 * DEG);
+    return ways.map((d) => ({ at: add(p, mul(d, pairGap(doc, 0))), out: d, cost: 0 }));
+  }
   return radicalDotSpots(doc, a, m.atomBoxes(a).map((b) => ({ x1: b.x1 - a.x, y1: b.y1 - a.y, x2: b.x2 - a.x, y2: b.y2 - a.y })), doc.style.labelSize * (a.s ?? 1)).map((p) => {
     return dotWays(norm(sub(p, a))).map((d) => ({ at: add(p, mul(d, pairGap(doc, 0))), out: d, cost: 0 }));
   }).flat();
@@ -806,9 +813,11 @@ function minusStarts(doc: Doc, m: Measure, id: number): ArrowStart[] {
   const a = doc.atoms.get(id)!;
   const L = doc.style.bondLength;
   // (a sign of its own, moved off the label; else the highest part of a label; a bare carbon's stands where symbolSpot puts one)
-  const own = [...doc.shapes.values()].find((s) => s.symbol === 'Minus' && a.hideCharge && !s.hidden && !s.ole?.hidden && s.pin?.on === 'atom' && s.pin.ref[0] === id);
+  const own = [...doc.shapes.values()].find((s) => (s.symbol === 'Minus' || s.symbol === 'RadicalAnion') && a.hideCharge && !s.hidden && !s.ole?.hidden && s.pin?.on === 'atom' && s.pin.ref[0] === id);
   const boxes = m.atomBoxes(a);
-  const b = own ? { x1: Math.min(own.x1, own.x2), y1: Math.min(own.y1, own.y2), x2: Math.max(own.x1, own.x2), y2: Math.max(own.y1, own.y2) } : boxes.length > 1 ? boxes.reduce((x, y) => (y.y1 + y.y2 < x.y1 + x.y2 ? y : x)) : null;
+  // (a radical anion's symbol has its sign at its second point, past its dot)
+  const half = own?.symbol === 'RadicalAnion' ? (4 * dist({ x: own.x1, y: own.y1 }, { x: own.x2, y: own.y2 })) / 9 : 0;
+  const b = own && half ? { x1: own.x2 - half, y1: own.y2 - half, x2: own.x2 + half, y2: own.y2 + half } : own ? { x1: Math.min(own.x1, own.x2), y1: Math.min(own.y1, own.y2), x2: Math.max(own.x1, own.x2), y2: Math.max(own.y1, own.y2) } : boxes.length > 1 ? boxes.reduce((x, y) => (y.y1 + y.y2 < x.y1 + x.y2 ? y : x)) : null;
   const c = b ? { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 } : boxes.length ? { x: boxes[0].x2, y: boxes[0].y1 } : symbolSpot(doc, m, id, [], 4).at;
   return [-90, -45, 0, -135, 45].map((deg) => {
     const d = fromAngle(deg * DEG);

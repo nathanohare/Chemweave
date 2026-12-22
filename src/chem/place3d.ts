@@ -6,6 +6,7 @@
 // views of one molecule turn into each other in a reaction animation.
 
 import type { Doc } from '../model';
+import { bracketedCopy, followBrackets } from './bracket-refit';
 import { layerByDepth } from './crossing';
 import { ringsThroughBond } from './aromatic';
 import { axesDiffer, axisTurns, drawnAxes, type DrawnAxis } from './axis-keep';
@@ -56,6 +57,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     otherAxis = reversed();
     if (otherAxis) near = 1;
   }
+  const bracketed = bracketedCopy(doc, new Set(pairs.flatMap(([id]) => [...doc.fragmentOf(id)])));
   for (const [id, [x, y, z]] of pairs) {
     const px = cx + (x - mx) * s, py = cy - (y - my) * s, depth = (z - mz) * s * near;
     // ChemDraw's xyz has the reader at −z
@@ -78,6 +80,7 @@ export function placeView(doc: Doc, map: number[], view: [number, number, number
     const mark = up > 0 ? 'dot' : 'dash';
     if (Math.abs(up) > 1e-9 && a.hDot !== mark) doc.updateAtom(id, { hDot: mark });
   }
+  followBrackets(doc, bracketed);
   layerByDepth(doc, at.keys());
   return { unshown, ...(otherAxis ? { otherAxis } : {}) };
 }

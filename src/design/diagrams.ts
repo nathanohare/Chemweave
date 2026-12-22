@@ -1649,7 +1649,7 @@ export function refitDiagrams(doc: Doc, before: ReadonlyMap<string, Entity | nul
 // behaves the same.
 
 /** A selection of just these atoms (to measure a structure). */
-const justAtoms = (atoms: Set<number>): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+const justAtoms = (atoms: Set<number>, brackets: Iterable<number> = []): Selection => ({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(brackets) });
 
 /** The middle of the box round a structure's atoms. */
 function structureMiddle(doc: Doc, atoms: Set<number>): Vec {
@@ -1893,7 +1893,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
       const placed = placeHeldContents(tmp, contents);
       if (!placed.atoms.size) continue;
       placedByLine.set(line, placed);
-      const b = selectionBox(tmp, justAtoms(placed.atoms), m);
+      const b = selectionBox(tmp, justAtoms(placed.atoms, placed.brackets), m);
       if (b) spaces[lineStr] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
     const { figs: _was, ...look } = d;
@@ -1905,7 +1905,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
     let shifted = false;
     for (const [line, placed] of placedByLine) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(tmp, justAtoms(placed.atoms), m) : null;
+      const b = room ? selectionBox(tmp, justAtoms(placed.atoms, placed.brackets), m) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) tmp.removeCaption(cid);
         for (const s of [...tmp.shapes.values()]) if (pinnedTo(s, placed.atoms)) tmp.removeShape(s.id);
@@ -2060,7 +2060,7 @@ export function applyDiagramStructures(
     const round2 = (v: number) => Math.round(v * 100) / 100;
     const spaces: NonNullable<DiagramData['figs']> = {};
     for (const [line, placed] of placedByLine) {
-      const b = selectionBox(doc, justAtoms(placed.atoms), m);
+      const b = selectionBox(doc, justAtoms(placed.atoms, placed.brackets), m);
       if (b) spaces[String(line)] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
 
@@ -2075,7 +2075,7 @@ export function applyDiagramStructures(
     let shifted = false;
     for (const [line, placed] of placedByLine) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(doc, justAtoms(placed.atoms), m) : null;
+      const b = room ? selectionBox(doc, justAtoms(placed.atoms, placed.brackets), m) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) doc.removeCaption(cid);
         for (const s of [...doc.shapes.values()]) if (pinnedTo(s, placed.atoms)) doc.removeShape(s.id);
@@ -2206,8 +2206,10 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
       held.set(line, withCounterIons(doc, first, moved.filter((atoms) => atoms !== first)).atoms);
     }
     const spaces: NonNullable<DiagramData['figs']> = {};
+    // (with the repeat brackets that go with them, which stand out past the atoms)
+    const bracketsOf = repeatBracketsOf(doc), brackets = new Map([...held].map(([line, atoms]) => [line, bracketsOf(atoms)]));
     for (const [line, atoms] of held) {
-      const b = selectionBox(doc, justAtoms(atoms), m);
+      const b = selectionBox(doc, justAtoms(atoms, brackets.get(line)), m);
       if (b) spaces[String(line)] = { w: round2(b.x2 - b.x1 + 2 * margin), h: round2(b.y2 - b.y1 + 2 * margin) };
     }
     if (!sameSpaces(frame.diagram!.figs, spaces)) {
@@ -2223,7 +2225,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     const movedCaps = new Set<number>();
     for (const [line, atoms] of held) {
       const room = slots.get(line)?.room;
-      const b = room ? selectionBox(doc, justAtoms(atoms), m) : null;
+      const b = room ? selectionBox(doc, justAtoms(atoms, brackets.get(line)), m) : null;
       if (!(room && b)) continue;
       const dx = (room.x1 + room.x2 - b.x1 - b.x2) / 2, dy = (room.y1 + room.y2 - b.y1 - b.y2) / 2;
       if (Math.hypot(dx, dy) < 0.01) continue;

@@ -29,6 +29,7 @@ import { atomLabelGraph } from './labels';
 import { joinsLater, laterJoinValence } from './later-joins';
 import { stereoSense } from './stereo';
 import { layerByDepth } from './crossing';
+import { bracketedCopy, followBrackets } from './bracket-refit';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -70,6 +71,9 @@ export function isPushArrow(r: Arrow): boolean {
 
 /** What an arrow's end is on: what it is stuck to, else what lies under it. */
 export function arrowEnd(doc: Doc, m: Measure, r: Arrow, which: 'tail' | 'head'): PushEnd {
+  // (stuck to an atom, it is on that atom, whichever of its lone pairs it stands beside: nothing need be looked for)
+  const pin = r.pin?.[which];
+  if (pin?.on === 'atom' && doc.atoms.has(pin.ref[0])) return { kind: 'atom', id: pin.ref[0] };
   const t = drawnEnd(doc, m, r, which);
   if (t.kind !== 'pair') return t;
   const o = pairOwner(doc, doc.shapes.get(t.id)!);
@@ -316,6 +320,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   const turned = new Map<number, Lin>();
   const formed: [number, number][] = [];
   const broken: [number, number][] = [];
+  // (the repeat brackets come too, ids kept: without them a polymer's product would be one short molecule)
+  const bracketed = bracketedCopy(doc, atoms);
   out.bulk(() => {
     for (const id of atoms) {
       const a = doc.atoms.get(id)!;
@@ -395,6 +401,13 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const d = mul(norm(sub(out.atoms.get(off)!, out.atoms.get(from)!)), 0.6 * L);
       for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); }
     }
+
+    for (const s of bracketed?.shapes.values() ?? []) {
+      const copy = structuredClone(s);
+      for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack', 'pin'] as const) delete copy[f];
+      out.addShape(copy);
+    }
+    followBrackets(out, bracketed);
 
     // hydrogens are kept as they were: where the usual valences would now give another number (a
     // carbene, an odd ion), the atom is written out with them

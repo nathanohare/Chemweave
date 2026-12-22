@@ -58,7 +58,8 @@ describe('animations keep circled charges', () => {
     const { doc, ammonium, plus } = menshutkin(true);
     // (the pin's other atoms set only its direction: one of them no longer in the scheme)
     const lone = doc.edit('lone', () => doc.addAtom(-40 * doc.style.bondLength, 0, 6).id);
-    doc.edit('pin', () => { const s = doc.shapes.get(plus)!; doc.updateShape(plus, { pin: { ...s.pin!, ref: [ammonium, lone] } }); });
+    // (put in as a file read gives it: a change to the drawing frames such a pin afresh by an atom still bonded)
+    doc.bulk(() => { const s = doc.shapes.get(plus)!; doc.updateShape(plus, { pin: { ...s.pin!, ref: [ammonium, lone] } }); });
     expect(doc.shapes.get(plus)!.pin!.ref).toEqual([ammonium, lone]);
     expect(schemeCopy(doc, planOf(doc)).shapes.has(plus)).toBe(true);
   }));

@@ -6,6 +6,7 @@
 import { Doc, type Atom, type Bond, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, crosses, dist, distToSegment, dot, mul, sub } from '../geom';
+import { repeatBracketsOf } from './move-structure';
 import { lipDirection, repeatGroupOf, repeatGroups, type RepeatGroup } from './polymer';
 
 /** A structure's new layout: its atoms' places, and what else changes on its atoms and bonds. */
@@ -100,18 +101,24 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
       return !!now && now.other.id === g.other.id && reading(after, now) === want;
     };
     // (how near the brackets come to an atom, none nearer than drawn or a little of a bond)
-    const near = (d: Doc, g: RepeatGroup, atoms: ReadonlySet<number>) => Math.min(...[g.label, g.other].flatMap((s) => { const [p, q] = spineOf(d.shapes.get(s.id)!); return [...atoms].map((id) => distToSegment(d.atoms.get(id)!, p, q)); }));
+    const near = (d: Doc, spines: Spine[], atoms: ReadonlySet<number>, enough = 0) => {
+      let least = Infinity;
+      // (no nearer than `enough` is all that is asked: the first atom too near answers it)
+      for (const [p, q] of spines) for (const id of atoms) { least = Math.min(least, distToSegment(d.atoms.get(id)!, p, q)); if (least < enough) return least; }
+      return least;
+    };
     const wants = groups.map(({ g }) => reading(doc, g));
     const failed = new Set<number>();
     const settled: { inner: Set<number>; ends: Vec[] }[] = [];
     groups.forEach(({ g, atoms }, i) => {
       const inner = new Set(g.inner);
       const nested = settled.filter((s) => s.inner.size < inner.size && [...s.inner].every((id) => inner.has(id))).flatMap((s) => s.ends);
-      const room = Math.min(0.15 * L, 0.9 * near(doc, g, atoms));
+      const room = Math.min(0.15 * L, 0.9 * near(doc, [spineOf(g.label), spineOf(g.other)], atoms));
       let ok = false;
       for (const place of places(doc, after, g, nested)) {
+        if (near(after, place, atoms, room) < room) continue;
         put(g, place);
-        if (near(after, g, atoms) >= room && holds(g, wants[i])) { ok = true; break; }
+        if (holds(g, wants[i])) { ok = true; break; }
       }
       if (ok) settled.push({ inner, ends: [g.label, g.other].flatMap((s) => spineOf(after.shapes.get(s.id)!)) });
       else { put(g, [spineOf(g.label), spineOf(g.other)]); for (const id of atoms) failed.add(id); }
@@ -137,4 +144,46 @@ export function relaidWithBrackets<T extends Relaid>(doc: Doc, layouts: T[]): { 
     // (a group that was in no layout's way but reads otherwise now is another's doing: nothing is laid out)
     use = next.length < use.length ? next : [];
   }
+}
+
+/**
+ * Some atoms as they are drawn, with their bonds and the repeat brackets that go with them (ids kept), taken before each
+ * atom is given a place of its own (a 3-D turn, a chair, a swung side). Null when no brackets go with them.
+ */
+export function bracketedCopy(doc: Doc, atoms: ReadonlySet<number>): Doc | null {
+  const ids = repeatBracketsOf(doc)(atoms);
+  if (!ids.length) return null;
+  const out = new Doc();
+  out.style = { ...doc.style };
+  out.bulk(() => {
+    for (const id of atoms) { const a = doc.atoms.get(id); if (a) out.addAtom(a.x, a.y, a.z, structuredClone(a)); }
+    for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    for (const id of ids) out.addShape(structuredClone(doc.shapes.get(id)!));
+  });
+  return out;
+}
+
+/**
+ * Where the repeat brackets of `before` (a bracketedCopy) go now that its atoms are at `at`: round the same atoms, across
+ * the same bonds. Where no place of a group's brackets keeps those (a turn that puts the chain's atoms one over another),
+ * they go with the middle of the atoms they enclosed.
+ */
+export function bracketsAt(before: Doc, at: (id: number) => Vec | undefined): Map<number, Ends> {
+  const atoms: Relaid['atoms'] = [];
+  for (const a of before.atoms.values()) { const p = at(a.id); if (p) atoms.push([a.id, { x: p.x, y: p.y }]); }
+  const fit = relaidWithBrackets(before, [{ atoms, bonds: [] }]);
+  if (!fit.left) return fit.brackets;
+  const out = new Map<number, Ends>();
+  for (const g of repeatGroups(before)) {
+    if (!g.inner.length) continue;
+    const d = mul(g.inner.reduce((t, id) => { const a = before.atoms.get(id)!; return add(t, sub(at(id) ?? a, a)); }, { x: 0, y: 0 }), 1 / g.inner.length);
+    for (const s of [g.label, g.other]) out.set(s.id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y });
+  }
+  return out;
+}
+
+/** Puts the repeat brackets of `before` (a bracketedCopy; null: none) round their atoms where `doc` has them now. Call inside an edit. */
+export function followBrackets(doc: Doc, before: Doc | null): void {
+  if (!before) return;
+  for (const [id, ends] of bracketsAt(before, (a) => doc.atoms.get(a))) if (doc.shapes.has(id)) doc.updateShape(id, ends);
 }
