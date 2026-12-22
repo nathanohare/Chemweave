@@ -626,7 +626,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const horizontal = kind === 'bar';
   const xy = isXY(kind);
   const combo = kind === 'combo';
-  const boxes = kind === 'box' ? boxGroups(data, chart.series.some((s) => !!s.x), chart.boxes) : null;
+  const boxes = kind === 'box' ? boxGroups(data.map((d) => (d.levels?.length ? { cats: oneLineCats(d.cats, d.levels), ys: d.ys } : d)), chart.series.some((s) => !!s.x), chart.boxes) : null;
   /** Series drawn as columns (or bars), and which of them each is. */
   const isBar = (i: number) => kind === 'column' || kind === 'bar' || kind === 'histogram' || (combo && comboAs(chart.series[i], i) === 'column');
   const barNo = data.map((_, i) => data.slice(0, i).filter((__, k) => isBar(k)).length);
@@ -1212,7 +1212,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 
 /**
  * Category labels with their outer levels' labels in front of them on one line, the outermost first and a space between
- * (the labels of an axis set to show one level, c:noMultiLvlLbl). A group's label, given where the group starts, is
+ * (the labels of an axis set to show one level, c:noMultiLvlLbl, and those of a box and whisker chart, so equal labels
+ * in different groups make a box each). A group's label, given where the group starts, is
  * carried over the categories it covers; a level with no label there adds nothing.
  */
 function oneLineCats(cats: string[], levels: string[][] | undefined): string[] {

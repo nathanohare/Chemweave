@@ -40,11 +40,11 @@ export const scaleSpacing = (r: TextRun, k: number): Pick<TextRun, 'spacing'> =>
  */
 export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
   const L = typicalBondLength(src);
-  fitBy(src, to, bondLength && L ? bondLength / L : 1);
+  scalePasted(src, to, bondLength && L ? bondLength / L : 1);
 }
 
-/** fitPasted, resized `k` times. */
-function fitBy(src: Doc, to: DocStyle, k: number): void {
+/** fitPasted, with the drawing resized `k` times: for one with no bonds to go by too (text and arrows only). */
+export function scalePasted(src: Doc, to: DocStyle, k: number): void {
   const from = src.style;
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
@@ -126,7 +126,7 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
     t.restoreContents(c);
     t.style = { ...from };
     t.textStyles = src.textStyles;
-    fitBy(t, to, k);
+    scalePasted(t, to, k);
     return t.contents();
   };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);

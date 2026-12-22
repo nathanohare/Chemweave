@@ -16,14 +16,14 @@
 
 import { copiedThumbs } from './picture-thumb';
 import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
-import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
+import { remapField, remapFrames, remapKept, remapStep, type IdMaps, type RefKind } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { NOTHING_TO_COPY } from '../editor/can-run';
 import { hasMolfile, listOnly, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type PictureFx, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type OleMark, type PictureFx, type TableData } from '../model';
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
@@ -49,7 +49,6 @@ import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
-import { fragSpans, fragAtomsIn, fragRef } from './kept-refs';
 export { extractDrawing };
 import { croppedPixels, showableSrc, turnTrig, turnedPixels, imageSize, dataUrl, fromDataUrl } from '../render/images';
 import { clipboardChemistryText } from '../chem/text-molfile';
@@ -59,6 +58,7 @@ import { captionSpecies, placeSpecies, stepMembers } from '../chem/species';
 import { smilesMolfile } from '../chem/molfile';
 import { drawingSpecies, molfileToSave, queryNotes, writeMolFile } from './chem-formats';
 import { pictureScale } from '../document/picture-scale';
+import { maxOf } from './min-max';
 
 /** Our own clipboard format: the drawing as CDXML text. */
 export const OWN_FORMAT = 'Chem Illustrator CDXML';
@@ -239,32 +239,37 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
  * of the thing it named; names of things not pasted are dropped, and an object naming nothing
  * pasted is left out.
  */
-export function keepPasted(doc: Doc, src: Doc, ids: Record<'a' | 'b' | 'c' | 'r' | 's', Map<number, number>>): void {
-  const add: Doc['kept'] = [];
-  // (each structure reference worked out once, however many objects name it)
-  const fragTo = new Map<string, string | null>();
-  for (const k of src.kept) {
-    const refs: Record<string, string> = {};
-    for (const [tok, key] of Object.entries(k.refs)) {
-      // (a structure: by those of its atoms that were pasted)
-      const spans = fragSpans(key);
-      if (spans) {
-        let to = fragTo.get(key);
-        if (to === undefined) {
-          const pasted = fragAtomsIn(spans, ids.a).map((a) => ids.a.get(a)!);
-          fragTo.set(key, to = pasted.length ? fragRef(pasted) : null);
-        }
-        if (to) refs[tok] = to;
-        continue;
-      }
-      const to = ids[key[0] as keyof typeof ids]?.get(Number(key.slice(1)));
-      if (to !== undefined) refs[tok] = `${key[0]}${to}`;
-    }
-    if (Object.keys(k.refs).length && !Object.keys(refs).length) continue;
-    add.push({ xml: k.xml, refs });
-  }
+export function keepPasted(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>>): void {
+  const own = ownObjects(doc, src, ids);
+  // (one that names nothing belongs to its whole ChemDraw object from PowerPoint: a copy of the object
+  // beside it shares it, so copying it again and again doesn't add one each time)
+  const have = (k: Doc['kept'][number]) => k.ole !== undefined && !Object.keys(k.refs).length && doc.kept.some((x) => x.ole === k.ole && x.xml === k.xml);
   // (one step of Undo takes them back with the paste)
-  doc.addKept(add);
+  doc.addKept(remapKept(src.kept, ids).map((k) => (k.ole !== undefined && own.has(k.ole) ? { ...k, ole: own.get(k.ole)! } : k)).filter((k) => !have(k)));
+}
+
+const bareOf = (doc: Doc, ole: number): string => [...new Set(doc.kept.filter((k) => k.ole === ole && !Object.keys(k.refs).length).map((k) => k.xml))].sort().join('\n');
+
+/**
+ * ChemDraw objects from PowerPoint are numbered from 1 in each file read, so a pasted one can have the number of another
+ * object here: with other kept records it is another object, and its pasted things get a number of their own. Those, by the old.
+ */
+function ownObjects(doc: Doc, src: Doc, ids: Record<RefKind, Map<number, number>>): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!src.kept.some((k) => k.ole !== undefined) && !doc.kept.some((k) => k.ole !== undefined)) return out;
+  const lists = [[doc.atoms, new Set(ids.a.values())], [doc.captions, new Set(ids.c.values())], [doc.arrows, new Set(ids.r.values())], [doc.shapes, new Set(ids.s.values())]] as const;
+  const pasted = new Set<number>(), here = new Set<number>();
+  for (const [list, news] of lists) for (const x of list.values()) if (x.ole) (news.has(x.id) ? pasted : here).add(x.ole.id);
+  // (past any number a file's objects get, so not another slide's object either)
+  let next = Math.max(1_000_000, maxOf(here), maxOf(pasted));
+  for (const id of pasted) if (here.has(id) && bareOf(doc, id) !== bareOf(src, id)) out.set(id, ++next);
+  if (!out.size) return out;
+  const mark = <T extends { ole?: OleMark }>(x: T | undefined): { ole: OleMark } | null => (x?.ole && out.has(x.ole.id) ? { ole: { ...x.ole, id: out.get(x.ole.id)! } } : null);
+  for (const id of ids.a.values()) { const m = mark(doc.atoms.get(id)); if (m) doc.updateAtom(id, m); }
+  for (const id of ids.c.values()) { const m = mark(doc.captions.get(id)); if (m) doc.updateCaption(id, m); }
+  for (const id of ids.r.values()) { const m = mark(doc.arrows.get(id)); if (m) doc.updateArrow(id, m); }
+  for (const id of ids.s.values()) { const m = mark(doc.shapes.get(id)); if (m) doc.updateShape(id, m); }
+  return out;
 }
 
 // ---------------------------------------------------------------- the block sent to the desktop app
@@ -449,7 +454,6 @@ export function ownDrawing(cdxml: string): Doc {
     d.style = { ...lastPart.style };
     d.background = lastPart.background;
     d.restoreContents(lastPart.contents());
-    d.kept = structuredClone(lastPart.kept);
     ownRead.set(d, copyStamp);
     return d;
   }
@@ -467,7 +471,8 @@ export function withoutBooks(c: Contents): Contents {
 
 /** A drawing as the NATIVE_FORMAT's text. */
 export function nativeDrawingText(part: Doc): string {
-  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents: withoutBooks(part.contents()), ...(part.kept.length ? { kept: part.kept } : {}) });
+  const { kept, ...contents } = withoutBooks(part.contents());
+  return JSON.stringify({ app: 'Chemweave', v: NATIVE_VERSION, style: part.style, background: part.background, contents, ...(kept ? { kept } : {}) });
 }
 
 /**
@@ -484,7 +489,7 @@ export function nativeDrawing(text: string): Doc | null {
     const j = JSON.parse(text) as { app?: unknown; v?: unknown; style?: unknown; background?: unknown; contents?: Record<string, unknown>; kept?: unknown };
     if (j?.app !== 'Chemweave' || !Number.isInteger(j.v) || (j.v as number) < 1 || (j.v as number) > NATIVE_VERSION) return null;
     if (!j.contents || typeof j.contents !== 'object') return null;
-    const sound = soundContents(j.contents);
+    const sound = soundContents({ ...j.contents, kept: j.kept });
     if (!sound) return null;
     const contents = withoutBooks(sound);
     type Obj = Record<string, unknown>;
@@ -493,9 +498,6 @@ export function nativeDrawing(text: string): Doc | null {
     if (j.style && typeof j.style === 'object' && !Array.isArray(j.style)) Object.assign(d.style, soundStyle(j.style as Obj, d.style as unknown as Obj));
     if (typeof j.background === 'string') d.background = j.background;
     d.restoreContents(contents);
-    // (the kept ChemDraw objects: text and names as text, anything else left out)
-    if (Array.isArray(j.kept)) d.kept = j.kept.filter((k): k is Doc['kept'][number] => !!k && typeof k === 'object' && typeof k.xml === 'string'
-      && !!k.refs && typeof k.refs === 'object' && !Array.isArray(k.refs) && Object.values(k.refs as object).every((v) => typeof v === 'string'));
     return markIfLastCopy(text, d);
   } catch {
     return null;
