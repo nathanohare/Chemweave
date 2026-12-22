@@ -22,7 +22,6 @@ export function chargeDigitAt(formula: string): number | undefined {
   if (charge < 2 || charge > 8 || count < 2 || digits[0] === '0') return undefined;
   const head = formula.slice(0, m.index + 1), at = formula.length - 2;
   const symbols: string[] = head.match(/[A-Z][a-z]?/g) ?? [];
-  const elements = symbols.map((s) => elementNumber(s));
   const last = /[A-Z][a-z]?$/.exec(head)?.[0];
   const z = last ? elementNumber(last) : undefined;
   if (last === head) return loneIon(z, count, charge, formula.endsWith('+')) ? at : undefined;

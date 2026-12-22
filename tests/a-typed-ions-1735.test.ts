@@ -67,7 +67,7 @@ describe('an ion typed with its charge straight after a count', () => {
     }
   });
 
-  it('has no hydrogens its label doesn\'t write: a dianion with its oxygens first, oxalates, nitrates, halides', () => {
+  it('has no hydrogens its label doesn\'t write', () => {
     // oxalate, adipate and maleate; the oxalato, nitrato, carbonato and thiosulfato complexes and trans-[PtCl2(NH3)4]2+ of
     // Greenwood and Earnshaw, ch. 25 to 30, and the cations PCl4+ and SCl3+ of ch. 12 and 15
     for (const [label, formula, charge] of [['O2CCO22-', 'C2O4', -2], ['O2C(CH2)4CO22-', 'C6H8O4', -2], ['O2CCH=CHCO22-', 'C4H2O4', -2],
