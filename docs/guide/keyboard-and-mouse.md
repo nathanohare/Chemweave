@@ -213,8 +213,8 @@ The keys that work during the show are listed under [Giving the show](slides.md#
 | Ctrl+1 | Format Cells |
 | Ctrl+Shift+` , Ctrl+Shift+1, Ctrl+Shift+5, Ctrl+Shift+6 | General, number, percent and scientific format |
 | Ctrl++ (or Ctrl+Shift+=), Ctrl+− | Insert cells, delete cells |
-| Ctrl+9, Ctrl+Shift+9 | Hide rows, unhide rows |
-| Ctrl+0, Ctrl+Shift+0 | Hide columns, unhide columns |
+| Ctrl+9, Ctrl+Shift+9 | Hide rows, show hidden rows |
+| Ctrl+0, Ctrl+Shift+0 | Hide columns, show hidden columns |
 | Shift+Alt+→, Shift+Alt+← | Group, ungroup rows or columns |
 | Ctrl+Shift+L | Filter |
 | Ctrl+F, Ctrl+H, Shift+F4 | Find, Replace, Find Next |

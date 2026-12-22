@@ -82,7 +82,9 @@ describe('superoxide', () => {
     expect(readSpecies('N₃⁻')!.graph.atoms.map((a) => a.z)).toEqual([7, 7, 7]);
   });
   it('an ion of several atoms with no known structure is not read as one atom with that charge', () => {
-    for (const text of ['Cl₂⁻', 'S₂⁻', 'F₂⁻']) expect(readSpecies(text), text).toBeNull();
+    for (const text of ['Cl₂⁻', 'F₂⁻']) expect(readSpecies(text), text).toBeNull();
+    // (S₂⁻, disulfide(•1−), has one: [S⁻]–[S•], IUPAC Red Book 2005, table IX)
+    expect(readSpecies('S₂⁻')?.graph.atoms).toHaveLength(2);
   });
 });
 

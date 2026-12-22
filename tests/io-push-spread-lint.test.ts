@@ -45,7 +45,6 @@ export const KNOWN: Record<string, number> = {
   'src/design/diagrams.ts': 4,
   'src/design/energy.ts': 8,
   'src/design/icons.ts': 1,
-  'src/design/ink-snap.ts': 1,
   'src/design/mo.ts': 5,
   'src/design/templates-diagrams.ts': 3,
   'src/design/torsion.ts': 10,
