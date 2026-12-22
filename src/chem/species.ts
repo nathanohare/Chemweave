@@ -7,6 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import { chargeDigitAt } from './typed-charge';
 import { figureHeld } from '../editor/frames';
 import { isHidden } from '../live/visible';
 import { atomCharge, MAX_CHARGE } from '../label-charge';
@@ -87,6 +88,9 @@ export function splitCharge(raw: string): { body: string; charge: number } | nul
   // (a bracket round the charge only with its closing one; brackets in the formula itself are its own: B(C6F5)4 −)
   m = /^(.*?\S)(\s+\^?|\^|\()(\d*[+-]+\d*)(\)?)$/.exec(t);
   if (m && (m[2] === '(') === (m[4] === ')')) { const q = chargeOf(m[3]); if (!Number.isNaN(q)) return { body: unbracket(m[1]), charge: q }; }
+  // SO42−, Hg22+, Fe(CN)63−: typed on the line, the last digit the charge
+  const at = chargeDigitAt(t);
+  if (at !== undefined) return { body: unbracket(t.slice(0, at)), charge: chargeOf(t.slice(at)) };
   // Fe3+, Cu2+: one element with its charge (not Br3−, tribromide, whose digit counts atoms)
   m = /^([A-Z][a-z]?)(\d+)([+-])$/.exec(t);
   if (m && elementNumber(m[1]) !== undefined && !SPECIES_BY_NAME.has(m[1] + m[2]) && !digitsCountAtoms(m[1], m[2] + m[3])) return { body: m[1], charge: (m[3] === '+' ? 1 : -1) * Number(m[2]) };
