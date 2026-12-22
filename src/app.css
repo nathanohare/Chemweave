@@ -6984,6 +6984,8 @@ body.header-wrap header > #tabs { order: 99; flex: 1 0 100%; height: 28px; }
 body.row-tight :is(header, .rb-tabs) > #btn-search > :is(span, kbd) { display: none; }
 body.row-tight :is(header, .rb-tabs) > #btn-search { padding: 0 6px; }
 body.row-tight .rb-tabs .cr-calc-name { display: none; }
+/* (the ribbon's tabs closer together, so an object's own tab, Shape Format, joins them without the ribbon growing a line; touch keeps its width) */
+html:not(.touch-ui) body.row-tight .rb-tabs > .rb-tablist > [role='tab'] { padding-inline: 8px; }
 body.row-tight #tabs.tabs-narrow .tab.active .tab-name { max-width: 64px; }
 /* (and the strip's ‹ › go: the ▾ lists every open file, and the strip still scrolls) */
 body.row-tight #tabs > :is(.tab-left, .tab-right) { display: none !important; }
