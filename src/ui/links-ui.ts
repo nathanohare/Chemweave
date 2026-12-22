@@ -11,7 +11,7 @@ import { onAnotherComputer } from '../io/network-place';
 import { SHOW_TOOLS, describeLink, doiOf, filePath, keyOfLink, linkKind, normalizeLink, slideOfLink, type LinkKind, type LinkPlace } from '../links';
 import { askOpen, shownPath } from './confirm';
 import { BLANK_START, INVISIBLE_START } from '../text/invisible';
-import { shownUrl, withoutPassword } from '../web-error';
+import { shownUrl, withoutPassword, withoutPasswords } from '../web-error';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -131,7 +131,7 @@ export async function followLink(given: string): Promise<void> {
       await openUrl(link);
     } catch (e) {
       // (the reason can name the address again)
-      host.flash(`Couldn't open ${shownUrl(link)}: ${String(e).split(link).join(shownUrl(link))}`);
+      host.flash(`Couldn't open ${shownUrl(link)}: ${withoutPasswords(String(e).split(link).join(shownUrl(link)))}`);
     }
   } else window.open(link, '_blank', 'noopener');
 }

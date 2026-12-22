@@ -357,7 +357,7 @@ export class SheetQueries {
     }
     this.host.flash('', 1);
     const text = decodeText(bytes).trimStart();
-    const name = shownUrl(url).replace(/\/+$/, '').replace(/^.*\//, '') || 'Web';
+    const name = shownUrl(url).replace(/\/+$/, '').replace(/^.*[/…]/, '') || 'Web';
     if (text.startsWith('{') || text.startsWith('[')) {
       try {
         const path = jsonPaths(JSON.parse(text))[0] ?? '';

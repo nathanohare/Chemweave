@@ -1,91 +1,97 @@
 // A web address taken apart as text: what of it may be shown in a message, and whether a redirect may
-// be followed with a key. Nothing here needs another crate, so its tests also run on their own
-// (rustc --test src/address.rs). The page has the same rules for what it shows: src/web-error.ts.
+// be followed with a key. The rule for a message: no part of a user name or password is ever shown, and
+// where it is in doubt what is one, nothing after the scheme is. The page reads addresses in the same
+// way (src/web-error.ts); the cases both are tested with are in tests/web-address-cases.txt. Nothing
+// here needs another crate, so its tests also run on their own (rustc --test src/address.rs).
 
-/// Whether a text can be a host with its port, if it names one: not empty, and nothing but digits
-/// after the colon (after the "]" of an IPv6 address).
-fn is_host(s: &str) -> bool {
-    let digits = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
-    if s.starts_with('[') {
-        return s.split_once(']').is_some_and(|(_, p)| p.is_empty() || p.strip_prefix(':').is_some_and(digits));
-    }
-    !s.is_empty() && s.split_once(':').is_none_or(|(h, p)| !h.is_empty() && digits(p))
+/// An address taken apart (the parts as they are in its text).
+struct Address<'a> {
+    /// Without its "://".
+    scheme: &'a str,
+    /// With its port.
+    host: &'a str,
+    /// The path, query and fragment.
+    after: &'a str,
+    /// The host is one, and what comes after it is no part of a password: a password typed with a
+    /// `/`, `?`, `#` or backslash in it (`jdoe:12/ab@host`) looks like a host with a path, but for the
+    /// `@` further on.
+    sure: bool,
 }
 
-/// Where an address's user name and password (if any) end and its host begins, where the host
-/// (with its port) ends, and where its path begins, as byte offsets into the text after "://". The
-/// host part ends at the first `/`, `?`, `#` or backslash; a user name and password end at the last
-/// `@` before it. When what follows can't be a host (`user:pa/ss@host`, and `user@mail:pa/ss@host`
-/// for a user name that is an email address), the password is taken to run to the last `@` of the
-/// address; when that leaves no host either, only what comes before a colon is kept.
-fn authority(rest: &str) -> (usize, usize, usize) {
-    // (extra slashes after "://" are passed over, as they are when the address is read)
-    let start = rest.len() - rest.trim_start_matches(['/', '\\']).len();
-    let stop = |from: usize| rest[from..].find(['/', '?', '#', '\\']).map_or(rest.len(), |i| from + i);
-    let end = stop(start);
-    let from = rest[start..end].rfind('@').map_or(start, |i| start + i + 1);
-    if is_host(&rest[from..end]) {
-        return (from, end, end);
-    }
-    let last = rest.rfind('@').map_or(start, |i| i + 1).max(start);
-    let to = stop(last);
-    if is_host(&rest[last..to]) {
-        return (last, to, to);
-    }
-    (last, rest[last..to].find(':').map_or(to, |i| last + i), rest.len())
+/// The schemes a browser reads an address after however many slashes follow, or none.
+const WEB: [&str; 8] = ["http", "https", "ws", "wss", "ftp", "ftps", "sftp", "sftps"];
+
+/// A host and its port, if it names one: a name of letters, digits, dots, hyphens and underscores,
+/// or an IPv6 address in brackets. None for a text that can't be a host.
+fn host_and_port(s: &str) -> Option<(&str, Option<u16>)> {
+    let split = if s.starts_with('[') { s.find(']').map(|i| i + 1)? } else { s.find(':').unwrap_or(s.len()) };
+    let (name, rest) = s.split_at(split);
+    let named = match name.strip_prefix('[') {
+        Some(ip) => ip.len() > 1 && ip.trim_end_matches(']').chars().all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.'),
+        None => !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')),
+    };
+    let port = match rest.strip_prefix(':') {
+        Some(p) if !p.is_empty() && p.len() <= 5 && p.chars().all(|c| c.is_ascii_digit()) => Some(p.parse().ok()?),
+        None if rest.is_empty() => None,
+        _ => return None,
+    };
+    named.then_some((name, port))
 }
 
-/// An address as said in a message: without its query, fragment or user name and password, which
-/// can hold a key (`?key=...`) that must not be shown or written to a log. Where a second `@` leaves
-/// in doubt where the password ends, only the host is said.
+/// Whether a host is no user name with the start of a password (`jdoe:12`): this computer, or a name
+/// with a dot in it and no port.
+fn plain_host(host: &str) -> bool {
+    host.split(':').next().is_some_and(|h| h.eq_ignore_ascii_case("localhost")) || (host.contains('.') && !host.contains(':'))
+}
+
+/// An address taken apart; None for a text that isn't one.
+fn read_address(url: &str) -> Option<Address<'_>> {
+    let (scheme, tail) = url.trim_start().split_once(':')?;
+    let named = scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+    let rest = tail.trim_start_matches(['/', '\\']);
+    let slashes = &tail[..tail.len() - rest.len()];
+    if !named || (slashes.len() < 2 && !WEB.iter().any(|w| w.eq_ignore_ascii_case(scheme))) {
+        return None;
+    }
+    // (a file's path, with no host before it)
+    if scheme.eq_ignore_ascii_case("file") && slashes == "///" {
+        return Some(Address { scheme, host: "", after: &tail[2..], sure: true });
+    }
+    let (place, after) = rest.split_at(rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len()));
+    let (user, host) = place.rsplit_once('@').map_or((false, place), |(_, h)| (true, h));
+    let sure = rest.is_empty() || (host_and_port(host).is_some() && (!after.contains('@') || (!user && plain_host(host))));
+    Some(Address { scheme, host, after, sure })
+}
+
+/// An address as said in a message: without its query, fragment or user name and password, which can
+/// hold a key (`?key=...`) that must not be shown or written to a log. Where it is in doubt what is
+/// part of a password, nothing after the scheme is said.
 pub(crate) fn shown_url(url: &str) -> String {
-    let Some(i) = url.find("://") else {
-        return url[..url.find(['?', '#']).unwrap_or(url.len())].to_string();
-    };
-    let rest = &url[i + 3..];
-    let (from, to, path) = authority(rest);
-    let (host, after) = (&rest[from..to], &rest[path..]);
-    let shown = &after[..after.find(['?', '#']).unwrap_or(after.len())];
-    let user = rest[..from].contains('@');
-    let name = host.split(':').next().unwrap_or(host);
-    let port = !host.ends_with(']') && host.contains(':') && !name.eq_ignore_ascii_case("localhost");
-    // ("jdoe:12/..." reads more like a user name and the start of a password than a host and its port)
-    let maybe_user = port && !host.starts_with('[') && !name.contains('.');
-    let doubt = ((user || port) && shown.contains('@')) || (maybe_user && after.contains('@'));
-    format!("{}{host}{}", &url[..i + 3], if doubt { "" } else { shown })
-}
-
-/// The host of an address (lower case, without its port), or None.
-fn host_of(url: &str) -> Option<String> {
-    let i = url.find("://")?;
-    let rest = &url[i + 3..];
-    let (from, to, _) = authority(rest);
-    let host = &rest[from..to];
-    let host = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
-    if host.is_empty() { None } else { Some(host.to_ascii_lowercase()) }
-}
-
-/// The port of an address: the one it names, else its scheme's (443 for https, 80 for http), or None.
-fn port_of(url: &str) -> Option<u16> {
-    let i = url.find("://")?;
-    let scheme = url[..i].to_ascii_lowercase();
-    let rest = &url[i + 3..];
-    let (from, to, _) = authority(rest);
-    let host = &rest[from..to];
-    // (after an IPv6 address's "]", else after the host's first ":"; nothing: the scheme's own)
-    let named = if host.starts_with('[') {
-        host.split_once(']').map_or("", |(_, p)| p).strip_prefix(':').unwrap_or("")
-    } else {
-        host.split_once(':').map_or("", |(_, p)| p)
-    };
-    if !named.is_empty() {
-        return named.parse().ok();
+    let cut = |s: &str| s[..s.find(['?', '#']).unwrap_or(s.len())].to_string();
+    if let Some(a) = read_address(url) {
+        return if a.sure { format!("{}://{}{}", a.scheme, a.host, cut(a.after)) } else { format!("{}://…", a.scheme) };
     }
-    match scheme.as_str() {
+    // (not an address, but "jdoe:password@host" typed without its https:// may be one; a file's path and an email address are not)
+    let b = url.as_bytes();
+    let path = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\');
+    let mail = url.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("mailto:"));
+    if !path && !mail && url.split_once(':').is_some_and(|(_, r)| r.contains('@')) {
+        return "…".to_string();
+    }
+    cut(url)
+}
+
+/// Where an address leads: its host (lower case) and its port, the one it names, else its scheme's
+/// (443 for https, 80 for http). None when it can't be told.
+fn leads_to(url: &str) -> Option<(String, u16)> {
+    let a = read_address(url)?;
+    let (name, port) = host_and_port(a.host)?;
+    let port = port.or(match a.scheme.to_ascii_lowercase().as_str() {
         "https" => Some(443),
         "http" => Some(80),
         _ => None,
-    }
+    })?;
+    Some((name.to_ascii_lowercase(), port))
 }
 
 /// Whether a redirect from one address to another may be followed when the request carries
@@ -95,54 +101,26 @@ pub(crate) fn may_follow_keyed(from: &str, to: &str) -> bool {
     let https = |u: &str| u.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
     https(from)
         && https(to)
-        && matches!((host_of(from), host_of(to)), (Some(a), Some(b)) if a == b)
-        && matches!((port_of(from), port_of(to)), (Some(a), Some(b)) if a == b)
+        && matches!((leads_to(from), leads_to(to)), (Some(a), Some(b)) if a == b)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The cases the page's shownUrl is tested with too (tests/shell-1556.test.ts).
+    const CASES: &str = include_str!("../../tests/web-address-cases.txt");
+
     #[test]
-    fn a_message_never_shows_a_key_in_the_address() {
-        assert_eq!(shown_url("https://api.zotero.org/users/1/items?format=json&key=SECRET"), "https://api.zotero.org/users/1/items");
-        assert_eq!(shown_url("https://example.org/a#key=SECRET"), "https://example.org/a");
-        assert_eq!(shown_url("https://jdoe:SECRET@example.org/data.csv"), "https://example.org/data.csv");
-        assert_eq!(shown_url("https://example.org/a@b"), "https://example.org/a@b");
-        // a password with ? or / in it (not allowed there unencoded, but typed so): none of it shows
-        assert_eq!(shown_url("https://jdoe:pa?ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:pa/ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:pa#ss@example.org/x"), "https://example.org/x");
-        assert!(!shown_url("https://jdoe:pa?ss").contains("pa"));
-        // a user name that is an email address, with such a password
-        assert_eq!(shown_url("https://jdoe@example.com:pa/ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe@example.com:pa?ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe@example.com:pa\\ss@example.org:8080/x"), "https://example.org:8080/x");
-        assert_eq!(shown_url("https://jdoe@example.com:SECRET@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:SECRET@/pa@example.org/x"), "https://example.org/x");
-        // no host after the password at all: none of the password shows
-        assert_eq!(shown_url("https://jdoe@example.com:pa/ss"), "https://example.com");
-        assert_eq!(shown_url("https://jdoe@example.com:pa/ss@"), "https://");
-        assert_eq!(shown_url("https://[::1]:pa/ss@example.org/x"), "https://example.org/x");
-        // a second @ further on: the path could be the rest of a password, so it is left out
-        assert_eq!(shown_url("https://jdoe@example.com:12/ss@example.org/x"), "https://example.com:12");
-        assert_eq!(shown_url("https://jdoe:12/ss@example.org/x"), "https://jdoe:12");
-        assert_eq!(shown_url("https://jdoe:12/s?s@example.org/x"), "https://jdoe:12");
-        // a password that starts with / or ?, and one with digits before its #
-        assert_eq!(shown_url("https://jdoe:/ss#@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:?ss@example.org/x"), "https://example.org/x");
-        assert_eq!(shown_url("https://jdoe:12#ss@example.org/x"), "https://jdoe:12");
-        // an @ in the query is no password, and this computer's own name with a port is a host
-        assert_eq!(shown_url("https://jdoe:SECRET@example.org/x?mail=a@b"), "https://example.org/x");
-        assert_eq!(shown_url("http://localhost:8000/data/@a.csv"), "http://localhost:8000/data/@a.csv");
-        // slashes too many after the scheme are passed over
-        assert_eq!(shown_url("https:///jdoe:SECRET@example.org/x"), "https://example.org/x");
-        // an address cut short, or with letters of more than one byte, is still read
-        assert_eq!(shown_url("https://"), "https://");
-        assert_eq!(shown_url("https://jdoe@example.com:pä/ß@exämple.org/é"), "https://exämple.org/é");
-        // a port, and an IPv6 address with one, are not taken for a password
-        assert_eq!(shown_url("http://localhost:8080/a?key=SECRET"), "http://localhost:8080/a");
-        assert_eq!(shown_url("http://[::1]:8080/a"), "http://[::1]:8080/a");
+    fn a_message_never_shows_a_key_or_a_password_in_the_address() {
+        let mut n = 0;
+        for line in CASES.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let (url, shown) = line.split_once(" => ").unwrap();
+            assert_eq!(shown_url(url), shown, "{url}");
+            assert!(!shown.contains("SEC") && !shown.contains("RET"), "{line}");
+            n += 1;
+        }
+        assert!(n > 50);
     }
 
     #[test]

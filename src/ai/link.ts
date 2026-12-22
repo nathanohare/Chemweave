@@ -10,7 +10,7 @@
 // if the person asks for it to be remembered.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { shownUrl } from '../web-error';
+import { shownUrl, webHost } from '../web-error';
 
 export type AiProvider = 'none' | 'anthropic' | 'openai' | 'gemini' | 'compatible';
 
@@ -113,11 +113,7 @@ export function localOnlyBlock(p: AiPrefs): string | null {
   if (!p.localOnly || p.provider === 'none') return null;
   const base = aiBase(p);
   return isLocalAddress(base) ? null
-    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
-}
-
-function safeHost(url: string): string {
-  try { return new URL(url).host; } catch { return ''; }
+    : `Local only is on, so nothing is sent to ${webHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
 }
 
 /** A request to the service, before the key is added: the path after the base, and the body. */

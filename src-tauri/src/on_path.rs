@@ -5,43 +5,53 @@
 
 use std::path::{Path, PathBuf};
 
+/// The endings of a program itself on Windows.
+const PROGRAMS: [&str; 2] = [".com", ".exe"];
+
 /// The endings a program's name may have on Windows, in the order PATHEXT gives them, of those that
 /// are programs themselves (.com and .exe: a script such as .bat runs in another program, which could
 /// be stopped without stopping what it started). Both, when PATHEXT is not set or names neither.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn endings(pathext: Option<&str>) -> Vec<String> {
-    let known = [".com", ".exe"];
     let mut out: Vec<String> = Vec::new();
     for e in pathext.unwrap_or("").split(';').map(|e| e.trim().to_ascii_lowercase()) {
-        if known.contains(&e.as_str()) && !out.contains(&e) {
+        if PROGRAMS.contains(&e.as_str()) && !out.contains(&e) {
             out.push(e);
         }
     }
-    if out.is_empty() { known.map(String::from).to_vec() } else { out }
+    if out.is_empty() { PROGRAMS.map(String::from).to_vec() } else { out }
 }
 
-/// Whether a file is there that can be started.
+/// Whether a file is there that the person running the app can start (on Unix the system says: a file
+/// can be someone else's own).
 fn can_start(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+        use std::os::unix::ffi::OsStrExt;
+        // (declared here, as the C library is there without another crate)
+        extern "C" {
+            fn access(path: *const std::ffi::c_char, mode: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        const X_OK: std::ffi::c_int = 1;
+        std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|p| unsafe { access(p.as_ptr(), X_OK) } == 0)
     }
     #[cfg(not(unix))]
-    meta.is_file()
+    true
 }
 
 /// The first program called `name` in these folders, as a full path. A folder that is empty or
 /// relative is left out: it would mean whatever folder the app happens to be in. `endings` are those
-/// tried after a name that has none of them (Windows); with none given, the name is taken as it is.
+/// tried after a name that has no program's ending (Windows); with none given, the name is taken as it is.
 fn find_in(name: &str, folders: impl IntoIterator<Item = PathBuf>, endings: &[String]) -> Option<PathBuf> {
     // (only ever a bare name: no folder, drive or stream in it)
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':']) {
         return None;
     }
     let lower = name.to_ascii_lowercase();
-    let names: Vec<String> = if endings.is_empty() || endings.iter().any(|e| lower.ends_with(e.as_str())) {
+    let names: Vec<String> = if endings.is_empty() || PROGRAMS.iter().any(|e| lower.ends_with(e)) {
         vec![name.to_string()]
     } else {
         endings.iter().map(|e| format!("{name}{e}")).collect()
@@ -138,7 +148,9 @@ mod tests {
         let both = ends(&[".com", ".exe"]);
         assert_eq!(find_in("xtb", [a.clone(), b.clone()], &both), Some(exe.clone()));
         // a name that has its ending is taken as it is
-        assert_eq!(find_in("xtb.exe", [a.clone(), b.clone()], &both), Some(exe));
+        assert_eq!(find_in("xtb.exe", [a.clone(), b.clone()], &both), Some(exe.clone()));
+        // (also when PATHEXT leaves that ending out)
+        assert_eq!(find_in("xtb.exe", [a.clone(), b.clone()], &ends(&[".com"])), Some(exe.clone()));
         let com = program(&b, "xtb.com");
         assert_eq!(find_in("xtb", [a, b], &both), Some(com));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -163,6 +175,23 @@ mod tests {
         std::fs::set_permissions(&no, std::fs::Permissions::from_mode(0o644)).unwrap();
         let yes = program(&b, "xtb");
         assert_eq!(find_in("xtb", [a, b], &[]), Some(yes));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_only_others_can_start_is_passed_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("others");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let no = program(&a, "xtb");
+        std::fs::set_permissions(&no, std::fs::Permissions::from_mode(0o011)).unwrap();
+        let yes = program(&b, "xtb");
+        // (the system's administrator can start it all the same: nothing to see then)
+        let refused = std::process::Command::new(&no).status().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        if refused {
+            assert_eq!(find_in("xtb", [a, b], &[]), Some(yes));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
