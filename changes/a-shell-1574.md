@@ -5,7 +5,7 @@ Fixed: Toolboxes: a toolbox that opens in free space, such as Diagrams or Tables
 Fixed: Settings: typing in Find a setting stays in that box while pages open below it; Enter goes to the page, unless you choose Keep Editing on the page you were on.
 Fixed: Settings: a page opens at its top instead of scrolled down to its first text box.
 Fixed: Toolboxes: a toolbox that came out only for what was selected no longer stays open the next time Chemweave starts.
-Fixed: Knowledge Base: Esc closes the window after you pick a table in its list.
+Fixed: Knowledge Base: Esc closes the window after you choose a table in its list.
 Fixed: Windows: of the windows that stay open beside your work, such as Periodic Table, Knowledge Base and User Guide, the one opened or clicked last is in front.
 Fixed: Side Panel: the Label, Metal Ion and Splitting Label boxes look like the other boxes of the Style panel.
 Fixed: Dialogs: Auto in Newman Projection, the search hint of the catalytic cycles and the labels and values such as 123.45 in Lab Calculator's Amounts are no longer cut off.
