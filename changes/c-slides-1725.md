@@ -5,7 +5,7 @@ Fixed: Slides: Compare no longer says that a centered title moved when it only h
 Fixed: Slides: Compare lists a text box or title made wider or narrower.
 Fixed: Slides: a canvas slide saved for PowerPoint or PDF shows a Color Change on a shape filled with a picture at its later keyframes.
 Fixed: Slides: a canvas slide saved for PowerPoint or PDF no longer gives a shape without an outline one after a Color Change.
-Fixed: Slides: a title or text box is measured at the slide master's text size when the program checks what it overlaps.
+Fixed: Slides: a title or text box is measured at the slide master's text size when Chemweave checks what it overlaps.
 Fixed: Slides: Check Accessibility reads the text of each table cell against what is behind that cell, not behind the middle of the table.
 Fixed: Slides: Check Accessibility counts the shapes a template keeps on a canvas slide as behind the text, at every keyframe.
 Fixed: Canvas: Enlarge Text in Check Figure for Journal makes small text in tables bigger too.

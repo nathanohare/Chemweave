@@ -584,11 +584,12 @@ function lookChanges(a: Looked[], b: Looked[]): number {
   for (const [key, xs] of mine) {
     const ys = others.get(key) ?? [];
     // (several at one place: the one that looks the same first)
-    const taken = new Set<Looked>(), moved: Looked[] = [];
+    const taken = new Set<Looked>();
+    let moved: Looked[] = [];
     const here = (x: Looked) => ys.filter((y) => !taken.has(y) && Math.hypot(x.x - y.x, x.y - y.y) <= 2);
     const later: Looked[] = [];
     // (hundreds alike: taken as they come, rather than every one measured against every other)
-    if (xs.length * ys.length > 250_000) moved.push(...xs);
+    if (xs.length * ys.length > 250_000) moved = xs;
     else {
       for (const x of xs) { const y = here(x).find((t) => t.look === x.look); if (y) taken.add(y); else later.push(x); }
       for (const x of later) { const y = here(x)[0]; if (y) { taken.add(y); n++; } else moved.push(x); }
