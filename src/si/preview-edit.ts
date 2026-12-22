@@ -340,22 +340,32 @@ function withoutLines(all: { plain: string; at: number[] }, lines: readonly Stor
  * before a figure and typing at the start of the one after it come out as the same text otherwise.
  */
 const PARA_END = '\uffff';
-const unmarked = (s: string): string => s.split(PARA_END).join('\n');
-/** Printed text with the mark's own character, which a paste can hold, read as the replacement character (as long, so places stay). */
-const noMarks = (s: string): string => s.split(PARA_END).join('\ufffd');
+/**
+ * Words the program writes between two of a source's spans in one paragraph (a mention's or citation's
+ * label), in printedOf's `marked`. The words themselves aren't in the printed text, so what is typed just
+ * before a label and what is typed just after it come out as the same text otherwise.
+ */
+const LABEL = '\ufffe';
+const unlabelled = (s: string): string => s.split(LABEL).join('');
+const unmarked = (s: string): string => unlabelled(s).split(PARA_END).join('\n');
+/** Printed text with the marks' own characters, which a paste can hold, read as the replacement character (as long, so places stay). */
+const noMarks = (s: string): string => s.replace(/[\ufffe\uffff]/g, '\ufffd');
 
 /**
  * The printed text of a source: its spans' text in order, a paragraph's end between spans of different
- * paragraphs. `marked`: the same with those ends marked, for applyPrintedChange.
+ * paragraphs. `marked`: the same with those ends, and the labels between spans, marked, for applyPrintedChange.
  */
 export function printedOf(text: string, spans: readonly SourceSpan[], src: string): { printed: string; marked: string; at: (docPos: number) => number } {
   const mine = spans.filter((s) => s.src === src).sort((a, b) => a.start - b.start);
-  let marked = '';
+  let marked = '', length = 0;
   const starts: { doc: number; at: number; end: number }[] = [];
   mine.forEach((s, i) => {
-    if (i) marked += text.slice(mine[i - 1].end, s.start).includes('\n') ? PARA_END : '';
-    starts.push({ doc: s.start, at: marked.length, end: s.end });
+    const between = i ? text.slice(mine[i - 1].end, s.start) : '';
+    if (between.includes('\n')) { marked += PARA_END; length++; }
+    if (between && !between.endsWith('\n')) marked += LABEL;
+    starts.push({ doc: s.start, at: length, end: s.end });
     marked += noMarks(text.slice(s.start, s.end));
+    length += s.end - s.start;
   });
   const at = (docPos: number): number => {
     let best = starts[0];
@@ -368,9 +378,10 @@ export function printedOf(text: string, spans: readonly SourceSpan[], src: strin
 /**
  * The stored value after the printed text [pa, pb) of a field (whose stored value is `raw` and
  * printed text is `printed`) is replaced with `typed`; null when the change is to characters the
- * program added (they aren't in the stored value).
+ * program added (they aren't in the stored value). `afterLabel`: typing at a place just after a mention's
+ * or citation's label, whose link in the stored text it goes after.
  */
-export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup): string | null {
+export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup, afterLabel = false): string | null {
   const { map, gaveUp } = lineUpStored(raw, printed, markup);
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
@@ -405,6 +416,8 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
       paraStart = 0;
       ra = next >= 0 ? next : raw.length;
     }
+    const linkEnd = afterLabel && markup && markup !== 'name' ? afterLinks(raw, i >= 0 ? map[i] + 1 : 0, next) : -1;
+    if (linkEnd >= 0) { ra = linkEnd; paraStart = -1; }
   }
   let rb = pb > pa ? map[pb - 1] + 1 : ra;
   if (markup === 'name') return nameEdit(raw, ra, rb, typed);
@@ -530,6 +543,28 @@ function insideLink(raw: string, ra: number, rb: number): boolean {
     if ((a < ra && ra < b) || (a < rb && rb < b)) return true;
   }
   return false;
+}
+
+/**
+ * Where text typed after the last mention or citation of the stored text [from, to) goes (`to` -1: up to the
+ * end of its line): after the link, and after the superscript or subscript, or the bold, italics or underline
+ * of the link alone, that ends with it; -1 with no link there.
+ */
+function afterLinks(raw: string, from: number, to: number): number {
+  const lineEnd = raw.indexOf('\n', from);
+  const most = to >= 0 ? to : lineEnd < 0 ? raw.length : lineEnd;
+  let start = -1, end = -1;
+  for (const m of raw.slice(from, most).matchAll(LINKS)) if (!escapedAt(raw, from + m.index)) { start = from + m.index; end = start + m[0].length; }
+  if (end < 0) return -1;
+  const toks = markerTokens(raw);
+  let k = toks.findIndex((t) => t.start === end), b = toks.findIndex((t) => t.end === start);
+  for (; k >= 0 && k < toks.length && toks[k].start === end && toks[k].end <= most; k++) {
+    const alone = b >= 0 && toks[b].end === start && toks[b].kind === toks[k].kind;
+    if (raw[end] !== '}' && !(alone && toks[k].kind !== 'other')) break;
+    end = toks[k].end;
+    if (alone) start = toks[b--].start;
+  }
+  return end;
 }
 
 /** A bold, italic or underline marker (each turns its look on or off), or another (a superscript's, a link), of stored markup: where it is. */
@@ -714,6 +749,21 @@ export function printedHunks(before: string, now: string): { pa: number; pb: num
   return out;
 }
 
+/**
+ * printedHunks of two of printedOf's `marked` texts, with their places in the text without the labels. The
+ * text on each side of a label is compared on its own, so a change beside a label is on the side it was made.
+ */
+function markedHunks(before: string, now: string): { pa: number; pb: number; typed: string; afterLabel?: boolean }[] {
+  const was = before.split(LABEL), is = now.split(LABEL);
+  if (was.length !== is.length) return printedHunks(unlabelled(before), unlabelled(now));
+  let at = 0;
+  return was.flatMap((w, k) => {
+    const from = at;
+    at += w.length;
+    return w === is[k] ? [] : printedHunks(w, is[k]).map((h) => ({ pa: from + h.pa, pb: from + h.pb, typed: h.typed, afterLabel: k > 0 && h.pa === 0 }));
+  });
+}
+
 /** More changes than this in one write are taken as one rewrite of the field. */
 const MAX_HUNKS = 40;
 
@@ -746,9 +796,10 @@ function deletionOf(before: string, now: string, took: TakenOut): { pa: number; 
  * program writes). `took`: what was deleted, when the change is that alone; of two paragraphs that read
  * the same, the texts don't say which.
  */
-export function applyPrintedChange(raw: string, before: string, now: string, markup: Markup, took?: TakenOut | null): string | null {
+export function applyPrintedChange(raw: string, markedBefore: string, markedNow: string, markup: Markup, took?: TakenOut | null): string | null {
+  const before = unlabelled(markedBefore), now = unlabelled(markedNow);
   const known = took ? deletionOf(before, now, took) : null;
-  let hunks = known ? [known] : printedHunks(before, now);
+  let hunks: ReturnType<typeof markedHunks> = known ? [known] : markedHunks(markedBefore, markedNow);
   // (many changes, as a field retyped, aren't separate edits but one rewrite: one change, as before)
   if (hunks.length > MAX_HUNKS) {
     let pre = 0;
@@ -776,7 +827,7 @@ export function applyPrintedChange(raw: string, before: string, now: string, mar
       while (pa - k > least && before[pa - k - 1] === before[pb - k - 1] && !wasEnd(pa - k - 1)) k++;
       if (wasEnd(pa - k - 1) && wasEnd(pb - k - 1)) { pa -= k; pb -= k; }
     }
-    const next = applyToRaw(out, printed, pa, pb, typed, markup);
+    const next = applyToRaw(out, printed, pa, pb, typed, markup, h.afterLabel);
     if (next === null) return null;
     out = next;
     printed = printed.slice(0, pa) + typed + printed.slice(pb);
