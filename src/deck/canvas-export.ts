@@ -8,8 +8,7 @@
 // the first one the whole canvas, every one which canvas and keyframe it is and a print of what it
 // held, so slides changed in PowerPoint since can be told apart (Reader: collapseCanvases).
 
-import { Doc, type Contents, type TableData, type TextRun } from '../model';
-import { scaleTableGeometry } from '../table';
+import { Doc, putInBox, type Contents } from '../model';
 import { plainText } from '../richtext';
 import { charOfNumber } from '../text/char-number';
 import type { Selection } from '../editor/editor';
@@ -17,13 +16,15 @@ import { moveUnit, units, type Unit } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
 import { scaleOwnWidths } from '../style';
-import { scalePara, scaleSpacing } from '../io/fit-drawing';
+import { scaleFigure } from '../design/figure-scale';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
   buildSteps, keepsShowing, mainAnims, moved, partOf, partStates, scalePath, slideParts,
   type Anim, type Part, type PartState, type Transition,
 } from './animation';
+import { drawHeld, heldAfter, playedFirst, type Held } from './held-emphasis';
+import { scaleArrow, scaleCaption, scaleShape } from './scale-drawing';
 import { compoundId, isCamera, keyRect, timedCamera, viewBetween, type CanvasData } from './canvas';
 
 export { compoundId };
@@ -81,14 +82,15 @@ const intersects = (a: Rect, b: Rect) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <=
  * at that keyframe), without what lies wholly outside the window `view`, moved and scaled so the
  * window fills a slide of `size` (structures, arrows, shapes and text alike). Parts in `keep` (those a
  * motion path at this keyframe moves) stay though they lie outside the window: the path brings them in.
+ * `held`: what emphasis played at earlier keyframes has left things looking like.
  */
-export function keyframeDoc(src: Doc, view: Rect, size: SlideSize, drop: Part[] = [], shifts: Shift[] = [], keep: Part[] = []): Doc {
+export function keyframeDoc(src: Doc, view: Rect, size: SlideSize, drop: Part[] = [], shifts: Shift[] = [], keep: Part[] = [], held: Held[] = []): Doc {
   const d = new Doc();
   d.style = { ...src.style };
   d.textStyles = src.textStyles;
   d.background = src.background;
   d.restoreContents(src.contents());
-  d.bulk(() => cutToView(d, view, size, drop, shifts, keep));
+  d.bulk(() => cutToView(d, view, size, drop, shifts, keep, held));
   return d;
 }
 
@@ -115,7 +117,7 @@ export function shiftsAt(parts: Part[], segs: Anim[][], j: number, size: SlideSi
 }
 
 /** keyframeDoc's changes, inside one bulk change of the copy. */
-function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Shift[], keep: Part[] = []): void {
+function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Shift[], keep: Part[], held: Held[]): void {
   // parts not showing at this keyframe: highlights come off their structures, the rest goes
   for (const p of drop) {
     if (p.kind === 'highlight') {
@@ -130,6 +132,8 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
     for (const id of p.sel.captions) if (d.captions.has(id)) d.removeCaption(id);
     for (const id of p.sel.atoms) if (d.atoms.has(id)) d.removeAtom(id);
   }
+  // parts grown, turned, recolored or faded before this keyframe: as they were left (each about its own middle, then moved)
+  drawHeld(d, held);
   // parts moved along motion paths before this keyframe: where the paths left them
   for (const { part, dx, dy } of shifts) {
     const only = (ids: Set<number>, has: (id: number) => boolean) => [...ids].filter(has);
@@ -151,13 +155,18 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
     for (const id of u.atoms) if (d.atoms.has(id)) d.removeAtom(id);
   }
   // the window to the slide: moved, and scaled about its corner
-  const k = size.w / Math.max(1e-6, view.x2 - view.x1);
-  const at = (x: number, y: number) => ({ x: (x - view.x1) * k, y: (y - view.y1) * k });
+  scaleToSlide(d, size.w / Math.max(1e-6, view.x2 - view.x1), { x: view.x1, y: view.y1 });
+}
+
+/** A drawing scaled by k about `from`, which goes to the slide's corner: its style, text and all its sizes. Inside a change. */
+function scaleToSlide(d: Doc, k: number, from: { x: number; y: number }): void {
+  const at = (x: number, y: number) => ({ x: (x - from.x) * k, y: (y - from.y) * k });
   const scaled = Math.abs(k - 1) > 1e-9;
   // text in shapes without a size of its own is set in the master's body size (else the caption size)
   const shapeText = d.textStyles?.body?.size ?? d.style.captionSize;
+  const was = d.style;
   if (scaled) {
-    const s = d.style;
+    const s = was;
     d.style = { ...s, bondLength: s.bondLength * k, lineWidth: s.lineWidth * k, boldWidth: s.boldWidth * k, marginWidth: s.marginWidth * k, hashSpacing: s.hashSpacing * k, labelSize: s.labelSize * k, captionSize: s.captionSize * k };
   }
   // (a structure's own widths, read from a file or set by hand, go with the window as the style's do)
@@ -171,56 +180,31 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[], shifts: Sh
   }
   if (scaled) for (const b of [...d.bonds.values()]) { const own = scaleOwnWidths(b, k); if (Object.keys(own).length) d.updateBond(b.id, own); }
   for (const c of [...d.captions.values()]) {
-    const base = c.ph ? d.textStyles?.[c.ph]?.size : undefined;
-    d.updateCaption(c.id, {
-      ...at(c.x, c.y),
-      ...(scaled ? {
-        ...(c.wrap !== undefined ? { wrap: c.wrap * k } : {}), ...(c.boxH !== undefined ? { boxH: c.boxH * k } : {}), ...(c.width !== undefined ? { width: c.width * k } : {}),
-        // text as big as the window shows it (text without a size of its own follows the style's)
-        runs: c.runs.map((r) => ({ ...r, ...(r.size !== undefined ? { size: r.size * k } : base !== undefined ? { size: base * k } : {}), ...scaleSpacing(r, k) })),
-        // (its spacing, indents and tab stops, and the room between its columns, too)
-        ...(c.paras ? { paras: c.paras.map((p) => scalePara(p, k)) } : {}), ...(c.colGap !== undefined ? { colGap: c.colGap * k } : {}),
-      } : {}),
-    });
+    // text as big as the window shows it, with its line and paragraph spacing (text without a size of its own follows the style's)
+    d.updateCaption(c.id, { ...at(c.x, c.y), ...(scaled ? scaleCaption(c, k, c.ph ? d.textStyles?.[c.ph]?.size : undefined) : {}) });
   }
   for (const r of [...d.arrows.values()]) {
-    d.updateArrow(r.id, {
-      tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y),
-      ...(scaled ? {
-        headLength: r.headLength * k, headWidth: r.headWidth * k, ...(r.lineWidth !== undefined ? { lineWidth: r.lineWidth * k } : {}),
-        // (the gap between a retrosynthetic arrow's shafts, a bold shaft and a dashed one's dashes go with the window too)
-        ...(r.shaftSpacing !== undefined ? { shaftSpacing: r.shaftSpacing * k } : {}), ...(r.boldWidth !== undefined ? { boldWidth: r.boldWidth * k } : {}), ...(r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing * k } : {}),
-      } : {}),
-    });
+    d.updateArrow(r.id, { tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y), ...(scaled ? scaleArrow(r, k) : {}) });
   }
+  // (a structure an energy diagram drew for a species, kept as it is on the diagram)
+  const drawn = (c: Contents): Contents => {
+    const t = new Doc();
+    t.style = { ...was };
+    t.textStyles = d.textStyles;
+    t.restoreContents(c);
+    t.bulk(() => scaleToSlide(t, k, { x: 0, y: 0 }));
+    return t.contents();
+  };
   for (const s of [...d.shapes.values()]) {
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
     d.updateShape(s.id, {
       x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
       ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
-      ...(scaled && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
-      ...(scaled && s.text ? { text: { ...s.text, runs: s.text.runs.map((r) => ({ ...r, size: (r.size ?? shapeText) * k, ...scaleSpacing(r, k) })), ...(s.text.paras ? { paras: s.text.paras.map((p) => scalePara(p, k)) } : {}) } } : {}),
-      // (a rounded corner and a shadow as big as the window shows them)
-      ...(scaled && s.radius !== undefined ? { radius: s.radius * k } : {}),
-      ...(scaled && s.shadowSize !== undefined ? { shadowSize: s.shadowSize * k } : {}),
-      ...(scaled && s.shadowBlur !== undefined ? { shadowBlur: s.shadowBlur * k } : {}),
-      ...(scaled && s.repeatLook?.size !== undefined ? { repeatLook: { ...s.repeatLook, size: s.repeatLook.size * k } } : {}),
-      ...(scaled && s.table ? { table: scaleTable(s.table, k) } : {}),
+      ...(scaled ? scaleShape(s, k, shapeText) : {}),
+      // (the sizes a diagram, plate or chart is drawn again from)
+      ...(scaled ? scaleFigure(s, k, drawn, true) : {}),
     });
   }
-}
-
-/** A table as big as the window shows it, by k: its columns, lines and the size of its text. */
-function scaleTable(t: TableData, k: number): TableData {
-  const runs = (rs: TextRun[]): TextRun[] => rs.map((r) => ({ ...r, ...(r.size !== undefined ? { size: r.size * k } : {}), ...scaleSpacing(r, k) }));
-  const g = scaleTableGeometry(t, k);
-  return {
-    ...g,
-    rows: g.rows.map((row) => row.map((c) => ({ ...c, runs: runs(c.runs), ...(c.paras ? { paras: c.paras.map((p) => scalePara(p, k)) } : {}) }))),
-    ...(t.size !== undefined ? { size: t.size * k } : {}),
-    ...(t.title ? { title: runs(t.title) } : {}),
-    ...(t.notes ? { notes: runs(t.notes) } : {}),
-  };
 }
 
 /** A stop of the show on a canvas slide: at keyframe `key`, got to by `move` (none for the first), playing `anims` there. */
@@ -261,9 +245,10 @@ const statesMemo = new WeakMap<Anim[][], { parts: Part[]; by: Map<number, Map<Pa
 
 /**
  * The parts not to put on keyframe j's slide: those not showing when the show gets there that
- * its own animations don't bring in (those not in yet, and those gone).
+ * its own animations don't bring in (those not in yet, and those gone). `between`: on the way
+ * there (a fly-over's slide), where nothing plays, so what its animations bring in isn't in yet.
  */
-export function hiddenAt(parts: Part[], segs: Anim[][], j: number): Part[] {
+export function hiddenAt(parts: Part[], segs: Anim[][], j: number, between = false): Part[] {
   // each animation's part, found once (finding it scans the parts) and kept for the next keyframe
   let owners = ownerMemo.get(parts);
   if (!owners) ownerMemo.set(parts, (owners = new Map()));
@@ -273,7 +258,7 @@ export function hiddenAt(parts: Part[], segs: Anim[][], j: number): Part[] {
   };
   const before = segs.slice(0, j).flat();
   const played = new Set(before.map(ownerOf).filter((p): p is Part => !!p));
-  const mine = new Set(segs[j].map(ownerOf).filter((p): p is Part => !!p));
+  const mine = new Set((between ? [] : segs[j]).map(ownerOf).filter((p): p is Part => !!p));
   let kept = statesMemo.get(segs);
   if (kept?.parts !== parts) statesMemo.set(segs, (kept = { parts, by: new Map() }));
   let states = kept.by.get(j);
@@ -296,13 +281,13 @@ export function hiddenAt(parts: Part[], segs: Anim[][], j: number): Part[] {
 }
 
 /** A keyframe's slide: its layout (Title Only when it has a title) and its drawing, with the title in the title's place. */
-function keyframeSlide(src: Doc, view: Rect, title: string | undefined, master: Master, size: SlideSize, drop: Part[], shifts: Shift[] = [], keep: Part[] = []): { layout: LayoutId; doc: Doc } {
-  const doc = keyframeDoc(src, view, size, drop, shifts, keep);
+function keyframeSlide(src: Doc, view: Rect, title: string | undefined, master: Master, size: SlideSize, drop: Part[], shifts: Shift[] = [], keep: Part[] = [], held: Held[] = []): { layout: LayoutId; doc: Doc } {
+  const doc = keyframeDoc(src, view, size, drop, shifts, keep, held);
   if (!title || !hasLayout(master, 'title-only')) return { layout: 'blank', doc };
   const styles = textStyles(master, 'title-only');
   doc.textStyles = styles;
   const f = layoutFrames('title-only', size, master).find((x) => x.ph === 'title');
-  if (f) doc.bulk(() => doc.addCaption({ ...frameFields(f, styles), runs: [{ text: title }] }));
+  if (f) doc.bulk(() => doc.addCaption(putInBox({ ...frameFields(f, styles), runs: [{ text: title }] }, styles.title, styles.title.size ?? 18)));
   return { layout: 'title-only', doc };
 }
 
@@ -336,8 +321,8 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
   const out: S[] = [];
   const at: number[] = [];
   const { advanceAfter: _, ...enter } = s.transition ?? { kind: 'none' as const, dur: 0 };
-  const base = (view: Rect, drop: Part[], title: string | undefined, shifts: Shift[], keep: Part[] = []): Pick<SplitSlide, 'layout' | 'doc' | 'background'> => ({
-    ...keyframeSlide(s.doc, view, title, master, size, drop, shifts, keep),
+  const base = (view: Rect, drop: Part[], title: string | undefined, shifts: Shift[], held: Held[], keep: Part[] = []): Pick<SplitSlide, 'layout' | 'doc' | 'background'> => ({
+    ...keyframeSlide(s.doc, view, title, master, size, drop, shifts, keep, held),
     background: keyBackground(s, c, view, master, size),
   });
   stops.forEach((stop, j) => {
@@ -345,6 +330,9 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     const drop = hiddenAt(parts, segs, j);
     // (where the motion paths played so far have left things: the fly-over's slide shows the same)
     const shifts = shiftsAt(parts, segs, j, size);
+    // (and the emphasis played so far: drawn, or played as the slide comes in where a drawing can't show it)
+    const held = heldAfter(parts, segs.slice(0, j).flat(), size);
+    const first = playedFirst(s.doc, parts, held, segs[j]);
     // (what this stop's own motion paths move: kept on its slide though it lies off it, so the path can bring it in)
     const moving = segs[j].filter((a) => a.effect === 'path').map((a) => partOf(parts, a.target)).filter((p): p is Part => !!p);
     const move = stop.move;
@@ -357,9 +345,10 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     // a fly-over: through a zoomed-out slide that moves on by itself
     if (move && prev && move.move === 'fly') {
       const view = viewBetween(prev, k, 0.5, 'fly', size);
+      const way = playedFirst(s.doc, parts, held, []);
       out.push({
-        ...s, id: undefined, notes: '', notesKept: undefined, anims: [], comments: undefined, canvas: undefined,
-        ...base(view, hiddenAt(parts, segs, j - 1), prev.title === k.title ? k.title : undefined, shifts),
+        ...s, id: undefined, notes: '', notesKept: undefined, anims: way.anims, comments: undefined, canvas: undefined,
+        ...base(view, hiddenAt(parts, segs, j, true), prev.title === k.title ? k.title : undefined, shifts, way.held),
         transition: { kind: 'morph', dur: Math.max(0.1, move.dur / 2), advanceAfter: AT_ONCE },
         part: { uid, index: 0, count: 0, via: true },
       });
@@ -372,11 +361,11 @@ export function splitCanvas<S extends SplitSlide>(s: S, master: Master, size: Sl
     out.push({
       ...s,
       ...(j ? { id: undefined, notes: '', notesKept: undefined, comments: undefined } : {}),
-      ...base(keyRect(k, size), drop, k.title, shifts, moving),
+      ...base(keyRect(k, size), drop, k.title, shifts, first.held, moving),
       // (a motion path is in fractions of the slide, and this slide shows `zoom` times the canvas a zoom-1 slide does:
       // scaled down by it, the path goes as far on the canvas as the show's does, playback.ts, and as far as the
       // later slides' shifts above say it did)
-      anims: stop.anims.map((a) => (a.effect === 'path' && a.path && k.zoom !== 1 ? { ...a, path: scalePath(a.path, 1 / k.zoom) } : a)),
+      anims: [...first.anims, ...stop.anims].map((a) => (a.effect === 'path' && a.path && k.zoom !== 1 ? { ...a, path: scalePath(a.path, 1 / k.zoom) } : a)),
       transition: trans,
       canvas: undefined,
       part: { uid, index: 0, count: 0 },
