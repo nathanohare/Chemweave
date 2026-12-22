@@ -454,19 +454,19 @@ describe('sheets and structures changed in Excel', () => {
     await wb.chem!.settled();
     wb.recalc();
     const f = await saved(wb), drawing = Object.keys(f).find((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k))!;
-    const cellOf = (at: string) => new RegExp(`<c r="${at}"[^>]*?(?:/>|>.*?</c>)`);
+    const cellOf = (t: string, at: string) => [...t.matchAll(/<c r="([A-Z]+\d+)"[^>]*?(?:\/>|>.*?<\/c>)/g)].find((m) => m[1] === at)?.[0];
     // (one SMILES for both, as the file's hidden texts say)
-    expect(new Set(['A2', 'A3'].map((at) => cellOf(at).exec(text(f, S1))![0].replace(at, ''))).size).toBe(1);
+    expect(new Set(['A2', 'A3'].map((at) => cellOf(text(f, S1), at)!.replace(at, ''))).size).toBe(1);
     for (const [from, to] of moves) {
-      const c = cellOf(from).exec(text(f, S1))![0].replace(`r="${from}"`, `r="${to}"`);
-      const t = text(f, S1);
-      f[S1] = strToU8((cellOf(to).test(t) ? t.replace(cellOf(to), c) : t.replace(new RegExp(`(<row r="${to.slice(1)}".*?)</row>`), `$1${c}</row>`)));
-      const [col, row] = [to.charCodeAt(0) - 65, Number(to.slice(1)) - 1];
+      const c = cellOf(text(f, S1), from)!.replace(`r="${from}"`, `r="${to}"`);
+      const t = text(f, S1), was = cellOf(t, to), row = t.indexOf(`<row r="${to.slice(1)}"`), end = t.indexOf('</row>', row);
+      f[S1] = strToU8(was ? t.replace(was, c) : t.slice(0, end) + c + t.slice(end));
+      const col = to.charCodeAt(0) - 65, down = Number(to.slice(1)) - 1;
       edit(f, drawing, (t) => {
         const all = [...t.matchAll(/<xdr:(\w+)Anchor[^>]*>.*?<\/xdr:\1Anchor>/g)].map((m) => m[0]), a = all.find((x) => x.includes(`name="Structure ${from}"`))!;
-        const put = a.replace(/(<xdr:from><xdr:col>)\d+(.*?<xdr:row>)\d+/, `$1${col}$2${row}`).replace(/(<xdr:to><xdr:col>)\d+(.*?<xdr:row>)\d+/, `$1${col + 1}$2${row + 1}`);
-        const was = over ? all.find((x) => x.includes(`name="Structure ${to}"`)) : undefined;
-        return (was ? t.replace(was, '') : t).replace('</xdr:wsDr>', `${put}</xdr:wsDr>`);
+        const put = a.replace(/(<xdr:from><xdr:col>)\d+(.*?<xdr:row>)\d+/, `$1${col}$2${down}`).replace(/(<xdr:to><xdr:col>)\d+(.*?<xdr:row>)\d+/, `$1${col + 1}$2${down + 1}`);
+        const old = over ? all.find((x) => x.includes(`name="Structure ${to}"`)) : undefined;
+        return (old ? t.replace(old, '') : t).replace('</xdr:wsDr>', `${put}</xdr:wsDr>`);
       });
     }
     return { f, drawing, labels: async () => { const sh = (await reopen(f)).book.sheets[0]; return { sh, of: (r: number, c: number) => sh.cell(r, c)?.structure?.contents.atoms.map((a) => a.label).filter((l) => /^R/.test(l ?? '')).join(' ') }; } };
