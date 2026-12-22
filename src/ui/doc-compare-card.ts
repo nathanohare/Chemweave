@@ -8,6 +8,7 @@ import type { DocStyle } from '../style';
 import type { FromPicture } from '../document/document';
 import { figures } from '../document/doc-file';
 import { infoIcon } from './info-tip';
+import { windowFoot } from './float-box';
 import { showableSrc } from '../render/images';
 
 export interface CompareCardHost {
@@ -87,7 +88,7 @@ export class CompareCard {
     else {
       this.el.style.visibility = '';
       const cw = this.el.offsetWidth, ch = this.el.offsetHeight, gap = 12, m = 8;
-      const W = window.innerWidth, H = window.innerHeight;
+      const W = window.innerWidth, H = windowFoot();
       let left: number, top: number;
       if (r.right + gap + cw <= W - m) { left = r.right + gap; top = r.top; }
       else if (r.left - gap - cw >= m) { left = r.left - gap - cw; top = r.top; }

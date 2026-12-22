@@ -60,13 +60,17 @@ fn key_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
     key_path_in(&root(app)?, key, false)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_folder(app: tauri::AppHandle) -> Result<String, String> {
     Ok(root(&app)?.to_string_lossy().into_owned())
 }
 
+// (The commands below that read or write files run off the main thread, `async`: a slow disk, or a
+// network share that has gone away, would otherwise freeze the window until the system gives up. The
+// page keeps those for one kept copy in the order it asked for them: src/keep/store.ts, inOrder.)
+
 /// Keep bytes under a key (sent raw, with the key in a "key" header), making folders as needed.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_put(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the copy's bytes".into());
@@ -79,7 +83,7 @@ pub fn keep_put(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Resu
     crate::write_bytes(&path.to_string_lossy(), bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_get(app: tauri::AppHandle, key: String) -> Result<tauri::ipc::Response, String> {
     let path = key_path(&app, &key)?;
     std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| read_error(&key, &e))
@@ -94,7 +98,7 @@ fn read_error(key: &str, e: &std::io::Error) -> String {
 /// What a folder of kept copies holds (nothing when it isn't there). Any other failure to read it
 /// (no permission, a network folder gone) is an error, never an empty list: the app deletes kept
 /// copies only when a folder lists none, so a folder it couldn't read must not look empty.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_list(app: tauri::AppHandle, key: String) -> Result<Vec<serde_json::Value>, String> {
     let path = key_path(&app, &key)?;
     list_kept(&path).map_err(|e| format!("Could not list {key}: {e}"))
@@ -126,7 +130,7 @@ fn list_kept(path: &std::path::Path) -> std::io::Result<Vec<serde_json::Value>> 
 }
 
 /// Delete a kept copy, or a folder of them.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn keep_remove(app: tauri::AppHandle, key: String) -> Result<(), String> {
     let path = key_path_in(&root(&app)?, &key, true)?;
     let r = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
@@ -145,14 +149,14 @@ fn modified_ms(meta: &std::fs::Metadata) -> f64 {
 }
 
 /// When a file was last changed and its size, to notice changes made elsewhere (null when it isn't there).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn file_stamp(path: String) -> Option<serde_json::Value> {
     let meta = std::fs::metadata(&path).ok()?;
     Some(serde_json::json!({ "modified": modified_ms(&meta), "size": meta.len() }))
 }
 
 /// The person's user name and the computer's name, for lock files and OneDrive's conflict copies.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn who_am_i() -> serde_json::Value {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let user = env("USERNAME").or_else(|| env("USER")).unwrap_or_default();
@@ -179,7 +183,7 @@ fn is_lock_file(path: &Path) -> bool {
 /// Put a lock file beside an open file (hidden on Windows, as Office hides its own). The file is
 /// made new: when there already is one (someone else took the file a moment before), nothing is
 /// written over it and the answer begins "held:" followed by what that lock file says.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_lock_file(path: String, contents: String) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
@@ -326,7 +330,7 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
 /// Take a lock file away when the file is closed. With `session`, only a lock that this app's
 /// session wrote is taken: a lock file swapped in meanwhile (a sync tool bringing a colleague's
 /// lock) stays, as does one that can't be read.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_lock_file(path: String, session: Option<String>) -> Result<(), String> {
     crate::test_copy::may_change(&path)?;
     let p = PathBuf::from(&path);
@@ -354,7 +358,8 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
         match std::fs::read_to_string(p) {
             Ok(text) if lock_session(&text) == Some(s) => {}
             Ok(_) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            // (gone, when its folder can be seen: a share that is away also answers "not found" on Windows)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && p.parent().is_some_and(|d| d.is_dir()) => return Ok(()),
             Err(e) => return Err(format!("Could not read {}: {e}", p.display())),
         }
     }
@@ -432,6 +437,8 @@ mod tests {
         remove_own_lock(&lock, None).unwrap();
         assert!(!lock.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+        // the folder can't be seen (its share is away): not known to be gone
+        assert!(remove_own_lock(&lock, Some("s1")).is_err());
     }
 
     #[test]

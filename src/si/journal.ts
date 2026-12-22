@@ -176,8 +176,10 @@ export class JournalFolder implements SiFolder {
   private trim(): UndoStep[] {
     const out: UndoStep[] = [];
     const size = (list: UndoStep[]): number => list.reduce((n, s) => n + s.changes.reduce((m, c) => m + (c.kind === 'write' && c.before ? c.before.length : 0), 0), 0);
+    // (the Redo steps kept in case the last step is taken back are in memory too)
+    const kept = size(this.dropped?.redos ?? []);
     while (this.undos.length > MAX_STEPS) out.push(this.undos.shift()!);
-    while (this.undos.length > 1 && size(this.undos) + size(this.redos) > this.maxHeldBytes) out.push(this.undos.shift()!);
+    while (this.undos.length > 1 && size(this.undos) + size(this.redos) + kept > this.maxHeldBytes) out.push(this.undos.shift()!);
     return out;
   }
 

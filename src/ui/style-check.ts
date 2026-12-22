@@ -11,6 +11,7 @@ import { ownRoot, toolButton } from './dev-capture';
 import { closeTips, describe, keepOnTop, toolInfo } from './ui-inspector';
 import { isLaidOut } from './annotate-window';
 import { TIP_SHOWING } from './info-tip';
+import { isModal } from './popup-host';
 
 export interface StyleProblem {
   el: Element;
@@ -135,7 +136,7 @@ export function findProblems(doc: Document = document): StyleProblem[] {
   // essential controls (S100): never squeezed, covered or off the window. With a window or the File
   // page open, only its own are looked at: everything under it is covered by design
   // (a window opened over the File page is on top of it)
-  const top = Array.from(doc.querySelectorAll('dialog[open]')).filter((d) => d.matches(':modal')).pop() ?? doc.querySelector('#backstage:not([hidden])') ?? null;
+  const top = Array.from(doc.querySelectorAll('dialog[open]')).filter(isModal).pop() ?? doc.querySelector('#backstage:not([hidden])') ?? null;
   for (const sel of ESSENTIAL) {
     for (const el of Array.from(doc.querySelectorAll(sel))) {
       if (el.closest('[hidden], dialog:not([open]), .menu, .flyout, .popup-menu')) continue;

@@ -7,7 +7,7 @@
 import { chordOf } from './keymap';
 
 /** The commands the file keys run from a text box. */
-export const FIELD_FILE_KEYS: ReadonlySet<string> = new Set(['save', 'save-as', 'open', 'new', 'new-slides', 'print', 'close-tab', 'next-tab', 'prev-tab', 'autosave']);
+export const FIELD_FILE_KEYS: ReadonlySet<string> = new Set(['save', 'save-as', 'open', 'new', 'new-slides', 'new-document', 'new-sheet', 'print', 'close-tab', 'next-tab', 'prev-tab', 'autosave']);
 
 /** Places whose text boxes keep the file keys to themselves (or send them on their own). */
 const NOT_FROM = 'dialog, .menu, .menu-wrap, #backstage, #sheet-pane, .doc-input';
@@ -30,6 +30,16 @@ export function fieldFileCommand(target: EventTarget | null, chord: string | nul
   const act = lookup(chord);
   const name = act?.startsWith('command ') ? act.slice(8) : null;
   return name && FIELD_FILE_KEYS.has(name) ? name : null;
+}
+
+/** The key maps of the files that have one of their own, before the keys for anywhere. */
+export type FieldKeyMode = 'slides' | 'sheet' | 'document';
+
+/** The action a chord runs in the File view or a text box: a file command from the showing file's own keys, else the one for anywhere. */
+export function fileKeyAction(chord: string, mode: FieldKeyMode | null, lookup: (ctx: FieldKeyMode | 'command', chord: string) => string | undefined | null): string | null {
+  const own = mode ? lookup(mode, chord) : null;
+  if (own?.startsWith('command ') && FIELD_FILE_KEYS.has(own.slice(8))) return own;
+  return lookup('command', chord) ?? null;
 }
 
 /** Text boxes left alone when a tab is left: a window's, the File page's, and a document's text, which its own mode puts away. */
@@ -86,9 +96,9 @@ export function watchFieldTyping(root: Document = document): void {
 /** What the file keys' handler needs from the app. */
 export interface FieldKeyHooks {
   /** The action set for a chord in one of the app's key maps ("command save"), if any. */
-  lookup(ctx: 'slides' | 'command', chord: string): string | undefined | null;
-  /** Is a presentation open (its own keys first: Ctrl+N is New Presentation there, as on the slide)? */
-  slides(): boolean;
+  lookup(ctx: FieldKeyMode | 'command', chord: string, e: KeyboardEvent): string | undefined | null;
+  /** The showing file's own key map, asked first (Ctrl+N is New Presentation, Document or Spreadsheet there), or null on a canvas. */
+  mode(): FieldKeyMode | null;
   /** Finish what is being typed in boxes that keep it until then (the speaker notes). */
   flush(): void;
   run(name: string): void;
@@ -103,7 +113,7 @@ export interface FieldKeyHooks {
 export function fieldKeyHandler(h: FieldKeyHooks): (e: KeyboardEvent) => void {
   return (e) => {
     if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || e.isComposing) return;
-    const name = fieldFileCommand(e.target, chordOf(e), (c) => (h.slides() ? h.lookup('slides', c) : null) ?? h.lookup('command', c));
+    const name = fieldFileCommand(e.target, chordOf(e), (chord) => fileKeyAction(chord, h.mode(), (ctx, c) => h.lookup(ctx, c, e)));
     if (!name) return;
     e.preventDefault();
     e.stopPropagation();

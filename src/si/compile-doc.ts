@@ -292,9 +292,6 @@ class Compiler {
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
   readonly targets: SiTarget[] = [];
-  /** Figures and tables a mention printed the label of, and figures left out (their picture can't be printed) with their labels. */
-  private readonly mentioned = new Set<string>();
-  private readonly leftOut = new Map<string, string>();
   private readonly styles: Record<string, NamedStyle>;
   private readonly report: IdReport;
   readonly labels: Labels;
@@ -534,7 +531,6 @@ class Compiler {
         let text: string | null;
         if (kind === 'compound') text = this.compoundExists(id) ? displayId(this.report, id) : null;
         else text = this.labels.byId.get(id) ?? null;
-        if (text !== null && kind !== 'compound') this.mentioned.add(id);
         if (text === null) {
           text = '??';
           this.notes.push(`${where}: a mention points to a ${kind} that no longer exists (printed as “??”).`);
@@ -706,16 +702,15 @@ class Compiler {
       file = str(entry.file);
       edit = shownEdit(entry);
       widthCm = Number(entry.width ?? entry.width_cm ?? 0) || 0;
-      if (!file) { this.notes.push(`${where}: a figure's picture is no longer in the project; omitted.`); this.leftOut.set(p.figure, label); if (!this.lifting) return; }
+      if (!file) this.notes.push(`${where}: a figure's picture is no longer in the project; ${missingSaid}.`);
     } else if (p.image && owner) file = p.image;
-    if (!owner || (!file && !(p.figure && this.lifting))) return;
+    if (!owner) return;
     // (floating with its caption, at the place chosen for it: Picture Format ▸ Position)
     const place = key ? placementOf(this.p.settings, figureKey(key)) : null;
     const got = !file ? false : await this.pictureBlock(joinPath(owner.folder, file), { w: this.textW, h: this.tallest(FIGURE_MAX_H) }, where, widthCm ? Math.min(this.textW, (widthCm / 2.54) * PT) : undefined, align, place && key ? { place, key } : undefined, undefined, { owner: owner.key, field: 'figure', file }, edit);
-    // (a picture that couldn't be used is said in the notes, and its caption is left out with it, as for
-    // a compound's figures and an attachment's)
-    // (while captions are moved to their own place, it is written all the same, so its formatting is found and moved with it)
-    if (got === false) { if (p.figure) this.leftOut.set(p.figure, label); if (!p.figure || !this.lifting) return; }
+    // (a picture that couldn't be used is said in the notes, and in its place in the SI, over the caption: the
+    // numbers stay right and the gap shows (maintainer, 2026-12-21); in the line, wherever the figure was to float)
+    if (got === false) this.para([R(PICTURE_MISSING, { italic: true })], { align: align ?? 'center', keepNext: true, spaceAfter: 4 }, where);
     const frame = got && typeof got === 'object' ? got.frame : undefined;
     // (the caption the figure keeps; an older project's, on its line in the text, until it is moved)
     const own = p.figure && owner && Object.hasOwn(owner.figures, p.figure) ? owner.figures[p.figure] : null;
@@ -732,7 +727,9 @@ class Compiler {
   private async pictureBlock(rel: string, room: { w: number; h: number }, where: string, widthPt?: number, align?: Justify, figure?: { place: Placement; key: string }, structure?: { key: string; compound: string }, undrawn?: UndrawnPlace, edit?: PictureEdit | null): Promise<boolean | { frame?: ParaFramePlace }> {
     let bytes = await this.p.folder.readBytes(rel);
     let name = rel.slice(rel.lastIndexOf('/') + 1);
-    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; omitted.`); return false; }
+    // (what becomes of a picture that can't be used: a text's figure keeps its place and caption, any other is left out)
+    const left = undrawn?.field === 'figure' ? missingSaid : 'omitted';
+    if (!bytes) { this.notes.push(`${where}: ${name} is no longer in the project; ${left}.`); return false; }
     // (a figure cropped or turned: drawn so from its picture, which stays as it is)
     if (edit && !/\.pdf$/i.test(name)) {
       const got = await this.editedPicture(name, bytes, edit);
@@ -740,10 +737,10 @@ class Compiler {
       else this.notes.push(`${where}: ${name} could not be cropped or rotated here, so it is printed whole.`);
     }
     this.pdfPageCount = null;
-    const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt) : [pictureObject(name, bytes, room, widthPt)];
+    const pics = /\.pdf$/i.test(name) ? await this.pdfPictures(bytes, name, where, room, widthPt, undefined, left) : [pictureObject(name, bytes, room, widthPt)];
     if (/\.pdf$/i.test(name)) this.noteUndrawnAt(undrawn);
     if (!pics.length || !pics[0]) {
-      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; omitted.`);
+      if (!/\.pdf$/i.test(name)) this.notes.push(`${where}: ${name} could not be read as a picture${/\.tiff?$/i.test(name) ? ' (TIFF pictures are not placed in the document yet)' : ''}; ${left}.`);
       return false;
     }
     const of = /\.pdf$/i.test(name) ? this.pdfPageCount ?? pics.length : 1;
@@ -809,12 +806,12 @@ class Compiler {
    * with `most`, only that many (a table cell shows the first). The live preview shows the first
    * page only, and says so.
    */
-  private async pdfPictures(bytes: Uint8Array, name: string, where: string, room: { w: number; h: number }, widthPt?: number, most?: number): Promise<Extract<DocObject, { kind: 'picture' }>[]> {
+  private async pdfPictures(bytes: Uint8Array, name: string, where: string, room: { w: number; h: number }, widthPt?: number, most?: number, left = 'omitted'): Promise<Extract<DocObject, { kind: 'picture' }>[]> {
     if (this.preview && !this.whole && !this.reportsOnly) most = 1;
     this.lastPdf = { failed: [], drawn: 0 };
     const pages = this.host.pdfPages ? await this.host.pdfPages(bytes, most).catch(() => null) : null;
-    if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (omitted).`); return []; }
-    if (!pages?.length) { this.lastPdf = { failed: 'all', drawn: 0 }; this.notes.push(`${where}: ${unreadablePdf(name)}`); return []; }
+    if (!this.host.pdfPages) { this.notes.push(`${where}: ${name} is a PDF; PDFs are placed only in the desktop app and the web app (${left}).`); return []; }
+    if (!pages?.length) { this.lastPdf = { failed: 'all', drawn: 0 }; this.notes.push(`${where}: ${unreadablePdf(name, left)}`); return []; }
     if (most && pages.length > most) pages.length = most;
     const of = pages[0].of ?? pages.length;
     this.pdfPageCount = of;
@@ -1824,8 +1821,6 @@ class Compiler {
       // (a full compile drew every PDF it prints: what was found before about any other is stale)
       for (const id of [...this.p.undrawnPages.keys()]) this.p.forgetUndrawnPages(id, { keep: this.undrawnSeen.get(id) ?? new Set() });
     }
-    // (a mention, before or after it, of a figure left out prints its number with nothing there to point at)
-    for (const [id, label] of this.leftOut) if (this.mentioned.has(id)) this.notes.push(`A mention points to ${label || 'a figure'}, which is left out because its picture can't be printed.`);
     const title = str(this.p.settings.title);
     const p = this.b.doc.page;
     // (a page previewed alone, such as a compound's spectra or the Spectra section, is a document of
@@ -1898,7 +1893,11 @@ export const PREVIEW_SPECTRA = 12;
 /** Why an HRMS report could not be read, for a note, from what its reading said (ms-reports.ts passwordMessage and LISTING_PASSWORD, which share these words). */
 const unreadableWhy = (said: string): string => (said.includes(' is protected with a password') ? 'it is protected with a password' : 'it may be damaged');
 /** What is said when a PDF can't be opened (SI Assistant's words). */
-const unreadablePdf = (name: string): string => `${name} could not be opened as a PDF (it may be damaged, password-protected or not really a PDF). Export it again and replace it on the compound page; omitted.`;
+const unreadablePdf = (name: string, left = 'omitted'): string => `${name} could not be opened as a PDF (it may be damaged, password-protected or not really a PDF). Export it again and replace it on ${left === 'omitted' ? 'the compound page' : 'its section’s page'}; ${left}.`;
+
+/** What prints in the place of a text's figure whose picture can't be used, over its caption, and how the notes say so. */
+export const PICTURE_MISSING = 'Picture missing';
+const missingSaid = `“${PICTURE_MISSING}” is printed in its place, over the caption`;
 
 /** Runs as a text box's text, in `look`. */
 function textRuns(runs: Run[], look: RunStyle): TextRun[] {
