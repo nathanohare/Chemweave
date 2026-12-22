@@ -7,7 +7,7 @@
 
 import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
-import { aromaticBondInRing, drawnAsSingle } from './aromatic';
+import { aromaticAsSingle, aromaticBondInRing, drawnAsSingle } from './aromatic';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, statedH, valenceOfBonds } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -292,6 +292,42 @@ export function isLoneBond(doc: Doc, b: Bond): boolean {
 }
 
 const LONE_BOND = 'A single bond on its own reads as ethane. If it is meant as a line, draw it with the line tool.';
+const PART_AROMATIC = 'This aromatic bond counts as a single bond, because it is not in a complete aromatic ring. Make every bond of the ring aromatic, or draw double bonds.';
+
+/**
+ * Those of these bonds that are drawn as aromatic but count as single in the formula, the mass and SMILES
+ * (aromaticAsSingle): the three double bonds of a pyridine made aromatic and the bonds between them not, say, which
+ * reads as piperidine. Not one drawn as a plain line, as some files have single bonds, nor one of a Cp ring or allyl a
+ * metal is bonded to the middle of (or to each atom of), which is written with its metal.
+ */
+function partAromatic(doc: Doc, bonds: Iterable<Bond>): Set<number> {
+  const drawn = [...bonds].filter((b) => b.order === 1.5 && !b.plain);
+  if (!drawn.length) return new Set();
+  // the bonds within an odd ring or chain with a metal on its middle, of the ring systems these bonds are in: the
+  // engine's file has them written out already (molfile.ts), and takes the rings fused to them on their own
+  const written = new Map<number, number>();
+  if (doc.centresOf.size) {
+    const seen = new Set(drawn.map((b) => b.id));
+    for (const id of seen) {
+      const b = doc.bonds.get(id)!;
+      for (const a of [b.a1, b.a2]) {
+        for (const n of doc.adj.get(a) ?? []) if (doc.bonds.get(n)!.order === 1.5) seen.add(n);
+        for (const c of doc.centresOf.get(a) ?? []) {
+          const p = doc.atoms.get(c);
+          if (!p?.multi || p.variable || p.multi.length % 2 === 0 || !doc.degree(c)) continue;
+          const o = b.a1 === a ? b.a2 : b.a1;
+          if (p.multi.includes(o)) written.set(id, 1);
+        }
+      }
+    }
+  }
+  const single = aromaticAsSingle(doc, drawn.filter((b) => !written.has(b.id)).map((b) => b.id), written);
+  // (a ring drawn with a bond from the metal to each of its carbons)
+  const metals = (id: number) => doc.neighbors(id).filter((n) => isMetalAtom(n));
+  const onMetal = (b: Bond) => { const m = metals(b.a1); return m.length > 0 && metals(b.a2).some((x) => m.includes(x)); };
+  return new Set(drawn.filter((b) => single.has(b.id) && !written.has(b.id) && !onMetal(b)).map((b) => b.id));
+}
+
 const ON_ATOM = 'This atom is almost on top of another one, and the two are not joined.';
 const ON_BOND = 'This atom sits on a bond it is not part of.';
 
@@ -315,6 +351,8 @@ export class StructureChecks {
   private watch: AtomWatch;
   /** Atoms linked by closeness (either way round), so moving one re-checks the other. */
   private links = new Map<number, Set<number>>();
+  /** The atoms each multicenter point stood for when last looked at. */
+  private centres = new Map<number, number[]>();
 
   constructor(private doc: Doc) {
     this.watch = doc.watchAtoms();
@@ -357,8 +395,10 @@ export class StructureChecks {
       this.atoms.clear();
       this.bonds.clear();
       this.links.clear();
-      for (const a of doc.atoms.values()) this.checkAtom(a, null);
+      this.centres.clear();
+      for (const a of doc.atoms.values()) { this.checkAtom(a, null); if (a.multi) this.centres.set(a.id, a.multi); }
       for (const b of doc.bonds.values()) if (isLoneBond(doc, b)) this.bonds.set(b.id, [LONE_BOND]);
+      for (const id of partAromatic(doc, doc.bonds.values())) this.bonds.set(id, [PART_AROMATIC]);
       this.version++;
       return null;
     }
@@ -377,8 +417,12 @@ export class StructureChecks {
         add(o);
       }
       this.links.delete(id);
-      // and so do atoms that a changed atom's bonds now run over
       const a = doc.atoms.get(id);
+      // the ring a metal is, or was, on the middle of: whether its aromatic bonds count as single depends on it
+      for (const m of [...(this.centres.get(id) ?? []), ...(a?.multi ?? [])]) if (doc.atoms.has(m)) { aromatic.add(m); add(m); }
+      if (a?.multi) this.centres.set(id, a.multi);
+      else this.centres.delete(id);
+      // and so do atoms that a changed atom's bonds now run over
       if (!a) continue;
       const r = TOO_CLOSE_BOND * doc.style.bondLength * (a.s ?? 1);
       for (const n of doc.neighbors(id)) {
@@ -429,6 +473,9 @@ export class StructureChecks {
       }
     }
     const changed: number[] = [];
+    // (as checkAtom adds atoms only for closeness, the bonds to look at are those of the atoms queued now)
+    const part = partAromatic(doc, new Set(queue.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!))));
+    const looked = new Set(queue);
     for (let k = 0; k < queue.length; k++) {
       const id = queue[k];
       const a = doc.atoms.get(id);
@@ -441,11 +488,12 @@ export class StructureChecks {
       if (!sameList(before, this.atoms.get(id))) changed.push(id);
       for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
-        const had = this.bonds.has(bid);
-        const lone = isLoneBond(doc, b);
-        if (lone && !had) this.bonds.set(bid, [LONE_BOND]);
-        else if (!lone && had) this.bonds.delete(bid);
-        if (lone !== had) changed.push(b.a1, b.a2);
+        const had = this.bonds.get(bid)?.[0];
+        const says = isLoneBond(doc, b) ? LONE_BOND : part.has(bid) ? PART_AROMATIC : undefined;
+        if (says === had || (had === PART_AROMATIC && !looked.has(id))) continue;
+        if (says) this.bonds.set(bid, [says]);
+        else this.bonds.delete(bid);
+        changed.push(b.a1, b.a2);
       }
     }
     // bonds that no longer exist
