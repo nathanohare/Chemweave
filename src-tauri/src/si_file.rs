@@ -1146,6 +1146,7 @@ fn pack_for_roots(root: &Path, file: &Path, skip: &[String], roots: &[PathBuf]) 
 /// `skip`: more top folders of the project to leave out. Gives the file's size in bytes.
 #[tauri::command]
 pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>, token: Option<String>) -> Result<u64, String> {
+    crate::test_copy::may_change(&file)?;
     crate::ai::guard_key_file(&app, &file)?;
     let skip = skip.unwrap_or_default();
     let shown = file.clone();

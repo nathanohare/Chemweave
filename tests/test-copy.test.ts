@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error a plain JavaScript script
-import { SWITCH, SETTINGS, BROWSER_ARGS, environment, knowsSwitch, listeningOn, ours, places, portIn, realPath } from '../scripts/test-copy.mjs';
+import { SWITCH, SETTINGS, BROWSER_ARGS, environment, knowsSwitch, listeningOn, mark, ours, places, portIn, realPath } from '../scripts/test-copy.mjs';
 // @ts-expect-error a plain JavaScript script
 import { changedSince, summarize } from '../scripts/test-copy/background-check.mjs';
 import { parseSettings } from '../src/settings';
@@ -65,6 +65,17 @@ describe('starting a test copy', () => {
     })) for (const c of commands) expect(/^\s*(if )?crate::test_copy::(refuse|on)\(|^\s*(if )?test_copy::(refuse|on)\(/.test(rust(file).split(`fn ${c}(`)[1].split(/\{\r?\n/).slice(1).join('{\n')), c).toBe(true);
   });
 
+  it('changes no files outside its own folder, whatever it opens', () => {
+    const rust = (f: string) => readFileSync(`src-tauri/src/${f}`, 'utf8');
+    // every command that takes a path from the page and writes, moves or deletes there
+    for (const [file, commands] of Object.entries({
+      'lib.rs': ['write_text_file', 'write_binary_file'], 'keep.rs': ['write_lock_file', 'remove_lock_file'], 'si_file.rs': ['si_pack'],
+      'folders.rs': ['make_folder', 'si_move', 'si_copy_kept_hidden', 'si_remove_lock', 'si_remove_trash'],
+    })) for (const c of commands) expect(rust(file).split(`#[tauri::command]`).find((t) => t.includes(`fn ${c}(`)), c).toContain('test_copy::may_change(');
+    // the file it is given is opened from there
+    expect(places('/t').files.startsWith(join('/t', 'app'))).toBe(true);
+  });
+
   it('refuses an app built before the switch', () => {
     expect(knowsSwitch(Buffer.from(`\0\0abc${SWITCH}def`))).toBe(true);
     expect(knowsSwitch(Buffer.from('\0\0abc'))).toBe(false);
@@ -75,7 +86,12 @@ describe('starting a test copy', () => {
     expect(ours(dir)).toBe(true);
     writeFileSync(join(dir, 'notes.txt'), 'x');
     expect(ours(dir)).toBe(false);
-    writeFileSync(places(dir).mark, '{}');
+    // (another program's file of the same name, or a damaged one, doesn't make it one of ours)
+    for (const other of ['{}', '{"pid":12}', 'null', 'x']) {
+      writeFileSync(places(dir).mark, other);
+      expect(ours(dir), other).toBe(false);
+    }
+    mark(dir, { pid: 12 });
     expect(ours(dir)).toBe(true);
   }));
 });

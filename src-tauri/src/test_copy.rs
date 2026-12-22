@@ -8,6 +8,8 @@
 //     takes a file the person double-clicks;
 //   - it doesn't offer itself to Word and PowerPoint for editing drawings in their documents;
 //   - it opens behind the other windows without taking the keyboard;
+//   - it writes, moves and deletes files only inside its own folder (the one the app sits in), so a
+//     workspace or project that names files elsewhere can be opened but never changes them;
 //   - it uses no folder of the person's own copy: a portable copy otherwise also looks after the SI
 //     Project working copies an earlier version left in the computer's own folder (si_file.rs);
 //   - the clipboard, printers, file types, the Word registration, Zotero, updates, the inspector and
@@ -18,6 +20,7 @@
 //     clipboard, printing, other windows, full screen, coming to the front.
 // It opens no way in from outside: the script does that itself, through WebView2's own settings.
 
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 pub const VAR: &str = "CHEMWEAVE_TEST_COPY";
@@ -51,6 +54,28 @@ fn refuse_if(test_copy: bool, what: &str) -> Result<(), String> {
     if test_copy { Err(format!("This is a test copy of Chemweave, which leaves {what} alone.")) } else { Ok(()) }
 }
 
+/// An error, in a test copy, for writing, moving or deleting `path` outside its own folder. Every
+/// command that is given a path to change asks this first.
+pub fn may_change(path: &str) -> Result<(), String> {
+    if !on() {
+        return Ok(());
+    }
+    let own = crate::portable::settings_folder().and_then(Path::parent);
+    if own.is_some_and(|own| within(own, Path::new(path))) { Ok(()) } else { Err(format!("This is a test copy of Chemweave, which changes no files outside its own folder: {path}")) }
+}
+
+/// Whether `path`, once its links are followed, is inside `own`. The part of it that isn't there yet
+/// is taken as named. Not sure means no.
+fn within(own: &Path, path: &Path) -> bool {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let Ok(own) = own.canonicalize() else { return false };
+    // the nearest part that is there (a link counts as there, even to nothing: it can't be followed, so no)
+    let there: Option<PathBuf> = path.ancestors().find(|p| p.symlink_metadata().is_ok()).and_then(|p| p.canonicalize().ok());
+    there.is_some_and(|t| t.starts_with(&own) && (t != own || path.canonicalize().map_or(true, |p| p != own)))
+}
+
 /// The windows open behind the others, without taking the keyboard.
 #[cfg_attr(mobile, allow(dead_code))]
 pub fn keep_behind(windows: &mut [tauri::utils::config::WindowConfig]) {
@@ -80,6 +105,31 @@ mod tests {
     fn refuses_only_in_a_test_copy() {
         assert!(refuse_if(false, "the clipboard").is_ok());
         assert_eq!(refuse_if(true, "the clipboard").unwrap_err(), "This is a test copy of Chemweave, which leaves the clipboard alone.");
+    }
+
+    #[test]
+    fn changes_files_only_in_its_own_folder() {
+        let base = std::env::temp_dir().join(format!("ci-test-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let own = base.join("app");
+        std::fs::create_dir_all(own.join("files")).unwrap();
+        std::fs::create_dir_all(base.join("app-other")).unwrap();
+        std::fs::write(base.join("theirs.cdxml"), "").unwrap();
+        for p in ["files/a.cdxml", "new.cdxml", "new/deep/a.cdxml"] {
+            assert!(within(&own, &own.join(p)), "{p}");
+        }
+        for p in [base.join("theirs.cdxml"), base.join("new.cdxml"), base.join("app-other/a.cdxml"), own.clone(), own.join("../theirs.cdxml"), own.join("none/../../theirs.cdxml"), PathBuf::from("a.cdxml")] {
+            assert!(!within(&own, &p), "{}", p.display());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&base, own.join("out")).unwrap();
+            std::os::unix::fs::symlink(base.join("gone.cdxml"), own.join("dangling.cdxml")).unwrap();
+            assert!(!within(&own, &own.join("out/theirs.cdxml")));
+            assert!(!within(&own, &own.join("out/new.cdxml")));
+            assert!(!within(&own, &own.join("dangling.cdxml")));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

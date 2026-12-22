@@ -57,7 +57,8 @@ export const places = (dir) => ({
   webview: join(dir, 'webview'),
   // (WebView2 keeps its files in an EBWebView folder inside the one it is given)
   ports: [join(dir, 'webview', 'EBWebView', 'DevToolsActivePort'), join(dir, 'webview', 'DevToolsActivePort')],
-  files: join(dir, 'files'),
+  // (inside the app's folder, the only place a test copy changes files in)
+  files: join(dir, 'app', 'files'),
   shots: join(dir, 'shots'),
 });
 
@@ -72,8 +73,17 @@ export const environment = (dir, env = process.env) => ({
 /** Whether an app was built with the switch (an older one would join the person's running copy). */
 export const knowsSwitch = (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(SWITCH);
 
-/** Whether a folder may be emptied for a test copy: not there yet, empty, or one made by this script. */
-export const ours = (dir) => !existsSync(dir) || readdirSync(dir).length === 0 || existsSync(places(dir).mark);
+const MADE_BY = 'Chemweave scripts/test-copy.mjs';
+
+/** Writes the file that says this script made the folder, and what runs in it. */
+export const mark = (dir, state = {}) => writeFileSync(places(dir).mark, JSON.stringify({ madeBy: MADE_BY, ...state }));
+
+/** Whether a folder may be used, and its app and webview folders deleted: not there yet, empty, or one this script says it made. */
+export function ours(dir) {
+  if (!existsSync(dir) || readdirSync(dir).length === 0) return true;
+  // (another program's file of the same name is not enough)
+  try { return JSON.parse(readFileSync(places(dir).mark, 'utf8'))?.madeBy === MADE_BY; } catch { return false; }
+}
 
 /** The port in WebView2's DevToolsActivePort file (its first line), or null. */
 export function portIn(text) {
@@ -129,10 +139,10 @@ async function start(dir, exe, file) {
   if (!ours(dir)) throw new Error(`${dir} holds other files, so it isn't used for the test copy.`);
   const p = places(dir);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(p.mark, '{}');
+  mark(dir);
   // (a copy of the file is opened, so saving never changes the person's own)
   const opened = file ? readFileSync(file) : null;
-  for (const d of ['app', 'webview', 'files']) rmSync(join(dir, d), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  for (const d of ['app', 'webview']) rmSync(join(dir, d), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   mkdirSync(p.data, { recursive: true });
   mkdirSync(p.shots, { recursive: true });
   copyFileSync(exe, p.exe);
@@ -145,7 +155,7 @@ async function start(dir, exe, file) {
   const app = spawn(p.exe, copy ? [copy] : [], { cwd: dir, env: environment(dir), detached: true, stdio: 'ignore' });
   await new Promise((ok, no) => { app.once('spawn', ok); app.once('error', no); });
   app.unref();
-  writeFileSync(p.mark, JSON.stringify({ pid: app.pid }));
+  mark(dir, { pid: app.pid });
   try {
     let port = null;
     for (const end = Date.now() + START_WAIT; !port && Date.now() < end; await sleep(200)) {
@@ -155,13 +165,13 @@ async function start(dir, exe, file) {
     if (!port) throw new Error('WebView2 did not open the debugging connection.');
     const heard = listeningOn(['TCP', 'TCPv6'].map((v) => spawnSync('netstat', ['-ano', '-p', v], { encoding: 'utf8', windowsHide: true }).stdout).join('\n'), port);
     if (!heard.length || heard.some((a) => a !== '127.0.0.1' && a !== '[::1]')) throw new Error(`The debugging connection is not on this computer only (${heard.join(', ') || 'not found'}).`);
-    writeFileSync(p.mark, JSON.stringify({ pid: app.pid, port }));
+    mark(dir, { pid: app.pid, port });
     await use(dir, async () => {});
     return { pid: app.pid, port, listening: heard };
   } catch (e) {
     // (by its number: it was started here a moment ago, so it is this copy)
     if (app.exitCode === null) kill(app.pid);
-    writeFileSync(p.mark, '{}');
+    mark(dir);
     throw e;
   }
 }
@@ -172,7 +182,7 @@ function stop(dir) {
   const state = running(dir);
   if (!state) return false;
   kill(state.pid);
-  writeFileSync(places(dir).mark, '{}');
+  mark(dir);
   return true;
 }
 
