@@ -1328,7 +1328,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
     if (c.hasAttribute('ArrowheadWidth')) arrow.headWidth = (num(c, 'ArrowheadWidth', 250) / 100) * lw;
     const ht = c.getAttribute('ArrowheadType');
     if (ht === 'Hollow' || ht === 'Angle') arrow.headType = ht === 'Hollow' ? 'hollow' : 'angle';
-    for (const k of ['headStyle', 'tailStyle', 'headType', 'line', 'headLength', 'headWidth'] as const) if (lookOk(k, look[k])) (arrow as Record<string, unknown>)[k] = look[k];
+    for (const k of ['headStyle', 'tailStyle', 'headType', 'line', 'headLength', 'headWidth', 'shaftSpacing'] as const) if (lookOk(k, look[k])) (arrow as Record<string, unknown>)[k] = look[k];
+    if ((look as { equilibrium?: unknown }).equilibrium === true) arrow.equilibrium = true;
     // (what a ChemDraw curve has no attribute for: the head's notch, a bold line's width and a dashed one's spacing)
     const more = look as { headCenter?: unknown; boldWidth?: unknown; hashSpacing?: unknown };
     if (typeof more.headCenter === 'number' && more.headCenter >= 0 && more.headCenter <= 1 && arrow.headType === 'solid') arrow.headCenter = more.headCenter;
@@ -2707,7 +2708,7 @@ function colorsFar(a: string, b: string): boolean {
 }
 
 /** A curve arrow's look from our tag, only where it is one the arrow can have. */
-function lookOk(k: 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'headLength' | 'headWidth', v: unknown): boolean {
+function lookOk(k: 'headStyle' | 'tailStyle' | 'headType' | 'line' | 'headLength' | 'headWidth' | 'shaftSpacing' | 'hashSpacing' | 'boldWidth', v: unknown): boolean {
   if (k === 'headStyle' || k === 'tailStyle') return v === 'none' || v === 'full' || v === 'halfLeft' || v === 'halfRight';
   if (k === 'headType') return v === 'solid' || v === 'hollow' || v === 'angle';
   if (k === 'line') return v === 'solid' || v === 'dashed' || v === 'bold' || v === 'wavy';

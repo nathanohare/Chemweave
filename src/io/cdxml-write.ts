@@ -2494,6 +2494,8 @@ class CdxmlWriter {
       // (and its no-go cross or hash and dipole stroke, which a ChemDraw curve has no attribute for)
       const look = { headStyle: r.headStyle, tailStyle: r.tailStyle, headType: r.headType, line: r.line, headLength: r.headLength, headWidth: r.headWidth,
         ...(r.noGo ? { noGo: true, ...(r.noGoKind === 'hash' ? { noGoKind: 'hash' } : {}) } : {}), ...(r.dipole ? { dipole: true } : {}),
+        // (an equilibrium arrow's two half-headed shafts, or a double shaft's spacing)
+        ...(r.equilibrium ? { equilibrium: true } : r.shaftSpacing ? { shaftSpacing: r.shaftSpacing } : {}),
         ...(r.headCenter !== undefined ? { headCenter: r.headCenter } : {}), ...(r.line === 'bold' && r.boldWidth !== undefined ? { boldWidth: r.boldWidth } : {}), ...(r.line === 'dashed' && r.hashSpacing !== undefined ? { hashSpacing: r.hashSpacing } : {}),
         seen: { curveType: kinds, head: `${hs} ${aw} ${ht}` } };
       el.appendChild(this.el('objecttag', { TagType: 'String', Name: CURVE_ARROW_TAG, Value: JSON.stringify(look), Visible: 'no' }));
@@ -2886,7 +2888,7 @@ class CdxmlWriter {
       // ChemDraw has no see-through colours: the shadow is the grey it looks on white
       const look = shadowLook(s, ringShadowSize(s, this.doc.style.bondLength));
       const polys = group ? group.map((r) => r.ring!.map((id) => this.doc.atoms.get(id)).filter((a): a is NonNullable<typeof a> => !!a)) : [ringPts];
-      for (const p of shapeShadow(polys, look, true)) {
+      for (const p of shapeShadow(polys, look, true, true)) {
         const { a } = parseColor(p.colour);
         for (const r of p.region) curves([...r.map((v, i): GeoStep => [i ? 'L' : 'M', v.x - b.x1, v.y - b.y1]), ['Z']], 'fill', mix('#ffffff', look.colour, a));
       }

@@ -4,7 +4,7 @@
 
 import type { Contents, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
-import { htmlToRich, leftOutNote, parasHtml, runsHtml } from '../text/html';
+import { cssColor, htmlToRich, leftOutNote, parasHtml, runsHtml, styleDecl } from '../text/html';
 import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
@@ -99,6 +99,26 @@ export function rowsLeftOutNote(rows: PastedRows): string {
   return [cut, objects].filter(Boolean).join(' ');
 }
 
+/**
+ * What a cell holds, in the bold, italic, underline and color set on the cell itself (Google Sheets
+ * puts them there). Pale text on a cell's own fill keeps the text's usual color: the fill is not
+ * pasted, and the text would not show without it.
+ */
+function cellHtml(td: Element): string {
+  const box = td.ownerDocument.createElement('span');
+  for (const prop of ['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'color']) {
+    const v = styleDecl(td, prop);
+    if (!v) continue;
+    if (prop === 'color' && (td.hasAttribute('bgcolor') || styleDecl(td, 'background-color') || styleDecl(td, 'background'))) {
+      const hex = cssColor(v), [r, g, b] = [1, 3, 5].map((i) => parseInt((hex ?? '#000000').slice(i, i + 2), 16));
+      if (0.299 * r + 0.587 * g + 0.114 * b > 200) continue;
+    }
+    box.style.setProperty(prop, v);
+  }
+  box.innerHTML = td.innerHTML;
+  return box.outerHTML;
+}
+
 /** The cells of the first table in some HTML, or null when there is none. */
 export function parseHtmlTable(html: string): PastedRows | null {
   if (!/<table[\s>]/i.test(html)) return null;
@@ -140,7 +160,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
       const down = Math.min(rs === 0 ? left : Math.max(1, rs), 65534, left, 1 + Math.floor(coverLeft / span));
       coverLeft -= span * (down - 1);
       // line breaks inside a cell stay; the text is read with its styles
-      const rich = htmlToRich(td.innerHTML) ?? { runs: [] };
+      const rich = htmlToRich(cellHtml(td)) ?? { runs: [] };
       const runs = plainRuns(rich.runs);
       row.push({ runs, ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) });
       for (let k = 1; k < span; k++) row.push({ runs: [], covered: true });

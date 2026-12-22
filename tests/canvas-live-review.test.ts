@@ -15,6 +15,7 @@ import { clearOffset, moveUnit, joinLoose, units } from '../src/editor/arrange';
 import { type PageLook, DEFAULT_PAGE_LOOK, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces } from '../src/page-grid';
 import * as grid from '../src/page-grid';
 import type { Rect } from '../src/geom';
+import { placedSize } from '../src/render/images';
 import { emptyTable } from '../src/table';
 import { labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { readCdxml } from '../src/io/cdxml';
@@ -188,7 +189,7 @@ describe('what is put down without a click', () => {
     const { doc, ed } = onPages();
     const { placePicture } = fromMain(['placePicture'], {
       doc, editor: ed, finishTyping: () => {}, deckNow: () => null, pasteCentre: () => ({ x: 250, y: 300 }), renderer: { width: 1000, height: 700, view: { scale: 1 } },
-      imageSize: () => ({ w: 100, h: 80 }), dataUrl: () => 'data:image/png;base64,', showableSrc: () => true, flash: () => {}, keepPasteInside: async () => '',
+      imageSize: () => ({ w: 100, h: 80 }), dataUrl: () => 'data:image/png;base64,', showableSrc: () => true, flash: () => {}, keepPasteInside: async () => '', placedSize,
     });
     for (const at of [null, null, { x: 250, y: 300 }]) placePicture(new Uint8Array(), 'image/png', at);
     const [a, b, c] = [...doc.shapes.values()] as Rect[];

@@ -52,6 +52,7 @@ import { AnswerOrder, NEWER_STRUCTURE } from './answer-order';
 import { ask } from './ask';
 import { typedChemistryText } from '../chem/text-molfile';
 import { bindSizeInputs } from './size-units';
+import { copyWasRefused } from '../io/clipboard';
 import { isCellBlock } from './paste-cells';
 import { fixedText } from './minus-text';
 
@@ -275,6 +276,12 @@ function joinNames(pieces: string[]): { cells: string[]; merged: boolean } {
 export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
   const clean = ln.trim();
+  // (semicolons between the cells, as a CSV file has them where the comma is the decimal mark: "TS;0,1"; a name
+  // with a semicolon in it and no energy beside it stays whole)
+  if (clean.includes(';')) {
+    const parts = clean.split(';').map((s) => quotedCells(s.trim())?.join(',') ?? s.trim());
+    if (parts.some((p) => energyNumber(p) !== null || commaValue(p) || noValueMark(p))) return parts;
+  }
   if (!clean.includes(',')) return [clean];
   const quoted = quotedCells(clean);
   if (quoted) return quoted;
@@ -2201,6 +2208,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
 
     table.addEventListener('paste', (e) => {
+      // (after a refused copy of a drawing the text on the clipboard is older than the copy: the window says so instead)
+      if (copyWasRefused()) return;
       const text = e.clipboardData?.getData('text/plain') ?? '';
       // (cells, as the other grids tell them: one cell with a line break after it is a plain paste)
       if (!isCellBlock(text)) return;
@@ -2218,6 +2227,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     }, true);
 
     selEnergyInput.addEventListener('paste', (e) => {
+      if (copyWasRefused()) return;
       const text = e.clipboardData?.getData('text/plain') ?? '';
       if (applyBulkPaste(text, activeCol, lastJ, 'g')) {
         e.preventDefault();

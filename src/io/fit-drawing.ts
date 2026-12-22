@@ -18,6 +18,19 @@ export function typicalBondLength(doc: Doc): number | null {
   return typicalLength(ls, TINY_BOND * doc.style.bondLength);
 }
 
+/** A paragraph's room above, below and at the sides, its tab stops and any line spacing in points, `k` times as big. */
+export function scalePara(p: ParaStyle, k: number): ParaStyle {
+  const len = (v: number | undefined) => (v === undefined ? undefined : v * k);
+  return {
+    ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent),
+    ...(p.indentRight !== undefined ? { indentRight: p.indentRight * k } : {}), ...(p.firstLine !== undefined ? { firstLine: p.firstLine * k } : {}),
+    ...(p.linePt !== undefined ? { linePt: p.linePt * k } : {}), ...(p.tabs ? { tabs: p.tabs.map((t) => ({ ...t, pos: t.pos * k })) } : {}),
+  };
+}
+
+/** A run's character spacing, `k` times as big (nothing for a run with none). */
+export const scaleSpacing = (r: TextRun, k: number): Pick<TextRun, 'spacing'> => (r.spacing !== undefined ? { spacing: r.spacing * k } : {});
+
 /**
  * Get a pasted drawing ready for a document drawn in the style `to`. Sizes in a drawing are
  * relative to its own style, so they are converted: labels, lines and text keep the look they
@@ -62,16 +75,16 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
   const rel = (s: number | undefined, f: number) => (near((s ?? 1) * f, 1) ? undefined : (s ?? 1) * f);
   const run = (r: TextRun): TextRun => {
     const size = (r.size ?? from.captionSize) * k;
-    const out: TextRun = { ...r, size };
+    const out: TextRun = { ...r, size, ...scaleSpacing(r, k) };
     if (Math.abs(size - to.captionSize) < 0.01) delete out.size;
     return out;
   };
   // (a shape's text keeps a size of its own as its own: with none it takes the slide master's body
   // size on a slide, not the caption size, so a size dropped for being the caption size would
   // change it; coordinators #1133, from #1094. Text with no size of its own is as captions' is)
-  const shapeRun = (r: TextRun): TextRun => (r.size === undefined ? run(r) : { ...r, size: r.size * k });
+  const shapeRun = (r: TextRun): TextRun => (r.size === undefined ? run(r) : { ...r, size: r.size * k, ...scaleSpacing(r, k) });
   const len = (v: number | undefined) => (v === undefined ? undefined : v * k);
-  const para = (p: ParaStyle): ParaStyle => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) });
+  const para = (p: ParaStyle): ParaStyle => scalePara(p, k);
   // what is stuck to a structure stays stuck: where it was put and the lengths it is measured in grow with it
   const scalePin = (p: Pin): Pin => ({
     ...p, was: at(p.was),
@@ -86,8 +99,8 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
     // (a note's text takes the table's size made smaller, NOTE_SCALE: a note's own size equal to
     // the table's is not that one, so it is kept)
     const cellRun = (r: TextRun, base = size): TextRun => {
-      if (r.size === undefined) return r;
-      const out: TextRun = { ...r, size: r.size * k };
+      if (r.size === undefined) return r.spacing === undefined ? r : { ...r, ...scaleSpacing(r, k) };
+      const out: TextRun = { ...r, size: r.size * k, ...scaleSpacing(r, k) };
       if (Math.abs(r.size * k - base) < 0.01) delete out.size;
       return out;
     };
@@ -128,7 +141,7 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
     for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {
-        ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH),
+        ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH), ...(c.colGap !== undefined ? { colGap: c.colGap * k } : {}),
         paras: c.paras?.map(para),
       });
     }
@@ -154,6 +167,8 @@ function fitBy(src: Doc, to: DocStyle, k: number): void {
         // its text as captions' text is, keeping its size as its own (shapeRun)
         ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(shapeRun), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
         ...(s.pin ? { pin: scalePin(s.pin) } : {}),
+        // a bracket's repeat label in a size of its own
+        ...(s.repeatLook?.size !== undefined ? { repeatLook: { ...s.repeatLook, size: s.repeatLook.size * k } } : {}),
         // its effects and pattern, measured in points, grow or shrink with it as its box does
         shadowBlur: len(s.shadowBlur), softEdge: len(s.softEdge), patternSize: len(s.patternSize),
         ...(s.glow ? { glow: { ...s.glow, size: s.glow.size * k } } : {}),

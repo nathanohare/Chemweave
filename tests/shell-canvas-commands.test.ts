@@ -95,7 +95,7 @@ describe('Expand Label with the chemistry engine down', () => {
     const deps = {
       sameDrawing: () => ({ left: () => false }), loadFullLigands: async () => {}, selectedSpecies: () => [], expandText: async () => [], WHY: { expand: '' }, flash: (m: string) => said.push(m),
       chem, expandSmiles: (_d: unknown, _i: number, s: string) => s, engineDownText: (retry?: string) => engineDownText(chem, retry),
-      doc: { atoms: new Map([[1, { label: 'PPh3' }], [2, { label: 'OTBS' }]]) },
+      doc: { atoms: new Map([[1, { label: 'PPh3' }], [2, { label: 'OTBS' }]]), degree: () => 1 },
       editor: {
         sel: { atoms: new Set([1]) }, selectThese: () => {},
         expandableLabels: () => [{ id: 1, template: true }, { id: 2, template: false, smiles: '*O[Si](C)(C)C(C)(C)C' }],

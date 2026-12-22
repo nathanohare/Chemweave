@@ -92,7 +92,7 @@ import { editReference } from './references-dialog';
 import { cloneJson } from '../si/pyjson';
 import { blankRef, cleanRef, fetchDoi, newRefId, parseReferenceText, splitDois, type Reference } from '../document/references';
 import { newTable, tableFileName } from '../si/tables';
-import { nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
+import { NO_TEXT_IN_DRAWING, nativeClipboard, nativeText, pastedElementLists, readClipboardText, type Pasted } from '../io/clipboard';
 import { ask, askChoice } from './ask';
 import { askStructureFromName, type ToStructure } from './structure-from-name';
 import type { LinkPlace } from './links-ui';
@@ -129,7 +129,6 @@ import { dragPress } from './drag-press';
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
 /** Said when pasting text after a drawing copied here could not be put on the clipboard. */
-const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 
 export interface SiModeHost {
   flash(msg: string, ms?: number): void;

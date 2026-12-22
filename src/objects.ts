@@ -428,7 +428,8 @@ export function shaftOffset(r: Pick<Arrow, 'equilibrium' | 'shaftSpacing'>): num
 }
 
 export function arrowBox(r: Arrow): Rect {
-  const pad = Math.max(r.headWidth, shaftOffset(r)) + 1;
+  // (a bent double arrow's outer shaft and its head stick out past the curve by both)
+  const pad = (isCurved(r) ? r.headWidth + shaftOffset(r) : Math.max(r.headWidth, shaftOffset(r))) + 1;
   return padRect(boxOf(arrowPoints(r)), pad);
 }
 
@@ -440,12 +441,12 @@ export function arrowHit(r: Arrow, p: Vec, tol: number): boolean {
   }
   if (r.bez?.length) {
     const pts = arrowPoints(r, 48);
-    for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
+    for (let i = 1; i < pts.length; i++) if (distToSegment(p, pts[i - 1], pts[i]) <= tol + shaftOffset(r)) return true;
     return false;
   }
   if (!r.sweep) return distToSegment(p, r.tail, r.head) <= tol + shaftOffset(r);
   const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
-  if (Math.abs(dist(p, center) - radius) > tol) return false;
+  if (Math.abs(dist(p, center) - radius) > tol + shaftOffset(r)) return false;
   const a0 = angleOf(sub(r.tail, center)), a = angleOf(sub(p, center));
   const along = r.sweep > 0 ? normAngle(a - a0) : normAngle(a0 - a);
   const slack = tol / Math.max(radius, 1e-6);

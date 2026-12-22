@@ -58,7 +58,15 @@ function chargeOf(text: string): number {
 
 /** The text split into what is written and the charge after it. */
 export function splitCharge(raw: string): { body: string; charge: number } | null {
-  let t = raw.trim().replace(/[−–]/g, '-').replace(/[₀-₉]/g, (c) => SUB[c]);
+  const written = raw.trim().replace(/[−–]/g, '-');
+  const plain = (s: string) => s.replace(/[₀-₉]/g, (c) => SUB[c]);
+  // H₃+, O₂−, Hg₂2+: digits set as subscripts count atoms, so only what follows them is the charge
+  const counted = /[₀-₉](\d*[+-]+)$/.exec(written);
+  if (counted) {
+    const q = chargeOf(counted[1]);
+    if (!Number.isNaN(q)) return { body: unbracket(plain(written.slice(0, -counted[1].length))), charge: q };
+  }
+  let t = plain(written);
   // superscript digits and signs at the end are the charge (SO₄²⁻)
   const sup = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+$/.exec(t);
   if (sup) {

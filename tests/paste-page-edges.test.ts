@@ -13,7 +13,8 @@ import { Doc } from '../src/model';
 import { type Selection, units, joinLoose, moveUnit, selectionBox } from '../src/editor/arrange';
 import { plainMeasure } from '../src/chem/reaction';
 import { type PageLook, DEFAULT_PAGE_LOOK, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces } from '../src/page-grid';
-import { tableFromCells } from '../src/table';
+import { placedSize } from '../src/render/images';
+import { tableWithStructures } from '../src/ui/pasted-cell-drawings';
 import { rowsLeftOutNote } from '../src/io/table-clip';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -42,7 +43,7 @@ function page(at: { x: number; y: number }, how: PageLook['pasteAtWall'] = 'ask'
     measure: () => plainMeasure(doc), selBox: () => selectionBox(doc, editor.sel, plainMeasure(doc)),
   };
   const deps: Record<string, unknown> = {
-    doc, editor, units, joinLoose, moveUnit, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces, tableFromCells, rowsLeftOutNote,
+    doc, editor, units, joinLoose, moveUnit, clampMove, crossesWalls, insetWalls, wallRect, extentRect, pageExtent, wrapPieces, tableWithStructures, plainMeasure, placedSize, rowsLeftOutNote,
     PASTE_MARGIN: 18, pageLook: { ...DEFAULT_PAGE_LOOK, grid: true, pasteAtWall: how }, setPageLook: () => {},
     gridPage: () => doc.page, sameDrawing: () => ({ left: () => false }), finishTyping: () => {},
     ask: async () => { asked++; return { how: 'pages', remember: 'false' }; },

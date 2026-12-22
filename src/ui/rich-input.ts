@@ -4,7 +4,7 @@
 // setRangeText…). The browser edits the text; the looks follow by comparing the text before and
 // after, so typed characters take the look of the one before them.
 
-import { nativeText, pasteLacksText } from '../io/clipboard';
+import { copyWasRefused, nativeText, pasteLacksText } from '../io/clipboard';
 import { type RunLook, type TextRun, type ToggleLook, cleanLook, runsFrom, spliceLooks, toggleLooks, toggledLook } from '../sheet/rich-text';
 
 /** What a box held, for its own Undo. */
@@ -54,6 +54,8 @@ export class RichInput {
     });
     // pasted or dropped text comes in plain
     el.addEventListener('paste', (e) => {
+      // (after a refused copy of a drawing the text on the clipboard is older than the copy: the window says so instead)
+      if (copyWasRefused()) return;
       const t = e.clipboardData?.getData('text/plain');
       e.preventDefault();
       if (t) this.insert(t.replace(/\r\n?/g, '\n'));
