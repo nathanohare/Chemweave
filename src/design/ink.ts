@@ -33,7 +33,7 @@ export const defaultInkLooks = (): InkLooks => ({
 
 /** Ink kept on a document's pages or a sheet: the pen it was drawn with, where that isn't what its transparency (`clear`) says. */
 export interface PageInkPen { clear?: number; pen?: InkPen }
-const penByLook = (clear: number | undefined): InkPen => (clear ? 'highlighter' : 'pen');
+const penByLook = (clear: number | undefined): InkPen => (Math.round((clear ?? 0) * 100) ? 'highlighter' : 'pen');
 /** The pen such ink was drawn with: see-through ink is the Highlighter's unless it says otherwise. */
 export const pagePenOf = (o: PageInkPen): InkPen => o.pen ?? penByLook(o.clear);
 /** What such ink is given to say its pen: nothing where its transparency says it already. */

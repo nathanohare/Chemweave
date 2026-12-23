@@ -356,11 +356,11 @@ function stackFloats(objects: PlacedObject[], t: DocText): void {
 /**
  * Ink placed from its page's edges and anchored in a later line of a paragraph that began on an earlier
  * page: on the page that line is on, where it was drawn (other figures go with the paragraph's first line).
- * A drawing or picture over or under the text that is placed past its page's edges is on the page that far on, as ink is
- * (a drawing comes back from an OpenDocument file as a picture).
+ * A drawing over or under the text that is placed past its page's edges is on the page that far on, as ink is, and so is
+ * a picture that says so (Float.past).
  */
 function placeInk(objects: PlacedObject[], t: DocText, lines: LaidLine[], pages: PageBox[]): void {
-  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && (t.objects[o.id]?.kind === 'drawing' || t.objects[o.id]?.kind === 'picture');
+  const over = (o: PlacedObject) => (o.wrap === 'front' || o.wrap === 'behind') && (t.objects[o.id]?.kind === 'drawing' || (t.objects[o.id]?.kind === 'picture' && floatOf(t.objects[o.id])?.past));
   const at = objects.some((o) => o.wrap && (isInk(t.objects[o.id]) || over(o))) ? objectOffsets(t.runs) : null;
   if (!at) return;
   objects.forEach((o, i) => {

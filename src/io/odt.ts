@@ -1354,7 +1354,7 @@ class OdtReader {
     const o: InkObject = {
       kind: 'textbox', geo: inkId(width, pts, { x1: 0, y1: 0, x2: bw, y2: bh }), runs: [], w: bw, h: bh, fill: color.toLowerCase(), ...(clear ? { clear } : {}), ...(said ? pagePenField(said, clear) : {}),
       float: {
-        wrap: get('style', 'run-through') === 'background' ? 'behind' : 'front', x: boxLen(points(attr(c, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(c, 'svg', 'y')), -BOX_MAX, 0),
+        wrap: get('style', 'run-through') === 'background' ? 'behind' : 'front', x: boxLen(points(attr(c, 'svg', 'x')), -BOX_MAX, 0), y: downLen(points(attr(c, 'svg', 'y'))),
         ...(hRel === 'page' ? { xFrom: 'page' as const } : {}), ...(vRel === 'page' ? { yFrom: 'page' as const } : vRel === 'page-content' ? { yFrom: 'margin' as const } : {}),
       },
     };
@@ -1413,7 +1413,7 @@ class OdtReader {
     // (one with no anchor type said stays in the line, as before; one in the line of text, as-char, is)
     const anchor = attr(c, 'text', 'anchor-type');
     const name = attr(c, 'draw', 'name');
-    const float = anchor && anchor !== 'as-char' ? { ...this.placeOf(c, w, h), ...(name && !/^(Image|Picture|Graphics?|Object|Figure) ?\d+$/i.test(name) ? { name } : {}) } : null;
+    const float = anchor && anchor !== 'as-char' ? { ...this.pastPage(this.placeOf(c, w, h)), ...(name && !/^(Image|Picture|Graphics?|Object|Figure) ?\d+$/i.test(name) ? { name } : {}) } : null;
     this.holdFloat({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(float ? { float } : {}), ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, c, out, look, cell, link);
   }
 
@@ -1464,6 +1464,12 @@ class OdtReader {
     this.holdFloat(o, frame, out, look, cell, link);
   }
 
+  /** A picture's place, said to be past its page's bottom where it is: a drawing saved here on a later page than its anchor's. */
+  private pastPage(f: Float): Float {
+    const h = { ...this.b.doc.page, ...this.page }.h;
+    return f.yFrom === 'page' && (f.wrap === 'front' || f.wrap === 'behind') && f.y >= h ? { ...f, past: true } : f;
+  }
+
   /**
    * Where a frame that isn't in the line of text floats, `w` by `h` points: its place (svg:x and svg:y, or lined up as
    * style:horizontal-pos and style:vertical-pos say, ODF 1.3 Part 3, 20.299 and 20.397) from the page, the margins or its
@@ -1482,7 +1488,7 @@ class OdtReader {
     const xFrom = hRel === 'page' || hRel === 'page-start-margin' || hRel === 'page-end-margin' || (hRel === null && onPage) ? 'page' : 'margin';
     const yFrom = vRel === 'page' || (vRel === null && onPage) ? 'page' : vRel === 'page-content' ? 'margin' : 'para';
     // (its place within a page's size either way of where it is measured from: a damaged file can give any)
-    let x = boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y = boxLen(points(attr(frame, 'svg', 'y')), -BOX_MAX, 0);
+    let x = boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y = downLen(points(attr(frame, 'svg', 'y')));
     let align: Float['align'];
     const side = hPos === 'inside' || hPos === 'left' ? 'left' : hPos === 'outside' || hPos === 'right' ? 'right' : hPos === 'center' ? 'center' : null;
     if (side) {
@@ -1998,8 +2004,11 @@ function placeProps(f: Float): string[] {
     `fo:margin-left="${len(g.l)}" fo:margin-right="${len(g.r)}" fo:margin-top="${len(g.t)}" fo:margin-bottom="${len(g.b)}"`,
   ];
 }
+/** How far down from where it is measured a figure is placed (points): ink and drawings on a page with no text of its own are so many page heights down, so a long way is allowed; a damaged file's farther still is kept near, and its NaN is 0. */
+const DOWN_MAX = BOX_MAX * 1000;
+const downLen = (v: number | null | undefined): number => (typeof v === 'number' && Math.abs(v) <= DOWN_MAX ? v : boxLen(v, -BOX_MAX, 0));
 /** A floating frame's own attributes: anchored to its paragraph, at its place. */
-const placeAttrs = (f: Float): string => `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}"`;
+const placeAttrs = (f: Float): string => `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(downLen(f.y))}"`;
 
 /** Paragraphs in one box with a line between them but none above or below it, which ODF has no border for: the line above each one after the first. */
 const linesBetween = (paras: ParaStyle[]): ParaStyle[] => paras.map((p, i) => {
@@ -2445,7 +2454,7 @@ class OdtWriter {
     // (the points in hundredths of a point: draw:points and svg:viewBox are whole numbers, 19.202 and 19.570)
     const line = inkSteps(pts).map((s) => `${Math.round((s[1] as number) * 100)},${Math.round((s[2] as number) * 100)}`).join(' ');
     const n = ++this.frame;
-    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(inkFileName(o, n)))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(o.float.y, -BOX_MAX, 0))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${z ?? n}"/>`;
+    return `<draw:polyline draw:style-name="${style}" draw:name="${esc(this.ownName(inkFileName(o, n)))}" text:anchor-type="paragraph" svg:x="${pt(boxLen(o.float.x, -BOX_MAX, 0))}" svg:y="${pt(downLen(o.float.y))}" svg:width="${pt(w)}" svg:height="${pt(h)}" svg:viewBox="0 0 ${Math.round(w * 100)} ${Math.round(h * 100)}" draw:points="${line}" draw:z-index="${z ?? n}"/>`;
   }
 
   /** A frame's name not yet used (draw:name, each its own: ODF 1.3 Part 3, 19.197): the name wanted, else it with a number after it. */

@@ -342,7 +342,7 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   }
   // the same written the other way round, "d6-DMSO" (as typingFormats formats it)
   for (const m of text.matchAll(DEUTERATED_PREFIX)) {
-    const nameEnd = m.index! + m[0].length + (/^[A-Za-z]+/.exec(text.slice(m.index! + m[0].length))?.[0].length ?? 0);
+    const nameEnd = m.index! + m[0].length + (/^(?:acetic acid|[A-Za-z]+)/i.exec(text.slice(m.index! + m[0].length))?.[0].length ?? 0);
     const edits: FixEdit[] = [];
     if (!look(m.index!).italic) edits.push({ start: m.index!, end: m.index! + 1, italic: true });
     for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos !== 'sub') edits.push({ start: i, end: i + 1, pos: 'sub' });
@@ -600,8 +600,8 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     for (let i = 1; i < t.length; i++) if (/\d/.test(t[i]) && (/[)\]]/.test(t[i - 1]) || digits.has(i - 1))) digits.add(i);
     // (the count before a charge: the first 2 of Hg22+)
     for (const i of up) { for (let k = i - 1; !up.has(k) && /\d/.test(t[k] ?? ''); k--) digits.add(k); }
-    // (the 2 of (SO4)2- may be its charge: as it was typed)
-    for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9([])/g)) digits.delete(m.index! + m[0].length - 2);
+    // (the 2 of (SO4)2-, 2(SO4)2- and (SO4)2-(aq) may be its charge: as it was typed)
+    for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\d{0,3}\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9[]|\([A-Z])/g)) digits.delete(m.index! + m[0].length - 2);
     const pos = (i: number) => (up.has(i) ? 'sup' : digits.has(i) ? 'sub' : undefined);
     let run = '';
     for (let i = 0; i < t.length; i++) {

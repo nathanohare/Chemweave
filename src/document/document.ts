@@ -389,6 +389,11 @@ export interface Float {
    */
   inline?: boolean;
   /**
+   * A picture over or behind the text whose `y` is past its page's bottom is on the page that far on, as ink and
+   * drawings are: so a drawing comes back from an OpenDocument file (Word keeps such a picture on its own page).
+   */
+  past?: boolean;
+  /**
    * Room Word's own effects take round the figure (a border or shadow Word drew, wp:effectExtent),
    * beyond what its look here takes, in points: text keeps clear of it too, as in Word.
    */
