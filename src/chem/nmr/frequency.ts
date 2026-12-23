@@ -201,14 +201,17 @@ function literatureListEnd(text: string, at: number): number {
   return text.length;
 }
 /** A literature's word with its first shift after it, "lit. δH 7.30", "lit δ = 7.30", "Lit: 7.30", "cf. lit. in CDCl3: δ 7.30",
- *  or "lit. 7.30" with a decimal only: [1] what is before it. */
-const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:[Cc]f\.?\s{0,3})?(?:[Ll]it(?:\.:?|:|(?=\s))|[Ll]iterature(?![A-Za-z.]):?)\s{0,3}(?:values?:?\s{1,3}|data:?\s{1,3})?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b))))/gu;
-/** A literature's shifts in square brackets, "171.4 [lit. δ 171.5]", "[reported δ 7.30 (d, J = 8.1 Hz)]". */
-export const LITERATURE_SQUARE = /\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)(?:[^[\]]|\[[^[\]]{0,20}\]){0,400}\]/g;
+ *  "lit. (CDCl3) 7.30", "literature 13C data (101 MHz, CDCl3) δ 170.6", "reported δ 7.30", or "lit. 7.30" with a decimal only, or a list of whole
+ *  numbers, "lit. 171, 129", which may be references: [1] what is before it. */
+const LITERATURE_FIRST = /(^|[^A-Za-z\d-])(?:(?:[Cc]f\.?\s{0,3})?(?:(?:[Ll]it|LIT)(?:\.:?|:|(?=\s))|(?:[Ll]iterature|LITERATURE)(?![A-Za-z.]):?)|[Rr]eported:?(?=\s{1,3}(?:values?:?\s{1,3}|shifts?:?\s{1,3})?(?:δ|𝛿)))\s{0,3}(?:(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})\s?[A-Z][a-z]?\s{1,3})?(?:values?|data|shifts?)(?::?\s{1,3}|\s{0,3}\([^()]{1,60}\)\s{0,3}[:,]?\s{0,3}))?(?:in\s{1,3}[^\s,;:δ𝛿()]{1,20}\s{0,3}[:,]?\s{0,3}|\((?![^()]{0,20}\d\s{0,3}[Mm][Hh][Zz])[^()]{1,20}\)\s{0,3}[:,]?\s{0,3})?(?:[:,]\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[HC](?=[\s:=]|\d{1,3}\.\d))?\s{0,3}[:=]?\s{0,3}(?=[-−]?\d{1,3}(?!\d|\.?\d{0,3}\s{0,3}[Mm][Hh][Zz]))|(?=[-−]?\d{1,3}\.\d{1,4}(?!\d|\s{0,3}(?:[Mm][Hh][Zz]|°|%|K\b|m?g\b)))|(?=\d{1,3}(?:,\s{0,3}\d{1,3}){0,20}\s{0,3}(?:[;)\n]|\.(?!\d)|$)))/gu;
+/** A literature's shifts in square brackets or braces, "171.4 [lit. δ 171.5]", "[reported δ 7.30 (d, J = 8.1 Hz)]", "{lit. δ 171.5}". */
+export const LITERATURE_SQUARE = /\[\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)(?:[^[\]]|\[[^[\]]{0,20}\]){0,400}\]|\{\s{0,3}(?:[Cc]f\.?\s{0,3}(?:[Ll]it|δ)|[Ll]it(?:erature)?(?![A-Za-z])|[Rr]eported\s{0,3}δ)[^{}]{0,400}\}/g;
 /** The first, the last, the lowest and the highest shift of a stretch of a list, its brackets read past but for a label's own shift, "C1 (170.5)", or null: a decimal, or a number after a δ. */
 function shiftsAround(text: string): { first: number; last: number; low: number; high: number } | null {
-  const bare = withoutFrequencies(text.replace(/(?:C(?:q|H[23]?)?|H)[\s-]{0,2}\d{1,2}[a-z'′″]{0,2}\s{0,3}(?::|\(\s?(\d{1,3}\.\d{1,4})(?:[^()\d.](?:[^()]|\([^()]{0,40}\)){0,120})?\))/g, (_w, shift?: string) => `; ${shift ?? ''} `).replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' '));
-  const n = [...bare.matchAll(/(?:^|[^\w.])(\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g)].map((m) => Number(m[1] ?? m[2]));
+  const bare = withoutFrequencies(text.replace(/(?:^|[\s,;δ𝛿])[CH]-?(?:[12]?\d|30)[a-z'′″]{0,2}\s{0,2},(?=\s{1,3}\d)/gu, ' ; ').replace(/(?:(?:C(?:q|H[23]?)?|H)[\s-]{0,2}\d{1,2}[a-z'′″]{0,2}|(?:^|[\s,;δ𝛿])(?!NMR|ppm)[A-Za-z][A-Za-z\d=-]{0,8}(?=\s{0,3}\())\s{0,3}(?::|[–—-]\s|\(\s?(\d{1,3}\.\d{1,4})(?:[^()\d.](?:[^()]|\([^()]{0,40}\)){0,120})?\))/g, (_w, shift?: string) => `; ${shift ?? ''} `).replace(/\((?:[^()]|\([^()]{0,300}\)){0,300}\)/g, ' '));
+  // (a list of whole numbers alone: those that stand as its items, "194 (2C), 100, 71")
+  const items = /\d\.\d/.test(bare) ? /(?:^|[^\w.])(\d{1,3}\.\d{1,4})(?!\.?\d)(?!\s{0,3}(?:°|K\b|M\b|%))|δ\s?[HC]?\s?(\d{1,3})(?![\d.])/g : /(?:^|[,;:]|\s|δ\s?[HC]?)(\d{1,3})(?=\s{0,3}(?:ppm\s{0,3})?(?:[,;]|$))/g;
+  const n = [...bare.matchAll(items)].map((m) => Number(m[1] ?? m[2]));
   return n.length ? { first: n[0], last: n[n.length - 1], low: minOf(n), high: maxOf(n) } : null;
 }
 /**
@@ -218,7 +221,7 @@ function shiftsAround(text: string): { first: number; last: number; low: number;
  * its own, "as in the lit. δH (400 MHz, CDCl3) 5.30". One reader for Check NMR Data and the SI Project.
  */
 export function withoutLiteratureShifts(text: string): string {
-  if (!/[Ll]it/.test(text)) return text;
+  if (!/[Ll]it|LIT|eported/.test(text)) return text;
   const heads = [...text.matchAll(/NMR|δ\s?[HC](?![a-z])/g)].map((m) => m.index);
   if (!heads.length) heads.push(text.search(/δ/));
   let out = '', from = 0, depth = 0, counted = 0, head = 0, firstOf = -1, opening: ReturnType<typeof shiftsAround> = null;
@@ -239,7 +242,11 @@ export function withoutLiteratureShifts(text: string): string {
     const next = /^[-−]?\d{1,3}(?:\.\d{1,4})?\s{0,3}(?:\([^()]{0,80}\)\s{0,3})?(?:,|and\s)\s{0,3}(\d{1,3}(?:\.\d{1,4})?)(?!\d|\s?[A-Z])/.exec(text.slice(end, end + 110));
     const near = Math.max(Math.max(first, last) > 15 ? 0.5 : 0.1, Math.abs(last) * 0.02), inside = !!next && Number(next[1]) >= low - near && Number(next[1]) <= high + near;
     const again = first !== last && inside && Math.abs(value - first) < Math.abs(value - last);
-    const whole = /[;.\n]\s{0,3}$/.test(before) || again;
+    // (whole numbers with no δ are the literature's only when they start again at a carbon's first shift, not references, "lit. 12, 13")
+    // (beside measured decimals they are references or the literature's shifts, and no shift of this list either way)
+    const bare = !/[δ𝛿]/u.test(m[0]) && !/^\d{1,3}\.\d/.test(text.slice(end, end + 5)), decimals = first % 1 !== 0 || last % 1 !== 0;
+    if (bare && !decimals && (value < 30 || !next || Math.abs(value - first) > Math.max(1, first * 0.02))) continue;
+    const whole = /[;.\n]\s{0,3}$/.test(before) || again || bare;
     // (one with a decimal comma waits for withoutLaterLiterature, after the commas are read)
     if (!whole && /^[-−]?\d{1,3},\d/.test(text.slice(end, end + 6))) continue;
     out += `${text.slice(from, start)} `;

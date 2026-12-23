@@ -21,7 +21,7 @@ import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
 import { LABEL_JUST_BEFORE, LITERATURE_SQUARE, MAX_CARBON, plainHeading, NAMES_COMPOUND, locantsEnd, largeShift, withoutLaterLiterature, withoutLiteratureShifts, conditionsToColon, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
-import { outsideBrackets, withJoinedLabels, withoutShiftLabels } from '../chem/nmr/shift-labels';
+import { outsideBrackets, withJoinedLabels, withoutGroupLabels, withoutShiftLabels, withRoundBrackets } from '../chem/nmr/shift-labels';
 import { namesProtiated, nmrSolventOf, reportSolvent, samplesOf, withoutExchange, withoutLock, withoutLockParts, withoutLocks } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -331,15 +331,16 @@ export function dataPart(text: string): string {
   // (and an italic 𝛿 from a PDF as δ)
   // (and a heading "RMN 13C" as "13C NMR")
   // (and with no literature's shifts after the measured ones, as in Check NMR Data)
-  text = withoutLiteratureShifts(plainHeading(plainMinus(plainDelta(text))));
+  text = withRoundBrackets(withoutLiteratureShifts(plainHeading(plainMinus(plainDelta(text))).replace(LITERATURE_SQUARE, ' ')));
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   // (first a temperature given in both units, "δ 298 [25 °C]: 171.4", blanked while its bracket still says it is one)
   text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (and a mass spectrum's ion, "298.2 [M+H]+", as "[M+]": largeShift ends the list there)
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
-  text = text.replace(/\[[^\]]*\]/g, (g, at: number) => (/^\[\s?\d?M(?:H|(?:\s?[+\-−]\s?\d?[A-Z][A-Za-z\d]{0,8}){1,3})?[+•·⁺]{0,2}\]$/.test(g) ? '[M+]' : g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?)?D/.test(text.slice(at + 3, at + 12))) ? g : ' '));
+  text = text.replace(/\[[^\]]*\]/g, (g, at: number) => (/^\[\s?(?:\d?M(?:H|(?:\s?[+\-−]\s?\d?[A-Z][A-Za-z\d]{0,8}){1,3})?|C\d{1,3}H\d{1,3}[A-Za-z\d]{0,30})[+•·⁺]{0,2}\]$/.test(g) ? '[M+]' : g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:(?:\d\d|[⁰¹²³⁴-⁹]{2})\s?_?)?D/.test(text.slice(at + 3, at + 12))) ? g : ' '));
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
-  text = withoutRatios(withoutDecimalRatios(decimalCommas(withJoinedLabels(text))));
+  // (and once more without the literature's, "lit. δ 5,32, 2,12", now that its decimals are read)
+  text = withoutLiteratureShifts(withoutRatios(withoutDecimalRatios(decimalCommas(withJoinedLabels(text)))));
   // (nor a literature comparison's before the list, "cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5", as in Check NMR Data)
   text = withoutLiteratureList(text);
   // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")
@@ -349,7 +350,10 @@ export function dataPart(text: string): string {
   // (a bracket of the preamble with a δ in it and no frequency, "13C NMR (δ, ppm, DMSO, 25 °C): 170.5", is the header
   // too: blanked, so its temperature is no shift)
   text = withoutDeltaBrackets(text);
-  const d = text.indexOf('δ');
+  // (a δ after a second heading, "1H NMR (400 MHz, CDCl3): 8.75 (s, 1H). 13C NMR (101 MHz, CDCl3) δ 170.5", is not the first list's)
+  let d = text.indexOf('δ');
+  const second = d > 0 && head && !head.late ? text.lastIndexOf('NMR', d) : -1;
+  if (second > (head?.index ?? 0) && /\d\.\d|\d\s{0,3}\(/.test(text.slice(head!.index + head!.length, second))) d = -1;
   // (with no δ, what follows the preamble: not a compound's number, "13C NMR of 3 (101 MHz, CDCl3): 170.5, 21.0"; but
   // from the header's end when a peak list starts there that the scanner did not read as one: "(101 MHz, CDCl3) 170,
   // 128.4", "C=O 170, CH 128.4" or "C1 (170.5)" (listStartsAt). Never when the preamble ends at a colon: what stands
@@ -504,6 +508,7 @@ function unlabelled(data: string, afterDelta: boolean, element = ''): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
+  if (element === 'H' || element === 'C') data = withoutGroupLabels(data, element);
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
   // (and a later list's heading with a label after it, "…. 13C NMR (101 MHz, CDCl3) δC C-1 (170.5)")
@@ -616,7 +621,7 @@ export interface Coupling {
 /** Whether a J stands where a peak's coupling does, by the text before it: in an open bracket, "(d, ", or after a comma or semicolon of
  *  details written without one, "-4500, t, "; never after a closed bracket, "(d, 1H); J 2019", or a word that points to a paper, "see J 2019". */
 function inDetails(before: string): boolean {
-  if (/(?:^|[^A-Za-z])(?:see|cf|lit|ref)\.?\s{0,3}$/i.test(before)) return false;
+  if (/(?:^|[^A-Za-z])(?:see|cf|lit|ref)\.?\s{0,3}(?:\d{1,3}[a-z]?\s{0,3}[,;]\s{0,3})?$/i.test(before)) return false;
   let depth = 0;
   for (let i = before.length - 1; i >= 0; i--) {
     if (before[i] === ')') depth++;
@@ -630,7 +635,7 @@ export function couplings(text: string): Coupling[] {
   // (nor a literature peak's, "; lit. δ 7.30 (d, J = 8.1 Hz)", as `peaks` leaves it out)
   // (read through the same steps where the literature is named, so its couplings go with an italic 𝛿, a decimal comma or square brackets too)
   if (/(?:^|[^A-Za-z])(?:lit|literature|cf|reported)(?![A-Za-z])/i.test(text)) {
-    const read = withoutLiteratureShifts(decimalCommas(withoutLiteratureBrackets(withoutLiteratureShifts(plainHeading(plainDelta(text)).replace(LITERATURE_SQUARE, ' ')))));
+    const read = withoutLiteratureShifts(decimalCommas(withoutLiteratureBrackets(withRoundBrackets(withoutLiteratureShifts(plainHeading(plainDelta(text)).replace(LITERATURE_SQUARE, ' '))))));
     // (each list from its own δ on, so "in agreement with lit.: δ 7.26 (d, J = 8.0 Hz)" keeps its coupling)
     text = read.split(/(?=NMR)/).map((list) => { const at = list.indexOf('δ') + 1; return at ? list.slice(0, at) + withoutLaterLiterature(list.slice(at)) : list; }).join('');
   }
@@ -653,7 +658,9 @@ export function couplings(text: string): Coupling[] {
     // (a journal's J before a year, "see J 2019, 7 Hz", is no coupling)
     // (but "(s, 1JPtP 2012 Hz)" and "(d, J 2012, 35 Hz)" are: a value with its Hz, or one in a peak's bracket or after a comma)
     if (m[1] !== undefined && /^(?:19|20)\d\d(?![\d.])(?!\s{0,3}Hz)/i.test(m[4]) && !m[1].trim() && !inDetails(text.slice(Math.max(0, m.index - 200), m.index))) continue;
-    for (const v of m[4].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    // (a number with no Hz after ones that have it is a shift after a bracket never closed, "J = 245.3, 8.1 Hz, 128.9", as in Check NMR Data)
+    const lastHz = m[4].search(/hz(?![^]*hz)/i);
+    for (const v of m[4].matchAll(J_VALUE)) if (lastHz < 0 || v.index < lastHz) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;
 }

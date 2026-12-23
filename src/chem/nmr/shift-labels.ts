@@ -2,6 +2,8 @@
 // NMR Data and the SI Project checks, so neither takes a label's number for a shift.
 
 import { labelsFromFirst, PEAK_DETAILS_START, withoutListLabels } from './frequency';
+import { peakMultiplicity } from './peak-details';
+import { findSolvent } from './solvents';
 
 /** Tells whether a place in a text is outside brackets, the places asked in order from the start of each text. */
 export function outsideBrackets(): (text: string, at: number) => boolean {
@@ -49,6 +51,24 @@ export function withJoinedLabels(text: string): string {
   const outside = outsideBrackets(), inGroup = outsideBrackets();
   return text.replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3}|ppm\s{1,3})([CH])\s{1,3}(?=(\d{1,2})[a-z'′″]{0,2}\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, x: string, n: string, at: number, all: string) => (outside(all, at + pre.length) && !(pre === 'δ' && Number(n) > 30) ? pre + x : w))
     .replace(/(^\s*|[,;:=)\]]\s{0,3}|δ[CH]?\s{0,3})([CH]-?\d{1,2}[a-z'′″]{0,2})(?:\s?(?:[/&]\s?|and\s|,\s?(?=[CH])|,(?=\d)|[–—-](?=[CH\d]))[CH]?-?\d{1,2}[a-z'′″]{0,2}){1,4}(?=\s{0,3}\(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}\s{0,3}(?:ppm\s{0,3})?[,)‒–—−-])(?!\d{1,2}[a-z'′″]{0,2}\s{0,3}\([^()J]{0,40}Hz)/g, (w: string, pre: string, first: string, at: number, all: string) => (inGroup(all, at + pre.length) ? pre + first : w));
+}
+
+/** A report with an atom's label whose shift is in square brackets, "H-2 [7.26, 2H, d]", "C1 [170.5]", as with round ones. */
+export const withRoundBrackets = (text: string): string =>
+  text.replace(/((?:^|[^A-Za-z\d])(?:C(?:q|H[23]?)?|H)-?\d{1,2}[a-z'′″]{0,2}\s{0,3})\[(\s{0,3}[−-]?\d{1,3}[.,]\d{1,3}(?![\d.])(?:[^[\]()]|\([^()]{0,40}\)){0,120})\]/g, '$1($2)');
+
+/** A proton's or carbon's peak list with a group's label and its shift in brackets, "NH (8.10, 1H, s)", "Ha (7.26, d, J = 8.0 Hz)", "OMe (3.80, 3H, s)" or, of 13C,
+ *  "C=O (170.5)", as the shift with its details. A proton's needs a count or a multiplicity; never a solvent's or standard's, "CHCl3 (7.26, s)". */
+export function withoutGroupLabels(list: string, element: 'H' | 'C'): string {
+  const outside = outsideBrackets();
+  const item = (w: string, pre: string, label: string, v: string, more: string | undefined, at: number, all: string): string => {
+    if (!outside(all, at) || findSolvent(label) || /^(?:CHCl3|CH2Cl2|H2O|HDO|HOD|TMS|DSS|TSP)$/i.test(label)) return w;
+    if (element === 'H' && !(more && (/^\s{0,3}\d{1,2}\s?H(?![A-Za-z])|[,;]\s{0,3}\d{1,2}\s?H(?![A-Za-z])/.test(more) || peakMultiplicity(more)))) return w;
+    return `${pre}${v}${more ? ` (${more.trim()})` : ''}`;
+  };
+  return element === 'H'
+    ? list.replace(/(^\s{0,3}(?:[:=]\s{0,3})?(?:H\s{1,3})?|[,;]\s{0,3})((?:(?:[nitsomp]|tert|[αβγ])-?)?[A-Z][A-Za-z\d₂₃]{0,8}(?:[-‐‑–][A-Za-z\d]{1,6})?['′″’]{0,2})\s{0,3}\(\s{0,3}([−-]?\d{1,2}\.\d{1,3}(?:\s?[-‒–—−]\s?[−-]?\d{1,2}\.\d{1,3})?)\s{0,3}(?:ppm\s{0,3})?,((?:[^()]|\([^()]{0,40}\)){1,120})\)/g, item)
+    : list.replace(/(^\s{0,3}(?:[:=]\s{0,3})?(?:C\s{1,3})?|[,;]\s{0,3})(C(?:q|ar|=O|O|N|H[23₂₃]?|(?=\s{0,3}\(\s{0,3}\d\d))|[ON](?:Me|CH[23₂₃])|Me|Ar-?CH?)\s{0,3}\(\s{0,3}([−-]?\d{1,3}\.\d{1,3})\s{0,3}(?:ppm\s{0,3})?(?:,((?:[^()]|\([^()]{0,40}\)){1,120}))?\)/g, item);
 }
 
 /** A peak list, from just after its δ (`afterDelta`) or with none, without the heading's H or C and without its atom labels before a
