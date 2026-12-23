@@ -244,8 +244,8 @@ function keptShapeLook(doc: Doc, s: Shape, old: DocStyle, next: DocStyle): Parti
   if (s.kind === 'picture') return patch;
   if (thicker) {
     if (s.lineWidth === undefined) patch.lineWidth = s.bold ? lw * 2.5 : lw;
-    // what goes by the line width: dashes, a box's round corners, a box's or oval's shadow
-    if (s.dashed && !s.dotted && s.hashSpacing === undefined && (s.lineWidth === undefined || s.kind === 'geo')) patch.hashSpacing = 3 * lw;
+    // what goes by the line width: dashes (a design shape's go by its own width, which it keeps), a box's round corners, a box's or oval's shadow
+    if (s.dashed && !s.dotted && s.hashSpacing === undefined && s.kind !== 'geo' && s.lineWidth === undefined) patch.hashSpacing = 3 * lw;
     if (s.kind === 'rect' && s.rounded && s.radius === undefined) patch.radius = 6 * lw;
     if ((s.kind === 'rect' || s.kind === 'oval') && s.shadow && s.shadowSize === undefined) patch.shadowSize = 4 * lw;
   }
