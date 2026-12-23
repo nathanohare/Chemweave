@@ -14,6 +14,8 @@ vi.mock('../src/ui/keep-ui', async (orig) => ({
 const fields = vi.hoisted(() => [] as { value: string }[][]);
 vi.mock('../src/ui/ask', async (orig) => ({ ...await orig<typeof import('../src/ui/ask')>(), ask: async (_t: string, f: { value: string }[]) => { fields.push(f); return { px: f[0].value }; } }));
 
+import { readFileSync } from 'node:fs';
+import { Doc } from '../src/model';
 import { rig, stubBrowser } from './review-batch12-harness';
 import { docMode } from './doc-mode-harness';
 import { askedAs, pubchemCard, pubchemCasOf, pubchemFind, type Fetch } from '../src/chem/pubchem';
@@ -102,6 +104,41 @@ describe('PubChem ▸ a racemate', () => {
     const c = { cid: 5950, title: 'L-alanine', iupac: '', cas: [], hazards: { signal: null, pictograms: [], statements: [] }, meltingPoint: [], boilingPoint: [], density: [] };
     expect(pubchemHtml({ kind: 'found', c, as: 'drawn' }, 0)).toContain('enantiomer drawn');
     expect(pubchemHtml({ kind: 'found', c, as: 'without' }, 0)).not.toContain('enantiomer drawn');
+  });
+
+  it('drawn on the Canvas is looked up as one too, by the Analysis panel and by Find CAS RN', async () => {
+    const { addLookups, lookupOf } = await import('../src/chem/lookup-smiles');
+    const { ask } = await import('../src/cli/engine');
+    const { toMolfile } = await import('../src/chem/molfile');
+    const analyze = (mols: { molblock: string; map: number[] }[]) => ask<'analyze'>({ type: 'analyze', mols });
+    // (alanine; with an "and" or an "or" group, or none)
+    const looked = async (enhStereo?: { type: 'and' | 'or' | 'abs'; group: number }) => {
+      const doc = new Doc();
+      doc.bulk(() => {
+        const c = doc.addAtom(0, 0, 6, enhStereo ? { enhStereo } as never : {}).id, acid = doc.addAtom(12.5, 7.2).id;
+        doc.addBond(c, doc.addAtom(-12.5, 7.2).id, 1);
+        doc.addBond(c, acid, 1);
+        doc.addBond(acid, doc.addAtom(12.5, 21.6, 8).id, 2);
+        doc.addBond(acid, doc.addAtom(25, 0, 8).id, 1);
+        doc.addBond(c, doc.addAtom(0, -14.4, 7).id, 1, 'wedge');
+      });
+      // (as main.ts weighs a structure: no groups in its molfile)
+      const m = toMolfile(doc, doc.atoms.keys()), [r] = (await analyze([{ molblock: m.molblock, map: m.map }])).results;
+      expect(r.smiles).toContain('@');
+      expect(r.smiles).not.toContain('|');
+      await addLookups(doc, [{ r, atoms: doc.atoms.keys(), species: undefined }], [], analyze);
+      return { r, key: lookupOf(r) };
+    };
+    const plain = await looked(), and = await looked({ type: 'and', group: 1 }), or = await looked({ type: 'or', group: 1 });
+    expect([plain.key === plain.r.smiles, /\|&1:\d+\|$/.test(and.key), /\|o1:\d+\|$/.test(or.key)]).toEqual([true, true, true]);
+    expect(askedAs(and.key)[0]).toMatchObject({ as: 'without' });
+    expect(askedAs(and.key)[0].smiles).not.toContain('@');
+    expect(askedAs(or.key)).toMatchObject([{ as: 'drawn' }]);
+  }, 60_000);
+
+  it('is not looked up by its SMILES alone anywhere in the Analysis panel', () => {
+    const main = readFileSync('src/main.ts', 'utf8');
+    for (const by of ['lookUpOnPubChem(r.smiles', 'findCas(r.smiles', 'pubchemStates.get(r.smiles', 'casStateOf(r.smiles', 'casStates.has(r.smiles', 'pubchemStates.has(r.smiles']) expect(main).not.toContain(by);
   });
 
   it('gets no enantiomer’s name in an SI Project without asking', async () => {
