@@ -4,8 +4,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { readXls } from '../src/io/xls';
+import { fileValues } from '../src/io/xlsx-cached';
 import { writeCfb } from '../src/io/cfb';
-import { fixSheetName, fixSheetNames } from '../src/sheet/refs';
+import { fixSheetName, fixSheetNames, keyOf } from '../src/sheet/refs';
 import { Workbook } from '../src/sheet/workbook';
 
 const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
@@ -169,6 +170,45 @@ describe('An .xls file whose records say more than it holds', () => {
     } finally {
       looks.mockRestore();
     }
+  });
+
+  it('reads every sheet after one that lacks its end, or whose chart does', () => {
+    const file = (first: number[]) => workbook((at) => [...BOF(5), ...at.flatMap((a, i) => BOUNDSHEET(a, `S${i}`)), ...EOF],
+      Array.from({ length: 40 }, (_, i) => (i ? [...BOF(0x10), ...NUMBER(0, 0, i), ...EOF] : first)));
+    for (const first of [[...BOF(0x10), ...NUMBER(0, 0, 0)], [...BOF(0x10), ...NUMBER(0, 0, 0), ...BOF(0x20), ...EOF]]) {
+      const { book, warnings } = readXls(file(first));
+      expect(book.sheets.map((s) => s.value(0, 0))).toEqual(Array.from({ length: 40 }, (_, i) => i));
+      expect(warnings.some((w) => w.includes('damaged'))).toBe(false);
+    }
+  });
+
+  it('reads no more than so many bytes for all the sheets when each starts elsewhere in one part', () => {
+    // (each sheet a record of its own that holds the records of those after it, and one long list of merged blocks)
+    const list = Array.from({ length: 1000 }, (_, i) => [2 * i, 2 * i + 1, 0, 1].flatMap(u16)).flat(), n = 300;
+    const heads = Array.from({ length: n }, (_, i) => [...u16(0x00e5), ...u16(4 * (n - 1 - i) + 2 + list.length)]).flat();
+    const file = (at0: number) => [...BOF(5), ...Array.from({ length: n }, (_, i) => BOUNDSHEET(at0 + 4 * (n - 1 - i), `S${i}`)).flat(), ...EOF];
+    const { book, warnings } = readXls(workbook((at) => file(at[0]), [[...heads, ...u16(1000), ...list]]));
+    expect(book.sheets.reduce((t, s) => t + s.merges.length, 0)).toBeLessThan(10_000);
+    expect(warnings.some((w) => w.startsWith('This workbook is damaged'))).toBe(true);
+  });
+
+  it('keeps a cell when a text record too short for its text follows', () => {
+    const { book } = readXls(one([...NUMBER(0, 0, 7), ...rec(0x0204, []), ...rec(0x0204, [0, 0, 0, 0])]));
+    expect(book.sheet.cell(0, 0)?.input).toBe('7');
+  });
+
+  it('keeps the saved value of formulas over several sheets until a cell of any of those sheets changes', () => {
+    // (two that read the same block, each a loop here, with the value saved for it)
+    const SUM_ALL = [0x5a, ...u16(0), ...u16(1), ...u16(0), 0x42, 1, ...u16(4)];
+    const { book } = readXls(workbook((at) => [
+      ...BOF(5), ...at.flatMap((a, i) => BOUNDSHEET(a, `Run${i}x`)), ...SUPBOOK_SELF, ...rec(0x0017, [...u16(1), ...u16(0), ...u16(0), ...u16(2)]), ...EOF,
+    ], [[...BOF(0x10), ...FORMULA(1, 0, 5, SUM_ALL), ...EOF], [...BOF(0x10), ...FORMULA(1, 0, 6, SUM_ALL), ...EOF], [...BOF(0x10), ...NUMBER(1, 0, 7), ...EOF]]));
+    const saved = () => [0, 1].map((i) => fileValues(book)(book.sheets[i], keyOf(1, 0)));
+    expect(saved()).toEqual([5, 6]);
+    book.edit('Type', () => book.sheets[2].setInput(1, 0, '8'));
+    expect(saved()).toEqual([undefined, undefined]);
+    book.undo();
+    expect(saved()).toEqual([5, 6]);
   });
 
   it('leaves a column its width when its record ends before one', () => {

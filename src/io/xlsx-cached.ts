@@ -379,6 +379,7 @@ class Reader {
     return t;
   }
 
+  /** What the cells of a formula's own references hold; with `keptIn`, only gives it each block they name. */
   sig(s: Sheet, refs: RefToken[], keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
     let h = 0;
     for (const r of refs) {
@@ -416,7 +417,8 @@ class Reader {
       const cell = sheet.cells.get(keyOf(r.a.row, r.a.col)), size = cell && fileSpills.get(cell);
       if (size) { r2 = Math.min(MAX_ROWS, r1 + size.rows) - 1; c2 = Math.min(MAX_COLS, c1 + size.cols) - 1; }
     }
-    keptIn?.(sheet, r1, c1, r2, c2);
+    // (only the blocks are asked for)
+    if (keptIn) { keptIn(sheet, r1, c1, r2, c2); return 0; }
     let got = 0;
     if (sheet.values.size) {
       if (this.columns(sheet).size < FEW_COLUMNS) got = this.sum(sheet, r1, c1, r2, c2);

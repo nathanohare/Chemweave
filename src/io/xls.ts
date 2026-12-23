@@ -28,9 +28,9 @@ const R = {
 
 /** The parts of a stream read so far for its sheets. Each sheet has its own, so only a damaged file has several name the same. */
 interface SharedParts {
-  /** 1 for each byte read. */
+  /** 1 for each byte of the records read (not of those skipped). */
   read: Uint8Array;
-  /** How many more sheets may read a part that another has read, and how many bytes in all. */
+  /** How many more sheets of the workbook may read a part that another has read, and how many more bytes all its sheets may read. */
   sheets: number;
   bytes: number;
   /** The sheets left empty or cut short past that. */
@@ -67,11 +67,10 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
     const id = b[at] | (b[at + 1] << 8), len = b[at + 2] | (b[at + 3] << 8);
     const data = b.subarray(at + 4, Math.min(b.length, at + 4 + len));
     if (parts) {
-      if (!again && parts.read[at]) { again = true; parts.sheets--; }
-      if (again && (parts.sheets < 0 || parts.bytes <= 0)) { parts.cut++; break; }
-      if (again) parts.bytes -= 4 + data.length;
-      parts.read.fill(1, at, at + 4 + data.length);
+      if (parts.bytes <= 0) { parts.cut++; break; }
+      parts.bytes -= 4 + data.length;
     }
+    const start = at;
     at += 4 + len;
     if (id === R.BOF) { if (started) depth++; started = true; }
     if (depth > 0 || (skipped && id === R.CONTINUE)) {
@@ -80,6 +79,11 @@ function records(b: Uint8Array, at: number, parts?: SharedParts): Rec[] {
       continue;
     }
     skipped = false;
+    // (only the records kept count as read: a sheet or chart that lacks its EOF runs on through the sheets after it, all skipped)
+    if (parts) {
+      if (!again && parts.read[start]) { again = true; if (parts.sheets-- <= 0) { parts.cut++; break; } }
+      parts.read.fill(1, start, start + 4 + data.length);
+    }
     const last = out[out.length - 1];
     if (id === R.CONTINUE && last) {
       // (the bytes so far kept as they come, not summed again each time: coordinators #780)
@@ -245,7 +249,10 @@ interface FormulaWorld {
   names: string[];
 }
 
-class Unreadable extends Error {}
+/** Thrown for a formula that can't be read. (Not an Error: noting where each was thrown takes far longer than the reading, and a file can hold thousands.) */
+class Unreadable {
+  constructor(readonly message: string) {}
+}
 
 /**
  * A formula's parsed tokens (Rgce, BIFF8) as text without its =, for the cell at row, col
@@ -526,7 +533,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     try {
       const text = '=' + formulaText(d, at, end, r, c, world, breaks, made);
       length = text.length;
-      if (full && (end - at) / 4 + length > FORMULA_FREE) { longLeft++; throw new Unreadable('no more room'); }
+      if (full && end - at > FORMULA_FREE / 8 && (end - at) / 4 + length > FORMULA_FREE) { longLeft++; throw new Unreadable('no more room'); }
       return normalizeFormula(text);
     } finally {
       formulaRoom -= Math.max(0, (end - at) / 4 + Math.max(length, made.text) - FORMULA_FREE);
@@ -578,7 +585,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const r = u16(d, 0), c = u16(d, 2), xf = u16(d, 4);
         switch (rec.id) {
           case R.LABELSST: if (d.length >= 10) { const i = u32(d, 6); put(r, c, xf, i < sst.length ? (sstInput[i] ??= textInput(sst[i])) : ''); } break;
-          case R.LABEL: case R.RSTRING: put(r, c, xf, textInput(xlString(d, 6, biff8, ansi, rec.breaks))); break;
+          case R.LABEL: case R.RSTRING: if (d.length >= 8) put(r, c, xf, textInput(xlString(d, 6, biff8, ansi, rec.breaks))); break;
           // (a record too short for its value is from a damaged file: skipped, not read from the bytes after it)
           case R.NUMBER: if (d.length >= 14) put(r, c, xf, num(f64(d, 6), xf)); break;
           case R.RK: if (d.length >= 10) put(r, c, xf, num(rk(u32(d, 6)), xf)); break;
