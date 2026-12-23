@@ -401,6 +401,29 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
   return { t: out, accepted };
 }
 
+/**
+ * For each paragraph once the deleted text (each deleted character that `kept` doesn't say stays) is taken away, which one it was
+ * before: the one its first character left was in, so what is known by the old paragraphs (the page each starts on) can still be
+ * found. Undefined when no paragraph goes.
+ */
+export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string) => boolean = () => false): number[] | undefined {
+  const from: number[] = [];
+  let p = 0, start = -1, cut = false;
+  for (const r of runs) {
+    const del = !!r.rev && parseRev(r.rev)?.kind === 'del';
+    for (const ch of r.text) {
+      const goes = del && !kept(r, ch);
+      if (!goes && start < 0) start = p;
+      if (ch !== '\n') continue;
+      if (goes) cut = true;
+      else { from.push(start); start = -1; }
+      p++;
+    }
+  }
+  from.push(start < 0 ? p : start);
+  return cut ? from : undefined;
+}
+
 /** The document with `f` made of each of its texts that has changes (its text boxes', notes', table cells', headers' and footers'), and of its own text. */
 function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable): T {
   const inner = <X extends InnerText>(x: X): X => {
@@ -440,9 +463,10 @@ function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable)
 
 /** Does the document have tracked changes anywhere: its text, text boxes, notes, tables, headers or footers? */
 export function hasChangesAnywhere<T extends WithObjects>(t: T): boolean {
-  let found = false;
-  everywhere(t, (x) => { if (changesIn(x.runs).length) found = true; return x; });
-  return found;
+  // (asked at each layout: it stops at the first one, and makes nothing)
+  if (hasChanges(t.runs) && changesIn(t.runs).length) return true;
+  for (const texts of [innerTexts, hfTexts]) for (const x of texts(t)) if (hasChanges(x.runs) && changesIn(x.runs).length) return true;
+  return false;
 }
 
 /** The text with every change accepted (as it will read). */
