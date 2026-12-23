@@ -445,9 +445,10 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
 /**
  * A message with a button for each choice (the primary one last, as the system's own windows
  * have it), and more about it behind an "i" beside the title; resolves with the choice picked.
- * Escape, or closing the window, picks `dismiss`.
+ * Escape, or closing the window, picks `dismiss`. `tick`: a checkbox under the message ("Don't ask
+ * again…"), told whether it is on when a choice other than `dismiss` is picked.
  */
-export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean; /** Not pressed by the second click of a double-click that began on what was there before the window. */ careful?: boolean }[], dismiss: T, info?: string): Promise<T> {
+export function askChoice<T extends string>(title: string, message: string, choices: { value: T; label: string; primary?: boolean; /** The button Enter presses and that has the focus when the window opens, when not the primary one (a choice that can't be undone shouldn't be it). */ focus?: boolean; /** Not pressed by the second click of a double-click that began on what was there before the window. */ careful?: boolean }[], dismiss: T, info?: string, tick?: { label: string; set: (on: boolean) => void }): Promise<T> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
@@ -463,11 +464,13 @@ export function askChoice<T extends string>(title: string, message: string, choi
     const buttons = document.createElement('p');
     buttons.className = 'ask-buttons';
     let finished = false;
+    const box = tick ? document.createElement('input') : null;
     const done = (v: T) => {
       if (finished) return;
       finished = true;
       if (d.open) d.close();
       d.remove();
+      if (tick && box && v !== dismiss) tick.set(box.checked);
       resolve(v);
     };
     let primary: HTMLButtonElement | null = null;
@@ -486,7 +489,15 @@ export function askChoice<T extends string>(title: string, message: string, choi
       });
       buttons.append(b);
     }
-    form.append(h, p, buttons);
+    form.append(h, p);
+    if (tick && box) {
+      box.type = 'checkbox';
+      const row = document.createElement('label');
+      row.className = 'ask-tick';
+      row.append(box, ' ', tick.label);
+      form.append(row);
+    }
+    form.append(buttons);
     form.addEventListener('submit', (e) => e.preventDefault());
     d.append(form);
     d.addEventListener('close', () => done(dismiss));

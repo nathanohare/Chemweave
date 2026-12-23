@@ -1,0 +1,3 @@
+Added: Documents and spreadsheets: pasting or inserting a structure whose compound label a different compound in the file already has now asks first, as in a canvas. This covers Paste, Insert in split view and the Compound Library.
+Changed: Pasting a reaction whose & or or stereo group number the drawing already uses now asks once for the whole reaction whether to renumber it or keep the same number.
+Added: The windows about a stereo group number or a compound label already used have a checkbox to stop asking in this file, saved with the file. Settings ▸ Structure Drawing ▸ Pasting and inserting has the same choices for the file and for the whole app, with label warnings on or off for each mode.

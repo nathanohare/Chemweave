@@ -215,6 +215,8 @@ export interface DocModeHost {
   chemdrawDrawing?(cdx: Uint8Array, style: DocStyle): { contents: Contents; w: number; notes?: ObjectNotes } | null;
   /** Another program's object copied to the clipboard (Excel cells, for one), with its picture (the Windows app). */
   clipboardObject?(): Promise<{ embed: Embedded; picture: { bytes: Uint8Array; mime: string } | null } | null>;
+  /** Before a drawing from elsewhere goes in: whether its compound labels are free, or the person goes on all the same. */
+  labelsAllow?(contents: Contents): Promise<boolean>;
   /** An empty ACS-style table as a drawing. */
   newTable(rows: number, cols: number, style: DocStyle): Contents;
   /** Choose a BibTeX or RIS file and read its text (References > Manage References > Import). */
@@ -3097,6 +3099,9 @@ export class DocumentMode {
     const cf = this.clipFigure;
     if (got.drawing && !plain && got.own && cf && cf.stamp === got.own) { const was = this.file?.t; this.pasteOwn(cf.clip); this.caretAfterPaste(was); return; }
     if (got.drawing && !plain) {
+      if (this.host.labelsAllow && !(await this.host.labelsAllow(got.drawing))) return;
+      // (another document shown meanwhile: the paste goes nowhere rather than into it)
+      if (this.file !== f) return;
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it
       const id = this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste Structure');
       if (!usedObjects(f.t).has(id)) return;

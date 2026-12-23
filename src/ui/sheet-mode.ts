@@ -158,6 +158,8 @@ export interface SheetModeHost {
   copyStructure(contents: Contents, style: DocStyle): Promise<string>;
   /** Read the clipboard for a paste (from the paste event in a browser). */
   readCells(e: ClipboardEvent | null, markNeeded?: boolean): Promise<ClipboardCells>;
+  /** Before a drawing from elsewhere goes into a cell (`cell` as in "B4"; what it holds is replaced): whether its compound labels are free, or the person goes on all the same. */
+  labelsAllow?(contents: Contents, sheet: string, cell: string): Promise<boolean>;
   /** Ask for the name put on notes and comments (true when one was given). */
   askName(): Promise<boolean>;
   /** Ask for a picture file (Insert > Pictures). */
@@ -3001,6 +3003,14 @@ export class SheetMode {
     return cropSheetPictures(on, pixels, s, progress, printed);
   }
 
+  /** The cell Insert puts a structure into (its sheet's name, and "B4"). */
+  insertCell(): { sheet: string; cell: string } | null {
+    const s = this.view.sheet, at = this.view.sel.active;
+    if (!s) return null;
+    const m = s.mergeAt(at.r, at.c);
+    return { sheet: s.name, cell: cellName(m?.r1 ?? at.r, m?.c1 ?? at.c) };
+  }
+
   /** Split view's Insert: a drawing into the selected cell, as pasting one would. */
   putStructure(contents: Contents): void {
     const v = this.view;
@@ -3134,6 +3144,11 @@ export class SheetMode {
       // (a formula typed while the clipboard was read goes in first: it may spill into this very cell)
       if (v.sheet === s) v.commitEdit();
       if (this.refusesStructure(s, rr, cc)) return;
+      if (this.host.labelsAllow) {
+        if (!(await this.host.labelsAllow(got.drawing, s.name, cellName(rr, cc)))) return;
+        // (the cell may have changed meanwhile, or another workbook be showing)
+        if (this.book !== wb || this.refusesStructure(s, rr, cc)) return;
+      }
       if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.${got.drawingNote ? ` ${got.drawingNote}` : ''}`, got.drawingNote ? 8000 : undefined);
       return;

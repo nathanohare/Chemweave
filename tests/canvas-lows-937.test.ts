@@ -253,6 +253,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const text = 'Menu>Edit>Settings';
     expect(reaction.isReactionSmiles(text)).toBe(true);
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
       chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => flashes.push(m),
@@ -271,6 +272,7 @@ describe('Pasting text that only looks like chemistry', () => {
     const flashes: string[] = [];
     const doc = new Doc();
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
       chem: { smilesToMol: async () => { throw new Error('The chemistry engine stopped.'); } }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => flashes.push(m),
@@ -418,12 +420,14 @@ describe('Settings that change how labels are drawn', () => {
   }
   /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
   const PREF_STAND_INS = [
+    'GROUP_ANSWERS', 'GROUP_CHOICES', 'PASTE_MODES', 'answersStyle', 'cleanAnswers', 'pasteQuestions', 'setFileAnswers',
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
     'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
     'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'pasteQuestions',
     'withRenamedTools', 'RENAMED_TOOLS',
     'showInk',
     '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
@@ -746,6 +750,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never); });
     const said: string[] = [];
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      askStereoGroups: async () => 'renumber', reactionFileGroups: reaction.reactionFileGroups,
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,
       enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),

@@ -56,6 +56,37 @@ export interface DocStyle {
    */
   idLook?: TiedLook;
   tiedLook?: TiedLook;
+  /**
+   * What this file answers when a structure is pasted or inserted, chosen in the windows that ask
+   * ("don't ask again") or in Settings; saved with the file. Not part of how a drawing looks: a
+   * change of drawing style keeps it (keepAnswers).
+   */
+  pasteAnswers?: PasteAnswers;
+}
+
+/** What to do when a pasted and/or stereo group has a number the drawing already uses: ask, or one answer always. */
+export type GroupAnswer = 'ask' | 'renumber' | 'keep';
+export const GROUP_ANSWERS: readonly GroupAnswer[] = ['ask', 'renumber', 'keep'];
+/** A file's own answers (absent: as Settings has it). `labels: false`: a compound label already used is not warned about here. */
+export interface PasteAnswers { groups?: GroupAnswer; labels?: false }
+
+/** The Undo step of changing a file's answers. */
+export const ANSWERS_STEP = 'Paste Choices';
+
+/** A file's answers as read from a file (anything else left out), or undefined when it has none. */
+export function cleanAnswers(raw: unknown): PasteAnswers | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const groups = GROUP_ANSWERS.find((g) => g === r.groups);
+  const out: PasteAnswers = { ...(groups ? { groups } : {}), ...(r.labels === false ? { labels: false as const } : {}) };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** `next` with the file's own answers as `old` has them, whatever `next` came with (a style of one's own, another file's). */
+export function keepAnswers(next: DocStyle, old: DocStyle): DocStyle {
+  const { pasteAnswers: _other, ...style } = next;
+  const own = cleanAnswers(old.pasteAnswers);
+  return own ? { ...style, pasteAnswers: own } : style;
 }
 
 /** Where linked text sits and how it looks; every field is optional (absent: the usual). */

@@ -35,6 +35,7 @@ When the pointer turns into a pointing hand over a cell, that cell holds a struc
 - **Draw one:** select a cell and click **Home** tab ▸ **Structure** (or **Insert ▸ Structure in Cell**). The drawing tools open in a 6 × 4 in drawing area over the sheet (**Enlarge** makes it 9 × 6 in, then the whole window, then back); draw, press **Apply** (or Ctrl+Enter), and the structure sits in the cell. **Cancel**, or Esc with nothing selected, leaves the cell as it was.
 - **From names or SMILES:** type a column of names or SMILES, select them and click **From Name** (Ctrl+Shift+N). Each one is drawn in a new column beside it.
 - **Paste:** copy a structure from a canvas tab, or from ChemDraw (Windows app), and paste it into a cell.
+- **Labels already used:** if the structure has a compound label that a different compound in the workbook already has, you are asked before it goes in. Check **Don't ask again for this spreadsheet** to stop that for the file, or turn it off for all spreadsheets in **Edit ▸ Settings ▸ Structure Drawing** under **Pasting and inserting**.
 
 ### Property columns
 
