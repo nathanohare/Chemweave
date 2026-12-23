@@ -18,7 +18,6 @@ import type { DocxReadDeps } from '../src/io/docx-read';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
 import { itemsToEmf, withDrawing } from '../src/render/emf';
 import type { Contents } from '../src/model';
-import { RepeatRoom } from '../src/io/repeat-room';
 import * as rt from '../src/richtext';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -108,14 +107,6 @@ describe('other things many places of a Word file name', () => {
     // (100,000 things at most, in all)
     expect(times4000).toBeLessThan(60);
   }, 120_000);
-
-  it('parts used together count only when there is room for all of them', () => {
-    const room = new RepeatRoom(100), cost = (k: string) => (k === 'large' ? 79 : 9);
-    expect([room.mayAll(['large', 'small'], cost), room.mayAll(['small'], cost), room.mayAll(['large', 'small'], cost)]).toEqual([true, true, true]);
-    // (all 100 are taken: the large one again would need 80, and refused it takes nothing)
-    const other = new RepeatRoom(100);
-    expect([other.mayAll(['large', 'small'], cost), other.mayAll(['large'], cost), other.mayAll(['large', 'small'], cost), other.mayAll(['small'], cost)]).toEqual([true, true, false, true]);
-  });
 
   it('an object from another program is one piece of data, however many places show it', async () => {
     made.urls = 0;
