@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey, bareFormula, onOff } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { dataUrl, fromDataUrl } from '../render/images';
@@ -2425,6 +2425,7 @@ export function textInput(text: string): string {
 
 /** A yes/no attribute: Excel writes 1 and 0, other programs true and false. */
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
+const isOff = (v: string | null) => !onOff(v, true);
 
 const sameWrote = (a: Wrote, b: Wrote) =>
   typeof a === 'number' && typeof b === 'number' ? a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b)) : a === b;
@@ -2535,7 +2536,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const shown = formatValue(date1904 && holdsDate(code, n + DAYS_1900_TO_1904) ? n + DAYS_1900_TO_1904 : n, code).text;
         return shown.includes(',') ? v : shown;
       };
-      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
+      const text = t === 's' ? shared[Number(v)]?.text ?? '' : t === 'inlineStr' ? stringItem(kid(c, 'is')!, theme).text : t === 'str' ? excelUnescape(v) : t === 'b' ? (isOn(v) ? 'TRUE' : 'FALSE') : !t || t === 'n' ? shownNumber() : v;
       let col = listCells.get(at.col);
       if (!col) listCells.set(at.col, (col = new Map()));
       col.set(at.row, text);
@@ -2768,7 +2769,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       const viewOpts = readSheetViewOpts(sheetView);
       if (viewOpts) s.setViewOpts(viewOpts);
       const outlinePr = kid(ws, 'sheetPr', 'outlinePr');
-      if (outlinePr) s.setOutline({ ...(outlinePr.getAttribute('summaryBelow') === '0' ? { summaryAbove: true } : {}), ...(outlinePr.getAttribute('summaryRight') === '0' ? { summaryLeft: true } : {}) });
+      if (outlinePr) s.setOutline({ ...(isOff(outlinePr.getAttribute('summaryBelow')) ? { summaryAbove: true } : {}), ...(isOff(outlinePr.getAttribute('summaryRight')) ? { summaryLeft: true } : {}) });
 
       // columns
       const fmtPr = kid(ws, 'sheetFormatPr');
@@ -3363,7 +3364,9 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           for (const [k, cell] of s.cells) {
             if (!cell.input && !cell.structure) continue;
             const w = saved.get(k);
-            if (w === undefined || cell.input?.startsWith('=') || !sameWrote(raw.get(k) ?? null, w)) changed++;
+            // (a picture placed in a cell shows as #VALUE! in the file, which the stand-in's cell may have held already)
+            const picture = pointers.get(s)?.get(k);
+            if (w === undefined || cell.input?.startsWith('=') || (picture !== undefined && richKind(picture) !== 'error') || !sameWrote(raw.get(k) ?? null, w)) changed++;
           }
           excelOn.get(s)!.changed = changed;
         }
