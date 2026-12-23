@@ -87,13 +87,13 @@ const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011\u201
   (m) => m[2] !== '' || CHLOROFORM_D.test(m[0]));
 // the same the other way round: "d6-DMSO"
 const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011\u2013](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
-/** The D or d and its count in "[D6]DMSO" and "DMSO(d6)", as other journals and people write them. */
+/** The D or d and its count in "[D6]DMSO", "DMSO(d6)" and "DMSO (d6)", as other journals and people write them. */
 const DEUTERATED_NAME_SET: ReadonlySet<string> = new Set(DEUTERATED_NAMES.toLowerCase().split('|'));
-function deuteratedBrackets(text: string): Found[] {
-  const out: Found[] = [];
-  for (const m of text.matchAll(/\[(D\d{1,3})\]([A-Za-z]{1,20}(?: acid)?)(?![A-Za-z0-9])|\b([A-Za-z]{1,20}(?: acid)?)\((d\d{1,3})\)/g)) {
-    const label = m[1] ?? m[4], start = m.index! + (m[1] ? 1 : m[3].length + 1);
-    if (DEUTERATED_NAME_SET.has((m[2] ?? m[3]).toLowerCase())) out.push({ start, end: start + label.length, text: label });
+function deuteratedBrackets(text: string): (Found & { /** Where the solvent's name starts, or for the first form ends. */ name: number })[] {
+  const out: ReturnType<typeof deuteratedBrackets> = [];
+  for (const m of text.matchAll(/\[(D\d{1,3})\]([A-Za-z]{1,20}(?: acid)?)(?![A-Za-z0-9])|\b([A-Za-z]{1,20}(?: acid)?) ?\((d\d{1,3})\)/g)) {
+    const label = m[1] ?? m[4], start = m.index! + (m[1] ? 1 : m[0].length - label.length - 1);
+    if (DEUTERATED_NAME_SET.has((m[2] ?? m[3]).toLowerCase())) out.push({ start, end: start + label.length, text: label, name: m[1] ? m.index! + m[0].length : m.index! });
   }
   return out;
 }
@@ -322,9 +322,11 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   for (const m of text.matchAll(URL)) skip.fill(1, m.index!, m.index! + m[0].length);
   const taken = new Uint8Array(text.length);
   const found: Issue[] = [];
+  // (EtOH-d6 left alone is left with any dash: Word's non-breaking hyphen, an en dash)
+  const isLeft = (t: string) => leave.has(t) || (/[-\u2010\u2011\u2013]/.test(t) && ['-', '\u2010', '\u2011', '\u2013'].some((d) => leave.has(t.replace(/[-\u2010\u2011\u2013]/g, d))));
   const add = (kind: IssueKind, start: number, end: number, fixed: string, edits: FixEdit[], message = ISSUE_MESSAGES[kind]) => {
     if (rules && rules[kind] === false) return;
-    if (!edits.length || skip.subarray(start, end).some((x) => x) || leave.has(text.slice(start, end).toLowerCase())) return;
+    if (!edits.length || skip.subarray(start, end).some((x) => x) || isLeft(text.slice(start, end).toLowerCase())) return;
     if (taken.subarray(start, end).some((x) => x)) return;
     taken.fill(1, start, end);
     found.push({ kind, start, end, message, fixed, edits });
@@ -347,6 +349,14 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
     if (!look(m.index!).italic) edits.push({ start: m.index!, end: m.index! + 1, italic: true });
     for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos !== 'sub') edits.push({ start: i, end: i + 1, pos: 'sub' });
     add('solvent', m.index!, nameEnd, `d${subDigits(m[1])}${text.slice(m.index! + m[0].length - 1, nameEnd)}`, edits);
+  }
+  // and in brackets, "[D6]DMSO" (its D upright), "DMSO(d6)" and "DMSO (d6)"
+  for (const m of deuteratedBrackets(text)) {
+    const edits: FixEdit[] = [];
+    if (m.text[0] === 'd' && !look(m.start).italic) edits.push({ start: m.start, end: m.start + 1, italic: true });
+    for (let i = m.start + 1; i < m.end; i++) if (look(i).pos !== 'sub') edits.push({ start: i, end: i + 1, pos: 'sub' });
+    const [from, to] = m.text[0] === 'd' ? [m.name, m.end + 1] : [m.start - 1, m.name];
+    add('solvent', from, to, text.slice(from, m.start + 1) + subDigits(text.slice(m.start + 1, m.end)) + text.slice(m.end, to), edits, m.text[0] === 'd' ? undefined : SOLVENT_FORMULA_MESSAGE);
   }
   for (const m of formulaMatches(text, leave)) {
     // an ion's charge written after its formula (SO42−, Cr2O72-, B12H122-): the charge's digit and sign are raised, the digits before it are the count (the IUPAC rule of charge-digits.ts); a hyphen a name goes on after (C6H12-based) is no charge

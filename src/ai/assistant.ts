@@ -118,7 +118,7 @@ function proposalIn(v: unknown): { actions: AssistantAction[]; left: string[] } 
   const left: string[] = [], actions = actionsIn(list, left);
   // (with nothing usable it is a proposal still when a structure's SMILES only has other text after it; anything
   // else, and any bare list, may be an example the answer shows: it stays in the words)
-  const meant = !bare && list.some((x) => x?.type === 'structure' && typeof x.smiles === 'string' && !!afterSmiles(x.smiles));
+  const meant = !bare && list.some((x) => x?.type === 'structure' && typeof x.smiles === 'string' && !!textAfter(x.smiles));
   return actions.length || (left.length && meant) ? { actions, left } : null;
 }
 
@@ -151,7 +151,7 @@ function findProposal(text: string): { start: number; end: number; actions: Assi
   return unusable;
 }
 
-/** The answer's words, and the actions it proposes (anything that isn't a well-formed action is left out; for a structure, the words say so). */
+/** The answer's words, and the actions it proposes (anything that isn't a well-formed action is left out, and the words say so). */
 export function parseAnswer(text: string): { prose: string; actions: AssistantAction[] } {
   // an answer may show a SMILES, a scheme or other JSON in blocks of its own: only a block holding
   // an actions list is the proposal, and only it is taken out of the words
@@ -161,16 +161,34 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
   return { prose: [prose, ...found.left].filter(Boolean).join('\n\n'), actions: found.actions };
 }
 
-/** Why a proposed structure is not among the actions. */
-function leftOut(smiles: string): string {
-  const after = afterSmiles(smiles), short = (t: string) => cutAt(t, 80);
-  return after ? `A proposed structure was left out: its SMILES has a space in it, with other text after it (${short(after)}).` : `A proposed structure was left out: it isn't written as a SMILES this app can use (${short(smiles)}).`;
+/** What stands after a SMILES, or after a CXSMILES's |…| ("CCO |&1:0| ethanol"). */
+const textAfter = (smiles: string): string => afterSmiles(smiles) || (/^\S+\s+\|[^|]*\|\s*(\S[\s\S]*)$/.exec(smiles.trim())?.[1] ?? '');
+
+/** The most structures left out that are named. */
+const MOST_LEFT = 3;
+/** Why proposed structures are not among the actions, in one paragraph for each reason. */
+function structuresLeftOut(smiles: readonly string[]): string[] {
+  const said = (all: string[], one: string, more: string): string[] => {
+    if (!all.length) return [];
+    const named = all.slice(0, MOST_LEFT).map((t) => cutAt(t, 80)).join('; ') + (all.length > MOST_LEFT ? ` and ${all.length - MOST_LEFT} more` : '');
+    return [`${all.length === 1 ? `A proposed structure was left out: ${one}` : `${all.length} proposed structures were left out: ${more}`} (${named}).`];
+  };
+  const after = smiles.map(textAfter).filter(Boolean), empty = smiles.filter((s) => !s.trim()).length;
+  return [
+    ...said(after, 'its SMILES has a space in it, with other text after it', 'their SMILES have a space in them, with other text after it'),
+    ...said(smiles.filter((s) => s.trim() && !textAfter(s)), "it isn't written as a SMILES this app can use", "they aren't written as a SMILES this app can use"),
+    ...(empty ? [empty === 1 ? 'A proposed structure was left out: it has no SMILES.' : `${empty} proposed structures were left out: they have no SMILES.`] : []),
+  ];
 }
 
-/** The whole actions in a list, in order (anything that isn't a well-formed action is left out). */
+/** The most actions taken from one answer. */
+const MOST_ACTIONS = 10;
+
+/** The whole actions in a list, in order; `left`: what is said of those left out, as they aren't well formed or are too many. */
 function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
-  const actions: AssistantAction[] = [];
-  for (const a of list.slice(0, 10)) {
+  const actions: AssistantAction[] = [], structures: string[] = [];
+  let odd = 0;
+  for (const a of list.slice(0, MOST_ACTIONS)) {
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
     if (r.type === 'structure' && typeof r.smiles === 'string') {
       const smiles = closedSmiles(r.smiles);
@@ -180,7 +198,7 @@ function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
       const plain = SMILES_CHARS.test(smiles.replace(/->|<-/g, '-'));
       const cx = plain ? null : cxSmiles(smiles);
       if (!smiles || smiles.length > 2000 || !(plain || (cx && CX_EXTRAS.test(cx.extras)))) {
-        if (smiles) left.push(leftOut(smiles));
+        structures.push(smiles);
         continue;
       }
       actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: cutAt(r.name.trim(), 300) } : {}), replace: r.replace === true });
@@ -194,10 +212,15 @@ function actionsIn(list: unknown[], left: string[]): AssistantAction[] {
         findings.push({ level, text: cutAt(o.text.trim(), 600), ...(step ? { step } : {}) });
       }
       if (findings.length) actions.push({ type: 'check', findings });
+      else if (r.findings.length) odd++;
     } else if (r.type === 'text' && typeof r.text === 'string' && r.text.trim()) {
       actions.push({ type: 'text', text: cutAt(r.text.trim(), 20000), replace: r.replace === true });
-    }
+    } else odd++;
   }
+  left.push(...structuresLeftOut(structures));
+  if (odd) left.push(odd === 1 ? 'One other proposed change was left out: it was not complete.' : `${odd} other proposed changes were left out: they were not complete.`);
+  const more = list.length - MOST_ACTIONS;
+  if (more > 0) left.push(`Only the first ${MOST_ACTIONS} proposed changes are shown; ${more === 1 ? 'one more was' : `${more} more were`} left out. Ask for the rest in another question.`);
   return actions;
 }
 

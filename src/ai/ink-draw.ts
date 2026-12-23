@@ -10,8 +10,9 @@ import { plainMeasure } from '../chem/reaction';
 import { structureMover } from '../chem/move-structure';
 import { addMolfile } from '../io/chem-formats';
 import { insertDrawing } from '../io/clipboard';
-import { chargeDigitEdits, chargeNote, dimerUnit, sureCharges } from '../text/charge-digits';
+import { chargeDigitEdits, chargeNote, dimerUnit, ionsAsTyped, leftNote, sureCharges } from '../text/charge-digits';
 import { drawnFormulas } from '../text/chemtext';
+import type { DocStyle } from '../style';
 import type { InkItem } from './ink-read';
 
 /** Something read from ink, ready to draw: where its ink was, a structure's molfile, an arrow's line; or, once changed by hand, the drawing it was made into. */
@@ -27,7 +28,7 @@ const APART = /(^|[\s(,·/])\d?([A-Z][A-Za-z0-9()[\]]*) ([1-9][+\-−])(?=$|[),;
 
 /** Why a charge in an item's writing is left as it was written (O2-: a count or a charge?), or ''. */
 export function unsureCharges(item: InkItem): string {
-  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => { chargeDigitEdits(t, () => false); return chargeNote.text; }).filter(Boolean).join(' ');
+  return (item.kind === 'text' ? [item.text] : item.kind === 'arrow' ? [item.above, item.below] : []).map((t) => { chargeDigitEdits(t, () => false); return leftNote([...chargeNote.left, ...ionsAsTyped(t).map((i) => i.text)]); }).filter(Boolean).join(' ');
 }
 
 /** A text's runs as it is written in a drawing: its formulas set as formulas, and nothing else (80-90 °C, 2-3 h and 10/22/2026 have no charges or counts). */
@@ -56,18 +57,24 @@ const runsOf = (text: string, look: Partial<TextRun> = {}): TextRun[] => {
   }
   // (the count before a charge that was told from it: Hg22+, O22-, (SO4)2- has none)
   for (const m of text.matchAll(/[A-Z][a-z]?\d+(?=\d[+\-−])/g)) if (up.has(m.index! + m[0].length) && !up.has(m.index! + m[0].length - 1)) how.fill(formula, m.index!, m.index! + m[0].length);
+  // (one the review says it can't read stays as written, its sign too: NO31-, VO2+)
+  for (const i of ionsAsTyped(text)) how.fill(undefined, i.start, i.end);
   const out: TextRun[] = [];
   for (let i = 0, from = 0; i < text.length; i++) if (i + 1 === text.length || how[i + 1] !== how[i]) { out.push({ text: text.slice(from, i + 1), ...how[i], ...look }); from = i + 1; }
   return out;
 };
 
-/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces, after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
+/** Where to break a line of reagents and conditions at most about `most` characters long: at spaces (or, with none, after a comma), after a comma or semicolon where one is far enough along, and never between a number and its unit, or before a % or a charge. */
 function lineBreaks(text: string, most: number): number[] {
   const out: number[] = [], spaces = [...text.matchAll(/ /g)].map((m) => m.index!).filter((i) => text[i + 1] !== '%' && !/^[1-9][+\-−](?![A-Za-z0-9])/.test(text.slice(i + 1, i + 4)) && !(/\d$/.test(text.slice(Math.max(0, i - 1), i)) && /^[A-Za-zµμ°%]/.test(text.slice(i + 1, i + 2))));
+  const commas = [...text.matchAll(/[A-Za-z0-9)\]%][A-Za-z0-9)\]%][,;](?=[A-Za-z([][A-Za-z0-9])/g)].map((m) => m.index! + 2);
   for (let from = 0, k = 0; text.length - from > most;) {
     let last = -1, mark = -1;
     for (; k < spaces.length && spaces[k] - from <= most; k++) { last = spaces[k]; if (/[,;]/.test(text[last - 1] ?? '') && last - from >= most * 0.4) mark = last; }
-    const at = mark >= 0 ? mark : last >= 0 ? last : spaces[k];
+    // (with no space near enough, after a comma between two names, NaOH,H2O,THF, but not in N,N-dimethyl or 1,4-dioxane)
+    let comma = -1;
+    if (last < 0) for (const c of commas) if (c > from && (c - from < most || comma < 0) && !(comma >= 0 && c - from >= most)) comma = c;
+    const at = mark >= 0 ? mark : last >= 0 ? last : comma >= 0 && comma < (spaces[k] ?? Infinity) ? comma : spaces[k];
     if (at === undefined) break;
     out.push(at);
     from = at + 1;
@@ -77,10 +84,18 @@ function lineBreaks(text: string, most: number): number[] {
   return out;
 }
 
-/** Runs with a new line in place of the character at each of these places. */
+/** Whether anything is drawn of a thing: one of which nothing is (a structure with no atoms, text that is all spaces) keeps its ink. */
+export function drawsSomething(thing: InkThing, style: DocStyle): boolean {
+  const doc = new Doc();
+  doc.style = { ...style };
+  doc.edit('Read', () => { drawThings(doc, [thing]); });
+  return doc.atoms.size + doc.arrows.size + doc.shapes.size > 0 || [...doc.captions.values()].some((c) => c.runs.some((r) => r.text.trim()));
+}
+
+/** Runs with a new line in place of the space, or after the comma, at each of these places. */
 function brokenAt(runs: TextRun[], places: ReadonlySet<number>): TextRun[] {
   let at = 0;
-  return runs.map((r) => ({ ...r, text: r.text.replace(/[\s\S]/g, (c) => (places.has(at++) ? '\n' : c)) }));
+  return runs.map((r) => ({ ...r, text: r.text.replace(/[\s\S]/g, (c) => (places.has(at++) ? (/[,;]/.test(c) ? c + '\n' : '\n') : c)) }));
 }
 
 interface Drawn { item: InkItem; /** Its ink's box, and the middle of it. */ ink: Rect; mid: Vec; /** The box it takes, round its own middle. */ box: Rect; to(at: Vec, ends?: [Vec, Vec]): void; /** An electron-pushing arrow's ends, where they were drawn. */ ends?: readonly [Vec, Vec]; /** Curved arrows alone: they may lie over the rest. */ over?: boolean; /** Has atoms, for a curved arrow to run between. */ atoms?: boolean }

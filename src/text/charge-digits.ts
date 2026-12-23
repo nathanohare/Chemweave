@@ -43,7 +43,14 @@ export const NON_METALS: ReadonlySet<string> = new Set(['H', 'D', 'T', 'He', 'B'
 const MOST_NAMED = 5;
 
 /** Why the last run left an ion as it was ('' when it left none): for the status bar. */
-export const chargeNote = { text: '' };
+export const chargeNote: { text: string; /** The ions it left. */ left: readonly string[] } = { text: '', left: [] };
+
+/** The note for ions left as typed: each once, and only the first few by name (a paper's formulas can be hundreds). */
+export function leftNote(ions: readonly string[]): string {
+  const kinds = [...new Set(ions)];
+  const named = kinds.length > MOST_NAMED ? `${kinds.slice(0, MOST_NAMED).join(', ')} and ${kinds.length - MOST_NAMED} more` : kinds.join(', ');
+  return kinds.length ? `Left ${named} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.` : '';
+}
 
 /** Atoms of which a formula has many, as an organic one does: the 25 of C12F25- counts them all. */
 const MANY: ReadonlySet<string> = new Set(['H', 'D', 'F', 'Cl', 'Br', 'I']);
@@ -123,6 +130,24 @@ export function sureCharges(text: string): Set<number> {
 }
 
 /**
+ * The ions in `text` that are drawn as they were typed, as nothing tells whether a digit is a count or the
+ * charge, and where they are: those chargeDigitEdits says it left, less the organic ones, whose digits are a count as
+ * likely as not (C12H25+), and the clusters of one element that sureCharges leaves (Au25-, Ag44-).
+ */
+export function ionsAsTyped(text: string): { start: number; end: number; text: string }[] {
+  const out: { start: number; end: number; text: string }[] = [], sure = sureCharges(text);
+  for (const m of text.matchAll(/([A-Z][A-Za-z]*)(\d+)([+\-−])(?![A-Za-z0-9>([])/g)) {
+    const start = m.index!, end = start + m[0].length, before = text[start - 1] ?? '';
+    if (sure.has(end - 1) || /[A-Za-z0-9)\]]/.test(before)) continue;
+    const symbols = formulaSymbols(m[1]) ?? [];
+    if (!symbols.length || symbols.some((x) => elementNumber(x) === undefined) || (symbols.includes('C') && symbols.length > 1)) continue;
+    const cluster = symbols.length === 1 && m[2].length > 1 && !m[2].endsWith('0');
+    if (cluster || (m[2].length === 2 && m[2] !== '11' && m[2][1] === '1') || (symbols.length === 2 && symbols[1] === 'O' && m[3] === '+' && !NON_METALS.has(symbols[0]) && m[2].length === 1)) out.push({ start, end, text: m[0] });
+  }
+  return out;
+}
+
+/**
  * The changes Raise Charge Digits makes to `text` between `from` and `to`: each charge's digits and
  * sign raised, where `isUp(i)` says whether character i already sits raised (it is then left as it
  * is), and `isDown(i)` whether someone lowered it by hand (not formula style). Sets chargeNote to the reason when it leaves an ion it can't read.
@@ -144,6 +169,8 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
       // the formula before the digits: back to a space or the start of the text
       let s = at;
       while (s > 0 && /[A-Za-z0-9()[\]]/.test(text[s - 1])) s--;
+      // (a bracket that opens before the ion and closes after it is no part of it: (NO31-), ((SO4)2-))
+      for (let open = [...text.slice(s, at)].reduce((n, c) => n + (c === '(' ? 1 : c === ')' ? -1 : 0), 0); open > 0 && text[s] === '('; open--) s++;
       const formula = text.slice(s, at);
       const symbols = formulaSymbols(formula);
       if (!symbols?.length || symbols.some((x) => elementNumber(x) === undefined && x !== 'Py' && !FORMULA_GROUP_NAMES.includes(x))) continue;
@@ -175,9 +202,7 @@ export function chargeDigitEdits(text: string, isUp: (i: number) => boolean, fro
     for (let i = sign - n; i < sign; i++) if (i >= from) raise(i);
     raise(sign);
   }
-  // (each ion once, and only the first few by name: a paper's formulas can be hundreds)
-  const kinds = [...new Set(unsure)];
-  const named = kinds.length > MOST_NAMED ? `${kinds.slice(0, MOST_NAMED).join(', ')} and ${kinds.length - MOST_NAMED} more` : kinds.join(', ');
-  if (unsure.length) chargeNote.text = `Left ${named} as typed: the digit could be a count or the charge. Raise it with Superscript if it is the charge.`;
+  chargeNote.text = leftNote(unsure);
+  chargeNote.left = unsure;
   return out;
 }
