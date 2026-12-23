@@ -13,14 +13,43 @@ import { moveItemShape, type Item } from './reaction';
 /** A repeat group's bracket shapes, the atoms they enclose, and all its atoms: those and the ones bonded to them across the brackets. */
 export interface HeldGroup { shapes: number[]; inner: number[]; atoms: number[] }
 
+/** The groups to go by while a drawing is being laid out, where reading them off the page would be wrong (layoutWithGroups). */
+const known = new WeakMap<Doc, HeldGroup[]>();
+
 /** Every repeat group in the drawing that encloses something. */
 export function heldGroups(doc: Doc): HeldGroup[] {
+  const told = known.get(doc);
+  if (told) return told.filter((g) => g.shapes.every((id) => doc.shapes.has(id)) && g.atoms.every((id) => doc.atoms.has(id)));
   if (![...doc.shapes.values()].some((s) => s.kind === 'bracket' && s.repeat)) return [];
   return repeatGroups(doc).filter((g) => g.inner.length).map((g) => ({
     shapes: [...new Set([g.label.id, g.other.id])],
     inner: g.inner,
     atoms: [...new Set([...g.inner, ...g.crossing.map((c) => { const b = doc.bonds.get(c.bond)!; return b.a1 === c.inner ? b.a2 : b.a1; })])],
   }));
+}
+
+/** The repeat groups of some of a drawing's structures, read as if nothing else were there. */
+export function groupsAmong(doc: Doc, sel: { atoms: ReadonlySet<number>; shapes: ReadonlySet<number> }): HeldGroup[] {
+  const brackets = [...sel.shapes].map((id) => doc.shapes.get(id)!).filter((s) => s?.kind === 'bracket');
+  if (!brackets.some((s) => s.repeat)) return [];
+  const alone = new Doc();
+  alone.style = { ...doc.style };
+  alone.bulk(() => {
+    for (const id of sel.atoms) { const a = doc.atoms.get(id); if (a) alone.addAtom(a.x, a.y, a.z, structuredClone(a)); }
+    for (const b of doc.bonds.values()) if (alone.atoms.has(b.a1) && alone.atoms.has(b.a2)) alone.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    for (const s of brackets) alone.addShape(structuredClone(s));
+  });
+  return heldGroups(alone);
+}
+
+/**
+ * Runs a layout with these as the drawing's repeat groups: a structure just put down over others (a species put
+ * in a Smart Scheme, before the scheme makes room for it) has their atoms inside its brackets until it is moved.
+ */
+export function layoutWithGroups<T>(doc: Doc, groups: HeldGroup[], run: () => T): T {
+  if (!groups.length || known.has(doc)) return run();
+  known.set(doc, groups);
+  try { return run(); } finally { known.delete(doc); }
 }
 
 /** Atoms that go together, or how to work them out (asked only when a repeat group is there to need them). */

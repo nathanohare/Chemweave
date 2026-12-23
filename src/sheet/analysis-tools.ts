@@ -10,7 +10,7 @@
 import type { CellStyle } from './workbook';
 import { ERR, Value, isError, maxOf, minOf } from './values';
 import { stepped } from './chart-stats';
-import { leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
+import { centerOf, leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
 
 /** A cell of a tool's results: a value, or a formula (moving averages and smoothing). */
 export type OutCell = Value | { f: string };
@@ -321,7 +321,7 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   let r = 16 + k + 4;
   if (o.residuals || o.standardResiduals) {
     // (from the means where there is a constant: far from zero the intercept and slope · x cancel and leave their rounding)
-    const my = constant ? mean(Y) : 0, mx = fit.coef.map((_, j) => (constant ? mean(X.map((xs) => xs[j])) : 0));
+    const my = constant ? centerOf(n, (i) => Y[i]) : 0, mx = fit.coef.map((_, j) => (constant ? centerOf(n, (i) => X[i][j]) : 0));
     const predicted = X.map((xs) => my + xs.reduce((s, x, j) => s + (x - mx[j]) * fit.coef[j], 0));
     const res = Y.map((v, i) => v - predicted[i]);
     const mr = mean(res);
@@ -497,7 +497,7 @@ const T_TITLES: Record<TTestKind, string> = {
 export function tTest(kind: TTestKind, a: Group, b: Group, hypDiff: number, alpha: number): ToolOutput | string {
   let xa = nums(a), xb = nums(b);
   if (kind === 'paired') {
-    if (a.values.length !== b.values.length) return 'Paired data needs the two ranges the same size.';
+    if (a.values.length !== b.values.length) return 'Paired data needs the two ranges to be the same size.';
     const pairs = a.values.map((v, i) => [v, b.values[i]] as const).filter(([p, q]) => p !== null && q !== null) as [number, number][];
     xa = pairs.map((p) => p[0]); xb = pairs.map((p) => p[1]);
   }

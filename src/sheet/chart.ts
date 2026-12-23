@@ -11,7 +11,7 @@
 
 import type { Sheet, Workbook } from './workbook';
 import { formulaRefs, adjustFormula, renameSheetInFormula, SheetChange } from './formula';
-import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, MAX_ROWS } from './refs';
+import { Range, colName, colOf, quoteSheet, keyOf, parseCellRef, rowOf, MAX_ROWS } from './refs';
 import { readsAsFormula, anyElement } from './isotopes';
 import type { Value } from './values';
 import { isError } from './values';
@@ -398,18 +398,52 @@ export const MAX_REF_CELLS = MAX_ROWS;
  * The values of a reference in reading order, leaving out hidden rows and columns unless asked.
  * A union of blocks (see `unionParts`) gives each block's values in turn. At most MAX_REF_CELLS cells are read.
  */
-export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>, /** Told the cell of each value given, in the same order. */ each?: (s: Sheet, row: number, col: number) => void, /** What a cell's value is taken as (a file's own way of holding it). */ as?: (v: Value, s: Sheet, row: number, col: number) => Value): Value[] | null {
-  return refRead(wb, text, home, showHidden, leaveOut, (v, s, row, col) => { each?.(s, row, col); return as ? as(v, s, row, col) : v; });
+export function refValues(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>, /** Told the cell of each value given, in the same order. */ each?: (s: Sheet, row: number, col: number) => void, /** What a cell's value is taken as (a file's own way of holding it). */ as?: (v: Value, s: Sheet, row: number, col: number) => Value, look?: Look): Value[] | null {
+  return refRead(wb, text, home, showHidden, leaveOut, (v, s, row, col) => { each?.(s, row, col); return as ? as(v, s, row, col) : v; }, look);
+}
+
+/**
+ * How many more cells a chart reads for all its series together (`left`), and as many again (`spare`) for blocks read only as
+ * far as their columns are filled, once the first run out. A block is read whole or not at all, and then `over` is set.
+ */
+interface Look { left: number; spare: number; over: boolean; used: Map<Sheet, Map<number, number>> }
+
+/**
+ * In proportion to the values the workbook holds: enough for each series' own cells and the categories they share, and for
+ * whole columns of a sheet. A chart's own data (a chart in a drawing, slide or document) is smaller, so fewer empty cells of
+ * it are read. A series past that shows no numbers and the chart says so; its references stay as they are.
+ */
+function chartLook(wb: Workbook): Look {
+  const columns = (wb.forChart ? 2 : 16) * MAX_REF_CELLS;
+  return { left: columns + 4 * wb.sheets.reduce((n, s) => n + s.values.size, 0), spare: columns, over: false, used: new Map() };
+}
+/** Takes `n` cells of what is left, when there are as many. */
+function take(look: Look, n: number): boolean {
+  if (n <= look.left) look.left -= n;
+  else if (n <= look.spare) look.spare -= n;
+  else return !(look.over = true);
+  return true;
+}
+/** The last filled row of each column of a sheet that has any. */
+function usedRows(look: Look, s: Sheet): Map<number, number> {
+  let last = look.used.get(s);
+  if (last) return last;
+  look.used.set(s, (last = new Map()));
+  for (const k of s.values.keys()) {
+    const row = rowOf(k), col = colOf(k), was = last.get(col);
+    if (was === undefined || row > was) last.set(col, row);
+  }
+  return last;
 }
 
 /** The cells of a reference as refValues reads them, each as `read` gives it. */
-function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHidden: boolean, leaveOut: Map<Sheet, Set<number>> | undefined, read: (v: Value, s: Sheet, row: number, col: number) => T): T[] | null {
+function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHidden: boolean, leaveOut: Map<Sheet, Set<number>> | undefined, read: (v: Value, s: Sheet, row: number, col: number) => T, /** How many more cells the chart may look at (unset: as many as a reference may have). */ look?: Look, /** Whether its empty end may be left out: not where another block follows it in a union. */ last = true): T[] | null {
   const parts = unionParts(text);
   if (parts) {
     const out: T[] = [];
-    for (const part of parts) {
-      if (out.length >= MAX_REF_CELLS) break;
-      const got = refRead(wb, part, home, showHidden, leaveOut, read);
+    for (const [i, part] of parts.entries()) {
+      if (out.length >= MAX_REF_CELLS || look?.over) break;
+      const got = refRead(wb, part, home, showHidden, leaveOut, read, look, i === parts.length - 1);
       if (!got) return null;
       for (const v of got) { if (out.length >= MAX_REF_CELLS) break; out.push(v); }
     }
@@ -419,7 +453,18 @@ function refRead<T>(wb: Workbook, text: string | undefined, home: Sheet, showHid
   if (!got) return null;
   const { sheet: s, range: r } = got;
   const out: T[] = [];
-  const r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1)), c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
+  let r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1));
+  const c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
+  if (look) {
+    const cells = () => Math.min(MAX_REF_CELLS, (r2 - r.r1 + 1) * (c2 - r.c1 + 1));
+    if (last && cells() > look.left) {
+      // (the empty cells past the last filled one add nothing but gaps at the end; its columns all count, as each row is read across them)
+      let row = r.r1;
+      for (const [c, filled] of usedRows(look, s)) if (c >= r.c1 && c <= c2) row = Math.max(row, filled);
+      r2 = Math.min(r2, row);
+    }
+    if (!take(look, cells())) return [];
+  }
   const out2 = leaveOut?.get(s);
   // (the cells looked at, hidden ones too, so a block of hidden columns is no way round the limit)
   let seen = 0;
@@ -471,6 +516,8 @@ export interface SeriesData {
   sizes?: number[];
   color: string;
   index: number;
+  /** Its numbers were left out, as the chart has more data than can be shown (chartLook). */
+  cut?: boolean;
   /** How the cells show the labels they give (categories, levels and the name) with something lowered or raised: a formula's numbers, or the cell's own. */
   looks?: Map<string, Piece[]>;
   /** The number format of the cell each label shows, for labels with none of their own (unset: the cells have none). */
@@ -702,6 +749,45 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   let budget = MAX_LEVEL_LABELS, chars = 0, looked = 0;
   // (the series' names first, then each reference once for all its series, so long categories shared by many
   // series don't use up what may be looked at)
+  const nameTexts = seriesNames(wb, home, chart), look = chartLook(wb);
+  // (categories many series share, and the numbers 1, 2, 3… of series with none, are read and kept once for all of them)
+  type Cats = Pick<SeriesData, 'xs' | 'cats' | 'texts' | 'catFmt'>;
+  const shared = new Map<string, Cats>(), counted = new Map<number, Cats>();
+  const countOf = (n: number): Cats => {
+    let c = counted.get(n);
+    if (!c) counted.set(n, (c = { xs: Array.from({ length: n }, (_, j) => j + 1), cats: Array.from({ length: n }, (_, j) => String(j + 1)) }));
+    return c;
+  };
+  // (the characters of the labels drawn in a format: past as many, categories are drawn as they are)
+  let drawn = 0;
+  const catsOf = (f: string, each?: (s: Sheet, row: number, col: number) => void): Cats => {
+    const known = each ? undefined : shared.get(f);
+    // (each series' use of them counts, as each is drawn and saved with its own)
+    if (known) { take(look, known.cats.length); return known; }
+    // (the labels as drawn are read with the values, so never further than those: the limit leaves the empty end of a
+    // tall reference out. Needed only where one can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
+    const texts: string[] | null = isXY(chart.kind) || drawn > MAX_LEVEL_CHARS ? null : [];
+    let catFmt: string | undefined, long = 0;
+    const xv = refRead(wb, f, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
+      each?.(at, row, col);
+      if (texts && drawn + long <= MAX_LEVEL_CHARS) {
+        if (catFmt === undefined && typeof v === 'number') catFmt = at.styleAt(row, col)?.numFmt ?? '';
+        const t = cellText(at, row, col, v, axisFmt);
+        if (typeof v !== 'string') long += t.length;
+        texts.push(t);
+      }
+      return as ? as(v, at, row, col) : v;
+    }, look) ?? [];
+    const c: Cats = { xs: xv.map(toNum), cats: xv.map(cellLabel) };
+    if (look.over) return c;
+    if (texts && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
+      drawn += long;
+      if (catFmt) c.catFmt = catFmt;
+      if (drawn <= MAX_LEVEL_CHARS && texts.some((t, j) => t !== c.cats[j])) c.texts = texts;
+    }
+    if (!each) shared.set(f, c);
+    return c;
+  };
   const names = new Map<string, Piece[]>(), looksIn = new Map<string, Map<string, Piece[]>>();
   for (const s of chart.series) if (nameIsRef(s)) looked += labelLooks(wb, s.name, home, names, MAX_LOOKS - looked);
   const looksOfRef = (f: string): Map<string, Piece[]> => {
@@ -715,23 +801,19 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     const linked = !!s.labels && !s.labelFmt, fmts: (string | undefined)[] = [];
     const fmtOf = (sh: Sheet, row: number, col: number): void => { fmts.push(sh.styleAt(row, col)?.numFmt); };
     const ofX = chart.kind === 'scatter' && !!s.labelX;
-    const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as) ?? [];
-    const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut, linked && ofX ? fmtOf : undefined, as) ?? [] : null;
-    const ys = yv.map(toNum);
-    const xs = xv ? xv.map(toNum) : ys.map((_, j) => j + 1);
-    const cats = xv ? xv.map(cellLabel) : ys.map((_, j) => String(j + 1));
-    let name = s.name ?? '';
-    if (nameIsRef(s)) name = (refRead(wb, name, home, true, undefined, (v, at, row, col) => cellText(at, row, col, v)) ?? []).join(' ');
-    const d: SeriesData = { name: name || `Series ${i + 1}`, xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
-    // (read again only where a label can be drawn differently: a number or TRUE and FALSE, on a chart of categories)
-    if (xv && !isXY(chart.kind) && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
-      const texts = refRead(wb, s.x, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
-        if (d.catFmt === undefined && typeof v === 'number') d.catFmt = at.styleAt(row, col)?.numFmt ?? '';
-        return cellText(at, row, col, v, axisFmt);
-      }) ?? cats;
-      if (!d.catFmt) delete d.catFmt;
-      if (texts.some((t, j) => t !== cats[j])) d.texts = texts;
-    }
+    look.over = false;
+    let ys = (refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as, look) ?? []).map(toNum);
+    // (not shared where each series notes the formats of its own x cells)
+    let c = s.x && !look.over ? catsOf(s.x, linked && ofX ? fmtOf : undefined) : null;
+    const sizes = chart.kind === 'bubble' && s.size && !look.over ? (refValues(wb, s.size, home, chart.showHidden, leaveOut, undefined, as, look) ?? []).map(toNum) : [];
+    const e = s.errors, byCells = e?.kind === 'cells' && !look.over;
+    const plus = byCells ? (refValues(wb, e.plus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : [];
+    const minus = byCells && e.minus ? (refValues(wb, e.minus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : plus;
+    // (a series that is past the limit has no numbers and no categories, rather than some of them)
+    const cut = look.over;
+    if (cut) { ys = []; if (c) c = countOf(0); }
+    const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i, ...(cut ? { cut } : {}) };
+    const xv = !!c, { cats } = d;
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
     // many categories would take up all memory; counted by the cells each level reads, every row,
     // hidden and filtered ones too, not only the categories shown)
@@ -765,16 +847,12 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
       });
     }
     if (chart.kind === 'bubble') {
-      const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut, undefined, as) ?? []).map(toNum) : [];
-      d.sizes = ys.map((_, j) => (s.size ? sz[j] ?? NaN : 1));
+      d.sizes = ys.map((_, j) => (s.size ? sizes[j] ?? NaN : 1));
     }
-    const e = s.errors;
     if (e) {
       if (e.kind === 'cells') {
-        const p = (refValues(wb, e.plus, home, chart.showHidden, leaveOut) ?? []).map(toNum);
-        const m = e.minus ? (refValues(wb, e.minus, home, chart.showHidden, leaveOut) ?? []).map(toNum) : p;
-        d.plus = ys.map((_, j) => p[j] ?? NaN);
-        d.minus = ys.map((_, j) => m[j] ?? NaN);
+        d.plus = ys.map((_, j) => plus[j] ?? NaN);
+        d.minus = ys.map((_, j) => minus[j] ?? NaN);
       } else if (e.kind === 'stdev') {
         const ok = ys.filter(Number.isFinite);
         const mean = ok.reduce((a, b) => a + b, 0) / (ok.length || 1);

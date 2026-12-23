@@ -9,6 +9,14 @@
  */
 export function dibAsBmp(b: Uint8Array): Uint8Array | null {
   if (b.length < 16) return null;
+  // (an OS/2 bitmap array, the same picture at several sizes: "BA" and 14 bytes, then the first as a BMP file of its own, but
+  // for where its pixels start, which is counted from the start of the array. Browsers show none, so the first is taken out)
+  if (b[0] === 0x42 && b[1] === 0x41) {
+    if (b.length < 14 + 26 || b[14] !== 0x42 || b[15] !== 0x4d) return null;
+    const first = b.slice(14), v = new DataView(first.buffer), at = v.getUint32(10, true);
+    if (at >= 14 + 26) v.setUint32(10, at - 14, true);
+    return first;
+  }
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const size = dv.getUint32(0, true);
   // (the header's size says which kind it is: the 12 byte core header, or the info headers of 40 to 124 bytes)

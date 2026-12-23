@@ -107,8 +107,8 @@ export function refRange(r: RefToken): Range {
 }
 
 function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
+  if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
   if (r.spill) {
-    if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
     return host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
   }
   return refRange(r);
@@ -393,7 +393,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
-  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s === 0 ? 0 : s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
+  PRODUCT: { min: 1, max: 255, fn: tally((s, x, n) => s === 0 || x === 0 ? 0 : s * (n === 1 ? x : x ** n), 1, (s, count) => (count ? s : 0)) },
   AVERAGE: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s, count) => (count ? s / count : ERR.div0())) },
   MIN: { min: 1, max: 255, fn: tally((a, x) => (x < a ? x : a), Infinity, (a, count) => (count ? a : 0)) },
   MAX: { min: 1, max: 255, fn: tally((a, x) => (x > a ? x : a), -Infinity, (a, count) => (count ? a : 0)) },
@@ -1056,6 +1056,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // INDEX over cells INDIRECT or OFFSET points at reads only the one it picks: the others are not what the formula waits for
   const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
   const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
+  // (each counts cells whatever they hold, so an error in place of a range would pass for one cell)
+  if (name === 'ROWS' || name === 'COLUMNS' || name === 'COUNTBLANK') {
+    const a = argNodes[0];
+    if (a?.t === 'ref' && a.v.sheet !== undefined && !host.hasSheet(a.v.sheet)) return noSheet(a.v.sheet, host);
+  }
   const args = argNodes.map((a, i) => {
     const v = evalNode(a, i === 0 ? quiet : host);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
@@ -1195,8 +1200,13 @@ function duplicate(argNodes: Node[], host: EvalHost): Value {
   const usage = 'DUPLICATE needs a structure cell and the cells to look in: DUPLICATE(B2,B:B)';
   if (argNodes.length !== 2) return ERR.value(usage);
   const [a, b] = argNodes;
-  if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || a.v.spill || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
+  if (a.t !== 'ref' || a.v.kind !== 'cell' || a.v.broken || b.t !== 'ref' || b.v.broken) return ERR.value(usage);
   for (const r of [a.v, b.v]) if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
+  if (a.v.spill) {
+    // (with nothing spilling from it, #REF! as elsewhere; a spilled block is not one structure cell)
+    const sp = resolvedRange(a.v, host);
+    return isError(sp) ? sp : ERR.value(usage);
+  }
   const mol = host.molecule({ sheet: a.v.sheet, row: a.v.a.row, col: a.v.a.col });
   if (mol === null) return '';
   if (isError(mol)) return mol;

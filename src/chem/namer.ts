@@ -231,6 +231,17 @@ export function mirrorSmiles(smiles: string): string {
 }
 
 /**
+ * mirrorSmiles with the stereo groups after the SMILES (|&1:1|) kept, as a mirror image has the same ones; null where the
+ * mirror image can't be said so: a centre of another class (@SP1, @TB1), or an axis given by its wedges in the CXSMILES part.
+ */
+export function mirrorCxSmiles(smiles: string): string | null {
+  const bar = smiles.indexOf(' ');
+  const plain = bar < 0 ? smiles : smiles.slice(0, bar), rest = bar < 0 ? '' : smiles.slice(bar);
+  if (/@(?:TH|AL|SP|TB|OH)\d/.test(plain) || /\bw[UD]:/.test(rest)) return null;
+  return mirrorSmiles(plain) + rest;
+}
+
+/**
  * stereoGroupNaming for a name the namer gave, with whether the structure is its own mirror image
  * worked out by the engine (its canonical SMILES and its mirror image's the same); not known when
  * the engine can't say.

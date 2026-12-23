@@ -8,7 +8,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from '../text/layout';
 import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
-import { COMPOUND, fieldTexts, styleOf, type DocText, type NamedStyle, type TocLook } from './document';
+import { COMPOUND, fieldTexts, styleOf, type DocObject, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
 import { parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
@@ -293,27 +293,41 @@ export const TOF_NAMES = ['Figure', 'Scheme', 'Table', 'Chart', ''] as const;
  * A table of figures' entries (References > Insert Table of Figures, as in Word): each caption
  * of the label `name` (every caption when '') in the order they come, as its whole caption
  * paragraph ("Figure 2. Synthesis of 3."), with the paragraph it is in for its page number.
- * Captions inside table cells are left out, as are compound numbers.
+ * One in a table's cell is listed too, on the page the table is on (as the index lists a cell's entries). One in a text box is not:
+ * Word's list reads the text itself, not the drawing layer its text boxes are in (Microsoft Knowledge Base article 157531, of
+ * Word 97; later versions not checked). Compound numbers are left out.
  */
-export function tofEntries(t: DocText, name: string, shown: Map<number, string> = fieldTexts(t)): TocEntry[] {
-  const runs = splitParagraphs(t.runs);
+export function tofEntries(t: DocText, name: string, shown?: Map<number, string>): TocEntry[] {
   const out: TocEntry[] = [];
-  // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
-  lineGroups(fitParas(t.paras, runs.length)).forEach((lines) => {
-    const p = lines[0];
-    let pr = lines.length === 1 ? runs[p] : lines.flatMap((k, i): TextRun[] => (i ? [{ text: ' ' }, ...runs[k]] : runs[k]));
-    // (text marked deleted left out, as for the contents: the caption as it will read)
-    pr = pr.filter((r) => parseRev(r.rev)?.kind !== 'del');
-    const seq = pr.find((r) => {
-      const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
-      return o?.kind === 'seq' && o.name !== COMPOUND && (!name || o.name === name);
-    });
-    if (!seq) return;
-    // fields show what they show in the text; figures in the paragraph are left out
-    const line = lineRuns(pr, (r) => (r.obj === undefined ? r.text : (shown.get(r.obj!) ?? '').repeat(r.text.length)).split(SEQ_HIDDEN_TEXT).join(''));
-    // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty, spaces between them too)
-    if (anythingShown(line.text)) out.push({ level: 1, ...line, para: p });
-  });
+  const caption = (o: DocObject | undefined): boolean => o?.kind === 'seq' && o.name !== COMPOUND && (!name || o.name === name);
+  if (!Object.values(t.objects).some(caption)) return out;
+  const texts = shown ?? fieldTexts(t);
+  // (each table once: a damaged file's table may hold itself)
+  const seen = new Set<number>();
+  // the captions in a text: the document's own, or a table cell's (`at`: the document's paragraph the table is in)
+  const walk = (text: TextRun[], paras: ParaStyle[] | undefined, at?: number): void => {
+    if (at !== undefined && !text.some((r) => r.obj !== undefined)) return;
+    const runs = splitParagraphs(text);
+    // (a caption's line after a line break, Shift+Enter, is one paragraph with it, as in the contents: one entry, a space between)
+    for (const lines of lineGroups(fitParas(paras, runs.length))) {
+      // (text marked deleted left out, as for the contents: the caption as it will read)
+      const pr = lines.flatMap((k, i): TextRun[] => (i ? [{ text: ' ' }, ...runs[k]] : runs[k])).filter((r) => parseRev(r.rev)?.kind !== 'del');
+      if (pr.some((r) => r.obj !== undefined && caption(t.objects[r.obj]))) {
+        // fields show what they show in the text; figures in the paragraph are left out
+        const line = lineRuns(pr, (r) => (r.obj === undefined ? r.text : (texts.get(r.obj) ?? '').repeat(r.text.length)).split(SEQ_HIDDEN_TEXT).join(''));
+        // (a paragraph of nothing but zero width characters, as a hidden caption number leaves, is empty, spaces between them too)
+        if (anythingShown(line.text)) out.push({ level: 1, ...line, para: at ?? lines[0] });
+      }
+      // the tables in this paragraph, a table inside a cell too
+      for (const [i, k] of lines.entries()) for (const r of runs[k]) {
+        const o = r.obj === undefined || parseRev(r.rev)?.kind === 'del' ? undefined : t.objects[r.obj];
+        if (o?.kind !== 'table' || seen.has(r.obj!)) continue;
+        seen.add(r.obj!);
+        for (const row of o.table.rows) for (const c of row) walk(c.runs, c.paras, at ?? lines[i]);
+      }
+    }
+  };
+  walk(t.runs, t.paras);
   return out;
 }
 

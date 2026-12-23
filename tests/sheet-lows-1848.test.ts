@@ -66,6 +66,7 @@ describe('Spreadsheet formulas', () => {
     expect(alone).toBe('#REF!');
     expect(worked('=COUNTIF(B1#,">0")', [['', '5']])).toBe(alone);
     expect(worked('=MW(B1#)', [['', 'CCO']])).toBe(alone);
+    expect(worked('=DUPLICATE(B1#,B:B)', [['', 'CCO']])).toBe(alone);
     for (const f of ['COUNTIFS(B1#,">0")', 'SUMIFS(A1:A1,B1#,">0")', 'SUMIFS(B1#,A1:A1,">0")', 'MAXIFS(B1#,A1:A1,">0")', 'SUMIF(A1:A1,">0",B1#)']) expect(worked(`=${f}`, [['1', '5']]), f).toBe(alone);
     // (one cell that holds an error is still a range of one cell)
     const err = [['=NA()', '-1', '5']];
@@ -252,6 +253,15 @@ describe('Spreadsheet fits, Goal Seek and data analysis', () => {
   it("the Regression tool's residuals there are the same as near zero", () => {
     const y = [1.1, 2.9, 5.2, 6.8, 9.05], left = (at: number) => { const o = regression(y, [y.map((_, i) => at + i)], { residuals: true }); if (typeof o === 'string') throw new Error(o); const h = o.cells.findIndex((r) => r[2] === 'Residuals'); return o.cells.slice(h + 1, h + 6).map((r) => r[2] as number); };
     left(1e15).forEach((v, i) => expect(v).toBeCloseTo(left(0)[i], 9));
+  });
+  it("the Regression tool's residuals stay right when the x values add up past what a number holds exactly", () => {
+    // (y = 2i and one more at every other row: by hand, the residuals are half of one up and down, but for the ends' small tilt)
+    const n = 1000, y = Array.from({ length: n }, (_, i) => 2 * i + (i % 2));
+    const left = (at: number) => { const o = regression(y, [y.map((_, i) => at + i)], { residuals: true }); if (typeof o === 'string') throw new Error(o); const h = o.cells.findIndex((r) => r[2] === 'Residuals'); return o.cells.slice(h + 1, h + 1 + n).map((r) => r[2] as number); };
+    for (const at of [1.7e12, 1.7e15]) {
+      const got = left(at);
+      for (let i = 0; i < n; i++) expect(Math.abs(got[i] - (i % 2 ? 0.5 : -0.5)), `row ${i}`).toBeLessThan(0.01);
+    }
   });
   it('axes and bins of ordinary numbers have their usual steps', () => {
     expect(niceTicks(6, 11)).toEqual({ min: 6, max: 11, step: 1, ticks: [6, 7, 8, 9, 10, 11] });
