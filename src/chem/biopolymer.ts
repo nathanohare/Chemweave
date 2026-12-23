@@ -115,14 +115,19 @@ function threeLetterWords(body: string): string[] | null {
     .map((w) => { const m = /^((?:[DLdl]~)?([A-Za-z]{3}))\d+$/.exec(w); return m && THREE.has(m[2].toLowerCase()) ? m[1] : w; });
   const isCode = (w: string) => THREE.has(w.toLowerCase().replace(/^[dl]~/, ''));
   const codes = words.filter(isCode).length;
-  const nEnd = N_WORDS[words[0]?.toLowerCase()] ? 1 : 0, cEnd = C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0, ends = nEnd + cEnd;
-  // (two codes, Ala or ALA, make the text a three-letter sequence, so a word that is none, "Ala, G, Phe", is said to be wrong
-  // rather than the whole read letter by letter. So does one beside a single letter, "ALA-G", and one written Ala, which is no run of
-  // one-letter codes, beside any word, "Ala-Hyp")
-  const inner = words.slice(nEnd, words.length - cEnd), one = codes === 1 && inner.length === 2;
-  const pair = one && (inner.some((w) => w.length === 1) || inner.some((w) => isCode(w) && /^(?:[DLdl]~)?[A-Z][a-z]{2}$/.test(w)));
-  const others = Math.max(words.length > 3 ? 1 : 0, codes > 1 ? Math.floor(words.length / 2) : 0, pair ? 1 : 0);
-  return codes > 0 && codes + ends >= words.length - others && words.every((w) => w.length <= 6) ? words : null;
+  if (!codes) return null;
+  // Text that is plainly three-letter, however many of its words are no code ("D-Phe-P-R", "Ala, G, Phe", "Boc-Ala-Aib-OMe"), so those are
+  // said to be wrong rather than the whole read letter by letter: a code written Ala or after D- or L-; one beside a single letter or, with
+  // hyphens or commas between, any short word. A one-letter sequence in blocks of one length ("GLY KTF A") may hold a code by chance, and
+  // so may one with gaps ("ACD---ALA").
+  const nEnd = N_WORDS[words[0]?.toLowerCase()] ? 1 : 0, cEnd = C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0;
+  const inner = words.slice(nEnd, words.length - cEnd), short = words.every((w) => w.length <= 6);
+  const listed = !/\s/.test(body.trim()) || /[,;/，、；]/.test(body), gaps = /[-\u2010-\u2015\u2212\uFF0D]{2}/.test(body);
+  const blocks = !listed && words.length > 2 && words[0].length === 3 && words.every((w, i) => w.length === 3 || (i === words.length - 1 && w.length < 3));
+  if (words.length > 1 && inner.some((w) => isCode(w) && (/^[DLdl]~/.test(w) || /^[A-Z][a-z]{2}$/.test(w)))) return words;
+  if (!blocks && !gaps && (inner.some((w) => w.length === 1) || (listed && inner.length > 1 && short))) return words;
+  const others = Math.max(words.length > 3 ? 1 : 0, codes > 1 ? Math.floor(words.length / 2) : 0);
+  return codes + nEnd + cEnd >= words.length - others && short ? words : null;
 }
 
 function parseThree(words: string[]): ParsedPeptide {

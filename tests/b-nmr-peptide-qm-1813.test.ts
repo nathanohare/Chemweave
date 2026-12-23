@@ -11,7 +11,7 @@ import { parsePeptide } from '../src/chem/biopolymer';
 type Atom = [string, number, number, number];
 interface Job { line: string; e: number; h?: number; g?: number; atoms?: Atom[]; block?: string[]; imaginary?: number }
 
-// water at the geometry of the ORCA manual's kind of example: the numbers only need to differ from each other
+// a bent water: the numbers only matter by their differences
 const WATER: Atom[] = [['O', 0, 0, 0.117], ['H', 0, 0.757, -0.469], ['H', 0, -0.757, -0.469]];
 /** The same water with its second O–H bond longer by `by` Å. */
 const stretched = (by: number): Atom[] => {
@@ -72,11 +72,20 @@ describe('frequencies that come after the energy', () => {
     expect(moved.note).toMatch(/another geometry.*coordinates differ/);
     expect(read(freq, sp(other(stretched(0.05)))).note).toMatch(/differ by up to 0\.0\d Å/);
   });
-  it('say why, when only their count of imaginary frequencies is kept', () => {
+  it('are the same geometry with two hydrogens swapped, whichever job is first', () => {
+    const a = stretched(0.3), swapped: Atom[] = [a[0], a[2], a[1]];
+    const after = readQmOutput(gaussian({ ...mp2, atoms: a }, optFreq(swapped)), 'a.log')!;
+    const before = read({ ...freq, atoms: a }, { line: '! B3LYP def2-TZVP SP', e: -76.395, atoms: swapped });
+    expect(after.free).toBeCloseTo(-76.29, 9);
+    expect(before.free).toBeCloseTo(-76.385, 9);
+    for (const r of [after, before]) expect(r.note).not.toMatch(/approximate|geometr/);
+  });
+  it('give no count of imaginary frequencies for the energy at another geometry', () => {
     const r = read({ ...freq, imaginary: 1 }, { line: '! B3LYP def2-TZVP SP', e: -76.395, atoms: stretched(0.3) });
-    expect([r.free, r.imaginary]).toEqual([null, 1]);
-    expect(r.note).toMatch(/count \(1\) is from job 1 of the log, whose enthalpy and free energy are not used\./);
+    expect([r.free, r.imaginary]).toEqual([null, null]);
+    expect(r.note).toMatch(/another geometry/);
     expect(r.note).not.toMatch(/no thermochemistry/);
+    expect(read({ ...freq, imaginary: 1 }, { line: '! B3LYP def2-TZVP SP', e: -76.395 }).imaginary).toBe(1);
   });
 });
 
@@ -86,7 +95,10 @@ describe('an ORCA method or basis set in a block', () => {
   it('names the basis set of %basis, never its fitting sets', () => {
     expect(read({ line: '! RHF', block: ['%basis', '  Basis "def2-TZVP"', '  AuxJ "def2/J"', 'end'], e: -76 }).theory).toBe('HF/def2-TZVP');
     expect(read({ line: '! B3LYP', block: ['%basis AuxJ "def2/J" end'], e: -76 }).theory).toBe('B3LYP');
-    expect(read({ line: '! B3LYP def2-SVP', block: ['%basis Basis "def2-TZVP" end'], e: -76 }).theory).toBe('B3LYP/def2-SVP');
+    // (a block goes over the keyword line: "Input priority and processing order",
+    // https://www.faccts.de/docs/orca/6.0/manual/contents/structure.html)
+    expect(read({ line: '! B3LYP def2-SVP', block: ['%basis Basis = "def2-TZVP" end'], e: -76 }).theory).toBe('B3LYP/def2-TZVP');
+    expect(read({ line: '! B3LYP def2-SVP', block: ['%method Functional BP86 end'], e: -76 }).theory).toBe('');
   });
   it('is not named the method of the job before it', () => {
     const block = ['%method', '  Method DFT', '  Functional BP86', 'end'], hf: Job = { line: '! RHF def2-SVP', e: -76 };
@@ -97,6 +109,12 @@ describe('an ORCA method or basis set in a block', () => {
     expect(read(hf, { line: '! SP', block, e: -76.4 }, { line: '! B3LYP', e: -76.5 }).theory).toBe('B3LYP/def2-SVP');
     // (a method's own block that changes only its settings keeps it)
     expect(read({ line: '! MP2 cc-pVDZ', e: -76 }, { line: '! cc-pVTZ', block: ['%mp2 MaxCore 2000 end'], e: -76.4 }).theory).toBe('MP2/cc-pVTZ');
+    expect(read(hf, { line: '! cc-pVTZ', block: ['%mp2 MaxCore 2000 end'], e: -76.4 }).theory).toBe('HF/cc-pVTZ');
+    const dft: Job = { line: '! B3LYP def2-SVP Freq', e: -76.4, g: -76.39 };
+    expect(read({ ...dft, g: undefined }, { line: '! def2-TZVP', block: ['%rel', '  method DKH', 'end'], e: -76.5 }).theory).toBe('B3LYP/def2-TZVP');
+    // (one level unknown: no "//" with an empty side)
+    expect(read(dft, { line: '! def2-TZVP SP', block, e: -76.5 }).theory).toBe('');
+    expect(read({ ...dft, block }, { line: '! PBE0 def2-TZVP SP', e: -76.5 }).theory).toBe('PBE0/def2-TZVP');
   });
 });
 
@@ -109,8 +127,15 @@ describe('a sequence with three-letter codes and a word that is none', () => {
       expect(p.residues.every((r) => r.code === 'A' || r.code === 'F'), t).toBe(true);
     }
   });
+  it('nor with several of them, end groups, or a long word', () => {
+    for (const [t, n] of [['D-Phe-P-R', 2], ['ALA, G, K', 2], ['ALA G K', 2], ['A-G-PHE-K', 3], ['ALA-GF', 1], ['Ala G K F', 3], ['Ac-A-G-PHE-NH2', 2], ['H-G-ALA-K-OH', 2], ['GLY ALA G G G G', 4], ['ALA, G, PHENYLALANINE', 2], ['Ac-Ala-Gly-NHCH2Ph', 1], ['D-Ala-Gly2Phe', 1]] as const) {
+      const p = parsePeptide(t);
+      expect(p.problems.length, t).toBe(n);
+      expect(p.problems.every((x) => x.includes('is not a three-letter')), t).toBe(true);
+    }
+  });
   it('and one-letter codes stay so', () => {
-    for (const [t, want] of [['ACD EFG', 'ACDEFG'], ['GLYP', 'GLYP'], ['A G F', 'AGF'], ['ALA', 'ALA'], ['GLY KTF', 'GLYKTF'], ['A－G－F', 'AGF'], ['A，G，F', 'AGF'], ['HSQGTFTSDY SKYLDSRRAQ', 'HSQGTFTSDYSKYLDSRRAQ']]) {
+    for (const [t, want] of [['ACD EFG', 'ACDEFG'], ['GLYP', 'GLYP'], ['A G F', 'AGF'], ['ALA', 'ALA'], ['GLY KTF', 'GLYKTF'], ['A－G－F', 'AGF'], ['A，G，F', 'AGF'], ['ACD GLY K', 'ACDGLYK'], ['ACDEF---ALA---GHK', 'ACDEFALAGHK'], ['ACDEF ILE', 'ACDEFILE'], ['HSQGTFTSDY SKYLDSRRAQ', 'HSQGTFTSDYSKYLDSRRAQ']]) {
       expect([codes(t), parsePeptide(t).problems], t).toEqual([want, []]);
     }
   });
@@ -133,8 +158,23 @@ describe('decimal commas', () => {
     // (two shifts with a comma between are no range)
     expect(check(`${C}171,60,21`)).toEqual([[171, 60, 21]]);
   });
+  it('at both ends of a signed range, or one written with to', () => {
+    expect(decimalCommas(`${H}−0,05–−0,10 (m, 9H), 2.10 (s, 3H)`)).toContain('−0.05–−0.10');
+    expect(decimalCommas(`${H}7,26 to 7,20 (m, 5H), 2.10 (s, 3H)`)).toContain('7.26 to 7.20');
+  });
+  it('after a heading that ends in a number and a colon', () => {
+    for (const head of ['13C NMR of 3: ', '13C NMR, DMSO-d6: ', '13C NMR (101 MHz) CDCl3: ']) {
+      expect(check(`${head}170,5, 128,4`), head).toEqual([[170.5, 128.4]]);
+      expect(si(`${head}170,5, 128,4`), head).toEqual([170.5, 128.4]);
+    }
+    expect(check('1H NMR (400 MHz, CDCl3) of 3: 7,26 (s, 1H), 2,10 (s, 3H)')).toEqual([[7.26, 2.1]]);
+    expect(decimalCommas(`${H}H-2: 7,26 (d, 1H), H-3: 7,10 (d, 1H)`)).toContain('H-2: 7.26 (d, 1H), H-3: 7.10');
+    expect(decimalCommas(`${C}170,5: 1C, 128,4: 2C`)).toContain('170.5: 1C, 128.4: 2C');
+  });
   it('before [α]D or Found:, after a raised or hyphenated heading, and beside a solvent ratio', () => {
     expect(si(`${C}170,5, 128,4. [α]D = +12.5 (c 1.0, CHCl3)`).slice(0, 2)).toEqual([170.5, 128.4]);
+    for (const rot of ['[α]D 12.5 (c 1.0, CHCl3)', '[α]D²⁰ = +12.5', '[α]²⁵D −8.1']) expect(si(`${C}170,5, 128,4. ${rot}`).slice(0, 2), rot).toEqual([170.5, 128.4]);
+    expect(decimalCommas(`${C}170,5, 128,4. HR found 164.0837`)).toContain('170.5, 128.4');
     expect(decimalCommas(`${C}170,5, 128,4. Found: 164.0837`)).toContain('170.5, 128.4');
     for (const head of ['¹³C NMR', '13C-NMR', '¹³C{¹H}-NMR']) expect(decimalCommas(`Rf = 0.35. ${head} (101 MHz, CDCl3) δ 58,3, 18,4`), head).toContain('58.3, 18.4');
     expect(decimalCommas('13C NMR (101 MHz) CDCl3/CD3OD 9:1, δ 58,3, 18,4')).toContain('9:1, δ 58.3, 18.4');

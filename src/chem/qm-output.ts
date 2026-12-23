@@ -473,15 +473,18 @@ function sameBonding(a: QmAtom[], pa: [number, number, number][], b: QmAtom[], p
  *  copied with two or three decimals. Above OTHER_GEOMETRY it is another geometry; between the two, one close to it. */
 const SAME_GEOMETRY = 0.02, OTHER_GEOMETRY = 0.1;
 /** The most atoms compared when two jobs list them in another order (the work grows with the cube of their number). */
-const MAX_REORDERED = 400;
+const MAX_REORDERED = 1000;
 /** The most a distance between two atoms differs between two jobs, Å (turning or moving the whole molecule changes none). With the
- *  atoms listed in another order, the least it can be however they are matched (reorderedChange). 0 when a job printed no atoms, as
+ *  atoms listed in another order, also when only like atoms are swapped, the least it can be however they are matched
+ *  (reorderedChange). 0 when a job printed no atoms, as
  *  nothing can be said, and null when the order differs in a molecule too large to match. */
 function geometryChange(a: QmAtom[], b: QmAtom[]): number | null {
   if (!a.length || a.length !== b.length) return 0;
   if (a.some((x, i) => x.el !== b[i].el)) return a.length > MAX_REORDERED ? null : reorderedChange(a, b);
   let most = 0;
   for (let i = 0; i < a.length; i++) for (let j = 0; j < i; j++) most = Math.max(most, Math.abs(far(a, i, j) - far(b, i, j)));
+  // (two hydrogens swapped, at one geometry otherwise)
+  if (most > SAME_GEOMETRY && a.length <= MAX_REORDERED && reorderedChange(a, b) <= SAME_GEOMETRY) return 0;
   return most;
 }
 
@@ -562,7 +565,8 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // nor at coordinates that differ from the energy's, in a job before it or after it)
   const moveBetween = (i: number): number => parts.findIndex((p, k) => k > i && k <= eIdx && !!p.movesGeometry);
   const onState = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
-  const fits = onState.map((f, i) => f && moveBetween(i) < 0 && (geometryChange(parts[i].atoms, e.atoms) ?? 0) <= OTHER_GEOMETRY);
+  const change = parts.map((p) => geometryChange(p.atoms, e.atoms));
+  const fits = onState.map((f, i) => f && moveBetween(i) < 0 && (change[i] ?? Infinity) <= OTHER_GEOMETRY);
   const lastFit = fits.lastIndexOf(true);
   const plainFit = fits.map((f, i) => f && !isComposite(parts[i])).lastIndexOf(true);
   const tAt = lastFit >= 0 && lastFit !== eAt && isComposite(parts[lastFit]) && plainFit >= 0 ? plainFit : lastFit;
@@ -577,12 +581,13 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const out: QmResult = { ...e, unfinished };
   // (a frequency job with no thermochemistry (a stopped or cut-off log) still tells whether the molecule is a
   // transition state: its imaginary count is kept when no job's thermal values are used, from the last such job on the
-  // energy's state, unless a later job moves the atoms (an optimization after it): its count is then of another geometry)
+  // energy's state, unless a later job moves the atoms (an optimization after it) or its coordinates differ from the energy's: its count is
+  // then of another geometry)
   if (tAt < 0 && e.imaginary === null) {
     const f = parts.map((p) => p.imaginary !== null && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e)).lastIndexOf(true);
-    if (f >= 0 && !parts.slice(f + 1).some((p) => p.movesGeometry)) {
+    if (f >= 0 && !parts.slice(f + 1).some((p) => p.movesGeometry) && (change[f] ?? Infinity) <= OTHER_GEOMETRY) {
       out.imaginary = parts[f].imaginary;
-      out.note = [out.note, `The imaginary frequency count (${parts[f].imaginary}) is from job ${no(f)} of the log, ${thermal(parts[f]) ? 'whose enthalpy and free energy are not used' : 'which has no thermochemistry (the log stopped before it)'}.`].filter(Boolean).join(' ');
+      out.note = [out.note, `The imaginary frequency count (${parts[f].imaginary}) is from job ${no(f)} of the log, which has no thermochemistry (the log stopped before it).`].filter(Boolean).join(' ');
     }
   }
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
@@ -620,7 +625,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
     // energy that is missing, as the energy job is one with an energy when any job has one, and a log
     // with none is not read)
     if (t.theory !== e.theory || composite || eComposite || raw || noEnergy) {
-      if (t.theory !== e.theory || composite || eComposite) out.theory = `${e.theory}//${t.theory}`;
+      if (t.theory !== e.theory || composite || eComposite) out.theory = e.theory && t.theory ? `${e.theory}//${t.theory}` : e.theory;
       const from = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'})`;
       out.note = noEnergy
         ? `Job ${no(eIdx)}'s ${e.missing} energy was not found, so job ${no(tAt)}'s thermal corrections (${t.theory || 'its route'}) are not added to its SCF energy: no enthalpy or free energy is given.`
@@ -642,10 +647,9 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const stateNote = stateLeft >= 0 ? [`The enthalpy and free energy of job ${no(stateLeft)} are on another charge or spin state (${stateText(parts[stateLeft])}) than the energy of job ${no(eIdx)} (${stateText(e)}), so they are not used.`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
-  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (${moveBetween(movedLeft) >= 0 ? `job ${no(moveBetween(movedLeft))} moved the atoms` : 'their coordinates differ'}), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
-  const near = tAt >= 0 && tAt !== eIdx ? geometryChange(parts[tAt].atoms, e.atoms) : 0;
+  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (${moveBetween(movedLeft) >= 0 ? `job ${no(moveBetween(movedLeft))} moved the atoms` : change[movedLeft] === null ? 'or may be: they list the atoms in another order, and are too large to compare' : 'their coordinates differ'}), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
+  const near = tAt >= 0 ? change[tAt] ?? 0 : 0;
   const nearNote = out.free === null && out.enthalpy === null ? []
-    : near === null ? [`Job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) list the atoms in another order, so their geometries could not be compared: check that they are the same.`]
     : near > SAME_GEOMETRY ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by up to ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
   const notes = [out.note, ...later, ...unused, ...movedNote, ...nearNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
@@ -962,8 +966,11 @@ function readOrca(text: string, name: string): QmResult {
   for (const job of inputs) {
     const own = orcaLevel(job), prev = levels[levels.length - 1];
     if (!unread && !levels.some((x) => x.method) && plainHartreeFock(job, own)) own.method = 'HF';
-    if (own.method) unread = false;
-    else if (blockMethod(job, prev?.method === 'HF')) unread = true;
+    const block = blockMethod(job);
+    // (%method Method DFT after a functional, or a CASSCF job's own block after one, changes nothing)
+    if (block === 'functional') unread = true;
+    else if (own.method) unread = false;
+    else if (block && !(block === 'dft' && prev && prev.method !== 'HF') && !prev?.method.toLowerCase().includes(block)) unread = true;
     if (unread) {
       levels.push({ method: '', disp: '', basis: own.basis || (prev?.basis ?? ''), solv: own.solv || (prev?.solv ?? '') });
       theories.push('');
@@ -1084,6 +1091,7 @@ function readOrcaJob(text: string, name: string, theory: string): QmResult {
 /** The input file's lines (as echoed in the output) → the level of theory. */
 export function orcaTheory(input: string[]): string {
   const own = orcaLevel(input);
+  if (blockMethod(input) === 'functional') return '';
   return levelText(plainHartreeFock(input, own) ? { ...own, method: 'HF' } : own);
 }
 
@@ -1097,13 +1105,21 @@ interface OrcaLevel { method: string; disp: string; basis: string; solv: string 
  */
 function plainHartreeFock(input: string[], own: OrcaLevel): boolean {
   if (own.method || !own.basis) return false;
-  return input.map(orcaComments).some((l) => /^\s*!/.test(l) && orcaWords(l.replace(/^\s*!/, '')).some((w) => /^(?:r|u|ro)hf$/i.test(w))) && !blockMethod(input, true);
+  return input.map(orcaComments).some((l) => /^\s*!/.test(l) && orcaWords(l.replace(/^\s*!/, '')).some((w) => /^(?:r|u|ro)hf$/i.test(w))) && !blockMethod(input) && !input.map(orcaComments).some((l) => /^\s*%(?:ci|mdci|mp2)\b/i.test(l));
 }
 
-/** Whether a block of an ORCA input sets the method: a functional or another method named in it, and with `any` also the block of a
- *  correlated or tight-binding method (which after a job of that method may only change its settings). */
-function blockMethod(input: string[], any: boolean): boolean {
-  return input.map(orcaComments).some((l) => (any && /^\s*%(?:casscf|mrci|ci|mdci|mp2|xtb|autoci|mrcc|ice|cipsi|dmrg)\b/i.test(l)) || /(?:^|\s)(?:functional|exchange|correlation|method)\s+[A-Za-z]/i.test(l));
+/**
+ * What an ORCA input's blocks say about the method: "functional" when %method names one (or an exchange or correlation part), which goes
+ * over the keyword line, as the blocks are read after it (ORCA 6.0 manual, "Input priority and processing order",
+ * https://www.faccts.de/docs/orca/6.0/manual/contents/structure.html); else the method %method names (hf, dft …) or the block of a
+ * method that runs by its block (casscf …), in lower case; '' when they say nothing.
+ */
+function blockMethod(input: string[]): string {
+  const text = input.map(orcaComments).join('\n');
+  const at = /%method\b/i.exec(text), rest = at ? text.slice(at.index + at[0].length) : '', end = /\bend\b/i.exec(rest);
+  const block = end ? rest.slice(0, end.index) : rest;
+  if (/(?:^|\s)(?:functional|exchange|correlation)[\s=]+[A-Za-z]/i.test(block)) return 'functional';
+  return (/(?:^|\s)method[\s=]+([A-Za-z]\w{0,20})/i.exec(block)?.[1] ?? /^\s*%(casscf|mrci|xtb|autoci|mrcc|ice|cipsi|dmrg)\b/im.exec(text)?.[1] ?? '').toLowerCase();
 }
 
 /**
@@ -1166,8 +1182,10 @@ function orcaLevel(input: string[]): OrcaLevel {
     if (ORCA_BASIS.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }
-  // (or in its block, %basis Basis "def2-TZVP" end: ORCA 6.1 manual, as at ORCA_AUX_WORD; its AuxJ, AuxJK and AuxC are fitting sets)
-  if (!basis) basis = basisName(/%basis\b(?:(?!\bend\b|%)[\s\S]){0,400}?\bbasis\s+"([^"\n]{1,60})"/i.exec(input.map(orcaComments).join('\n'))?.[1] ?? '');
+  // (or in its block, %basis Basis "def2-TZVP" end, which goes over the keyword line, as at blockMethod; its AuxJ, AuxJK and AuxC are
+  // fitting sets: ORCA 6.1 manual, as at ORCA_AUX_WORD)
+  const inBlock = /%basis\b(?:(?!\bend\b|%)[\s\S]){0,400}?\bbasis[\s=]+"([\w+().,* -]{1,60})"/i.exec(input.map(orcaComments).join('\n'))?.[1];
+  if (inBlock) basis = basisName(inBlock);
   const block = input.join('\n');
   const smd = /smd\s+true/i.test(block) ? /smdsolvent\s+"([^"]+)"/i.exec(block)?.[1] : undefined;
   if (smd) solv = `SMD(${solventName(smd)})`;

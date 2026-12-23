@@ -16,10 +16,10 @@ const PROTON_DETAILS = { test: (s: string): boolean => PEAK_DETAILS_START.test(s
 /** Mass numbers written raised, "¹³C NMR", as plain digits. */
 const RAISED = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const plainRaised = (t: string): string => t.replace(/[⁰¹²³⁴-⁹]/g, (c) => String(RAISED.indexOf(c)));
-/** An optical rotation whose [α] the SI Project's reader has blanked: "D = +12.5", "20 D −8.1". */
-const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?[=:]?\s{0,3}[+\-−–]\s?\d/gu;
-/** Only a dash between two numbers, "7,26–7,20" or "7,26 ppm – 7,20 ppm": they are the ends of one range. */
-const RANGE_DASH = /^\s{0,3}(?:ppm\s{0,3})?[-‐-―−]\s{0,3}$/;
+/** An optical rotation whose [α] the SI Project's reader has blanked: "D = +12.5", "20 D −8.1", "D 12.5 (c 1.0". */
+const ROTATION = /(?:^|[^\p{L}\d])(?:\d{2}\s{0,3})?D\s{0,3}(?:\d{2}\s{0,3})?(?:[=:]\s{0,3}[+\-−–]?|[+\-−–]|(?=\d{1,3}(?:[.,]\d{1,2})?\s?°?\s?\(c\b))\s?\d/gu;
+/** Only a dash between two numbers, "7,26–7,20", "7,26 ppm – 7,20 ppm", "−0,05–−0,10" or "7,26 to 7,20": they are the ends of one range. */
+const RANGE_DASH = /^\s{0,3}(?:ppm\s{0,3})?(?:[-‐-―−~]|to\s)\s{0,3}[-−–]?$/;
 
 /** The places inside a pair of brackets of any kind (one never closed doesn't count), but for a label's own shift, "C1 (170,5)" or "C1 (170,5 ppm)". */
 function insideBrackets(t: string): Uint8Array {
@@ -49,7 +49,7 @@ function insideBrackets(t: string): Uint8Array {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}[:=]\s{0,3}(?:C\b|\d{2})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[α\]/g;
+export const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s{0,8}\{[^{}]{0,40}\})?\s{0,8}(?:[-‐-―]\s{0,3})?NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Ff]ound\s{0,3}(?:[:=]\s{0,3}(?:C\b|\d{2})|\d{2,4}[.,]\d{4})|\b[Mm]\.?[Pp]\.?\s{0,8}(?:[:=]\s{0,8})?-?\d|\[[αa]\](?=\s?[_^]?\s?(?:[D\d]|[⁰¹²³⁴-⁹]))/g;
 
 /**
  * A report with the decimal commas of its shifts as points (and an italic δ as a plain one), each of its lists on its own: what comes before or after a
@@ -64,8 +64,8 @@ export function decimalCommas(textIn: string): string {
   const text = plainDelta(textIn);
   const inside = insideBrackets(text);
   // ([α]D is a bracket itself: it counts when what stands before it is outside one)
-  const ends = [...plainRaised(text).matchAll(LIST_END)].filter((m) => !(m[0] === '[α]' ? inside[m.index - 1] && !/[)\]}]/.test(text[m.index - 1]) : inside[m.index])).map((m) => m.index);
-  for (const m of text.matchAll(ROTATION)) if (!inside[m.index]) ends.push(m.index);
+  const ends = [...plainRaised(text).matchAll(LIST_END)].filter((m) => !(m[0].startsWith('[') ? inside[m.index - 1] && !/[)\]}]/.test(text[m.index - 1]) : inside[m.index])).map((m) => m.index);
+  for (const m of plainRaised(text).matchAll(ROTATION)) if (!inside[m.index]) ends.push(m.index);
   const cuts = [0, ...ends.filter((i) => i > 0).sort((x, y) => x - y), text.length];
   const at: number[] = [];
   for (let k = 0; k + 1 < cuts.length; k++) pushAll(at, listCommas(text, inside, cuts[k], cuts[k + 1]));
@@ -89,13 +89,13 @@ function listCommas(text: string, inside: Uint8Array, from: number, to: number):
   for (const m of text.slice(from, to).matchAll(/\d+(?:[.,]\d+)*/g)) {
     const i = from + m.index, end = i + m[0].length;
     if (inside[i]) continue;
+    const comma = m[0].indexOf(',');
     const before = text.slice(Math.max(0, i - 3), i), after = text.slice(end, end + 40);
     // (the solvents' ratio, "CDCl3/CD3OD 9:1")
-    if (/^\s?:\s?\d/.test(after) || /\d\s?:\s?$/.test(before)) continue;
+    if (comma < 0 && (/^\s?:\s?\d{1,3}(?![.,]?\d)/.test(after) || /(?:^|[^\p{L}\d.,-])\d{1,3}\s?:\s?$/u.test(text.slice(Math.max(0, i - 8), i)))) continue;
     const start = last.comma >= 0 && RANGE_DASH.test(text.slice(last.end, i)) ? last.comma : -1;
     last = { end, comma: -1 };
     if (NO_SHIFT_AFTER.test(after) || (LABEL_BEFORE.test(before) && !SHIFT_NAME_BEFORE.test(before))) continue;
-    const comma = m[0].indexOf(',');
     // (a number with a point, and a run with a second comma, "171,60,21")
     if (m[0].includes('.') || (comma >= 0 && m[0].includes(',', comma + 1))) {
       points = true;
