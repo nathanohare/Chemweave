@@ -621,6 +621,20 @@ describe('Clean Up Reaction leaves shapes that are not drawn round one structure
     expect(moved[4]).toBeCloseTo(product, 6);
   });
 
+  it('a box grouped with a note that stands elsewhere stays with it, and one grouped with its structure and the label tied to that goes', () => {
+    const note = cleaned((doc) => {
+      doc.addCaption({ x: 137, y: 90, runs: [{ text: 'see note' }], justify: 'center', grp: 5 });
+      return [doc.addShape({ ...rect, grp: 5 }).id];
+    });
+    expect(note.moved).toEqual([0]);
+    const label = cleaned((doc, p) => {
+      for (const id of p) doc.updateAtom(id, { grp: 5 });
+      doc.addCaption({ x: 137, y: 30, runs: [{ text: '2' }], justify: 'center', grp: 5, attach: { atoms: [...p], side: 'below', gap: 5, shift: 0, role: 'label' } });
+      return [doc.addShape({ ...rect, grp: 5 }).id];
+    });
+    expect(label.moved[0]).toBeCloseTo(label.product, 6);
+  });
+
   it('a box grouped with its own structure goes with it', () => {
     const { moved, product } = cleaned((doc, p) => {
       for (const id of p) doc.updateAtom(id, { grp: 3 });

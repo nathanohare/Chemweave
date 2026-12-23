@@ -67,7 +67,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (!labeled && g.shapes.some((s) => s.locked)) continue;
     for (const s of g.shapes) if (!s.locked && !goes.has(s.id)) { goes.set(s.id, owner); pairOf.set(s.id, g.shapes); }
   }
-  // (a group is not pulled apart: a shape of one goes only when the structures, shapes and arrows in it all go together)
+  // (a group is not pulled apart: a shape of one goes only when the structures, text, shapes and arrows in it all go together)
   const stays = new Set<number>();
   for (const s of doc.shapes.values()) if (s.grp !== undefined && !goes.has(s.id)) stays.add(s.grp);
   for (const r of doc.arrows.values()) if (r.grp !== undefined) stays.add(r.grp);
@@ -78,6 +78,8 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
     if (!it || (had && had !== it)) stays.add(grp); else groupOf.set(grp, it);
   };
   for (const a of doc.atoms.values()) member(a.grp, ownerOf.get(a.id));
+  // (text tied to a structure goes with it; other text may stay)
+  for (const c of doc.captions.values()) member(c.grp, c.attach && ownerOf.get(c.attach.atoms.find((id) => doc.atoms.has(id)) ?? -1));
   for (const [id, it] of goes) member(doc.shapes.get(id)!.grp, it);
   for (const [id, it] of goes) {
     const s = doc.shapes.get(id)!;
