@@ -6,7 +6,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import * as assistant from '../../src/chem/assistant-smiles';
-import { polymerSmiles } from '../../src/chem/polymer-smiles';
 import { substructureMatches } from '../../src/chem/props';
 import * as index from '../../src/library/file-index';
 import { compoundText, emptyLibrary, parseLibrary } from '../../src/library/library';
@@ -42,6 +41,7 @@ const PE: [(string | null)[], [number, number, string][]] = [[null, null, null, 
 
 /** What the library and the file index make of a drawing's one structure. */
 async function polymerOf(doc: Doc) {
+  const { polymerSmiles } = await import('../../src/chem/polymer-smiles');
   const [f] = structures.foundIn(doc, { kind: 'drawing' });
   return f.polymer ? polymerSmiles(f.polymer, toSmiles) : null;
 }
@@ -81,7 +81,8 @@ describe('a polymer in the Compound Library and in files', () => {
   it('is not butane: a search finds it by its repeat unit only', async () => {
     const file = (doc: Doc, path: string) => ({ path, size: 1, modified: 1, doc });
     const files = [file(chain(...PE), '/polyethylene.cdxml'), file(chain([null, null, null, null], []), '/butane.cdxml'), file(chain([null, null, null, 'OH'], [[1, 2, 'n']]), '/other ends.cdxml')];
-      const search = async (query: string, mode: index.SearchMode, unit?: string) => (await index.searchFiles(files, query, mode, index.emptyIndex(), {
+      const { polymerSmiles } = await import('../../src/chem/polymer-smiles');
+    const search = async (query: string, mode: index.SearchMode, unit?: string) => (await index.searchFiles(files, query, mode, index.emptyIndex(), {
       read: async (p) => new TextEncoder().encode(p),
       found: async (_, p) => structures.foundIn(files.find((f) => f.path === p)!.doc, { kind: 'drawing' }),
       smiles: (mbs) => Promise.all(mbs.map(toSmiles)),

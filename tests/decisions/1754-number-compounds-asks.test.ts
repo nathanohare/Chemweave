@@ -11,7 +11,6 @@ import { plainMeasure } from '../../src/chem/reaction';
 import { Renderer } from '../../src/render/renderer';
 import { plainText } from '../../src/richtext';
 import { Doc } from '../../src/model';
-import { askNumberConflicts } from '../../src/ui/number-conflicts';
 
 vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } unobserve() { /* nor here */ } disconnect() { /* nor here */ } });
 window.requestAnimationFrame = () => 0;
@@ -85,6 +84,7 @@ describe('Number Compounds and a text that may not be a number', () => {
   it('the window gives the texts to leave, and nothing when it is closed', async () => {
     const list: NumberConflict[] = [
       { caption: 1, atoms: [], from: '95', to: '1', maybeYield: true }, { caption: 2, atoms: [], from: '12a', to: '2', maybeYield: false }];
+    const { askNumberConflicts } = await import('../../src/ui/number-conflicts');
     const open = () => { const p = askNumberConflicts(list, () => null), d = document.querySelector('dialog')!; return { p, d, button: (t: string) => [...d.querySelectorAll('button')].find((b) => b.textContent === t)! }; };
     let w = open();
     expect([...w.d.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].slice(2).map((c) => c.textContent))).toEqual([['95', '1'], ['12a', '2']]);
