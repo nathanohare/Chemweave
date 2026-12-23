@@ -11956,6 +11956,13 @@ export class Editor {
     ctx.restore();
   }
 
+  private marked: { atoms: number[]; sel: Selection } | null = null;
+  /** Ring these atoms on the drawing (never saved or printed) until something else is selected. */
+  markAtoms(ids: number[]): void {
+    this.marked = ids.length ? { atoms: ids, sel: this.sel } : null;
+    this.requestOverlay();
+  }
+
   private drawOverlay(): void {
     this.captionEd?.place();
     const ctx = this.r.clearOverlay();
@@ -12022,6 +12029,15 @@ export class Editor {
       }
     }
     this.drawVariableAtoms(ctx, px);
+    if (this.marked) {
+      // (ringed only while what they were ringed for is still selected)
+      if (this.marked.sel !== this.sel) this.marked = null;
+      else {
+        ctx.strokeStyle = mk.hot;
+        ctx.lineWidth = 2 * px;
+        for (const id of this.marked.atoms) { const a = doc.atoms.get(id); if (a) { ctx.beginPath(); ctx.arc(a.x, a.y, doc.style.bondLength * 0.3, 0, Math.PI * 2); ctx.stroke(); } }
+      }
+    }
     this.roleTags = [];
     if (s.arrows.size === 1 && s.atoms.size + s.captions.size + s.shapes.size === 0) this.lastRoleArrow = [...s.arrows][0];
     if (this.linking && this.linkingCurrent()) this.drawLinking(ctx, px);

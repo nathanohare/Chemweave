@@ -293,6 +293,8 @@ import { stoichRows } from './chem/stoich-rows';
 import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { formulaCharacters, hasWildcard, withoutCharge } from './chem/formula';
+import { NO_PI, piSystems, solvePi, type PiSettings } from './chem/pi-system';
+import { isPiPart, putPi, readPi, redrawPi, type PiLook } from './chem/pi-orbitals';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
@@ -366,7 +368,8 @@ import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
 import { newmanCentres, newmanTextSize, parseNewmanPrefs, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
-import { depthCues } from './editor/perspective';
+import { depthCues, sheetTurn } from './editor/perspective';
+import { turnX } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
 import { NameDialog } from './ui/name-dialog';
@@ -2677,11 +2680,13 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
       const now = readOrbital(parts);
       if (!now) continue;
       const spec: OrbitalSpec = { ...now.spec, ...patch };
-      if (!spec.flip) delete spec.flip;
+      for (const k of ['flip', 'fixed', 'behind'] as const) if (!spec[k]) delete spec[k];
+      // (an angle typed in for a p orbital on a tilted structure is the one it keeps)
+      if (patch.angle !== undefined && spec.up) spec.fixed = true;
       // a phase color changed: only that one, each orbital keeping its other color
       if (colour[0] || colour[1]) { const c = spec.colours ?? PHASE_COLOURS; spec.colours = [colour[0] ?? c[0], colour[1] ?? c[1]]; }
       // Auto: each points its own way on its own atom
-      if (autoAngle) { const at = orbitalAtom(doc, parts); spec.angle = orbitalAngle(spec.kind, at !== undefined ? doc.atoms.get(at) : undefined); }
+      if (autoAngle) { const at = orbitalAtom(doc, parts); spec.angle = orbitalAngle(spec.kind, at !== undefined ? doc.atoms.get(at) : undefined); delete spec.up; delete spec.right; delete spec.fixed; }
       made.push(...redrawOrbital(doc, parts, spec));
     }
   });
@@ -2689,11 +2694,64 @@ function restyleOrbitals(list: Shape[][], patch: Partial<OrbitalSpec>, autoAngle
   editor.changed();
 }
 
+/** Chemistry ▸ Orbitals ▸ π Molecular Orbitals: the Hückel orbitals of each π system the selected atoms are in, starting with the HOMO. */
+function insertPiOrbitals(): void {
+  finishTyping();
+  const picked = new Set(editor.sel.atoms);
+  for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
+  if (!picked.size) { flash(WHY.piOrbitals); return; }
+  // (one atom or bond stands for the whole system; more, but not all of it, for a part of it)
+  const got = piSystems(doc, picked, picked.size > 2);
+  if (typeof got === 'string') { flash(NO_PI[got]); return; }
+  if (got.length > MOST_PI) { flash(`The selection has ${got.length} separate π systems. Select up to ${MOST_PI}.`); return; }
+  const made: number[] = [];
+  doc.edit('π Molecular Orbitals', () => {
+    for (const system of got) {
+      const whole = piSystems(doc, system.atoms.map((a) => a.id)), part = typeof whole !== 'string' && whole.some((s) => s.atoms.length > system.atoms.length && s.atoms.some((a) => a.id === system.atoms[0].id));
+      const r = solvePi(system)?.result;
+      if (!r) continue;
+      const level = r.homo[r.homo.length - 1] ?? r.somo[0] ?? 0;
+      made.push(...putPi(doc, system, { ...piChoice, size: piChoice.size * doc.style.bondLength, level }, part));
+    }
+  });
+  if (!made.length) return;
+  editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set(made) };
+  editor.changed();
+  revealStylePanel();
+}
+/** The most π systems given orbitals at once. */
+const MOST_PI = 12;
+/** How the last π system's orbitals were drawn, so the next starts the same way (the size in bond lengths). */
+let piChoice: Omit<PiLook, 'level'> = { look: 'shaded', size: 0.85 };
+
+/** Draw the selected π systems' orbitals again with some of their look, or the values of the calculation, changed. */
+function restylePi(ids: number[], look: Partial<PiLook>, settings?: PiSettings): void {
+  const list = orbitalsAmong(doc, ids).filter((parts) => isPiPart(parts[0]));
+  const made: number[] = [];
+  const next = Object.fromEntries(Object.entries(look).map(([k, v]) => [k, v === false ? undefined : v])) as Partial<PiLook>;
+  doc.edit(look.level !== undefined ? 'Change Energy Level' : settings ? 'Change Hückel Values' : 'Change Orbitals', () => {
+    for (const parts of list) made.push(...(redrawPi(doc, parts, next, settings) ?? parts.map((p) => p.id)));
+  });
+  const o = readPi(made.flatMap((id) => doc.shapes.get(id) ?? []));
+  if (o && !settings && look.level === undefined) { const { level: _, ...rest } = o.look; piChoice = { ...rest, size: rest.size / doc.style.bondLength }; }
+  editor.sel = { ...editor.sel, shapes: new Set([...[...editor.sel.shapes].filter((id) => doc.shapes.has(id)), ...made]) };
+  editor.changed();
+}
+
+/** Tilt Molecule: the structures under some orbitals leaned back from the page, so the lobes above and below them show. */
+function tiltForOrbitals(atomIds: number[]): void {
+  const turn = sheetTurn(doc, atomIds);
+  doc.edit('Tilt Molecule', () => { turn.apply(doc, turnX((-68 * Math.PI) / 180), true); });
+  editor.changed();
+}
+
 /** Edit Orbital… (or a double-click on one): the Orbital window with the selected orbitals' settings, to draw them again. */
 async function editOrbital(): Promise<void> {
   finishTyping();
-  const list = selectedOrbitals();
-  if (!list.length) { flash(WHY.orbital); return; }
+  const all = selectedOrbitals(), list = all.filter((parts) => !isPiPart(parts[0]));
+  if (!all.length) { flash(WHY.orbital); return; }
+  // (a π system's settings are in the Style panel, beside its energy levels)
+  if (!list.length) { revealStylePanel(); return; }
   const first = readOrbital(list[0]);
   if (!first) return;
   const atomId = orbitalAtom(doc, list[0]);
@@ -15825,6 +15883,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'mo-diagram': () => void plateFigure('mo', null),
   'd-orbital-splitting': () => void dSplitDiagram(null),
   'p-orbitals': () => void insertOrbital(true),
+  'pi-orbitals': () => insertPiOrbitals(),
   orbital: () => void insertOrbital(false),
   gel: () => void plateFigure('gel', null),
   'crystal-structure': () => void plateFigure('crystal', null),
@@ -21306,6 +21365,7 @@ stylePanel.orbital = {
   edit: () => void editOrbital(),
   restyle: (ids, patch) => restyleOrbitals(orbitalsAmong(doc, ids), patch),
 };
+stylePanel.pi = { restyle: restylePi, tilt: tiltForOrbitals, mark: (ids) => editor.markAtoms(ids) };
 stylePanel.energy = {
   edit: (id) => void energyDiagram(id),
   restyle: (id, patch, onto) => { const d = doc.shapes.get(id)?.energy; if (d) editor.putEnergyDiagram({ ...d, ...patch }, pasteCentre(), id, undefined, onto); },

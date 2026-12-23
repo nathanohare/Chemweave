@@ -16,7 +16,7 @@ export const BOX_DEFAULTS: Readonly<Record<string, readonly string[]>> = {
   structure: cmds(['clean-up', 'add-frame', 'fill-rings', 'name-to-structure', 'highlight', 'remove-highlight', 'aromatic-circles', 'stereo-labels', 'add-id-label', 'add-caption', 'attach-descriptors', 'number-compounds', 'contract-label', 'expand-label', 'expand-label-full', 'hapto-bond']),
   arrange: cmds(['align-left', 'align-hcenter', 'align-right', 'align-top', 'align-vcenter', 'align-bottom', 'distribute-h', 'distribute-v', 'arrange-row', 'arrange-column', 'arrange-grid', 'turn-3d', 'flip-h', 'flip-v', 'rotate-cw', 'rotate-ccw', 'shape-front', 'shape-back']),
   schemes: cmds(['smart-scheme', 'convert-smart-scheme', 'ungroup-smart-scheme', 'arrange-scheme', 'clean-up-cycle', 'check-balance', 'stoichiometry-table', 'map-atoms', 'animate-reaction']),
-  diagrams: cmds(['energy-diagram', 'mo-diagram', 'd-orbital-splitting', 'torsion-chart', 'orbital', 'p-orbitals', 'ts-brackets', 'newman-projection']),
+  diagrams: cmds(['energy-diagram', 'mo-diagram', 'd-orbital-splitting', 'torsion-chart', 'orbital', 'p-orbitals', 'pi-orbitals', 'ts-brackets', 'newman-projection']),
   tables: cmds(['insert-table', 'rgroup-table', 'stoichiometry-table', 'insert-chart', 'tlc-plate', 'gel']),
   biopolymers: ['cmd:sequence-to-structure', 'pal:tpl-amino', 'pal:tpl-sugars', 'pal:tpl-nucleic'],
   perspective: ['tool:perspective', 'tool:perspective-3d', ...cmds(['turn-3d', 'flatten-3d', 'model-3d', 'depth-shading', 'ring-chair', 'ring-chair-flip', 'crystal-structure']), 'pal:tpl-perspective', 'pal:tpl-conformers', 'pal:tpl-projections'],

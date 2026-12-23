@@ -24,6 +24,11 @@ import { freeformPoints } from '../design/geo';
 import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromValue, MO_ATOMS, MO_CUSTOM, MO_MOLECULES, MO_TWO_ATOMS, moCounts, moMolecule, moParts, moPeriod, moPlain, parseMarkup, moSides, pickMolecule, setElectrons, setSides, sources, toRelative, withLevel, type MoLevel, type MoSpec } from '../design/mo';
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
+import { borrowedWords, NO_PI, piAtomName, piSystems, type PiSettings, type PiSolution } from '../chem/pi-system';
+import { isPiPart, piColours, readPi, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
+import { PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
+import { inPerspective } from '../chem/atom-frame';
+import { levelDiagram, levelName, MOST_LEVELS, psi } from './pi-levels';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
 import { DEG, normDegrees } from '../geom';
 import { isCircle, cropTo, isCurved, headBend, swapHalf, arcSpan, arcRatio, angleOfRatio, spanArrow, upright } from '../objects';
@@ -190,6 +195,10 @@ export class StylePanel {
   smart: { layouts(shapeId: number): { id: string; name: string; on: boolean }[]; arrange(shapeId: number, layout: string): void; ungroup(shapeId: number): void } | null = null;
   /** Orbitals drawn here (set up by the app): the Edit Orbital window, or the selected ones drawn again with some settings changed. */
   orbital: { edit(): void; restyle(shapeIds: number[], patch: Partial<OrbitalSpec>): void } | null = null;
+  /** The orbitals of a π system: draw them again with another level, look or values; tilt their structure; ring atoms on the drawing (none: no rings). */
+  pi: { restyle(shapeIds: number[], look: Partial<PiLook>, settings?: PiSettings): void; tilt(atomIds: number[]): void; mark(atomIds: number[]): void } | null = null;
+  /** The atom and the bond of a π system whose values are shown, by their places in it. */
+  private piPick = { atom: 0, bond: 0 };
   /** Tie captions to the structure nearest each (Tie to Structure). */
   tie: ((captionIds: number[]) => void) | null = null;
   /** Electron Count's Insert as Table (set up by the app): the count's rows as a table beside the metal's structure. */
@@ -525,6 +534,7 @@ export class StylePanel {
   /** Orbitals drawn here: their type, phases, angle and size, drawn again as they change; then their outline and fill. */
   private orbitalControls(shapes: Shape[]): void {
     const list = orbitalsAmong(this.doc, shapes.map((x) => x.id));
+    if (list.length && list.every((parts) => isPiPart(parts[0]))) { this.piControls(shapes, list); return; }
     const first = list.length ? readOrbital(list[0]) : null;
     if (!first) { this.shapeControls(shapes); return; }
     const spec = first.spec;
@@ -533,11 +543,168 @@ export class StylePanel {
     const set = (patch: Partial<OrbitalSpec>) => { this.key = ''; this.orbital?.restyle(shapes.map((x) => x.id), patch); };
     this.select('Orbital', ORBITAL_KIND_NAMES.map((k): Opt<OrbitalKind> => [k.value, k.label]), spec.kind, (v) => set({ kind: v }));
     this.select('Phases', ORBITAL_LOOK_NAMES.map((k): Opt<OrbitalLook> => [k.value, k.label]), spec.look, (v) => set({ look: v }));
+    const tilted = spec.up && list[0].some((x) => x.pin?.on === 'atom' && inPerspective(this.doc, x.pin.ref[0]));
+    if (tilted && spec.kind === 'p') {
+      this.select<'follow' | 'fixed'>('Direction', [['follow', 'Follow Molecule'], ['fixed', 'Fixed on Atom']], spec.fixed ? 'fixed' : 'follow', (v) => set({ fixed: v === 'fixed' }));
+      this.tipOnLast('Follow Molecule stands the orbital at right angles to the atom\'s bonds. Fixed on Atom keeps the direction you gave it, and it still turns with the molecule.');
+    }
     if (spec.kind !== 's') this.number('Angle (°)', round(spec.angle, 10), 1, -360, 360, (v) => set({ angle: ((v % 360) + 360) % 360 }), 'Which way it points: degrees clockwise from straight up');
     this.number('Lobe length', round(spec.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), 'In bond lengths');
     if (spec.look !== 'outline') this.check('Swap phases', !!spec.flip, (v) => set({ flip: v }));
+    if (tilted) this.layering(!!spec.behind, (v) => set({ behind: v }));
     this.subheading('Outline and fill');
     this.shapeControls(shapes, null);
+  }
+
+  /** Whether the lobes nearer the reader are drawn over the structure. */
+  private layering(behind: boolean, on: (behind: boolean) => void): void {
+    this.select<'depth' | 'behind'>('Layering', [['depth', 'In Front and Behind'], ['behind', 'Behind Molecule']], behind ? 'behind' : 'depth', (v) => on(v === 'behind'));
+    this.tipOnLast('In Front and Behind draws the lobes nearer to you over the molecule. Behind Molecule keeps every bond and label clear of them.');
+  }
+
+  /** A warning in a box of its own. */
+  private warning(text: string): void {
+    const w = document.createElement('p');
+    w.className = 'mo-warning';
+    w.setAttribute('role', 'status');
+    const mark = document.createElement('b');
+    mark.textContent = '⚠';
+    mark.setAttribute('aria-label', 'Warning');
+    const t = document.createElement('span');
+    t.textContent = text;
+    w.append(mark, t);
+    this.body.appendChild(w);
+  }
+
+  /** The orbitals of π systems: which energy level is shown, what is known of it, how it is drawn and the values it is calculated with. */
+  private piControls(shapes: Shape[], list: Shape[][]): void {
+    const objects = list.map(readPi).filter((o): o is PiObject => !!o), first = objects[0];
+    if (!first) { this.shapeControls(shapes); return; }
+    const L = this.doc.style.bondLength, ids = shapes.map((x) => x.id), look = first.look;
+    const set = (patch: Partial<PiLook>, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
+    this.heading(objects.length > 1 ? `${objects.length} π Systems` : 'π Molecular Orbitals');
+    const one = objects.length === 1 ? solutionOf(this.doc, first) : null;
+    if (objects.length === 1 && !one) {
+      const held = first.atoms.filter((a): a is number => a !== undefined && this.doc.atoms.has(a)), why = held.length ? piSystems(this.doc, held, true) : 'none';
+      this.warning(!held.length ? 'These lobes are no longer attached to a structure.' : typeof why === 'string' && why !== 'none' ? NO_PI[why] : 'The atoms under these lobes are no longer a π system. The lobes stay as they were.');
+      this.subheading('Outline and Fill');
+      this.shapeControls(shapes, null);
+      return;
+    }
+    this.help('Hückel orbitals: each lobe\'s size follows its coefficient, and its shading follows its sign. The lobes turn with the molecule and are recalculated when its bonds or atoms change.');
+    if (one) this.piLevel(one, look.level, (level) => set({ level }));
+    if (one) for (const w of this.piWarnings(one)) this.warning(w);
+    this.subheading('Format');
+    this.select('Phases', ORBITAL_LOOK_NAMES.map((k): Opt<OrbitalLook> => [k.value, k.label]), look.look, (v) => set({ look: v }));
+    if (look.look === 'colour') {
+      const c = piColours(first);
+      this.color('Phase 1 Color', c[0], (v) => set({ colours: [v ?? '#000000', c[1]] }));
+      this.color('Phase 2 Color', c[1], (v) => set({ colours: [c[0], v ?? '#000000'] }));
+    }
+    if (look.look !== 'outline') this.check('Swap Phases', !!look.flip, (v) => set({ flip: v }));
+    this.number('Lobe Length', round(look.size / L, 100), 0.1, 0.2, 5, (v) => set({ size: v * L }), 'The length of the largest lobe, in bond lengths');
+    this.check('Same Size on Every Atom', !!look.equal, (v) => set({ equal: v }), 'Show only the signs of the coefficients. Atoms at a node still have no lobe.');
+    const atoms = objects.flatMap((o) => o.atoms.filter((a): a is number => a !== undefined)), flat = !atoms.some((id) => inPerspective(this.doc, id));
+    this.select<'molecule' | 'side'>('View', [['molecule', 'Follow Molecule'], ['side', 'Side View']], look.side ? 'side' : 'molecule', (v) => set({ side: v === 'side' }));
+    this.tipOnLast('Follow Molecule draws the lobes for the angle the molecule is seen at: circles when it lies flat on the page. Side View stands them up on the page, as if the molecule were seen from its edge.');
+    if (!flat) this.layering(!!look.behind, (v) => set({ behind: v }));
+    if (flat && !look.side && this.pi) {
+      const row = document.createElement('div');
+      row.className = 'style-buttons';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = 'Tilt Molecule';
+      b.title = 'Tilt the molecule back in perspective, so that the lobes above and below it show. Use the Perspective tool to set the angle.';
+      b.addEventListener('click', () => { this.key = ''; this.pi?.tilt(atoms); });
+      row.append(b);
+      this.body.append(row);
+    }
+    if (one) this.piValues(first, one, (settings) => set({}, settings));
+    this.subheading('Outline and Fill');
+    this.shapeControls(shapes, null);
+  }
+
+  /** The energy levels to click, the same as a list, and what is known of the one shown. */
+  private piLevel(s: PiSolution, level: number, pick: (level: number) => void): void {
+    const r = s.result;
+    if (r.orbitals.length <= MOST_LEVELS) this.body.append(levelDiagram(r, level, pick));
+    // highest first, as in the diagram
+    const opts = r.orbitals.map((_, k): Opt<string> => [String(k), levelName(r, k)]).reverse();
+    this.select('Energy Level', [...opts, ['-1', 'p Orbitals (Not Mixed)']], String(level), (v) => pick(Number(v)));
+    const o = r.orbitals[level];
+    if (o) {
+      const kind = Math.abs(o.x) < 1e-6 && !o.bonding && !o.antibonding ? 'Nonbonding' : o.bonding > o.antibonding ? 'Bonding' : o.bonding < o.antibonding ? 'Antibonding' : 'Nonbonding';
+      const facts = [kind, `${o.occupancy} ${o.occupancy === 1 ? 'Electron' : 'Electrons'}`];
+      if (o.nodes !== null) facts.push(`${o.nodes} ${o.nodes === 1 ? 'Node' : 'Nodes'}`);
+      if (o.set.length > 1) facts.push(`Degenerate with ${o.set.filter((k) => k !== level).map(psi).join(', ')}`);
+      this.note(facts.join(' · '));
+    }
+    const all = [`${r.electrons} π Electrons`, `Total ${r.electrons}α + ${r.energy.toFixed(2)}β`];
+    if (r.energy < 0) all[1] = `Total ${r.electrons}α − ${(-r.energy).toFixed(2)}β`;
+    if (r.delocalization !== null) all.push(`Delocalization ${r.delocalization.toFixed(2).replace('-', '−')}β`);
+    this.note(all.join(' · '));
+  }
+
+  /** What to be careful of in a π system's orbitals. */
+  private piWarnings(s: PiSolution): string[] {
+    const out: string[] = [], twist = twistOf(this.doc, s);
+    if (twist > 30) out.push(`Neighboring p orbitals are up to ${Math.round(twist)}° apart, but the calculation takes the π system as flat.`);
+    return out;
+  }
+
+  /** The electrons and the values of the calculation: the published ones, each of which can be replaced. */
+  private piValues(o: PiObject, s: PiSolution, on: (settings: PiSettings) => void): void {
+    const own = o.settings, r = s.result, sys = s.system;
+    const ownCount = (own.atoms?.size ?? 0) + (own.bonds?.size ?? 0) + (own.electrons !== undefined ? 1 : 0);
+    this.group('Hückel Values', ownCount ? `${ownCount} Custom` : 'Automatic', () => {
+      const num = (v: string): number | null | undefined => { if (v.trim() === '') return undefined; const n = Number(v.trim().replace(',', '.').replace('−', '-')); return Number.isFinite(n) ? n : null; };
+      const field = (label: string, value: number | undefined, auto: string, min: number, max: number, put: (v: number | undefined) => void, tip: string) => this.text(label, value === undefined ? '' : String(value), auto, (t) => {
+        const v = num(t);
+        if (v === null) { this.refresh(true); return; }
+        put(v === undefined ? undefined : Math.max(min, Math.min(max, v)));
+      }, tip);
+      const set = own.set ?? 'vancatledge', source = PARAMETER_SETS.find((x) => x.value === set)!;
+      this.select<ParameterSet>('Parameters', PARAMETER_SETS.map((x): Opt<ParameterSet> => [x.value, x.label]), set, (v) => on({ ...own, set: v }));
+      this.tipOnLast([`${source.source}.`, borrowedWords(s) ?? '', ...sys.notes].filter(Boolean).join(' '));
+      const given = sys.atoms.reduce((t, a, i) => t + (own.atoms?.get(a.id)?.e ?? sys.atoms[i].electrons), 0);
+      field('π Electrons', own.electrons, `Auto (${given})`, 0, 2 * sys.atoms.length, (v) => { const { electrons: _, ...rest } = own; on(v === undefined ? rest : { ...rest, electrons: Math.round(v) }); }, 'Electrons in the whole π system. Leave it blank to count them from the drawing.');
+      const i = Math.min(this.piPick.atom, sys.atoms.length - 1), a = sys.atoms[i], mine = own.atoms?.get(a.id) ?? {};
+      const mark = () => this.pi?.mark([sys.atoms[this.piPick.atom]?.id].filter((x) => x !== undefined));
+      const markBond = () => { const b = sys.bonds[this.piPick.bond]; if (b) this.pi?.mark([sys.atoms[b.a].id, sys.atoms[b.b].id]); };
+      const withAtom = (v: { e?: number; h?: number }) => {
+        const m = new Map(own.atoms ?? []), next = Object.fromEntries(Object.entries({ ...mine, ...v }).filter(([, x]) => x !== undefined));
+        if (Object.keys(next).length) m.set(a.id, next); else m.delete(a.id);
+        const { atoms: _, ...rest } = own;
+        on(m.size ? { ...rest, atoms: m } : rest);
+      };
+      const auto = solutionOf(this.doc, { ...o, settings: { ...(own.set ? { set: own.set } : {}) } });
+      this.select('Atom', sys.atoms.map((_, k): Opt<string> => [String(k), piAtomName(sys, k)]), String(i), (v) => { this.piPick.atom = Number(v); this.refresh(true); mark(); });
+      this.select('Electrons Given', [['', `Auto (${a.electrons})`], ['0', '0'], ['1', '1'], ['2', '2']], mine.e === undefined ? '' : String(mine.e), (v) => withAtom({ e: v === '' ? undefined : Number(v) }));
+      field('h', mine.h, `Auto (${(auto?.h[i] ?? s.h[i]).value})`, -10, 10, (v) => withAtom({ h: v }), 'The energy of this atom\'s p orbital is α + hβ. Leave it blank for the published value.');
+      const sign = (v: number) => (Math.abs(v) < 0.005 ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`);
+      this.note(`${r.population[i].toFixed(2)} π Electrons · Charge ${sign(r.charge[i])}`);
+      if (sys.bonds.length) {
+        const j = Math.min(this.piPick.bond, sys.bonds.length - 1), b = sys.bonds[j], key = [sys.atoms[b.a].id, sys.atoms[b.b].id].sort((p, q) => p - q).join('-');
+        this.select('Bond', sys.bonds.map((x, k): Opt<string> => [String(k), `${piAtomName(sys, x.a)}–${piAtomName(sys, x.b)}`]), String(j), (v) => { this.piPick.bond = Number(v); this.refresh(true); markBond(); });
+        field('k', own.bonds?.get(key), `Auto (${(auto?.k[j] ?? s.k[j]).value})`, -10, 10, (v) => {
+          const m = new Map(own.bonds ?? []);
+          if (v === undefined) m.delete(key); else m.set(key, v);
+          const { bonds: _, ...rest } = own;
+          on(m.size ? { ...rest, bonds: m } : rest);
+        }, 'The interaction across this bond is kβ. Leave it blank for the published value.');
+        this.note(`π Bond Order ${r.order[j].toFixed(2).replace('-', '−')}`);
+      }
+      if (!ownCount) return;
+      const row = document.createElement('div');
+      row.className = 'style-buttons';
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.textContent = 'Reset Values';
+      reset.title = 'Use the electrons counted from the drawing and the published values again';
+      reset.addEventListener('click', () => on(own.set ? { set: own.set } : {}));
+      row.append(reset);
+      this.body.append(row);
+    });
   }
 
   private shapeControls(shapes: Shape[], title?: string | null): void {
