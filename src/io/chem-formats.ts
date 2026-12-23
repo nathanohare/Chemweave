@@ -37,7 +37,7 @@ export { repeatsToWrite };
 import { chargedParts } from '../chem/counterion';
 import { arrowHidden, plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { cxLeftOutNote, RD_RECORD, rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
-import { allSpecies, captionReading, captionSpecies, loneIon, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge, hiddenBeside } from '../chem/species';
+import { allSpecies, captionReading, captionSpecies, loneIon, placeSpecies, readSpecies, signedCharge, type PlacedSpecies, netCharge } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { givenPairs } from '../chem/given-pairs';
 import { expandNumbered, numberedLeft, repeatCount, repeatGroups, REPEAT_FILE_CAP, type RepeatGroup } from '../chem/polymer';
@@ -2631,8 +2631,7 @@ export function drawingSpecies(doc: Doc, m: Measure = plainMeasure(doc), atomIds
   for (const id of ids) { const g = doc.atoms.get(id)!.grp; if (g !== undefined) groups.add(g); }
   const kept = new Set<Caption>(), rest: Caption[] = [];
   for (const c of doc.captions.values()) {
-    // (a hidden text box isn't counted with structures that are drawn, set to Chemical or not, as groupedIons has it)
-    if (hiddenBeside(doc, c, ids) || !captionSpecies(doc, c, m)) continue;
+    if (!captionSpecies(doc, c, m)) continue;
     // (grouped: a typed ion, as groupedIons counts it; neutral text grouped with a structure, its
     // name "EtOH" or a compound number "IV", is a label, not a second compound)
     if (c.chem === true || (c.grp !== undefined && groups.has(c.grp) && captionSpecies(doc, c, m)!.charge)) kept.add(c);

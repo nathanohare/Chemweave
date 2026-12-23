@@ -101,6 +101,8 @@ describe('Mixed shown and hidden or locked structures ▸ fragment selection', (
     p.selectFragment(shown, false);
     expect([...ed.sel.atoms]).toEqual([shown]);
     expect([...ed.sel.bonds]).toEqual([]);
+    // (all there is to pick: Space does what else it is for)
+    expect((ed as unknown as { partOfOne(): number | null }).partOfOne()).toBeNull();
     ed.selectAll();
     expect([...ed.sel.atoms]).toEqual([shown]);
     expect([...ed.sel.bonds]).toEqual([]);
@@ -403,6 +405,16 @@ describe('Copy and Cut of a whole structure', () => {
     const s = doc.shapes.get([...back.shapes][0])!;
     expect(isChiralFlag(s)).toBe(true);
     expect(back.atoms.has(s.pin!.ref[0])).toBe(true);
+  });
+
+  it('Copy and Cut take the circled charge stuck to it, and leave that of a structure copied in part', () => {
+    const { doc, ed, ids, flag } = flagged();
+    const sign = doc.edit('Charge', () => doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 96, y1: 86, x2: 104, y2: 94, pin: makePin(doc, 'atom', [ids[0]], { x: 100, y: 90 })! } as never).id);
+    const all = { ...NONE(), atoms: new Set(ids), bonds: new Set(doc.bonds.keys()) };
+    expect([...ed.copyTargets(all).shapes].sort()).toEqual([flag, sign].sort());
+    ed.sel = all;
+    expect([...ed.cutTargets().took.shapes].sort()).toEqual([flag, sign].sort());
+    expect(ed.copyTargets({ ...NONE(), atoms: new Set(ids.slice(0, 2)) }).shapes.size).toBe(0);
   });
 
   it('Cut leaves the flag of a structure that keeps some of its atoms', () => {

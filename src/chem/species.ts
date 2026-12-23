@@ -778,17 +778,6 @@ const anyDrawn = (doc: Doc, atoms: Iterable<number>): boolean => { for (const id
 const captionDrawn = (doc: Doc, c: Caption): boolean => !c.hidden && !c.ole?.hidden && !figureHeld(doc).hidden.captions.has(c.id);
 
 /**
- * Whether a hidden text box is left out of what is counted for these atoms: a hidden ion grouped (Format > Group) with
- * some of them counts only with one that is hidden too (a salt hidden as a whole keeps its ions), and one grouped with
- * none of them only when none of them is drawn. A text box that is drawn is never left out by this.
- */
-export function hiddenBeside(doc: Doc, c: Caption, atoms: readonly number[]): boolean {
-  if (captionDrawn(doc, c)) return false;
-  const mine = c.grp === undefined ? [] : atoms.filter((id) => doc.atoms.get(id)?.grp === c.grp);
-  return mine.length ? mine.every((id) => atomDrawn(doc, id)) : anyDrawn(doc, atoms);
-}
-
-/**
  * Charged structures grouped (Format > Group) with this charged structure: drawn counterions,
  * such as a Br⁻ atom grouped with a pyridinium, counted with it as one salt (as groupedIons does
  * for ions typed as text). A neutral structure is never merged, so a molecule grouped with its

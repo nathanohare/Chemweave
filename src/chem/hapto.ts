@@ -67,7 +67,7 @@ function area2(pts: Vec[]): number {
 }
 
 /**
- * The largest ring picked by pointing inside it, or set as a focal point: nine atoms, the largest
+ * The largest ring picked by pointing inside it: nine atoms, the largest
  * ring a metal is drawn bonded to the middle of (η⁹-cyclononatetraenyl).
  */
 export const PICK_MAX_RING = 9;

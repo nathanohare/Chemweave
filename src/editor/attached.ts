@@ -1035,7 +1035,7 @@ export function fillAttachments(doc: Doc, m: Measure = POINTS, hints?: ReadonlyM
 }
 
 /**
- * `sel` with the text tied to a structure that goes whole with it, and its chiral flag: Delete takes
+ * `sel` with the text tied to a structure that goes whole with it, its chiral flag, and the charge signs, lone pairs and dots stuck to it: Delete takes
  * them with their structure (refitAttached, followPins), so Copy and Cut copy them too, and Paste
  * brings them back with the structure. Text or a flag tied to a structure that keeps some of its
  * atoms stays, as Delete leaves it: also the atoms `kept`, which Delete keeps though they are
@@ -1054,7 +1054,7 @@ export function withTiedText(doc: Doc, sel: Selection, kept?: ReadonlySet<number
   }
   for (const s of doc.shapes.values()) {
     const at = s.pin?.on === 'atom' ? s.pin.ref[0] : undefined;
-    if (at === undefined || sel.shapes.has(s.id) || !sel.atoms.has(at) || !isChiralFlag(s) || !doc.atoms.has(at)) continue;
+    if (at === undefined || sel.shapes.has(s.id) || !sel.atoms.has(at) || !(isChiralFlag(s) || s.kind === 'symbol') || !doc.atoms.has(at)) continue;
     if ([...doc.fragmentOf(at)].every((id) => sel.atoms.has(id) && !kept?.has(id))) taking().shapes.add(s.id);
   }
   return out ?? sel;

@@ -11752,9 +11752,14 @@ export class Editor {
     for (const id of s.atoms) if (!frag.has(id)) return null;
     for (const bid of s.bonds) { const b = this.doc.bonds.get(bid); if (!b || !frag.has(b.a1)) return null; }
     // already whole: nothing to grow
-    let bonds = 0;
-    for (const id of frag) bonds += (this.doc.adj.get(id) ?? []).length;
-    return s.atoms.size === frag.size && s.bonds.size === bonds / 2 ? null : first;
+    // (counting what selectFragment picks: its atoms that show, and the bonds between them)
+    let atoms = 0, ends = 0;
+    for (const id of frag) {
+      if (!atomPickable(this.doc, id)) continue;
+      atoms++;
+      for (const bid of this.doc.adj.get(id) ?? []) { const b = this.doc.bonds.get(bid)!; if (atomPickable(this.doc, b.a1) && atomPickable(this.doc, b.a2)) ends++; }
+    }
+    return s.atoms.size === atoms && s.bonds.size === ends / 2 ? null : first;
   }
 
   /** What the modifier keys care about right now (see modifierHints). */
