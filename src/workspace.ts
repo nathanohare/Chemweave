@@ -1117,7 +1117,9 @@ export class Workspace {
     const ask = this.hooks.replaced;
     if (!ask) return;
     const was = this.active;
-    for (const t of tabs) {
+    for (let t of tabs) {
+      // (closed meanwhile, another window of the document has what it held)
+      for (let h = this.heirs.get(t); h && !this.tabs.includes(t); h = this.heirs.get(t)) t = h;
       while (this.tabs.includes(t) && t.dirty && t.ref.kind === 'none') {
         if (t !== this.active) this.activate(t);
         const answer = await ask(t.si?.fileName ?? t.name);
@@ -1614,8 +1616,17 @@ export class Workspace {
     return true;
   }
 
+  /** The names of the open tabs and of their files (an SI project's tab may show its title instead). */
+  get namesOpen(): string[] {
+    return this.tabs.flatMap((t) => (t.si?.fileName ? [t.name, t.si.fileName] : [t.name]));
+  }
+
+  /** The window that took over a closed tab's file and contents. */
+  private heirs = new WeakMap<Tab, Tab>();
+
   /** Take a tab away (without asking). The last tab is replaced by a new drawing. `heir`: the window that has taken over its file. */
   private drop(tab: Tab, heir?: Tab): void {
+    if (heir) this.heirs.set(tab, heir);
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
     this.discardedTabs.delete(tab);
@@ -1912,7 +1923,7 @@ export class Workspace {
   async saveAs(tab: Tab = this.active, another = false): Promise<boolean> {
     const asWorkbook = this.workbookChosen.delete(tab);
     if (tab.mode === 'si') return this.hooks.si ? this.hooks.si.saveAs(tab, another) : false;
-    return this.saveAsTelling(this.mainOf(tab), [], asWorkbook, another ? freeName(tab.name, this.tabs.map((t) => t.name)) : undefined);
+    return this.saveAsTelling(this.mainOf(tab), [], asWorkbook, another ? freeName(tab.name, this.namesOpen) : undefined);
   }
 
   /** What was done for a Save As that then wasn't saved, still to be told. */

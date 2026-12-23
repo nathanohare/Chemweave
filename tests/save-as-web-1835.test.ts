@@ -185,6 +185,11 @@ describe('Save As in a browser onto a file open in another tab', () => {
     expect(asked).toHaveLength(1);
     expect(ws.tabs).not.toContain(a);
   });
+  it('offers no name an open SI project’s file has, though its tab shows a title', async () => {
+    const { ws } = await setUp();
+    Object.assign(ws.tabs[0], { si: { fileName: 'x (2).chemsi' } });
+    expect(ws.namesOpen).toEqual(expect.arrayContaining([ws.tabs[0].name, 'x (2).chemsi']));
+  });
   it('leaves alone a tab whose own Save As moves it to another file first', async () => {
     const { ws, a } = await setUp();
     const moving = Promise.resolve().then(() => { a.ref = { kind: 'path', path: '/w/moved.cdxml' }; });
@@ -194,6 +199,41 @@ describe('Save As in a browser onto a file open in another tab', () => {
     expect(a.ref).toEqual({ kind: 'path', path: '/w/moved.cdxml' });
     expect(a.dirty).toBe(false);
   });
+  it('asks about the window that took over when the other tab was closed meanwhile', async () => {
+    const { ws, a, asked, answers } = await setUp((w) => w.openBytes(enc('PK\u0003\u0004'), 'a.docx', { kind: 'handle', handle: handle() } as never));
+    const b = ws.active;
+    ws.activate(a);
+    const w = ws.newWindow()!;
+    ws.activate(b);
+    const spy = vi.spyOn(sys.wrote, 'push').mockImplementationOnce(() => { void ws.close(a); return 1; });
+    answers.push('discard');
+    expect(await ws.saveAs(b)).toBe(true);
+    spy.mockRestore();
+    expect(asked).toHaveLength(1);
+    expect(ws.tabs).toEqual([b]);
+    expect(ws.tabs).not.toContain(w);
+  });
+  it('and a read-only SI project recovered after its file was replaced counts as unsaved, one just opened does not', async () => {
+    const src = body('async function openSiWeb(').replaceAll('import(', 'load(');
+    const openOne = async (unsaved: boolean) => {
+      const project = { readOnly: true, stoppedSaving: false, warnings: [], folder: {}, addOpenWarning: () => {} };
+      const counter = { saved: 0, changes: 0 };
+      const load = async (at: string) => ({
+        './si/project': { SiProject: { open: async () => project }, SiProjectError: Error },
+        './si/unpack-memory': { unpackToMemory: () => ({ renamed: [] }), SiUnpackError: Error },
+        './si/packed': { siFileStem: (n: string) => n, asSiFile: (n: string) => n, ChangeCounter: function () { return counter; }, renamedNote: () => '' },
+        './si/folder': { MemoryFolder: Object }, './si/ids': {},
+      } as Record<string, unknown>)[at];
+      const nothing = () => {};
+      await run<(...a: unknown[]) => Promise<unknown>>(src, {
+        load, ws: { tabs: [], noteChange: nothing, openSi: () => ({}) }, siIds: null, siJournal: nothing, reviewAuthor: nothing, stampOf: async () => null, holdRecovery: nothing, siWebStates: new Map(), siTabOf: nothing, loadSiMode: async () => {},
+        siChanged: nothing, renderTabs: nothing, updateTitle: nothing, flash: nothing, siWebTabOf: async () => undefined, showError: async (e: string) => { throw new Error(e); },
+      })(new Uint8Array(1), 'Example.chemsi', { kind: 'none' }, undefined, unsaved, 'r');
+      return project.stoppedSaving;
+    };
+    expect(await openOne(true)).toBe(true);
+    expect(await openOne(false)).toBe(false);
+  });
   it('and so for an SI project, saved over another tab’s file or having its own replaced', async () => {
     const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
     const st = { ref: { kind: 'none' } as unknown, stamp: null as unknown, counter: { saved: 0, changes: 3, get dirty() { return this.saved !== this.changes; } }, folder: { files: new Map() }, saving: null, name: 'Example.chemsi', recoveryId: 'r' };
@@ -201,7 +241,7 @@ describe('Save As in a browser onto a file open in another tab', () => {
     const save = run<(tab: unknown, how: string, as: boolean, another?: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' },
       freeName, saveFileDialog: async (n: string) => { offered.push(n); return { name: 'Other.chemsi', ref: { kind: 'handle', handle: 'h' } }; }, siMode: { saved: async () => {} }, packWeb: async () => new Uint8Array(1), writeFile: async () => {}, stampOf: async () => null,
-      ws: { tabs: [tab, { name: 'example (2).chemsi' }], noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['the other tab']; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
+      ws: { namesOpen: ['Example.chemsi', 'example (2).chemsi'], noteChange: () => {}, releaseHandle: async (...a: unknown[]) => { released.push(a); return ['the other tab']; }, askReplaced: async (t: unknown) => { asked.push(t, st.counter.dirty); } }, renderTabs: () => {}, updateTitle: () => {}, siWebKept: async () => ({ remove: async () => {} }),
     });
     expect(await save(tab, 'saved', true)).toBe(true);
     // (whatever kind of tab has it, this one apart)
