@@ -278,8 +278,13 @@ export function centered(n: number, at: (i: number) => number): { mean: number; 
   for (let i = 0; i < n; i++) d += off[i] = at(i) - first;
   const m = d / n;
   for (let i = 0; i < n; i++) off[i] -= m;
+  // (from -1E308 to 1E308, a difference is past the largest number where the mean isn't)
+  if (!off.every(Number.isFinite)) { let s = 0; for (let i = 0; i < n; i++) s += at(i); for (let i = 0; i < n; i++) off[i] = at(i) - s / n; return { mean: s / n, off }; }
   return { mean: first + m, off };
 }
+
+/** The sum of the squares of how far each number is from their mean. */
+export const devSq = (xs: number[]): number => centered(xs.length, (i) => xs[i]).off.reduce((s, d) => s + d * d, 0);
 
 /** The step between neighboring numbers of a size. */
 const ulp = (a: number): number => (a > 0 ? 2 ** (Math.floor(Math.log2(a)) - 52) : 0);

@@ -578,9 +578,8 @@ export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken
     }
     return null;
   };
-  // (written back to front, $A5:$A$1, the end that is fixed is the first or the last one all the same)
-  const back = r.a[axis] > r.b[axis];
-  const a = end(r.a, back ? -1 : 1), b = end(r.b, back ? 1 : -1);
+  // (with nothing left on that side, written back to front, $A5:$A$1 without row 1: the first one on the other)
+  const a = end(r.a, 1) ?? end(r.a, -1), b = end(r.b, -1) ?? end(r.b, 1);
   return a && b ? { ...r, a, b } : { ...r, broken: true };
 }
 

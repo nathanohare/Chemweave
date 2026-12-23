@@ -4,7 +4,7 @@
 // percent rank.
 
 import { Arg, FnDef, asBlock, numArg, numbers, omitted, offMean, pairs, scalar } from './args';
-import { chiCdf, chiInv, chiPdf, chiTail, fCdf, fPdf, fTail, fInvTail } from './stats';
+import { chiCdf, chiInv, chiPdf, chiTail, devSq, fCdf, fPdf, fTail, fInvTail } from './stats';
 import { kurtOf, modeOf, skewOf } from './analysis-tools';
 import { CellError, ERR, Value, isError, toBool } from './values';
 
@@ -91,7 +91,7 @@ const F_TEST: FnDef = {
     if (isError(a)) return a;
     if (isError(b)) return b;
     if (a.length < 2 || b.length < 2) return ERR.div0('Each array needs at least two numbers');
-    const v = (xs: number[]) => { const m = xs.reduce((s, x) => s + x, 0) / xs.length; return xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1); };
+    const v = (xs: number[]) => devSq(xs) / (xs.length - 1);
     const va = v(a), vb = v(b);
     if (va === 0 || vb === 0) return ERR.div0('A variance is 0');
     // (each tail worked out on its own: 1 minus the lower tail is 0 once F is large)

@@ -252,12 +252,14 @@ export function meanOf(xs: number[], ns: number[]): number {
 
 /**
  * How far each number is from the mean of them all (`ns` of each), and that mean, both taken from the first number on: the mean of
- * numbers near 1E15 can fall between those that can be held, but their differences are exact.
+ * numbers near 1E15 can fall between those that can be held, but their differences are exact. `past`: how far any number is from it.
  */
-export function offMean(xs: number[], ns: number[]): { mean: number; off: number[] } {
-  if (!xs.length) return { mean: NaN, off: [] };
+export function offMean(xs: number[], ns: number[]): { mean: number; off: number[]; past: (x: number) => number } {
+  if (!xs.length) return { mean: NaN, off: [], past: () => NaN };
   const first = xs[0], from = xs.map((x) => x - first), m = meanOf(from, ns);
-  return { mean: first + m, off: from.map((d) => d - m) };
+  // (from -1E308 to 1E308, a difference is past the largest number where the mean isn't)
+  if (!Number.isFinite(m) || !from.every(Number.isFinite)) { const mean = meanOf(xs, ns); return { mean, off: xs.map((x) => x - mean), past: (x) => x - mean }; }
+  return { mean: first + m, off: from.map((d) => d - m), past: (x) => x - first - m };
 }
 
 /** Every value of an argument, row by row (only the cells a block holds). */

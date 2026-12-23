@@ -781,6 +781,15 @@ export class Sheet {
     return sameStyle(look, this.emptyStyle(row, col)) ? undefined : look ?? this.plainLook;
   }
 
+  /**
+   * The style for a cell whose row (or, `across`, column) moved away with its look, or was taken out: that of an empty line in its
+   * place, the look of the column it stays in or none, not that of the row filled whole here. Undefined where it needs none.
+   */
+  lookLeft(row: number, col: number, across = false): CellStyle | undefined {
+    const filled = across ? this.colStyles.has(col) && !this.rowStyles.has(row) : this.rowStyles.has(row);
+    return filled && !this.rangeStyleAt(row, col) ? (across ? undefined : this.colStyles.get(col)) ?? this.plainLook : undefined;
+  }
+
   /** Show a temporary conditional-format preview without mutating `condFormats` (null clears it). */
   setCondFormatPreview(rules: CondFormat[] | null): void {
     this.condFormatPreview = rules;
@@ -3042,9 +3051,7 @@ export class Sheet {
         if (isHidden(line)) { if (across) this.setColHidden(line, false); else this.setRowHidden(line, false); }
         for (let j = 0; j < width; j++) {
           const [row, col] = at(line, j);
-          // (an empty line comes here: its cells have the look of the column they stay in, or none, not that of the row filled whole here)
-          const filled = across ? this.colStyles.has(col) && !this.rowStyles.has(row) : this.rowStyles.has(row);
-          const look = filled && !this.rangeStyleAt(row, col) && !dests.has(line) ? (across ? undefined : this.colStyles.get(col)) ?? this.plainLook : undefined;
+          const look = dests.has(line) ? undefined : this.lookLeft(row, col, across);
           if (this.cell(row, col) || look) this.setCell(row, col, look ? { style: look } : undefined);
           if (this.noteAt(row, col)) this.setNote(row, col, undefined);
         }

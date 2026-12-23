@@ -48,6 +48,18 @@ describe('SLOPE and the others near 1E15', () => {
     expect(gives(s, '=CORREL(B1:B3,A1:A3)')).toBeCloseTo(1, 12);
     // Sxy = 2 · 14/3, over 3
     expect(gives(s, '=COVARIANCE.P(B1:B3,A1:A3)')).toBeCloseTo(28 / 9, 12);
+    // (2 past the first x, y = 4)
+    expect(gives(s, '=FORECAST(1700000000000002,B1:B3,A1:A3)')).toBeCloseTo(4, 12);
+    // Sxx = 14/3, over n − 1 = 2; and the skewness and kurtosis of 0, 1, 3 and 0, 1, 3, 9
+    expect(gives(s, '=VAR.S(A1:A3)')).toBeCloseTo(7 / 3, 12);
+    s.wb.edit('t', () => [0, 1, 3, 9].forEach((x, i) => { s.setInput(i, 3, String(x)); s.setInput(i, 4, String(1.7e15 + x)); }));
+    for (const f of ['SKEW', 'KURT', 'STDEV.P']) expect(gives(s, `=${f}(E1:E4)`), f).toBeCloseTo(gives(s, `=${f}(D1:D4)`) as number, 10);
+    // the same points a million billion higher fit as well: y = 1, 2, 2 at x = 0, 1, 2 has R² = 3/4
+    expect(fitPoints('linear', [0, 1, 2], [1, 2, 2], undefined)!.r2).toBeCloseTo(0.75, 12);
+    expect(fitPoints('linear', [0, 1, 2], [1e15 + 1, 1e15 + 2, 1e15 + 2], undefined)!.r2).toBeCloseTo(0.75, 1);
+    // (and a spread past the largest number has its covariance: ((1E308)(1E-300) + (−1E308)(−1E-300))/2)
+    s.wb.edit('t', () => { s.setInput(0, 5, '1E308'); s.setInput(1, 5, '-1E308'); s.setInput(0, 6, '1E-300'); s.setInput(1, 6, '-1E-300'); });
+    expect(gives(s, '=COVARIANCE.P(F1:F2,G1:G2)')).toBeCloseTo(1e8, -1);
   });
 });
 
@@ -76,6 +88,8 @@ describe('Remove Duplicates', () => {
     const t = sheetOf([['a'], ['a'], ['b']], (x) => { x.setRowStyle(2, red as never); x.setCell(2, 0, { input: 'b' }); });
     t.wb.edit('Remove', () => removeDuplicates(t.s, R(0, 0, 2, 0), [0], false));
     expect(t.s.styleAt(1, 0)?.fill).toBe('#ff0000');
+    expect(t.s.styleAt(2, 0)?.fill).toBeUndefined();
+    expect(t.s.styleAt(2, 1)?.fill).toBe('#ff0000');
   });
 });
 
@@ -113,7 +127,8 @@ describe('Solver stopped at a limit', () => {
 describe('a column sparkline at the largest number', () => {
   it('has columns with a height', () => {
     const g = makeSparklines('column', R(0, 0, 0, 1), R(0, 4)) as SparklineGroup, M = Number.MAX_VALUE;
-    for (const b of sparkShape(g, [M, 1], 100, 24, { min: M, max: M }).bars!) for (const v of [b.x, b.y, b.w, b.h]) expect(Number.isFinite(v)).toBe(true);
+    for (const b of sparkShape(g, [M, 1], 100, 24, { min: M, max: M }).bars!) expect(b.h).toBeGreaterThan(0);
+    expect(sparkShape(g, [M, 1], 100, 24, { min: M, max: M }).bars).toHaveLength(2);
   });
 });
 
@@ -132,15 +147,18 @@ describe('a fit that can’t have its value at x = 0', () => {
   it('says why there is no line', () => {
     const r = rig();
     r.wb.edit('Fill', () => { [[1, 5], [2, 4], [3, 3]].forEach(([x, y], i) => { r.wb.sheet.setInput(i, 0, String(x)); r.wb.sheet.setInput(i, 1, String(y)); }); });
-    const said = (intercept: number | undefined) => {
+    const said = (intercept: number | undefined, kind = 'exp') => {
       const made = chartFromRange(r.wb.sheet, R(0, 0, 2, 1), 'scatter');
-      const chart = { ...made, series: made.series.map((x) => ({ ...x, fit: { kind: 'exp', intercept } })), at: { row: 5, col: 0, dx: 0, dy: 0 } } as Chart;
+      const chart = { ...made, series: made.series.map((x) => ({ ...x, fit: { kind: kind as 'exp', intercept } })), at: { row: 5, col: 0, dx: 0, dy: 0 } } as Chart;
       r.wb.edit('Chart', () => r.wb.sheet.setCharts([chart]));
       return (r.priv as unknown as { charts: { panel(c: Chart): HTMLElement[] } }).charts.panel(chart).map((e) => e.textContent).join(' ');
     };
     expect(said(-1)).toMatch(/must be more than 0/);
     expect(said(-1)).not.toMatch(/Too few usable points/);
     expect(said(6)).not.toMatch(/must be more than 0/);
+    // (a second-order fit has the box too)
+    expect(said(6, 'order2')).toMatch(/Value at x = 0/);
+    expect(said(0, 'order2')).toMatch(/must be more than 0/);
   });
 });
 
@@ -153,6 +171,9 @@ describe('a structure cell another function gives', () => {
     for (const f of ['INDEX(B1:B2,1)', 'IF(TRUE,B1)', 'XLOOKUP(1,A1:A2,B1:B2)', 'Cmpd', 'TAKE(B1:B2,1)']) expect(gives(s, `=MW(${f})`), f).toBe(100);
     expect(gives(s, '=SUM(MAP(B1:B2,LAMBDA(c,MW(c))))')).toBe(103);
     expect(gives(s, '=MW(INDEX(B1:B2,2))')).toBe(3);
+    // (several cells too, and the last one in use of a whole column)
+    expect(gives(s, '=SUM(MW(TAKE(B1:B3,2)))')).toBe(103);
+    expect(gives(s, '=MW(TAKE(B:B,-1))')).toBe(3);
   });
 });
 
@@ -183,6 +204,12 @@ describe('a name written back to front', () => {
     wb.edit('Name', () => { wb.setNames([{ name: 'Up', formula: '=Sheet1!$A5:$A$1' }]); s.setInput(0, 2, '=SUM(Up)'); });
     wb.edit('Delete', () => s.deleteRows(0, 1));
     expect(wb.names[0].formula).toBe('=Sheet1!$A5:$A$1');
+    // (a running sum from a fixed cell down stays below the heading over it)
+    const t = sheetOf([['100'], ['1'], ['2'], ['3'], ['4']]);
+    t.wb.edit('Name', () => { t.wb.setNames([{ name: 'Run', formula: '=Sheet1!$A$2:$A1' }]); t.s.setInput(4, 2, '=SUM(Run)'); });
+    expect(t.s.value(4, 2)).toBe(10);
+    t.wb.edit('Delete', () => t.s.deleteRows(1, 1));
+    expect(t.s.value(3, 2)).toBe(9);
   });
 });
 

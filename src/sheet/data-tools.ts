@@ -1287,7 +1287,8 @@ function moveRowsUp(s: Sheet, R: Range, keep: number[]): void {
       const col = R.c1 + j;
       if (!line) {
         // a property column's cells stay worked out; everything else empties
-        s.setCell(r, col, undefined);
+        const look = s.lookLeft(r, col);
+        s.setCell(r, col, look && { style: look });
         s.setNote(r, col, undefined);
         continue;
       }

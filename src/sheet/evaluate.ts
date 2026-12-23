@@ -6,7 +6,7 @@
 import { tokenize, type Node, type RefToken } from './formula';
 import { MAX_COLS, MAX_ROWS, cellName, colOf, keyOf, rowOf, type Range } from './refs';
 import { CellError, ERR, Value, compareValues, isError, sigFigs15, toBool, toNumber, toText } from './values';
-import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowsOf, scalar } from './args';
+import { Arg, Block, FnDef, Fn, LambdaValue, argsFrom, argsLike, array, at, eachNumber, firstError, isBlock, isMulti, lift, markEmptySlots, numArg, numbers, omitted, optNumber, offMean, pairs, pastHeld, rowSize, rowsOf, scalar } from './args';
 import { ARRAY_FUNCTIONS, partOf } from './fn-array';
 import { DATE_FUNCTIONS, DATE_LIFTED } from './fn-date';
 import { CRITERIA_FUNCTIONS, WildcardTooLong } from './fn-criteria';
@@ -392,12 +392,12 @@ const text1 = (f: (s: string) => Value): Fn => (args) => {
 const is = (test: (v: Value) => boolean): Fn => (args) => test(scalar(args[0]));
 
 /** Straight-line statistics of known y's against known x's (SLOPE, INTERCEPT, RSQ, CORREL, STEYX, FORECAST). */
-const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
+const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: number; syy: number; sxy: number; past: (x: number) => number; my: number }) => Value, yArg = 0, xArg = 1): Fn => (args) => {
   const p = pairs(args[yArg], args[xArg]);
   if (isError(p)) return p;
   const { xs: ys, ys: xs, ns, n } = p;
   if (n < 2) return ERR.div0('Needs at least two pairs of numbers');
-  const { mean: mx, off: X } = offMean(xs, ns), { mean: my, off: Y } = offMean(ys, ns);
+  const { mean: mx, off: X, past } = offMean(xs, ns), { mean: my, off: Y } = offMean(ys, ns);
   let sxx = 0, syy = 0, sxy = 0;
   for (let i = 0; i < ns.length; i++) {
     const k = ns[i], x = X[i], y = Y[i];
@@ -407,7 +407,7 @@ const lineStat = (f: (p: { n: number; slope: number; intercept: number; sxx: num
   // (values near 1E200: their squares are past the largest number, and 0 would pass for a slope)
   if (!Number.isFinite(sxx) || !Number.isFinite(sxy)) return ERR.num();
   const slope = sxy / sxx;
-  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy });
+  return f({ n, slope, intercept: my - slope * mx, sxx, syy, sxy, past, my });
 };
 
 /** AND (any = false) or OR (any = true) over the arguments: an error if any value is one, else whether none (AND) or some (OR) of them is as asked. */
@@ -441,7 +441,7 @@ const FUNCTIONS: Record<string, FnDef> = {
     fn: (args, host) => {
       const x = numArg(args, 0);
       if (isError(x)) return x;
-      return lineStat((p) => p.intercept + p.slope * x)([args[1], args[2]], host);
+      return lineStat((p) => p.my + p.slope * p.past(x))([args[1], args[2]], host);
     },
   },
   SUM: { min: 1, max: 255, fn: tally((s, x, n) => s + x * n, 0, (s) => s) },
@@ -1095,7 +1095,8 @@ function pickedRef(args: Arg[], r: RefToken): RefToken | undefined {
 /** The cells TAKE or DROP gives of the block `r` with these arguments. */
 function partRef(take: boolean, args: Arg[], r: RefToken): RefToken | undefined {
   if (r.broken || r.spill || args.some((a, i) => i > 0 && isMulti(a))) return undefined;
-  const R = refRange(r), of = partOf(take, args, R.r2 - R.r1 + 1, R.c2 - R.c1 + 1);
+  // (of whole columns, only as far down as the sheet is used, as the values given are)
+  const R = refRange(r), size = rowSize(args[0]), of = partOf(take, args, size.h, size.w);
   return isError(of) ? undefined : rangeRef(r.sheet, { r1: R.r1 + of.r1, c1: R.c1 + of.c1, r2: R.r1 + of.r2 - 1, c2: R.c1 + of.c2 - 1 });
 }
 
@@ -1246,10 +1247,10 @@ function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSour
     if (first.v.sheet !== undefined && !host.hasSheet(first.v.sheet)) return noSheet(first.v.sheet, host);
     from = { sheet: first.v.sheet, row: first.v.a.row, col: first.v.a.col };
   } else {
-    const v = evalNode(first, host), cell = isMulti(v) ? undefined : oneCell(given);
+    const v = evalNode(first, host), cells = known(given), cell = isMulti(v) ? undefined : oneCell(given);
     if (isError(v)) return v;
     // (a cell INDEX, IF or a name of MAP's hands on is read as the cell it is: it may hold a drawn structure)
-    from = isMulti(v) ? v : cell ? { sheet: cell.sheet, row: cell.a.row, col: cell.a.col } : { value: scalar(v) };
+    from = isMulti(v) ? placed(v, cells) : cell ? { sheet: cell.sheet, row: cell.a.row, col: cell.a.col } : { value: scalar(v) };
   }
   const extra = argNodes.slice(1).map((a) => { const v = evalNode(a, host); return isMulti(v) ? v : scalar(v); });
   if (!('block' in from) && !extra.some(isMulti)) return one(from, extra as Value[]);
@@ -1258,6 +1259,13 @@ function eachCompound(argNodes: Node[], host: EvalHost, one: (from: CompoundSour
   const places: Arg = !block ? null : at ? { ...block, block: block.block.map((row, i) => row.map((_, j) => keyOf(at.r + i, at.c + j))) } : block;
   return lift([places, ...extra], ([p, ...xs]) => tidyValue(one(
     !block ? from as CompoundSource : at && typeof p === 'number' ? { sheet: block.sheet, row: rowOf(p), col: colOf(p) } : { value: p }, xs)));
+}
+
+/** A block with the places of its cells, where a function handed on a block of cells as its values (TAKE(B1:B9,3)). */
+function placed(b: Block, r: RefToken | undefined): Block {
+  if (!r || r.broken || r.spill || (b.at && !b.array)) return b;
+  const R = refRange(r);
+  return R.r2 - R.r1 + 1 === b.h && R.c2 - R.c1 + 1 === b.w ? { ...b, array: false, at: { r: R.r1, c: R.c1 }, sheet: r.sheet } : b;
 }
 
 /** Where the engine finds the molecule a chemistry function (`name`) is given; '' for nothing there, or an error. */

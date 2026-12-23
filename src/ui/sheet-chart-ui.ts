@@ -849,7 +849,6 @@ function text(value: string, set: (v: string) => void, placeholder = '', wide = 
   return i;
 }
 
-/** Fits of ln y against x, whose value at x = 0 can only be more than 0. */
 /** A fitted line's settings for another kind: a value at x = 0 that the kind can't have (Through the Origin, on an exponential) is left out. */
 function ofKind<T extends Partial<SeriesFit>>(fit: T, kind: FitKind): T & { kind: FitKind } {
   return { ...fit, kind, ...(fromAbove(kind) && fit.intercept !== undefined && fit.intercept <= 0 ? { intercept: undefined } : {}) };
