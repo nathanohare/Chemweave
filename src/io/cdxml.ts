@@ -3260,8 +3260,22 @@ function pictureOf(el: Element, budget: UnpackBudget): { src: string; px: { w: n
  * "Fe+2", "Ca++", "+H3N", or typed raised, "SO4²⁻"): the characters from `from` up to `to`. The whole text when it shows no such charge.
  */
 export function chargelessSpan(text: string, charge: number | undefined): { from: number; to: number } {
+  const span = writtenCharge(text, charge);
+  // (the space or the ^ before a charge at the end goes with it: Fe(CN)6 4-, Fe(CN)6^4-)
+  if (span.to < text.length) while (span.to > span.from + 1 && /[ ^]/.test(text[span.to - 1])) span.to--;
+  return span;
+}
+
+/** chargelessSpan without the space or ^ before the charge taken out. */
+function writtenCharge(text: string, charge: number | undefined): { from: number; to: number } {
   const all = { from: 0, to: text.length };
   if (!charge || !Number.isInteger(charge)) return all;
+  // (its sign first or doubled with any of it raised, SO4⁻², [PtCl4]⁻2, SO4⁻⁻)
+  const signed = /[⁺⁻](?:\d{1,2}|[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})$|[-−–+][⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}$|⁺{2,9}$|⁻{2,9}$/.exec(text)?.[0];
+  if (signed) {
+    const number = signed.slice(1).normalize('NFKC'), size = /\d/.test(number) ? Number(number) : signed.length;
+    return /[+⁺]/.test(signed[0]) === charge > 0 && size === Math.abs(charge) ? { from: 0, to: text.length - signed.length } : all;
+  }
   // (its digits, its sign or both raised, SO4²⁻, SO42⁻ or SO4²-: the digit on the line only where the charge is that one)
   const end = /(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[-−–+⁺⁻]|[⁺⁻])$/.exec(text)?.[0];
   if (end) {

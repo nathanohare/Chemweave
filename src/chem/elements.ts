@@ -358,11 +358,11 @@ export function startsAsGroup(label: string): boolean {
 }
 
 /**
- * NiPr2, NiBu2, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
- * the amino or phosphine group. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so it is in
+ * NiPr2, NiBu2, NiPr2Et, PtBu3 or PtBu2Me alone in its brackets, from after the opening one, with a charge or none:
+ * the amine or phosphine. With more in the brackets, [NiBu2(PPh3)2], it is the metal, and so PtBu2Me is in
  * square ones of its own, [PtBu2Me]+.
  */
-export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)2?|Pt-?Bu\d?)[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H)|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
+export const BRACKETED_GROUP = /^(?:(?:N(?:iPr|iBu)(?:2?|2(?:Me|Et|Ph|Bn|Cy|H)|2\((?:Me|Et|Ph|Bn|Cy)\))|Pt-?Bu\d?)[+\-−]*[)\]]|(?:Pt-?Bu2(?:Me|Et|Ph|Cy|H|\((?:Me|Et|Ph|Cy)\))|Pt-?Bu(?:Me|Et|Ph|Cy|H)2)\))/;
 
 /**
  * The metal written first in a label (past "[", "L" or "Ln"), as its atomic number, or null: a

@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+//
+// Coordinators #2157 and #2163: ions typed with their sign first, complexes in brackets saved to ChemDraw XML, phosphines and
+// amines whose letters spell a metal, ammonium salts of gold and platinum, and charges after a complex with alkyls.
+// Structures are compared by the chemistry engine (RDKit) with a SMILES written out by hand from the formula (no source needed).
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { atomWarnings } from '../src/chem/warnings';
+import { countElectrons } from '../src/chem/electrons';
+import { labelGraph } from '../src/chem/labels';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
+import { sureCharges } from '../src/text/charge-digits';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const canon = (s: string): string | null => {
+  const m = RDKit.get_mol(s);
+  if (!m) return null;
+  const out = m.get_smiles();
+  m.delete();
+  return out;
+};
+const engine = (doc: Doc) => canon(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+function label(text: string, charge = 0): { doc: Doc; id: number } {
+  const doc = new Doc();
+  let id = 0;
+  doc.edit('d', () => { id = doc.addAtom(0, 0, 6, { label: text, ...(charge ? { charge } : {}) }).id; });
+  return { doc, id };
+}
+/** The structure of a label typed alone, saved to a ChemDraw XML file and opened again, and its warnings. */
+function reopened(text: string) {
+  const doc = readCdxml(writeCdxml(label(text).doc)).doc;
+  return { smiles: engine(doc), warnings: [...doc.atoms.values()].flatMap((a) => atomWarnings(doc, a.id)) };
+}
+
+describe('an ion typed with a raised sign first or doubled, opened again from a ChemDraw XML file', () => {
+  it('is the same ion', () => {
+    // (textbook ions: sulfate, phosphate, carbonate, sulfite, hydrogen phosphate, uranyl and tetrachloroplatinate)
+    const ions: [string, string][] = [
+      ['SO4⁻²', '[O-]S(=O)(=O)[O-]'], ['SO4⁻⁻', '[O-]S(=O)(=O)[O-]'], ['PO4⁻³', '[O-]P(=O)([O-])[O-]'], ['CO3⁻²', '[O-]C(=O)[O-]'],
+      ['SO3⁻⁻', '[O-]S(=O)[O-]'], ['HPO4⁻²', 'OP(=O)([O-])[O-]'], ['UO2⁺²', 'O=[U+2]=O'], ['[PtCl4]⁻2', 'Cl[Pt-2](Cl)(Cl)Cl'],
+    ];
+    for (const [text, smiles] of ions) expect(reopened(text), text).toEqual({ smiles: canon(smiles), warnings: [] });
+  });
+});
+
+describe('a metal complex typed with its charge, opened again from a ChemDraw XML file', () => {
+  // (hexacyanoferrate(II) and (III), dicyanoaurate(I): Housecroft and Sharpe, Inorganic Chemistry, 5th ed., 2018, chapters 21 and 22)
+  const CN6 = (q: number) => `N#C[Fe${q}](C#N)(C#N)(C#N)(C#N)C#N`;
+  it('is the same complex with a space or ^ before the charge, lowered digits or square brackets', () => {
+    for (const [text, smiles] of [
+      ['Fe(CN)6 4-', CN6(-4)], ['Fe(CN)6^4-', CN6(-4)], ['Fe(CN)6^3-', CN6(-3)], ['Fe(CN)₆4-', CN6(-4)], ['[Fe(CN)6]3-', CN6(-3)], ['[Fe(CN)6]⁴⁻', CN6(-4)], ['[Au(CN)2]-', 'N#C[Au-]C#N'],
+    ] as const) expect(reopened(text), text).toEqual({ smiles: canon(smiles), warnings: [] });
+  });
+  it('is read the same with its charge beside the label', () => {
+    for (const [text, q] of [['[Co(NH3)6]', 3], ['[Fe(H2O)6]', 2], ['[Fe(CN)6]', -3]] as const) {
+      const signs = `${Math.abs(q)}${q > 0 ? '+' : '-'}`;
+      expect(engine(label(text, q).doc), text).toBe(engine(label(text + signs).doc));
+    }
+  });
+});
+
+describe('phosphines and amines whose letters spell platinum and nickel', () => {
+  const counted = (text: string) => { const { doc, id } = label(text); return countElectrons(doc, id).flatMap((c) => c.ligands); };
+  it('are no complexes, with an H before them, brackets round a group or another group on them', () => {
+    for (const text of ['H[PtBu2(Me)]', 'H[PtBu2Cl]', 'H[PtBu2(CF3)]', 'H[NiPr2Me]', '[PtBu2(Me)]', '[NiPr2Et]', '[NiBu2Et]', '[NiPr2Ph]', '[NiPr2(Et)]']) expect(counted(text), text).toEqual([]);
+    // (a complex of nickel with two phosphines, and one of platinum with four alkyls, still are)
+    for (const text of ['[NiBu2(PPh3)2]', '[PtBu2Me2]']) expect(counted(text).length, text).toBe(2);
+  });
+  it('are read as their nitrogen or phosphorus in round brackets', () => {
+    // (N,N-diisopropylethylamine's nitrogen, and the phosphorus of di-tert-butylmethylphosphine on palladium)
+    expect(labelGraph('(NiPr2Et)', 0)?.atoms[0].z).toBe(7);
+    expect(labelGraph('Pd(PtBu2(Me))2Cl2', 0)?.atoms.filter((a) => a.z === 15 || a.z === 78).map((a) => a.z)).toEqual([15, 15]);
+  });
+});
+
+describe('tetrabutylammonium written (n-Bu)4N before a complex', () => {
+  it('is a counterion, the metal with its electron count', () => {
+    // (gold(III) is d8 and platinum(II) too, each square planar with 16 electrons: Housecroft and Sharpe, chapter 22)
+    for (const [text, oxidation] of [['(n-Bu)4N[AuCl4]', 3], ['[(n-Bu)4N][AuCl4]', 3], ['((n-Bu)4N)2[PtCl4]', 2], ['[(Bu)4N]2[PtCl4]', 2]] as const) {
+      const { doc, id } = label(text);
+      expect(countElectrons(doc, id).map((c) => [c.oxidation, c.dn, c.electrons]), text).toEqual([[oxidation, 8, 16]]);
+    }
+  });
+});
+
+describe('the charge after a complex with alkyls and aryls', () => {
+  const raised = (text: string) => [...sureCharges(text)].map((i) => text[i]).join('');
+  it('is raised with a methyl and a phenyl on the metal, each in brackets or not', () => {
+    for (const text of ['[Pt(Me)(Ph)Cl2]2-', '[PtMePhCl2]2-', '[PtCl2MePh]2-', '[PtMe2Cl2]2-']) expect(raised(text), text).toBe('2-');
+  });
+  it('stays as typed where the groups are on a ligand and the 2 may count a dimer', () => {
+    // (dimethyl sulfoxide and triphenylphosphine oxide, two chlorides that can bridge)
+    for (const text of ['[PtCl2(S(O)Me2)]2-', '[PtCl2(P(O)Ph3)]2-', '[PtCl2(P(Ph)3)]2-', '[PtCl2(NHMe2)]2-']) expect(raised(text), text).toBe('');
+  });
+});
