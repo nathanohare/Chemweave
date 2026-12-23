@@ -112,6 +112,7 @@ describe('pale text of a dark table pasted together with other text', () => {
       `<table><tr bgcolor="1F3864"><td>${td}</td></tr></table>`,
       `<table style="background-color:navy"><tr><td>${td}</td></tr></table>`,
       `<table><colgroup><col style="background:black"></colgroup><tr><td>${td}</td></tr></table>`,
+      `<table style="background:#fff"><colgroup><col style="background:black"></colgroup><tr><td>${td}</td></tr></table>`,
       `<div style="background:#000"><table><tr><td>${td}</td></tr></table></div>`,
       `<table><tr><td style="background:#1f3864;color:white">Yield</td></tr></table>`,
     ]) expect(colors(text + table), table).toEqual([['Before', null], ['Yield', null]]);
