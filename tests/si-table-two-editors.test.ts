@@ -59,8 +59,8 @@ describe('a table saved from its editor after its file was changed', () => {
       deleteRow(mine, 3); mine.rows[2][1].text = '75';
       const isOther = how !== 'in Chemweave';
       await o.p.saveTableEdits(o.s, ID, mine, undefined, base);
-      // (without IDs it is not certain that the row noted there is the one whose value was changed here)
-      expect(textsOf(o.raw())).toEqual([['Substrate', 'Yield', 'Note'], ...(isOther ? [['Benzene', '74', 'dry'], ['Benzene', '75', '']] : [['Benzene', '75', 'dry']])]);
+      // (without IDs it is not certain that the row noted there is the one whose value was changed here: both tables)
+      expect(textsOf(o.raw())).toEqual(isOther ? [['Substrate', 'Yield', ''], ['Toluene', '81', ''], ['Benzene', '75', ''], ['Substrate', 'Yield', 'Note'], ['Benzene', '74', 'dry'], ['Anisole', '92', '']] : [['Substrate', 'Yield', 'Note'], ['Benzene', '75', 'dry']]);
       expect(o.raw().chemweave_ids.cols).toHaveLength(3);
       expect(o.raw().columns).toHaveLength(3);
     });
@@ -127,12 +127,20 @@ describe('the editor itself', () => {
     await other('by another program', (t) => { addFuran(t); t.rows[2][1].text = '85'; });
     await typeIn(1, 1, '88');
     expect(e.el.querySelectorAll('tr')).toHaveLength(6);
-    expect(sel()).toMatchObject({ r: 3, c: 1 });
-    expect(box(3, 1).textContent).toBe('88');
+    expect(sel()).toMatchObject({ r: 2, c: 1 });
+    expect(box(2, 1).textContent).toBe('88');
     expect(flashes).toEqual(['This table was also changed in the project’s folder. Changed in both, so kept as you have it and as it is there: “Toluene”. Delete the one you don’t need.']);
     await typeIn(4, 1, '79');
-    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '85'], ['Toluene', '88'], ['Benzene', '79'], START[3]]);
+    expect(textsOf(raw())).toEqual([START[0], ['Furan', '55'], ['Toluene', '88'], ['Toluene', '85'], ['Benzene', '79'], START[3]]);
     expect(flashes).toHaveLength(1);
+  });
+
+  it('says that the file’s table is below what was typed, when the two can’t be put together', async () => {
+    const { other, typeIn, flashes, raw } = await shown();
+    await other('by another program', (t) => { t.rows[0][1].text = 'ee'; });
+    await typeIn(1, 1, '88');
+    expect(textsOf(raw())).toEqual([START[0], ['Toluene', '88'], ...START.slice(2), ['Substrate', 'ee'], ...START.slice(1)]);
+    expect(flashes).toEqual(['This table was also changed in the project’s folder. The two couldn’t be put together for certain, so the file’s table was added below yours. Delete the rows you don’t need.']);
   });
 
   it('does a command to the cells it was given for, wherever they are once what was typed is saved', async () => {

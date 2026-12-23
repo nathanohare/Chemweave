@@ -2,19 +2,18 @@
 // after another program, person or window changed it (project.ts, saveTableEdits). What was done
 // there is done again in the editor's table with the commands' own functions (tables.ts), so the
 // header rows, the columns' widths and alignment, and merged cells go with their rows and columns.
-// Which row or column is which: by their IDs when the file still has its own, else by what they say.
+// Which row or column is which: by their IDs when the file still has its own. Else by what they say,
+// and then only where that is certain (linesBySaying); where it isn't, the table has both versions.
 
 import { copyFloats, cloneJson, dumpPyJson, isFloat, markFloat } from './pyjson';
 import { IDS_KEY, idsIn, type FiledIds } from './ids';
-import { cellTexts, freshId } from './table-ids';
-import { pushAll } from '../io/min-max';
-import { columnsOf, rowsOf as rowsThere } from './merge/tables';
+import { freshId } from './table-ids';
 import { FORMAT_KEY, colCount, deleteColumn, deleteRows, insertColumn, insertRows, isJsonObject, rowsOf, spans, split, squareUp, tableIds, type Span } from './tables';
 import { CAPTION_KEY } from './object-captions';
 import type { Json } from './project';
 
-/** `replaced`: what gave way to what the editor has, and `twice`: the rows and columns that are in the table as each has them, in words for a message ("“85”", "a deleted row"). */
-export interface Told { replaced: string[]; twice: string[] }
+/** In words for a message ("“85”", "a deleted row"), `replaced`: what gave way to what the editor has; `twice`: the rows that are in the table as each has them. `isBoth`: the whole table is, the file's below the editor's. */
+export interface Told { replaced: string[]; twice: string[]; isBoth: boolean }
 export interface Merged extends Told { table: Json }
 
 /** What two versions of a table are put together by; everything else in it is one value. */
@@ -43,106 +42,85 @@ const quoted = (v: unknown): string => {
 };
 const isJoined = (s: Span): boolean => s.rows > 1 || s.cols > 1;
 
-/** Which row and column of `from` each of `to` is (null: a new one), and the IDs of `to` when they are of the same kind. */
-function linesOf(from: Json, to: Json): { rows: (number | null)[]; cols: (number | null)[]; ids: { rows: string[]; cols: string[] } | null } {
+/** Which row and column of one table each of another is (null: a new one), and their IDs when it has its own. */
+interface Lines { rows: (number | null)[]; cols: (number | null)[]; ids: { rows: string[]; cols: string[] } | null }
+
+/** By the IDs `to` has, when they are of the same kind; or as they were, when it says the same. Null when neither says. */
+function linesOf(from: Json, to: Json): Lines | null {
   const n = colCount(from), m = colCount(to), a = idsIn(from, rowsOf(from).length, n), b = idsIn(to, rowsOf(to).length, m);
   // (those numbered by place are of the table that was numbered)
   if (a && b && (from[IDS_KEY] as FiledIds).from === (to[IDS_KEY] as FiledIds).from) {
     const at = (had: string[], has: string[]): (number | null)[] => { const m2 = new Map(had.map((id, i) => [id, i])); return has.map((id) => m2.get(id) ?? null); };
     return { rows: at(a.rows, b.rows), cols: at(a.cols, b.cols), ids: b };
   }
-  const x = cellTexts(rowsOf(from), n), y = cellTexts(rowsOf(to), m), h: [number, number] = [heads(from), heads(to)];
-  const cols = columnsOf(x, y, n, m, h), rows = rowsThere(x, y, cols, h);
-  // (the others by their place, as many as there were)
-  const left = new Set(x.keys());
-  for (const i of rows) if (i !== null) left.delete(i);
-  for (let j = 0; j < rows.length; j++) if (rows[j] === null) {
-    let end = j;
-    while (end < rows.length && rows[end] === null) end++;
-    const start = j ? rows[j - 1]! + 1 : 0, stop = end < rows.length ? rows[end]! : x.length;
-    if (stop - start === end - j) for (let k = 0; k < end - j; k++) if (left.has(start + k)) rows[j + k] = start + k;
-    j = end;
-  }
-  return { rows, cols, ids: null };
+  return isSame(saidIn(from), saidIn(to)) ? { rows: rowsOf(to).map((_, i) => i), cols: Array.from({ length: m }, (_, i) => i), ids: null } : null;
 }
 
-/** What a cell says, to the letter, however it looks ('': nothing); null: it is covered by another. */
-function contentOf(v: unknown): string | null {
-  const x = partsOf(v);
-  if (!x) return null;
-  const out = Object.keys(x).filter((k) => k !== FORMAT_KEY && k !== 'image_width').map((k) => [k, typeof x[k] === 'string' || typeof x[k] === 'number' ? String(x[k]).trim().replace(/\s+/g, ' ') : x[k]] as const);
-  const said = out.filter(([, t]) => t !== '' && t !== null && t !== undefined);
+/** What a cell says, to the letter, however it looks ('': nothing). */
+function contentOf(v: unknown): string {
+  const x = partsOf(v) ?? {};
+  const said = Object.keys(x).filter((k) => k !== FORMAT_KEY && k !== 'align' && k !== 'image_width').map((k) => [k, typeof x[k] === 'string' || typeof x[k] === 'number' ? String(x[k]).trim().replace(/\s+/g, ' ') : x[k]] as const).filter(([, t]) => t !== '' && t !== null && t !== undefined);
   return said.length ? JSON.stringify(said.sort(([a], [b]) => (a < b ? -1 : 1))) : '';
+}
+/** All a table says, and which of its cells are merged. */
+const saidIn = (t: Json): unknown => [rowsOf(t).map((r) => r.map(contentOf)), spans(t).filter(isJoined).map((s) => [s.r, s.c, s.rows, s.cols])];
+/** Rows as they are read: a blank cell says what the one above it does, as a name written once for the rows under it. */
+function readOf(rows: readonly string[][], heads: number): string[][] {
+  const out: string[][] = [];
+  rows.forEach((r, i) => out.push(i <= heads ? r : r.map((t, c) => t || out[i - 1][c])));
+  return out;
 }
 
 /**
- * `its` (told by what the table says, with no IDs) without the rows and columns that may be other
- * ones now. Nothing in a table says which cells tell what a row is about: a label, a name, a
- * picture, a number. So a row changed both here and there is one row only when neither changed
- * anything it said: what was filled in goes together. Any other is kept twice, as it is here and as
- * it is there, so nothing typed for one compound is ever given to another, by either side. So too
- * a column that was typed in here and has another heading there.
+ * The rows of a file whose table was saved by a program that knows nothing of IDs. Nothing in a
+ * table says which cells tell what a row is about (a label, a name, a picture, a number, the row
+ * above it, a merged cell, a heading), so what was typed for one compound could go to another.
+ * It never does, as each row of the two together is wholly one or the other's: a row typed in here
+ * goes on only as the one that says what it said, to the letter, and is there beside the other
+ * otherwise (`twins`: the row there, for each such row there was). That needs the same columns
+ * under the same headings, and no merged cells but in those: null when that isn't so.
  */
-function onlySure(its: ReturnType<typeof linesOf>, own: ReturnType<typeof linesOf>, base: Json, mine: Json, theirs: Json): { rows: (number | null)[]; cols: (number | null)[]; twice: string[]; reworded: string[]; both: Record<'rows' | 'cols', Map<number, number>> } {
-  const [B, M, T] = [base, mine, theirs].map((t) => rowsOf(t).map((r) => r.map(contentOf))), [hb, ht] = [heads(base), heads(theirs)];
-  const placed = (l: (number | null)[]): Map<number, number> => new Map(l.flatMap((i, j) => (i === null ? [] : [[i, j] as const])));
-  const rowMine = placed(own.rows), colMine = placed(own.cols), rows = [...its.rows], cols = [...its.cols];
-  const twice: string[] = [], reworded: string[] = [], both = { rows: new Map<number, number>(), cols: new Map<number, number>() };
+function linesBySaying(base: Json, mine: Json, theirs: Json, own: Lines): (Lines & { twins: Map<number, number> }) | null {
+  const n = colCount(base), h = heads(base), all = [base, mine, theirs], [B, M, T] = all.map((t) => rowsOf(t).map((r) => r.map(contentOf)));
+  const at = Array.from({ length: n }, (_, c) => own.cols.indexOf(c));
+  if (colCount(theirs) !== n || at.includes(-1) || all.some((t) => heads(t) !== h || spans(t).some((x) => isJoined(x) && x.r + x.rows > h))) return null;
+  for (let r = 0; r < h; r++) if (own.rows[r] !== r || B[r].some((t, c) => t !== T[r][c] || t !== M[r][at[c]])) return null;
+  const joins = all.map((t) => spans(t).filter(isJoined));
+  if (!isSame(joins[0], joins[2]) || !isSame(joins[0], joins[1])) return null;
 
-  const rowThere = placed(rows);
-  cols.forEach((c, j) => {
-    const k = c === null ? undefined : colMine.get(c);
-    if (c === null || k === undefined) return;
-    let isOther = false, was = -1;
-    for (let r = 0; r < hb; r++) { const t = rowThere.get(r), b = B[r][c], h = t === undefined || t >= ht ? null : T[t][j], m = rowMine.get(r); if (b && h !== null && h !== b && (m === undefined || M[m][k] !== h)) isOther = true; else if (b && h === b && m !== undefined && M[m][k] !== b) was = r; }
-    // (reworded here: it says what it was, when anything was typed under it there)
-    if (was >= 0 && !isOther && rows.some((r, i) => i >= ht && !!T[i][j] && (r === null || T[i][j] !== B[r][c]))) reworded.push(quoted(rowsOf(base)[was][c]));
-    if (isOther && own.rows.some((r, i) => (r === null || r >= hb) && !!M[i][k] && (r === null || M[i][k] !== B[r][c]))) { cols[j] = null; both.cols.set(c, j); twice.push(quoted(rowsOf(mine).find((_, i) => own.rows[i] !== null && !!M[i][k])?.[k])); }
-  });
+  const rows = T.map((_, j): number | null => (j < h ? j : null)), left = new Map<string, number[]>(), used = new Set<number>(Array.from({ length: h }, (_, i) => i));
+  B.forEach((r, i) => { if (i >= h) { const k = JSON.stringify(r), l = left.get(k); if (l) l.push(i); else left.set(k, [i]); } });
+  for (const l of left.values()) l.reverse();
+  T.forEach((r, j) => { const i = j < h ? undefined : left.get(JSON.stringify(r))?.pop(); if (i !== undefined) { rows[j] = i; used.add(i); } });
+  // (the others by their place: this only says which row there a row is beside)
+  const mineAt = new Map(own.rows.flatMap((i, k) => (i === null ? [] : [[i, k] as const]))), twins = new Map<number, number>();
+  const isTouched = (i: number): boolean => { const k = mineAt.get(i); return k !== undefined && rowsOf(mine)[k].some((v, c) => (own.cols[c] === null ? !isEmpty(v) : !isSame(partsOf(v), partsOf(rowsOf(base)[i][own.cols[c]!])))); };
+  for (let j = h; j < rows.length; j++) if (rows[j] === null) {
+    let end = j;
+    while (end < rows.length && rows[end] === null) end++;
+    const start = j ? rows[j - 1]! + 1 : 0, stop = end < rows.length ? rows[end]! : B.length;
+    // (an untouched one of another number of rows is a new one: either way it is as it is there)
+    for (let i = start; i < stop; i++) if (!used.has(i)) { const k = Math.min(j + i - start, end - 1); if (isTouched(i)) twins.set(i, k); else if (stop - start === end - j) rows[k] = i; }
+    j = end;
+  }
+  return { rows, cols: Array.from({ length: n }, (_, c) => c), ids: null, twins };
+}
 
-  // (each column there was that is there still: where it is here and there)
-  const at = cols.flatMap((c, j) => (c === null ? [] : [{ c, j, k: colMine.get(c) ?? null }])), newMine = own.cols.flatMap((c, k) => (c === null ? [k] : [])), newThere = cols.flatMap((c, j) => (c === null ? [j] : []));
-  const isChangedHere = (i: number, k: number): boolean => at.some((x) => x.k !== null && M[k][x.k] !== B[i][x.c]) || newMine.some((c) => !!M[k][c]);
-  // (one that says just what it said is that one, wherever it is now)
-  const says = (l: (string | null)[], of: 'c' | 'j'): string => JSON.stringify(at.map((x) => l[x[of]]));
-  const once = (l: string[]): Map<string, number> => { const m = new Map<string, number>(); l.forEach((t, i) => m.set(t, m.has(t) ? -1 : i)); return m; };
-  const were = B.map((l) => says(l, 'c')), wereAt = once(were), are = T.map((l) => says(l, 'j')), areAt = once(are);
-  const now = placed(rows);
-  were.forEach((t, i) => {
-    const j = areAt.get(t), k = rowMine.get(i);
-    if (j === undefined || j < 0 || wereAt.get(t) !== i || rows[j] === i || k === undefined || !isChangedHere(i, k) || i < hb !== j < ht) return;
-    const from = now.get(i);
-    if (from !== undefined) rows[from] = null;
-    if (rows[j] !== null) now.delete(rows[j]);
-    rows[j] = i; now.set(i, j);
-  });
-  const joined = new Map<string, Span>(), wholes = new Map<string, boolean>();
-  for (const x of spans(theirs)) if (isJoined(x)) for (let r = x.r; r < x.r + x.rows; r++) for (let c = x.c; c < x.c + x.cols; c++) joined.set(`${r} ${c}`, x);
-  /** Whether a cell is in the one there was, merged with others there: that says what all of them said. */
-  const isMerged = (i: number, c: number, r: number, j: number): boolean => {
-    const x = joined.get(`${r} ${j}`), textOf = (v: unknown): string => String(partsOf(v)?.text ?? '').trim();
-    if (!x) return false;
-    const i0 = i - (r - x.r), c0 = c - (j - x.c), key = `${x.r} ${x.c} ${i0} ${c0}`;
-    let is = wholes.get(key);
-    if (is === undefined) {
-      const old = i0 < 0 || c0 < 0 ? [] : rowsOf(base).slice(i0, i0 + x.rows).flatMap((l) => l.slice(c0, c0 + x.cols).map(textOf)).filter((t) => t);
-      wholes.set(key, (is = old.length > 0 && old.join(' ') === textOf(rowsOf(theirs)[x.r][x.c])));
-    }
-    return is;
-  };
-  rows.forEach((i, r) => {
-    const k = i === null ? undefined : rowMine.get(i);
-    if (i === null || k === undefined || (i < hb && r < ht) || !isChangedHere(i, k)) return;
-    let isThere = newThere.some((j) => !!T[r][j]), isSure = false, isOther = false;
-    for (const x of at) {
-      const b = B[i][x.c], h = T[r][x.j], m = (x.k === null ? null : M[k][x.k]) ?? b;
-      if (isMerged(i, x.c, r, x.j)) { isSure ||= !!b && m === b; continue; }
-      if (h !== b) isThere = true;
-      if (h === m) isSure ||= !!h; else if (b || (h && m)) isOther = true;
-    }
-    if (isThere && (isOther || !isSure)) { rows[r] = null; both.rows.set(i, r); twice.push(quoted(rowsOf(mine)[k].find((_, c) => !!M[k][c]))); }
-  });
-  return { rows, cols, twice, reworded, both };
+/** The editor's table with the file's below it, whole, its headings too: nothing in either is another's. */
+function bothOf(mine: Json, theirs: Json): Merged {
+  const t: Json = {};
+  for (const k of GRID_KEYS) if (Object.hasOwn(mine, k)) t[k] = cloneJson(mine[k] as Json);
+  copyFloats(mine, t);
+  squareUp(t);
+  tableIds(t);
+  const n = colCount(theirs);
+  for (let c = colCount(t); c < n; c++) insertColumn(t, c);
+  const more = cloneJson(theirs.rows as unknown as Json) as unknown as unknown[][];
+  for (const r of more) while (r.length < colCount(t)) r.push({ text: '' });
+  const at = rowsOf(t).length;
+  insertRows(t, more.map(() => at));
+  more.forEach((r, i) => { rowsOf(t)[at + i] = r; });
+  return { table: t, replaced: [], twice: [], isBoth: true };
 }
 
 /**
@@ -156,12 +134,21 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   for (const k of GRID_KEYS) if (Object.hasOwn(mine, k)) t[k] = cloneJson(mine[k] as Json);
   copyFloats(mine, t);
   const replaced: string[] = [], B = rowsOf(base), M = rowsOf(mine), T = rowsOf(theirs);
-  if (T.every((r) => r.every(isEmpty)) && !B.every((r) => r.every(isEmpty))) return { table: t, replaced: ['an empty table'], twice: [] };
+  if (T.every((r) => r.every(isEmpty)) && !B.every((r) => r.every(isEmpty))) return { table: t, replaced: ['an empty table'], twice: [], isBoth: false };
   squareUp(t);
   if (!tableIds(t)) { delete t[IDS_KEY]; tableIds(t); }
-  let twice: string[] = [], both = { rows: new Map<number, number>(), cols: new Map<number, number>() };
-  const own = linesOf(base, mine), its = linesOf(base, theirs);
-  if (!its.ids) { const sure = onlySure(its, own, base, mine, theirs); its.rows = sure.rows; its.cols = sure.cols; ({ twice, both } = sure); pushAll(replaced, sure.reworded); }
+  const own = linesOf(base, mine), its = own && (linesOf(base, theirs) ?? linesBySaying(base, mine, theirs, own));
+  if (!own || !its) {
+    const asIs = (x: Json): unknown => [saidIn(x), rowsOf(x).map((r) => r.map(partsOf)), x.columns, x.widths];
+    if (!isSame(asIs(mine), asIs(base))) return bothOf(mine, theirs);
+    // (only how many rows are headings was changed here)
+    for (const k of GRID_KEYS) if (k !== 'header_rows') { delete t[k]; if (Object.hasOwn(theirs, k)) t[k] = cloneJson(theirs[k] as Json); }
+    copyFloats(theirs, t);
+    if (Object.hasOwn(mine, 'header_rows')) t.header_rows = mine.header_rows;
+    if (!tableIds(t)) { delete t[IDS_KEY]; tableIds(t); }
+    return { table: t, replaced, twice: [], isBoth: false };
+  }
+  const twins = 'twins' in its ? (its as Lines & { twins: Map<number, number> }).twins : null, twice: string[] = [];
   const placed = (l: (number | null)[]): Map<number, number> => new Map(l.flatMap((i, j) => (i === null ? [] : [[i, j] as const])));
   const rowThere = placed(its.rows), colThere = placed(its.cols), rowMine = placed(own.rows), colMine = placed(own.cols);
   let rows: Line[] = own.rows.map((was, i) => ({ was, mine: i, there: was === null ? null : rowThere.get(was) ?? null }));
@@ -180,13 +167,13 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   const gone = new Set<number>();
   for (let i = rows.length - 1; i >= 0; i--) {
     if (rows[i].was === null || rows[i].there !== null || rows.length - gone.size < 2) continue;
-    if (both.rows.has(rows[i].was!)) continue;
-    if (cols.some((c) => isMine(rows[i], c))) replaced.push('a deleted row'); else gone.add(i);
+    if (twins?.has(rows[i].was!)) twice.push(quoted(M[rows[i].mine!].find((v) => !isEmpty(v))));
+    else if (cols.some((c) => isMine(rows[i], c))) replaced.push('a deleted row'); else gone.add(i);
   }
   deleteRows(t, gone);
   rows = rows.filter((_, i) => !gone.has(i));
   for (let i = cols.length - 1; i >= 0; i--) {
-    if (cols[i].was === null || cols[i].there !== null || cols.length < 2 || both.cols.has(cols[i].was!)) continue;
+    if (cols[i].was === null || cols[i].there !== null || cols.length < 2) continue;
     if (rows.some((r) => isMine(r, cols[i]))) { replaced.push('a deleted column'); continue; }
     deleteColumn(t, i); cols.splice(i, 1);
   }
@@ -219,11 +206,11 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   let next = 0;
   const placeOf = new Map<Line | number, number>();
   const places = (l: Line[]): void => { placeOf.clear(); l.forEach((x, i) => { if (x.there !== null) placeOf.set(x.there, i); }); };
-  const addTo = (l: Line[], from: (number | null)[], twins: ReadonlyMap<number, number>, add: (at: number[]) => void): Line[] => {
+  const addTo = (l: Line[], from: (number | null)[], beside: ReadonlyMap<number, number> | null, add: (at: number[]) => void): Line[] => {
     places(l);
     // (one that is here twice, before the editor's own)
     const mineAt = new Map<number, number>();
-    l.forEach((x, i) => { const j = x.was === null ? undefined : twins.get(x.was); if (j !== undefined) mineAt.set(j, i); });
+    l.forEach((x, i) => { const j = x.was === null ? undefined : beside?.get(x.was); if (j !== undefined) mineAt.set(j, i); });
     const out: Line[][] = Array.from({ length: l.length + 1 }, () => []);
     next = 0;
     from.forEach((was, j) => { const i = placeOf.get(j); if (i !== undefined) { next = i + 1; return; } if (was !== null) return; const k = mineAt.get(j); out[k ?? next].push({ was: null, mine: null, there: j }); if (k !== undefined) next = k + 1; });
@@ -232,10 +219,21 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   };
   const isNewLine = (x: Line): boolean => x.was === null && x.mine === null;
   // (from the last on, so each goes where it does in the table as it was)
-  cols = addTo(cols, its.cols, both.cols, (at) => { for (const i of at.reverse()) insertColumn(t, i); });
+  cols = addTo(cols, its.cols, null, (at) => { for (const i of at.reverse()) insertColumn(t, i); });
   cols.forEach((x, i) => { if (isNewLine(x)) ids.cols[i] = idFor(its.ids?.cols[x.there!]); });
-  rows = addTo(rows, its.rows, both.rows, (at) => insertRows(t, at));
+  rows = addTo(rows, its.rows, twins, (at) => insertRows(t, at));
   rows.forEach((x, i) => { if (isNewLine(x)) ids.rows[i] = idFor(its.ids?.rows[x.there!]); });
+
+  if (twins) {
+    // (each row reads as it does in the table it is from: also a blank with a name somewhere above it)
+    const say = (l: unknown[][]): string[][] => readOf(l.map((r) => r.map(contentOf)), heads(base)), [inMine, inTheirs] = [say(M), say(T)], colsMine = own.cols.map((_, k) => cols.findIndex((c) => c.mine === k)), colsTheirs = its.cols.map((_, k) => cols.findIndex((c) => c.there === k));
+    const now = readOf(rows.map((r) => cols.map((c) => contentOf(r.there !== null && !(r.mine !== null && cols.some((x) => isMine(r, x))) ? at(T, r.there, c.there) : at(M, r.mine, c.mine)))), heads(base));
+    const isAs = (l: string[] | undefined, r: number, to: number[]): boolean => !!l && l.every((x, k) => !x || x === now[r][to[k]]);
+    if (rows.some((r, i) => {
+      const isTyped = r.mine !== null && cols.some((c) => isMine(r, c)), isNew = r.there !== null && (r.was === null || T[r.there].some((v, c) => contentOf(v) !== contentOf(B[r.was!][c])));
+      return !((!isNew && isAs(inMine[r.mine ?? -1], i, colsMine)) || (!isTyped && isAs(inTheirs[r.there ?? -1], i, colsTheirs)));
+    })) return bothOf(mine, theirs);
+  }
 
   // merged and split there
   const grid = rowsOf(t), skip = new Set<string>();
@@ -343,7 +341,7 @@ export function mergeTables(base: Json, mine: Json, theirs: Json): Merged {
   if (n < 0) n = rows.length;
   if (Object.hasOwn(mine, 'header_rows')) t.header_rows = mine.header_rows; else delete t.header_rows;
   if (heads(t) !== n) t.header_rows = n;
-  return { table: t, replaced, twice };
+  return { table: t, replaced, twice, isBoth: false };
 }
 
 /**
@@ -355,10 +353,10 @@ export function mergeWhole(base: Json, mine: Json, theirs: Json): Merged {
   const changed = (a: Json, b: Json, k: string): boolean => JSON.stringify(a[k]) !== JSON.stringify(b[k]);
   const inGrid = (a: Json, b: Json): boolean => GRID_KEYS.some((k) => k !== IDS_KEY && changed(a, b, k));
   const table = cloneJson(mine), take = (from: Json, k: string): void => { if (Object.hasOwn(from, k)) { table[k] = cloneJson(from[k] as Json); if (isFloat(from, k)) markFloat(table, k); } else delete table[k]; };
-  let replaced: string[] = [], twice: string[] = [];
+  let told: Told = { replaced: [], twice: [], isBoth: false };
   if (inGrid(mine, base) && inGrid(theirs, base) && inGrid(theirs, mine)) {
     const got = mergeTables(base, mine, theirs);
-    ({ replaced, twice } = got);
+    told = got;
     for (const k of GRID_KEYS) take(got.table, k);
   } else if (!inGrid(mine, base)) {
     const isSameRows = !changed(theirs, base, 'rows');
@@ -367,7 +365,7 @@ export function mergeWhole(base: Json, mine: Json, theirs: Json): Merged {
     if (!Object.hasOwn(theirs, IDS_KEY) && !isSameRows) tableIds(table);
   }
   for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) if (!isGridKey(k) && k !== 'id' && k !== CAPTION_KEY && !changed(mine, base, k)) take(theirs, k);
-  return { table, replaced, twice };
+  return { ...told, table };
 }
 const isGridKey = (k: string): boolean => (GRID_KEYS as readonly string[]).includes(k);
 
