@@ -3,6 +3,8 @@
 // measured only under vacuum. The Analysis panel's reading; the Physical Constants table
 // (src/kb/compounds.ts) uses the same estimate. No data files here, so the app loads it cheaply.
 
+import { plainDegrees } from './source-values';
+
 /**
  * How a boiling point measured at reduced pressure is carried to 1 atm. Trouton's rule gives the
  * entropy of vaporization at the normal boiling point, about 88 J/(mol·K) (ΔS/R ≈ 10.58; P. W. Atkins
@@ -69,7 +71,7 @@ const toNum = (s: string): number => Number(s.replace('−', '-').replace(/,/g, 
 
 /** The text with its spaces single, a tolerance ("± 2", "+/- 4", "+ or - 2") taken out and a power of ten as one number ("1X10-3" as 1e-3, "2X10+1" as 2e1), subscript digits as plain ones ("bp₁₀"), and a number that starts at its point with its zero (".5" as 0.5). */
 function tidy(text: string): string {
-  return text.replace(/\s+/g, ' ')
+  return plainDegrees(text).replace(/\s+/g, ' ')
     .replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050))
     .replace(/(^|[^\d\p{L}])\.(?=\d)/gu, '$10.')
     .replace(/ ?(?:±|\+ ?\/? ?[-−]|\+ ?or ?[-−]|plus or minus) ?[\d,]{1,9}(?:\.\d{1,8})?/gi, '')
