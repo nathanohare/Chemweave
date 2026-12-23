@@ -347,6 +347,7 @@ export function outline(plan: ImportPlan, bodySize: number): void {
   const make = (kind: ImportedSection['kind'], name: string, kw: Partial<ImportedSection> = {}): ImportedSection => {
     counter++;
     const s: ImportedSection = { key: `x${counter}`, kind, name, heading: '', parent: '', text: '', figures: new Map(), compounds: [], gps: [], keep: true, list, note: '', ...kw };
+    namesRead.set(s, s.name);
     sections.push(s);
     return s;
   };
@@ -415,10 +416,13 @@ export function outline(plan: ImportPlan, bodySize: number): void {
   plan.sections = sections;
 }
 
+/** The name each section was read with: one with no heading is known by it when it has been renamed in the review window. */
+const namesRead = new WeakMap<ImportedSection, string>();
+
 /** What a section is, whatever its key: its kind, heading and the heading above it. */
 function identity(s: ImportedSection, sections: ImportedSection[]): string {
   const parent = sections.find((p) => p.key === s.parent);
-  return [s.kind, s.heading, parent ? parent.heading : '', !s.heading ? s.name : ''].join('\u0000');
+  return [s.kind, s.heading, parent ? parent.heading : '', !s.heading ? namesRead.get(s) ?? s.name : ''].join('\u0000');
 }
 
 /** What a figure or table is, whatever its key and its label (which can be changed): its kind, page, caption and picture. Those alike are told apart by their order. */

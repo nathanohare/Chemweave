@@ -271,7 +271,8 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
   const over = atStart && restWhole && !breaks;
   let base = over ? kept() : all[a];
   // bookmarks, index entries and citations marked in the paragraph joined on keep their place (those of paragraphs deleted whole go with them)
-  if (b > a && !apart && !over) base = withMarksOf(base, all[b]);
+  // (less those that come back in paragraphs pasted after text before them, as when they are copied and pasted over themselves)
+  if (b > a && !apart && !over) base = withMarksOf(base, insertedParas && breaks > 0 && !atStart && !restWhole ? withoutSame(all[b], insertedParas) : all[b]);
   const carry = (): ParaStyle => cleanPara(carriedPara(base));
   const mid: ParaStyle[] = [base];
   for (let k = 1; k <= breaks; k++) mid.push(insertedParas?.[k] ? cleanPara(insertedParas[k]) : carry());
@@ -303,8 +304,9 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     if (base.leftOut) keep.leftOut = base.leftOut;
     const below = !apart && end < text.length && text[end] !== '\n';
     mid[0] = cleanPara({ ...got, ...keep });
-    // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time)
-    const own = end > start && b > a ? withoutSame(base, insertedParas) : base;
+    // (paragraphs pasted over themselves: an entry that comes back with them is not put in a second time; the last one, when
+    // none of its text was replaced, keeps its own)
+    const own = !(end > start && b > a) ? base : restWhole && !apart ? withMarksOf(withoutSame(all[a], insertedParas), all[b]) : withoutSame(base, insertedParas);
     if (below) mid[breaks] = withPastedMarks(mid[breaks], own, mid[breaks]);
     else mid[0] = withPastedMarks(mid[0], own, got);
   } else if (insertedParas?.[0] && breaks > 0) {
@@ -313,8 +315,26 @@ export function editParas(paras: ParaStyle[], text: string, start: number, end: 
     // (and what follows a last line break has the marks given for it: a line's end cut and put right back)
     if (endsLine && !apart) mid[breaks] = withMarksOf(mid[breaks], insertedParas[breaks]);
   }
+  // (one list item pasted where a paragraph has no other text: that paragraph is an item now, as in Word)
+  const item = insertedParas?.[0];
+  if (item?.list && !breaks && inserted && !base.list && atStart && (end === text.length || text[end] === '\n')) {
+    const { list, level, bullet, scheme, numType, startAt, restart } = item;
+    mid[0] = cleanPara({ ...mid[0], list, level, bullet, scheme, numType, startAt, restart });
+  }
   return [...all.slice(0, a), ...mid, ...all.slice(b + 1)];
 }
+
+/** The change that makes a list item an ordinary paragraph, whatever else it has. */
+export const NO_LIST: Partial<ParaStyle> = { list: undefined, level: undefined, bullet: undefined, scheme: undefined, numType: undefined, startAt: undefined, restart: undefined, cont: undefined, soft: undefined };
+
+/** The styles that go with a copied stretch of text: words out of one list item are words, not an item (as in Word, where the item's own paragraph mark holds its bullet). */
+export function copiedParas(paras: ParaStyle[], text: string, start: number, end: number): ParaStyle[] {
+  const whole = (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
+  return paras.length === 1 && paras[0].list && !whole ? [cleanPara({ ...paras[0], ...NO_LIST })] : paras;
+}
+
+/** The paragraphs of pasted text that go with it: those of several, or of one that is a list item (one of other text takes the look of where it goes). */
+export const parasToPaste = (paras: ParaStyle[]): ParaStyle[] | undefined => (paras.length > 1 || paras[0]?.list ? paras : undefined);
 
 /** Change the style of the paragraphs from `first` to `last`. */
 export function patchParas(paras: ParaStyle[], first: number, last: number, patch: Partial<ParaStyle>): ParaStyle[] {

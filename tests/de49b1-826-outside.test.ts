@@ -39,13 +39,13 @@ describe('Delete Table with Track Changes on', () => {
 });
 
 describe('the equation check after \\left and \\right', () => {
-  it('reports \\langle and \\rangle the reader shows as typed', () => {
-    // (\left takes the very next token as its bracket, whatever it is: here \right, so \rangle is typed text)
-    expect(mathProblems('\\left\\right\\rangle').unknown).toEqual(['\\rangle']);
-    // (\left\left: the second \left is the first's bracket, so \langle is typed text)
-    expect(mathProblems('\\left\\left\\langle x').unknown).toEqual(['\\langle']);
+  it('reports a name the reader shows as typed', () => {
+    // (\left takes the very next token as its bracket, whatever it is: here \right, so \foo is typed text)
+    expect(mathProblems('\\left\\right\\foo').unknown).toEqual(['\\foo']);
+    // (\left\left: the second \left is the first's bracket, so \foo is typed text)
+    expect(mathProblems('\\left\\left\\foo x').unknown).toEqual(['\\foo']);
     // (a closing brace ends the \left's part: the \right after it closes nothing)
-    expect(mathProblems('{\\left( x} \\right\\rangle').unknown).toEqual(['\\rangle']);
+    expect(mathProblems('{\\left( x} \\right\\foo').unknown).toEqual(['\\foo']);
   });
   it('still knows the brackets the reader draws', () => {
     expect(mathProblems('\\left\\langle x \\right\\rangle').unknown).toEqual([]);

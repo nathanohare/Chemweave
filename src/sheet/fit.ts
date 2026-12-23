@@ -10,6 +10,8 @@
 // - Eyring:       ln(k/T) = ln(kB/h) + ΔS‡/R − ΔH‡/(R·T)
 // - Hammett:      log(kX/kH) = ρ·σ (+ c)          (against the substituent constant σ)
 
+import { J_PER_CAL, type EnergyUnit } from '../energy-unit';
+
 export type FitKind = 'linear' | PolyKind | 'exp' | 'log' | 'power' | ChemFitKind;
 /** Polynomials of order 2 to 6 (Excel's range for a polynomial trendline). */
 export type PolyKind = 'poly2' | 'poly3' | 'poly4' | 'poly5' | 'poly6';
@@ -296,17 +298,18 @@ export function fitEquation(f: Fit, digits = 4): string {
 /**
  * What a chemistry fit works out, one line each: the rate constant and half-life, the activation
  * energy, ΔH‡, ΔS‡ and ΔG‡ at 298.15 K, or ρ. Units follow the data's own (time, concentration)
- * except energies, in kJ/mol and J/(mol·K). Empty for the other fits.
+ * except energies, in `energy` (kJ/mol with entropies in J/(mol·K), or kcal/mol with cal/(mol·K)). Empty for the other fits.
  */
-export function fitResults(f: Fit, digits = 4): string[] {
+export function fitResults(f: Fit, digits = 4, energy: EnergyUnit = 'kJ/mol'): string[] {
   const n = (v: number) => fitNumber(v, digits);
+  const kcal = energy === 'kcal/mol', e = (joules: number) => n(kcal ? joules / J_PER_CAL : joules);
   switch (f.kind) {
     case 'order1': return [`k = ${n(f.coef[1])}`, `t½ = ${f.coef[1] > 0 ? n(Math.LN2 / f.coef[1]) : '—'}`];
     case 'order2': return [`k = ${n(f.coef[1])}`, `y₀ = ${n(f.coef[0])}`, `t½ = ${f.coef[1] > 0 && f.coef[0] > 0 ? n(1 / (f.coef[1] * f.coef[0])) : '—'}`];
-    case 'arrhenius': return [`Ea = ${n(f.coef[1] / 1000)} kJ/mol`, `A = ${n(f.coef[0])}`];
+    case 'arrhenius': return [`Ea = ${e(f.coef[1] / 1000)} ${energy}`, `A = ${n(f.coef[0])}`];
     case 'eyring': {
       const g = f.coef[0] - 298.15 * f.coef[1];
-      return [`ΔH‡ = ${n(f.coef[0] / 1000)} kJ/mol`, `ΔS‡ = ${n(f.coef[1])} J/(mol·K)`, `ΔG‡(298 K) = ${n(g / 1000)} kJ/mol`];
+      return [`ΔH‡ = ${e(f.coef[0] / 1000)} ${energy}`, `ΔS‡ = ${e(f.coef[1])} ${kcal ? 'cal' : 'J'}/(mol·K)`, `ΔG‡(298 K) = ${e(g / 1000)} ${energy}`];
     }
     case 'hammett': return [`ρ = ${n(f.coef[1])}`];
     default: return [];

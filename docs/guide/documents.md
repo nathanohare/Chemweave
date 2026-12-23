@@ -333,7 +333,7 @@ The contents keep themselves up to date: page numbers change as text moves, and 
 
 ## Table of figures
 
-**References** tab ▸ **Table of Figures** (also **Insert ▸ Tables and Indexes ▸ Table of Figures…**) lists the captions made with Insert Caption, each with its page number after a line of dots. Choose Figure, Scheme, Table or Chart captions, or all of them. Captions in table cells are listed too, those in text boxes are not. Like the contents, it keeps itself up to date; double-click it to list other captions. In Word it is Word's own table of figures.
+**References** tab ▸ **Table of Figures** (also **Insert ▸ Tables and Indexes ▸ Table of Figures…**) lists the captions made with Insert Caption, each with its page number after a line of dots. Choose Figure, Scheme, Table or Chart captions, or all of them. Captions in table cells are listed too, but those in text boxes are not. Like the contents, it keeps itself up to date; double-click it to list other captions. In Word it is Word's own table of figures.
 
 ## Index
 

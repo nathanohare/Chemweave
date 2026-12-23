@@ -513,10 +513,14 @@ export async function setSchemeLayout(p: SiProject, k: SiScheme, values: Partial
  * structures in the conditions is always written when it isn't SI Assistant's own (60 %), so
  * both programs print it alike.
  */
-export async function setProjectLayout(p: SiProject, values: Partial<SchemeLayout>): Promise<void> {
+export function storeProjectLayout(p: SiProject, values: Partial<SchemeLayout>): void {
   const diff = differences(values, SCHEME_DEFAULTS);
   const pct = schemeLayout(null, values as Json).cond_structure_pct;
   if (pct !== SI_ASSISTANT_COND_PCT) diff.cond_structure_pct = pct;
   if (Object.keys(diff).length) p.settings.schemes = diff; else delete p.settings.schemes;
+}
+/** storeProjectLayout, saved. */
+export async function setProjectLayout(p: SiProject, values: Partial<SchemeLayout>): Promise<void> {
+  storeProjectLayout(p, values);
   await p.saveSettings();
 }

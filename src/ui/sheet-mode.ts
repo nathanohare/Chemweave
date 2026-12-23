@@ -579,7 +579,7 @@ export class SheetMode {
         this.fitBar();
         return;
       }
-      if (e.key === 'Enter') { e.preventDefault(); this.view.commitEdit(e.ctrlKey ? 0 : e.shiftKey ? -1 : 1, 0, e.ctrlKey || e.metaKey); return; }
+      if (e.key === 'Enter') { e.preventDefault(); this.view.enterEdit(e); return; }
       if (e.key === 'Tab') { e.preventDefault(); this.view.commitEdit(0, e.shiftKey ? -1 : 1); return; }
       if (e.key === 'Escape') { e.preventDefault(); this.view.cancelEdit(); this.escapeCopy(); this.showActive(); this.view.focus(); }
     });
@@ -648,6 +648,13 @@ export class SheetMode {
   showFormulaBar(): void {
     document.querySelector<HTMLElement>('#formula-bar')!.hidden = !!this.view.sheet?.dashboard || !formulaBarPrefs.shown;
     this.view.refresh();
+  }
+
+  /** The unit fits give their energies in changed (Settings ▸ Analysis): the charts and the panel show it. */
+  unitsChanged(): void {
+    if (!this.view.wb) return;
+    this.view.render();
+    this.schedulePanel();
   }
 
   private f3(e: KeyboardEvent): void {
@@ -3260,14 +3267,18 @@ export class SheetMode {
   /**
    * Copy as SMILES: the structures in the selection, one per line. `leftOut` is told, when some were
    * copied and others refused (an atom with too many bonds), how many were left out and why, for the
-   * message saying what was copied. (`waited`: asked again after the chemistry's answers came, when
-   * typing begun meanwhile goes on.)
+   * message saying what was copied. (`again`: the structures asked for, once the chemistry's answers came:
+   * the same ones, whatever is selected or moved by then, and typing begun meanwhile goes on.)
    */
-  async copySmiles(leftOut?: (note: string) => void, waited = false): Promise<string | null> {
+  async copySmiles(leftOut?: (note: string) => void, again?: { s: Sheet; asked: Structure[] }): Promise<string | null> {
     const v = this.view;
-    const s = v.sheet;
-    if (!s || (!waited && !this.finishTyping())) return null;
-    if (!v.areas().some((a) => s.clip(a))) return null;
+    const s = again?.s ?? v.sheet;
+    if (!s || (!again && !this.finishTyping())) return null;
+    if (!again && !v.areas().some((a) => s.clip(a))) return null;
+    const asked = again?.asked ?? [...this.keysSelected(s, (a) => s.clip(a))].flatMap((k) => {
+      const st = s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k)) ? undefined : s.cells.get(k)?.structure;
+      return st ? [st] : [];
+    });
     const out: string[] = [];
     let busy = false;
     let failure: ChemistryEngineError | undefined;
@@ -3278,10 +3289,7 @@ export class SheetMode {
     let allHidden = false;
     /** Each reason a structure was refused, once. */
     const why = new Set<string>();
-    for (const k of this.keysSelected(s, (a) => s.clip(a))) {
-      if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
-      const whole = s.cells.get(k)?.structure;
-      if (!whole) continue;
+    for (const whole of asked) {
       // (only what is shown, as Copy As Molfile and Copy As CDXML: hidden text boxes, shapes and ChemDraw objects stay out)
       const st = shownStructure(whole, this.book?.drawingStyle ?? ACS_1996);
       if (st !== whole && !st.contents.atoms.length) { allHidden = true; continue; }
@@ -3296,7 +3304,7 @@ export class SheetMode {
     }
     if (busy) {
       await this.chem.settled();
-      return this.copySmiles(leftOut, true);
+      return this.copySmiles(leftOut, { s, asked });
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
