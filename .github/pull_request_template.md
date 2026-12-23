@@ -29,5 +29,6 @@
 - **Screens:** no visible change / screenshots attached (`node scripts/screenshot-matrix.mjs <screen>`), the maintainer's mockup pick linked (or the ChemDraw-match exception, S41), and new controls named, placed and behaving as in Office (or ChemDraw for drawing), with icon, label and tooltip ([UI style guide](https://github.com/nathanohare/Chemweave/blob/main/docs/ui-style.md)).
 - **Privacy:** no real names, emails, usernames, home folders, institutions or real lab chemistry added ([CONTRIBUTING](https://github.com/nathanohare/Chemweave/blob/main/CONTRIBUTING.md#privacy)); `node scripts/privacy-check.mjs` passes.
 - **Chemistry test values** come from a cited outside source, with the reference in a comment, never from running the code: yes / none added.
+- **Choices:** where people could plausibly want another behavior, format or look, they can choose it (the default and where the choice is): … / left out, and why (docs/developers.md, Rules for changes): … / none.
 - **Replaces:** … (removed here) / nothing.
 - **Kept in step** with the places listed under "Places that must stay in step" in [docs/developers.md](https://github.com/nathanohare/Chemweave/blob/main/docs/developers.md#places-that-must-stay-in-step): yes / not affected.
