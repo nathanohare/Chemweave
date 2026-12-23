@@ -2701,16 +2701,15 @@ export class DocumentMode {
    */
   /**
    * The text selected as a document of its own (File > Print > Print Selection): the same styles and
-   * page, its lists numbered and its fields (page references, citations, caption and compound
-   * numbers) reading as they do here, or as in the markup it is printed in (`review`). Null with nothing selected, or the cursor in a text box or header.
+   * page, its lists numbered as they are here, its fields and footnotes kept (DocFile.layoutApart
+   * has them read as they do in the whole document). Null with nothing selected, or the cursor in a text box or header.
    */
-  selectionAsDoc(review?: ReviewView): DocText | null {
+  selectionAsDoc(): DocText | null {
     const f = this.file;
     if (!f || f.box || f.textEd !== f.ed || f.ed.collapsed) return null;
-    const ed = f.ed, sel = ed.selected(), shown = fieldTexts(f.t, undefined, undefined, review ? (r) => goneInView(r, review) : f.gone);
-    const runs = sel.runs.map((r) => (r.obj !== undefined && shown.has(r.obj) ? { ...r, obj: undefined, text: shown.get(r.obj)! } : r));
+    const ed = f.ed, sel = ed.selected();
     const paras = numberedAsShown(fitParas(ed.t.paras, paraCount(ed.text)), ed.selectedParas()[0], sel.paras);
-    return { ...f.t, runs, paras, track: undefined };
+    return { ...f.t, runs: sel.runs, paras, track: undefined };
   }
 
   private keepOwnCopy(f: DocFile, sel: { runs: TextRun[]; paras: ParaStyle[] }, plain: string, data: DataTransfer, box?: OwnBox, made: Record<number, DocObject> = {}): void {
@@ -3943,8 +3942,13 @@ export class DocumentMode {
     ], { ok: 'OK', className: 'bookmark-ask' });
     this.focus();
     if (!got || this.file !== f) return;
-    const name = bookmarkName(got.name);
-    if (!got.name.trim()) return;
+    const typed = got.name.trim();
+    if (!typed) return;
+    // (a bookmark there is by that name as it is: one from another program's file can have a space or a hyphen, or start with a digit)
+    const plain = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+    const there = (marks.find((b) => b.name === got.name) ?? marks.find((b) => b.name === typed))?.name ?? marks.find((b) => plain(b.name) === plain(typed))?.name;
+    // (put here again, one whose name is a valid one takes its capitals as typed now)
+    const name = there !== undefined && !(got.what === 'add' && bookmarkName(there) === there) ? there : bookmarkName(typed);
     if (got.what === 'go') { if (!this.goToPlace(`#${name}`)) this.host.flash(`There is no bookmark called ${name}.`); return; }
     if (got.what === 'delete') {
       if (bookmarkPara(f.t, name) < 0) { this.host.flash(`There is no bookmark called ${name}.`); return; }
@@ -3954,7 +3958,7 @@ export class DocumentMode {
       return;
     }
     if (!f.ed.update(addBookmark(f.t, para, name), 'Bookmark')) return;
-    this.host.flash(name === got.name.trim() ? `Bookmark ${name} added.` : `Bookmark ${name} added (a bookmark's name is letters, digits and underscores).`);
+    this.host.flash(plain(name) === plain(typed) ? `Bookmark ${name} added.` : `Bookmark ${name} added (a bookmark's name is letters, digits and underscores).`);
   }
 
   // ---------------------------------------------------------------- the mouse
