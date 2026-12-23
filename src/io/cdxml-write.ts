@@ -3185,7 +3185,7 @@ class CdxmlWriter {
     if (!sign) return null;
     // (one stuck to its atom is that atom's, however far it was moved)
     const own = s.pin?.on === 'atom' ? this.doc.atoms.get(s.pin.ref[0]) : undefined;
-    if (own?.hideCharge && Math.sign(own.charge) === sign) return own;
+    if (own && Math.sign(own.charge) === sign) return own.hideCharge ? own : null;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     let best: Atom | null = null, bestD = Infinity;
     for (const a of this.doc.atomsNear(c, this.doc.style.bondLength * 1.5)) {

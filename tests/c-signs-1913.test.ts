@@ -4,7 +4,7 @@
 // test that fails on the code before the fix.
 // (no source needed: how formulas and charges are written, and signs moved about on the page)
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow, type Shape } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { arrowTexts, setSideText } from '../src/chem/arrow-text';
@@ -16,6 +16,8 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { parseHtmlTable } from '../src/io/table-clip';
 import { Renderer } from '../src/render/renderer';
+import { askEnergy } from '../src/ui/energy-dialog';
+import { ENERGY_DEFAULTS, ENERGY_PRESETS, type EnergyData } from '../src/design/energy';
 import { ask } from '../src/ui/ask';
 import { pageSizeFields } from '../src/ui/page-size-fields';
 
@@ -25,11 +27,17 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.
 
 /** A text over an arrow, then changed to others: its runs, a lowered one after _ and a raised one after ^. */
 function typed(...texts: string[]) {
+  const { retype, runs, shown } = open(texts[0]);
+  for (const t of texts.slice(1)) retype(t);
+  return { runs: runs(), shown: shown() };
+}
+function open(first: string) {
   const doc = new Doc(), m = plainMeasure(doc);
   const id = (doc.edit('arrow', () => doc.addArrow({ tail: { x: 100, y: 100 }, head: { x: 160, y: 100 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as Omit<Arrow, 'id'>)) as Arrow).id;
-  for (const t of texts) doc.edit('t', () => setSideText(doc, m, doc.arrows.get(id)!, 'above', t));
-  const { runs } = arrowTexts(doc, m, doc.arrows.get(id)!).above[0];
-  return { runs, shown: runs.map((x) => (x.sub ? `_${x.text}` : x.sup ? `^${x.text}` : x.text)).join('|') };
+  const retype = (t: string) => { doc.edit('t', () => setSideText(doc, m, doc.arrows.get(id)!, 'above', t)); };
+  const caption = () => arrowTexts(doc, m, doc.arrows.get(id)!).above[0], runs = () => caption().runs;
+  retype(first);
+  return { doc, id: () => caption().id, retype, runs, shown: () => runs().map((x) => (x.sub ? `_${x.text}` : x.sup ? `^${x.text}` : x.text)).join('|') };
 }
 
 /** Methylammonium, its + moved off the label and `dx` across; `more` for the nitrogen. */
@@ -55,6 +63,7 @@ describe('the charge of a complex ion over an arrow', () => {
   it('and a count after a bracket stays one', () => {
     expect(typed('[Ir(cod)Cl]2').shown).toBe('[Ir(cod)Cl]|_2');
     expect(typed('Fe2(SO4)3').shown).toBe('Fe|_2|(SO|_4|)|_3');
+    expect(typed('[Rh(cod)Cl]2- BINAP').shown).toBe('[Rh(cod)Cl]|_2|- BINAP');
     expect(typed('[Rh(cod)Cl]2-BINAP').shown).toBe('[Rh(cod)Cl]|_2|-BINAP');
   });
 });
@@ -71,6 +80,15 @@ describe('a spare charge sign beside another charged atom, deleted', () => {
     // (its own sign still takes it)
     doc.edit('Delete', () => removeShapeAndCharge(doc, other.sign));
     expect(doc.atoms.get(other.n)!.charge).toBe(0);
+  });
+  it('and so after the drawing is saved and opened', () => {
+    const { doc } = ammonium(80);
+    const spare = doc.edit('a', () => doc.addShape({ kind: 'symbol', symbol: 'Plus', x1: 90, y1: 78, x2: 94, y2: 82 } as never).id) as number;
+    expect(doc.shapes.get(spare)!.pin).toBeUndefined();
+    const { doc: again } = readCdxml(writeCdxml(doc));
+    const near = signs(again).sort((p, q) => p.x1 - q.x1)[0];
+    again.edit('Delete', () => removeShapeAndCharge(again, near.id));
+    expect([...again.atoms.values()].map((a) => a.charge).sort()).toEqual([0, 1]);
   });
 });
 
@@ -92,6 +110,9 @@ describe('a charged atom copied without its sign', () => {
     expect([doc.atoms.size, doc.shapes.size]).toEqual([0, 0]);
     doc.undo();
     expect([doc.atoms.size, doc.shapes.size]).toEqual([2, 1]);
+    // (and the Eraser)
+    doc.edit('Erase', () => (ed as unknown as { erase: (h: { kind: 'atom'; id: number }) => void }).erase({ kind: 'atom', id: n }));
+    expect([doc.atoms.size, doc.shapes.size]).toEqual([1, 0]);
   });
 });
 
@@ -115,6 +136,17 @@ describe('a formula over an arrow, changed', () => {
     expect(typed('H2', 'H2O').shown).toBe('H|_2|O');
     expect(typed('[SO4]2-', '[PF6]2-').shown).toBe('[PF|_6|]|^2-');
     expect(typed('CO2', 'step 2').shown).toBe('step 2');
+    // (whatever was set by hand in another word stays)
+    const { doc, id, retype, shown } = open('NH4+, O2');
+    doc.edit('sup', () => doc.updateCaption(id(), { runs: [{ text: 'NH' }, { text: '4', sub: true }, { text: '+', sup: true }, { text: ', O2' }] }));
+    retype('NH4+, H2O2');
+    expect(shown()).toBe('NH|_4|^+|, H|_2|O|_2');
+  });
+  it('and an ion as earlier versions wrote it gets its charge raised', () => {
+    const { doc, id, retype, shown } = open('[SO4]2-');
+    doc.edit('old', () => doc.updateCaption(id(), { runs: [{ text: '[SO' }, { text: '4', sub: true }, { text: ']' }, { text: '2', sub: true }, { text: '-' }] }));
+    retype('[SO4]2- (aq)');
+    expect(shown()).toBe('[SO|_4|]|^2-| (aq)');
   });
 });
 
@@ -200,5 +232,27 @@ describe('the sign of a radical cation moved a little way off', () => {
     const at = doc.shapes.get(s)!;
     expect(midX(at)).toBeCloseTo(110, 1);
     expect((at.y1 + at.y2) / 2).toBeCloseTo(115, 1);
+  });
+});
+
+// (the energy diagram window's preview, drawn a moment after an edit: coordinators issue 1881)
+describe('the preview of an energy diagram window closed right after an edit', () => {
+  it('is not drawn', () => {
+    vi.useFakeTimers();
+    try {
+      const preview = vi.fn();
+      void askEnergy({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data } as EnergyData, { w: 240, h: 160 }, preview);
+      const d = document.querySelector('dialog.energy-dialog')!;
+      vi.advanceTimersByTime(1000);
+      preview.mockClear();
+      const edit = () => d.querySelector('form')!.dispatchEvent(new Event('change', { bubbles: true }));
+      edit();
+      vi.advanceTimersByTime(1000);
+      expect(preview).toHaveBeenCalledTimes(1);
+      edit();
+      d.remove();
+      vi.advanceTimersByTime(1000);
+      expect(preview).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 });

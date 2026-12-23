@@ -122,7 +122,7 @@ import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnE
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, chargeShownBy, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
@@ -7380,10 +7380,8 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
-    const out = repeatBracketsOf(doc)(gone);
     // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
-    for (const x of doc.shapes.values()) if (x.pin?.on === 'atom' && gone.has(x.pin.ref[0]) && chargeShownBy(doc, x) !== undefined) out.push(x.id);
-    return out;
+    return [...repeatBracketsOf(doc)(gone), ...signsOf(doc, gone)];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -7518,8 +7516,11 @@ export class Editor {
 
   private erase(h: NonNullable<Hit>): void {
     const doc = this.doc;
-    if (h.kind === 'atom') doc.removeAtom(h.id);
-    else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
+    if (h.kind === 'atom') {
+      // (with the signs that show its charge, as Delete takes them)
+      for (const id of signsOf(doc, new Set([h.id]))) doc.removeShape(id);
+      doc.removeAtom(h.id);
+    } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
     else {

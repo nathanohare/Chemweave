@@ -200,6 +200,8 @@ function scriptsOf(text: string): { sub: Set<number>; sup: Set<number> } {
   for (const m of formulaMatches(text)) {
     const n = /\]\d{1,2}$/.exec(m.text)?.[0].length;
     if (!n || !/^[+\-−](?![A-Za-z0-9[(])/.test(text.slice(m.end, m.end + 2))) continue;
+    // (a dash between a dimer and what comes with it, [Rh(cod)Cl]2- BINAP: a ligand's name in the bracket, and more after the dash)
+    if (text[m.end] !== '+' && /[a-z]{2}|\([a-z]/.test(m.text) && /^\s+[^\s(]/.test(text.slice(m.end + 1, m.end + 20))) continue;
     for (let i = m.end - n + 1; i < m.end; i++) { sub.delete(i); sup.add(i); }
     sup.add(m.end);
   }
@@ -224,16 +226,26 @@ const chars = (runs: readonly TextRun[]): TextRun[] => runs.flatMap((r) => r.tex
  * that stayed keep their formatting (the italic n of n-BuLi), and only what changed between them is
  * new, in the look of the text it replaces (or stands beside), with formulas' digits as subscripts. A number
  * right after what changed goes by the new text too (the 2 of cat. 2 typed over as CH2Cl2), but one raised or lowered by hand stays as it is.
- * Where nothing was raised or lowered by hand, the whole of the new text is written as its formulas are (O2 typed over as H2O2).
+ * Where nothing was raised or lowered by hand in the word that changed, the whole of it is written as formulas are (O2 typed over as H2O2).
  */
 function retypedRuns(runs: TextRun[], text: string): TextRun[] {
   const { start, end, tail } = rt.changedRange(plainText(runs), text);
   const like = rt.lookOnly(rt.typingStyle(runs, start, end, {}));
   const now = textRuns(text, [like]);
   const out = rt.replaceRange(runs, start, end, rt.sliceRuns(now, start, text.length - tail));
-  const were = scriptsOf(plainText(runs)), marks = scriptsOf(text);
-  if (runs.length && chars(runs).every((r, i) => !!r.sub === were.sub.has(i) && !!r.sup === were.sup.has(i))) {
-    return rt.normalizeRuns(chars(out).map(({ sub: _s, sup: _p, ...r }, i) => ({ ...r, ...(marks.sub.has(i) ? { sub: true } : marks.sup.has(i) ? { sup: true } : {}) })));
+  const old = plainText(runs), were = scriptsOf(old), marks = scriptsOf(text), counts = new Set(formulaDigits(old));
+  // the word (or words) that changed: from `word` to `right` characters from the end
+  let word = start, right = tail;
+  while (word > 0 && !/\s/.test(old[word - 1])) word--;
+  while (right > 0 && !/\s/.test(text[text.length - right])) right--;
+  // (an ion's charge lowered as a count, as earlier versions wrote it, wasn't set by hand either)
+  const was = chars(runs).slice(word, old.length - right);
+  if (was.length && (was.every((r, i) => !!r.sub === were.sub.has(word + i) && !!r.sup === were.sup.has(word + i)) || was.every((r, i) => !r.sup && !!r.sub === counts.has(word + i)))) {
+    return rt.normalizeRuns(chars(out).map((r, i) => {
+      if (i < word || i >= text.length - right) return r;
+      const { sub: _s, sup: _p, ...look } = r;
+      return { ...look, ...(marks.sub.has(i) ? { sub: true } : marks.sup.has(i) ? { sup: true } : {}) };
+    }));
   }
   const from = text.length - tail;
   let to = from;

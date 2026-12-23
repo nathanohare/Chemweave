@@ -237,11 +237,21 @@ export function chargeShown(doc: Doc, a: Pick<Atom, 'id' | 'charge'>, but?: Shap
 }
 
 /** The atom whose charge this sign, stuck to it, is needed to show (it has no more signs than its charge): let go of it, the charge would be on the atom with nothing to show it. */
-export function chargeShownBy(doc: Doc, s: Shape): number | undefined {
+function chargeShownBy(doc: Doc, s: Shape): number | undefined {
   const sign = signOf(s), a = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
   if (!sign || !a?.hideCharge || Math.sign(a.charge) !== sign) return undefined;
   const signs = [...doc.shapes.values()].filter((x) => x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === sign);
   return signs.length <= Math.abs(a.charge) ? a.id : undefined;
+}
+
+/** The signs stuck to these atoms that show their hidden charges (a spare one too): they go with the atoms, however far off they were moved. */
+export function signsOf(doc: Doc, atoms: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const s of doc.shapes.values()) {
+    const sign = s.pin?.on === 'atom' && atoms.has(s.pin.ref[0]) ? signOf(s) : 0, a = sign ? doc.atoms.get(s.pin!.ref[0]) : undefined;
+    if (a?.hideCharge && Math.sign(a.charge) === sign) out.push(s.id);
+  }
+  return out;
 }
 
 /** Symbols that sit on an atom and go with it. */
@@ -270,7 +280,9 @@ export function symbolOwner(doc: Doc, s: Shape): number | null {
 export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
   const best = symbolOwner(doc, s);
-  return best === null ? undefined : makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
+  // (a spare sign, beside an atom whose own signs show its charge, is none of that atom's)
+  if (best === null || (signOf(s) && doc.atoms.get(best)!.hideCharge && chargeShown(doc, doc.atoms.get(best)!, s))) return undefined;
+  return makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
 }
 
 /** The same pin with its point where it is on the page, `c`, in the frame it has. */
