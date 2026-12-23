@@ -72,14 +72,16 @@ export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bonds
   // (a plain line from the oxygen to a metal is its lone pair given, as an amine's or a phosphine's is)
   const toMetal = (x: Bond) => x.order === 1 && isMetalAtom(atom(x.a1 === b.a2 ? x.a2 : x.a1));
   if (bondsAt(b.a2).some((x) => x !== b && ((!outsideValence(x) && !toMetal(x)) || x.order === PARTIAL || (x.display === 'dative' && x.a2 === b.a2)))) return false;
-  const around = bondsAt(b.a1), gives = around.filter((x) => x.display === 'dative' && x.a1 === b.a1).length;
+  const around = bondsAt(b.a1), given = around.filter((x) => x.display === 'dative' && x.a1 === b.a1);
   const own = around.filter((x) => !outsideValence(x)), half = own.filter((x) => x.order === 1.5).length;
-  let used = own.reduce((t, x) => t + x.order, 0), z = from.z;
+  let used = own.reduce((t, x) => t + x.order, 0), z = from.z, gives = given.length;
   if (from.label && from.label.trim() !== SYMBOLS[z]) {
     // (a label by the atom the arrow starts from: its first, or a later one the arrow is attached to, the N of CH2NMe2)
     const at = oxideLabelAtom(b, from, Math.round(used)), g = atomLabelGraph(from, Math.round(used)), head = g?.atoms[at];
     if (!g || !head || head.charge || head.dummy || labelCharge(from.label)) return false;
     z = head.z;
+    // (another atom of the label can have an oxide of its own, the two N of a diamine)
+    gives = given.filter((x) => oxideLabelAtom(x, from, Math.round(used)) === at).length;
     // (its other bonds are on the first atom, but those attached where the arrow is)
     if (at) used = own.filter((x) => (x.a1 === b.a1 ? x.beginAttach : x.endAttach) === b.beginAttach).reduce((t, x) => t + x.order, 0);
     used += (head.hCount ?? 0) + g.bonds.reduce((t, x) => t + (x.a === at || x.b === at ? x.order : 0), 0);

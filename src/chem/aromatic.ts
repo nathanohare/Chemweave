@@ -726,11 +726,12 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], writt
   const suited = [...ring.keys()].sort((x, y) => { const p = keys.get(x)!, q = keys.get(y)!; for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] - q[i]; return 0; });
   const nh = new Set<number>();
   // 1. a lactam N, or an N in a five-membered ring of carbons, keeps its H while a structure is left
-  const oxo = (id: number) => doc.atoms.get(id)!.z === 6 && (doc.adj.get(id) ?? []).some((bid) => {
+  // (and so do both N beside a singlet carbene: imidazol-2-ylidene is C3H4N2)
+  const oxo = (id: number) => doc.atoms.get(id)!.z === 6 && (doc.atoms.get(id)!.radical === 'singlet' || (doc.adj.get(id) ?? []).some((bid) => {
     const b = doc.bonds.get(bid)!;
     const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
     return !todo.has(bid) && (written?.get(bid) ?? b.order) === 2 && (o.z === 8 || o.z === 16) && (!o.label || o.label === SYMBOLS[o.z]);
-  });
+  }));
   // (a five-membered ring of carbons whose other aromatic bonds all lead into rings fused to it, as
   // in indole, carbazole and pyrrolopyrroles)
   const fusedOnly = (members: number[]) => members.every((r) => near(r).every((x) => {

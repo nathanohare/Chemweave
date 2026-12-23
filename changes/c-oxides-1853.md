@@ -10,5 +10,5 @@ Fixed: Canvas: three metals joined in a triangle with two partial bonds no longe
 Fixed: Word files: a ferrocene with one of its rings split into lines is saved for Chem4Word with the charges of both rings.
 Fixed: Canvas: Clean Up and Clean Up Reaction no longer move a structure into empty repeat brackets, which changed its formula. The scheme is left as drawn, with a message.
 Fixed: Canvas: a tall pair of repeat brackets pasted over a structure is moved clear of it.
-Fixed: Canvas: Flip turns a stereo label that came with a file, such as (Sa), into the mirror image's where the app gives that bond or atom no label of its own.
+Fixed: Canvas: Flip changes a stereo label that came with a file, such as (Sa), to the mirror image's, (Ra), where the app gives that bond or atom no label of its own.
 Changed: Canvas: Split Hapto Bond is much faster on a drawing with many metallocenes.

@@ -8068,7 +8068,9 @@ export class Editor {
       // (only of a chiral one: a plain biphenyl's wedge shows no configuration to turn over)
       } else {
         axisTurned = axisTurns(doc, whole, axes.filter((x) => x.ranked))?.length !== 0;
-        if (wedged.length || axisTurned || (deep.length && depthShowsStereo(doc, deep))) mirrorFileLabels(doc, new Set(ids), whole);
+        // (of the structures that show a configuration, each by itself)
+        const shows = new Set([...wedged.map(([id]) => doc.bonds.get(id)!.a1), ...axes.flatMap((x) => (x.ranked ? x.ends : [])), ...ids.filter((id) => doc.atoms.get(id)?.hDot)]);
+        mirrorFileLabels(doc, new Set(ids), whole, (structure) => [...structure].some((id) => shows.has(id)) || depthShowsStereo(doc, deep.filter((id) => structure.has(id))));
       }
     });
     this.lastFlipHaworths = haworths.length;
@@ -8118,6 +8120,7 @@ export class Editor {
    * returned (false: nothing to tidy).
    */
   cleanUpAndOrient(moves: { atoms: Iterable<number>; f: (p: Vec) => Vec; mirror: boolean }[]): false | 'matched' | 'fitted' {
+    this.schemeHeld = false;
     // (no structure moves through Lock Structures)
     if (this.structuresLocked) return false;
     let tidied = false as false | 'matched' | 'fitted';
@@ -8188,6 +8191,7 @@ export class Editor {
     // stepping through other ways is for picked structures, not a whole drawing's worth
     const picked = this.sel.atoms.size > 0;
     const c = this.cleanCycle;
+    this.schemeHeld = false;
     if (picked && c && c.version === doc.version && c.key === key) return this.nextCleanUp(c);
     this.bracketsHeld = this.gridHeld = false;
     const options = groupCleanUpOptions(frags.map((f) => cleanUpOptions(doc, f, seeds)));
@@ -8205,7 +8209,7 @@ export class Editor {
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
-      return this.bracketsHeld || this.gridHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
+      return this.bracketsHeld || this.gridHeld || this.schemeHeld ? 'brackets' : options[0].some((o) => o.held) ? 'kept' : false;
     }
     // the tidying round them (a scheme, a grid) may have moved whole structures: the other ways
     // go where each structure is now, so stepping through them doesn't undo that
@@ -8255,7 +8259,7 @@ export class Editor {
       const m = this.fullMeasure();
       const plan = planCleanUp(this.doc, m, steps, undefined, locked ? { fixStructures: true } : undefined);
       if (!plan) return false;
-      if (!this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.bracketsHeld = true; return false; }
+      if (!this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.schemeHeld = true; return false; }
       applySchemePlan(this.doc, m, plan, 'Clean Up Structure');
       this.changed();
       return true;
@@ -8546,7 +8550,7 @@ export class Editor {
    */
   cleanUpReaction(): false | 'matched' | 'fitted' {
     // (the scheme's layout moves structures: none moves through Lock Structures; a reaction of text alone has none to move)
-    this.reactionHeld = this.reactionBrackets = false;
+    this.reactionHeld = this.schemeHeld = false;
     if (this.structuresLocked && this.reactionHoldsStructures()) return false;
     const m = this.fullMeasure();
     const steps = this.selectedSteps();
@@ -8561,7 +8565,7 @@ export class Editor {
     const plan = planCleanUp(this.doc, m, steps, fitted ? { sameLength: !same, fit: true } : undefined, left);
     this.reactionHeld = !!left.held;
     // (never a structure moved inside another one's repeat brackets, or an empty pair: it would be another compound)
-    if (plan && !this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.reactionBrackets = this.bracketsHeld = true; return false; }
+    if (plan && !this.keepsRepeats((trial) => applySchemePlan(trial, m, plan))) { this.schemeHeld = true; return false; }
     if (plan) {
       applySchemePlan(this.doc, m, plan);
       this.changed();
@@ -8582,8 +8586,8 @@ export class Editor {
 
   /** The last Clean Up Reaction left a step as it is because of a locked figure (what it says when nothing else changed). */
   reactionHeld = false;
-  /** The last Clean Up Reaction left the scheme as it is, since a structure would have come to lie inside repeat brackets that aren't its own. */
-  reactionBrackets = false;
+  /** The last Clean Up or Clean Up Reaction left the scheme as it is, since a structure would have come to lie inside repeat brackets that aren't its own. */
+  schemeHeld = false;
 
   /** The last Clean Up Reaction: which steps, and whether it fitted each arrow to its own text. */
   private reactionCycle: { version: number; key: string; fitted: boolean } | null = null;

@@ -5,7 +5,7 @@
 //
 // Formulas are from PubChem: nitromethane CH3NO2 (CID 6375), N,N-dimethylethylamine oxide C4H11NO by the valences of
 // amine oxides (IUPAC Red Book 2005, IR-4.6: R3N→O is R3N⁺–O⁻), propane C3H8 (CID 6334), ferrocene C10H10Fe (CID 7611),
-// 1,3-dimethylimidazol-2-ylidene C5H8N2 (CID 11116443: a carbon with two nitrogens and no hydrogen, one C=C).
+// 1,3-dimethylimidazol-2-ylidene C5H8N2 (no source needed: 1,3-dimethylimidazolium, C5H9N2⁺, without the H⁺ of its C2).
 
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -91,6 +91,11 @@ describe('an oxide drawn with an arrow from an atom inside a label', () => {
     const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock);
     try { expect(m.get_smiles()).toContain('[S+]'); } finally { m.delete(); }
   });
+  it('is read at each of two nitrogens of one label', () => {
+    // (CH3–CH2N(CH3)CH2N(CH3)2 with an oxygen on each N: C6H16N2O2 by its atoms)
+    const { doc } = draw([6, [6, { label: 'CH2NMeCH2NMe2' }], 8, 8], [[0, 1], [1, 2, 1, 'dative', { beginAttach: 3 }], [1, 3, 1, 'dative', { beginAttach: 9 }]]);
+    expect(engine(doc)).toBe('C6H16N2O2 1');
+  });
   it('is not read where that atom has no pair for an oxide, as an ether\'s oxygen', () => {
     const { doc } = draw([6, [6, { label: 'CH2OCH3' }], 8], [[0, 1], [1, 2, 1, 'dative', { beginAttach: 3 }]]);
     expect(engine(doc)).toMatch(/ 2$/);
@@ -108,7 +113,7 @@ describe('a phosphine oxide drawn with an arrow, its oxygen on a metal by a plai
   const oxide = (order: number, display: BondDisplay) => draw([15, 6, 6, 6, 8, 28], [[0, 1], [0, 2], [0, 3], [0, 4, order, display], [4, 5]], [[100, 100], [90, 90], [90, 110], [100, 120], [114, 100], [128, 100]]);
   it('is the phosphine oxide giving the metal a lone pair, not a hydroxide', () => {
     const arrow = oxide(1, 'dative'), double = oxide(2, 'solid');
-    // (trimethylphosphine oxide is C3H9OP, PubChem CID 69680)
+    // (no source needed: trimethylphosphine oxide, (CH3)3PO, and one Ni)
     expect(engine(arrow.doc)).toBe('C3H9NiOP 1');
     expect(engine(arrow.doc)).toBe(engine(double.doc));
     expect(ligands(arrow.doc, arrow.ids[5])).toEqual(['O L']);
@@ -118,7 +123,7 @@ describe('a phosphine oxide drawn with an arrow, its oxygen on a metal by a plai
 
 describe('lone pairs on the oxygen of an N-oxide typed as a label', () => {
   it('are three, as on the unlabeled one', () => {
-    // (R3N⁺–O⁻: three lone pairs on the oxygen, Clayden, Organic Chemistry, 2nd ed., ch. 2)
+    // (no source needed: an O⁻ with one bond has an octet with three lone pairs)
     for (const more of [{}, { label: 'O' }]) {
       const { doc, ids } = draw([7, 6, 6, 6, [8, more]], [[0, 1], [0, 2], [0, 3], [0, 4, 1, 'dative']]);
       expect(pairCount(doc, ids[4])).toBe(3);
@@ -132,6 +137,10 @@ describe('an imidazol-2-ylidene drawn with a circle', () => {
     expect(engine(doc)).toBe('C5H8N2 1');
     const c = checks(doc);
     expect([...c.atoms.values(), ...c.bonds.values()].flat()).toEqual([]);
+  });
+  it('keeps the hydrogen of each NH beside the carbene', () => {
+    // (imidazol-2-ylidene itself, C3H4N2, the carbene tautomer of imidazole, PubChem CID 795)
+    expect(engine(draw([[6, { radical: 'singlet' }], 7, 6, 6, 7], circled(5), circle(5, 200, 100)).doc)).toBe('C3H4N2 1');
   });
   it('leaves a circled benzene ring as it was', () => {
     // (benzene, C6H6, PubChem CID 241)
@@ -167,7 +176,7 @@ describe('Add Hapto Bond on a metallacycle\'s two atoms', () => {
     return doc.bondBetween(ids[0], ids[1])!.order;
   };
   it('makes no double bond at a carbocation that has no room for one', () => {
-    // (a carbocation makes three bonds: Clayden, Organic Chemistry, 2nd ed., ch. 15)
+    // (no source needed: a carbocation makes three bonds, its fourth orbital empty)
     expect(order({ charge: 1 })).toBe(1);
   });
   it('makes one at an iminium nitrogen, which makes four', () => { expect(order({ charge: 1 }, 7)).toBe(2); });
@@ -226,7 +235,8 @@ describe('Clean Up of a scheme with an empty pair of repeat brackets where the p
       const s = scheme();
       s.ed[run]();
       expect(s.inside(), run).toBe(false);
-      expect(s.ed.bracketsHeld, run).toBe(true);
+      expect(s.ed.schemeHeld, run).toBe(true);
+      expect(s.ed.bracketsHeld, run).toBe(false);
     }
   });
   it('tidies the scheme where nothing is in the way', () => {
@@ -273,11 +283,31 @@ describe('Flip on a structure with a stereo label from its file that the rules g
   };
   it('shows the label of the mirror image', () => {
     const { doc, ed, text } = build();
-    // (Sa and Ra are a pair of mirror images: IUPAC 2013 recommendations, P-92.1.2.2.1)
+    // (Sa and Ra are a pair of mirror images: IUPAC 2013 recommendations, chapter P-9)
     expect(ed.flip('h')).toBe('stereo');
     expect(text()).toBe('(Ra)');
     doc.undo();
     expect(text()).toBe('(Sa)');
+  });
+  it('changes each of several in one label, with its parentheses as they came', () => {
+    for (const [from, to] of [['(2R,3S)', '(2S,3R)'], ['M', 'P'], ['(E)', '(E)'], ['(rac)', '(rac)']]) {
+      const { doc, ed, bond } = build();
+      doc.edit('label', () => doc.updateBond(bond, { stereoLabel: { ...doc.bonds.get(bond)!.stereoLabel!, text: from } }));
+      ed.flip('v');
+      expect(doc.bonds.get(bond)!.stereoLabel!.text, from).toBe(to);
+    }
+  });
+  it('leaves the label of a structure that shows no configuration, flipped with another that does', () => {
+    const { doc, ed } = build();
+    let flat = 0;
+    doc.edit('add', () => {
+      const a = doc.addAtom(300, 100, 6).id, b = doc.addAtom(312, 93, 6).id;
+      flat = doc.addBond(a, b, 1).id;
+      doc.updateBond(flat, { stereoLabel: { text: '(M)', dx: 0, dy: 10, fromFile: true } as never });
+      ed.sel.atoms.add(a).add(b);
+    });
+    ed.flip('h');
+    expect(doc.bonds.get(flat)!.stereoLabel!.text).toBe('(M)');
   });
   it('keeps it where the flip keeps the configuration, and where it was typed by hand', () => {
     const kept = build();
