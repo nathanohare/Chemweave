@@ -184,6 +184,21 @@ describe('A chemistry formula moved in Excel', () => {
     }
   });
 
+  it('stays a formula when a sort moved an empty cell within what it reads by fixed rows', async () => {
+    // (C3 is empty: rows 3 and 4 change places, and the sum of the column is the same)
+    const wb = await sheetOf({ A2: 'CCO', B2: '=MW(A2)*C2/SUM($C$2:$C$4)', C2: '3', A3: 'O', B3: '=MW(A3)*C3/SUM($C$2:$C$4)', A4: 'CO', B4: '=MW(A4)*C4/SUM($C$2:$C$4)', C4: '1' });
+    const f = moved(await saved(wb), swapRows(3, 4));
+    for (const r of [1, 2, 3]) expect(await opened(f, r, 1)).toEqual({ input: `=MW(A${r + 1})*C${r + 1}/SUM($C$2:$C$4)`, said: false });
+    // (and when the sort brought an empty cell to the place of its fixed cell, as Excel's own formula then reads it)
+    const one = await sheetOf({ A2: 'CCO', B2: '=MW(A2)-$D$4', A3: 'O', B3: '=MW(A3)-$D$4', A4: 'CO', B4: '=MW(A4)-$D$4', D4: '2' });
+    const g = moved(await saved(one), swapRows(3, 4));
+    for (const r of [1, 2, 3]) expect(await opened(g, r, 1)).toEqual({ input: `=MW(A${r + 1})-$D$4`, said: false });
+    // (cut and pasted within the block it reads: still read; out of it: not)
+    const sum = await saved(await sheetOf({ A1: 'CCO', E1: '1', E2: '2', B1: '=MW(A1)*SUM($E$1:$E$3)' }));
+    expect((await opened(moved(sum, cut('E2', 'E3')), 0, 1)).said).toBe(false);
+    expect((await opened(moved(sum, cut('E2', 'E9')), 0, 1)).said).toBe(true);
+  });
+
   it('keeps the value Excel shows when what it reads on its own sheet stayed and the cell on the other sheet was cut', async () => {
     const one = await sheetOf({ A2: 'Cc1ccccc1' }), two = new Workbook(['Data', 'Ref']);
     two.chem = one.chem;

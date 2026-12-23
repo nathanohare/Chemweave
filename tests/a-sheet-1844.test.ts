@@ -47,13 +47,29 @@ describe('SIGMA() of a group and of its abbreviation', () => {
     expect([hammettSigma('H', 'm'), hammettSigma('H'), hammettSigma('H', 'p-')]).toEqual([0, 0, 0]);
   });
 
+  it('knows a group by the other common ways of writing it', () => {
+    for (const [as, long] of [
+      ['CH(CH3)2', 'i-C3H7'], ['C(CH3)3', 't-C4H9'], ['SO3-', 'SO3⁻'], ['CO2-', 'COO⁻'], ['O−', 'O⁻'], ['NH3+', 'NH3⁺'], ['NHPh', 'NHC6H5'], ['CONHMe', 'CONHCH3'],
+      ['OCH2CH3', 'OC2H5'], ['CO2C2H5', 'COOC2H5'], ['CO2CH3', 'COOCH3'], ['NMe₂', 'N(CH3)2'], ['SO2NMe2', 'SO2N(CH3)2'], ['CONR2', 'CON(CH3)2'], ['CH2NMe3+', 'CH2N(CH3)3⁺'],
+      ['SOMe', 'SOCH3'], ['S-OMe', 'S-OMe'],
+    ]) {
+      const h = HAMMETT.find((x) => x.group === long);
+      expect(h, long).toBeDefined();
+      expect([hammettSigma(as, 'meta'), hammettSigma(as), hammettSigma(as, 'para-')], as).toEqual([h!.sm, h!.sp, h!.spMinus ?? null]);
+    }
+    // (every group of the table is found by its own name, never another's)
+    for (const h of HAMMETT) expect(hammettSigma(h.group), h.group).toBe(HAMMETT.filter((x) => x.group === h.group).at(-1)!.sp);
+  });
+
   it('gives no σp⁻ for a group none was measured for, and says its σp', () => {
     for (const g of ['NHMe', 'NHCH3']) {
       const v = sigma(`=SIGMA("${g}","para-")`) as CellError;
       expect(v).toBeInstanceOf(CellError);
       expect(v.code).toBe('#N/A');
-      expect(v.detail).toContain('σp is −0.70');
+      expect(v.detail).toContain('only σm −0.21 and σp −0.70');
     }
+    // (N,N-dimethylcarboxamide has only σp⁻ in the survey)
+    for (const g of ['CONMe2', 'CON(CH3)2']) for (const p of ['para', 'meta']) expect((sigma(`=SIGMA("${g}","${p}")`) as CellError).detail, g).toContain('only σp⁻ 0.70');
     // (a boronic ester isn't in the survey; the acid's constants are not its own)
     for (const p of ['para', 'meta', 'para-']) expect(hammettSigma('Bpin', p), p).toBeNull();
     expect(hammettSigma('constructor')).toBeNull();

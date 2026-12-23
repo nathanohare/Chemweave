@@ -799,6 +799,13 @@ function countOf(wanted: Set<number>, sheets: { keys: Iterable<number>; at: (k: 
 /** A chemistry formula put back by restoreSheet: as saved, as it is now, and what its cell (and those its array took) held before. */
 export interface PutBack { x: ModelSheet['cells'][number]; r: number; c: number; formula: string; was: Cell | undefined; cleared: [number, Cell][] }
 
+/** The most places looked through to tell whether values are still in the blocks formulas read (cutAway). */
+const MAX_PLACES = 5_000_000;
+
+/** Whether what a formula put back reads by a relative row is what it was when saved (`reads`; files saved before have none). */
+const asSaved = (f: PutBack, sheet: string, raw: Map<number, Wrote>): boolean =>
+  typeof f.x.reads === 'number' && f.x.reads === readsKey(f.formula, sheet, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null));
+
 /**
  * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
  * (the number given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
@@ -828,9 +835,34 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     const cut = l.filter((e) => (now.get(e.h) ?? 0) > e.n - gone.get(e.h)!).sort((a, b) => a.row - b.row);
     if (cut.length) cols.set(c, cut); else cols.delete(c);
   }
+  // (by sheet and value, where the values that left their cells are now, and where all of the saved cells holding them were)
+  type Places = Map<string, Map<number, [number, number][]>>;
+  const note = (into: Places, sheet: string, h: number, r: number, c: number) => {
+    let of = into.get(sheet);
+    if (!of) into.set(sheet, (of = new Map()));
+    const l = of.get(h);
+    if (l) l.push([r, c]); else of.set(h, [[r, c]]);
+  };
+  const wasAt: Places = new Map(), nowAt: Places = new Map();
+  /** The rows of a sheet that a sort moved a chemistry formula from or to, with what it reads. */
+  const sorted = new Map<string, Set<number>>();
+  for (const { s, ms, m, raw, put } of sheets) {
+    const key = s.name.toLowerCase();
+    if (Array.isArray(ms.held)) for (const [row, col, h] of ms.held) if (gone.has(h)) note(wasAt, key, h, row, col);
+    for (const [k, v] of raw) { const h = spillHash(v); if (h && gone.has(h)) note(nowAt, key, h, rowOf(k), colOf(k)); }
+    const rows = new Set<number>();
+    for (const f of put) { const own = m.row(f.x.r); if (own !== null && own !== f.r && asSaved(f, s.name, raw)) rows.add(own).add(f.r); }
+    sorted.set(key, rows);
+  }
+  /** How many of the places are in a block (−1 once too many were looked through: not known). */
+  let looks = MAX_PLACES;
+  const inBlock = (l: [number, number][] | undefined, r1: number, c1: number, r2: number, c2: number): number => {
+    if ((looks -= l?.length ?? 0) < 0) return -1;
+    return (l ?? []).filter(([r, c]) => r >= r1 && r <= r2 && c >= c1 && c <= c2).length;
+  };
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
   let kept = 0;
-  for (const { s, put } of sheets) for (const f of put) {
+  for (const { s, put, raw } of sheets) for (const f of put) {
     const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
     if (was.length !== is.length) continue;
     const reads = was.some((r, i) => {
@@ -844,13 +876,23 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
         if (c < c1 || c > c2) continue;
         let lo = 0, hi = l.length;
         while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid].row < r1) lo = mid + 1; else hi = mid; }
-        // (a formula that moved with its row reads another place, where the value may be)
-        for (; lo < l.length && l[lo].row <= r2; lo++) if (empty(there?.get(keyOf(l[lo].row - r1 + to1, c - c1 + at1)))) return true;
+        for (; lo < l.length && l[lo].row <= r2; lo++) {
+          // (a formula that moved with its row reads another place, where the value may be)
+          const row = l[lo].row - r1 + to1, h = l[lo].h;
+          if (!empty(there?.get(keyOf(row, c - c1 + at1)))) continue;
+          // (a value that only went to another cell of the same block, as in a sort of rows with an empty cell in it, is still read)
+          if (r.b) {
+            const before = inBlock(wasAt.get((r.sheet ?? s.name).toLowerCase())?.get(h), r1, c1, r2, c2);
+            const after = inBlock(nowAt.get((t.sheet ?? s.name).toLowerCase())?.get(h), to1, at1, to1 + r2 - r1, at1 + c2 - c1);
+            if (before >= 0 && after >= before) continue;
+          }
+          // (a sort brought an empty cell to the place of a fixed reference: Excel's own formula reads that place too)
+          if (sorted.get((t.sheet ?? s.name).toLowerCase())?.has(row) && asSaved(f, s.name, raw)) continue;
+          return true;
+        }
       }
       return false;
     });
-    // (`reads` says nothing here: it is only made of what the formula reads by a relative row, and one of those empty now
-    // would not give it. A cell read by a fixed row, or on another sheet, is told by `held` alone)
     if (!reads) continue;
     s.setCell(f.r, f.c, f.was);
     for (const [k, cell] of f.cleared) s.setCell(rowOf(k), colOf(k), cell);

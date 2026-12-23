@@ -14,7 +14,7 @@ import { ERR, isError } from './values';
  * the methyl one of the others. A group the survey didn't measure has no entry, rather than a like one's values.
  */
 const ALIASES: Record<string, string> = {
-  ME: 'CH3', ET: 'C2H5', ALKYL: 'C2H5', R: 'C2H5', IPR: 'i-C3H7', TBU: 't-C4H9',
+  ME: 'CH3', ET: 'C2H5', ALKYL: 'C2H5', R: 'C2H5', IPR: 'i-C3H7', 'CH(CH3)2': 'i-C3H7', CHME2: 'i-C3H7', TBU: 't-C4H9', 'C(CH3)3': 't-C4H9', CME3: 't-C4H9',
   PH: 'C6H5', AR: 'C6H5', ARYL: 'C6H5', VINYL: 'CH=CH2', ETHENYL: 'CH=CH2', CHCH2: 'CH=CH2', C2H3: 'CH=CH2',
   ALKYNYL: 'C≡CH', ETHYNYL: 'C≡CH', CCH: 'C≡CH', 'C#CH': 'C≡CH',
   OME: 'OCH3', OR: 'OCH3', OET: 'OC2H5', OPH: 'OC6H5', OAR: 'OC6H5', OAC: 'OCOCH3', OCOR: 'OCOCH3', OCOME: 'OCOCH3',
@@ -22,8 +22,8 @@ const ALIASES: Record<string, string> = {
   NCO: 'N=C=O', NCS: 'N=C=S', NME3: 'N(CH3)3⁺', 'NME3+': 'N(CH3)3⁺', 'N(CH3)3': 'N(CH3)3⁺', 'N(CH3)3+': 'N(CH3)3⁺',
   NHSO2ME: 'NHSO2CH3', NHSO2R: 'NHSO2CH3',
   COME: 'COCH3', AC: 'COCH3', COR: 'COCH3', CO2ME: 'COOCH3', COOME: 'COOCH3', CO2R: 'COOCH3', CO2ET: 'COOC2H5', COOET: 'COOC2H5',
-  CO2H: 'COOH', CONR2: 'CONH2', CONME2: 'CON(CH3)2',
-  SO2ME: 'SO2CH3', SO2R: 'SO2CH3', SO2NR2: 'SO2NH2', SOME: 'SOCH3', SOR: 'SOCH3', SME: 'SCH3', SR: 'SCH3',
+  CO2H: 'COOH', CONR2: 'CON(CH3)2', CONME2: 'CON(CH3)2',
+  SO2ME: 'SO2CH3', SO2R: 'SO2CH3', SO2NR2: 'SO2N(CH3)2', SO2NME2: 'SO2N(CH3)2', SOME: 'SOCH3', SOR: 'SOCH3', SME: 'SCH3', SR: 'SCH3',
   // (the sulfonic acid is ionized wherever its constants were measured)
   SO3H: 'SO3⁻',
   B: 'B(OH)2', SIME3: 'Si(CH3)3', TMS: 'Si(CH3)3', SI: 'Si(CH3)3', 'PO(OET)2': 'PO(OC2H5)2', P: 'PO(OC2H5)2',
@@ -42,24 +42,46 @@ const S_OME = HAMMETT.find((h) => h.group === 'S-OMe');
 /** Every group of the Knowledge Base's Hammett table, by its name there: what HAMMETT(…,"group") gives. */
 const TABLE_GROUPS = new Map<string, Hammett>(HAMMETT.map((h) => [plainGroup(h.group), h]));
 
+/**
+ * A group's formula written one way: Me, Et, Ph and CH2CH3 as CH3, C2H5 and C6H5, CO2 before what it is an ester or salt
+ * of as COO, subscripts as plain digits, and a charge typed at the end as the table has it (SO3- is SO3⁻).
+ */
+const spelled = (group: string) => group.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)).replace(/[−–-]$/, '⁻').replace(/\+$/, '⁺')
+  .replace(/[\s−–-]/g, '')
+  .replace(/(Me|Et|Ph)(\d?)/g, (_, g: string, n: string) => { const f = g === 'Me' ? 'CH3' : g === 'Et' ? 'C2H5' : 'C6H5'; return n ? `(${f})${n}` : f; })
+  .replace(/CH2CH3/g, 'C2H5').replace(/CO2(?=[CH⁻])/g, 'COO').toUpperCase();
+/** The same groups by that spelling (the first of two alike, SOCH3 before S-OMe, which only its hyphen tells apart: S_THEN_O). */
+const SPELLED_GROUPS = new Map<string, Hammett>();
+for (const h of HAMMETT) { const k = spelled(h.group); if (!SPELLED_GROUPS.has(k)) SPELLED_GROUPS.set(k, h); }
+
 /** σ of a group: position "para" (or "p", the default), "meta" ("m") or "para-" ("p-", σp⁻). Null when unknown, or not measured. */
 export function hammettSigma(group: string, position = 'para'): number | null {
+  const listed = groupOf(group), which = placeOf(position);
+  return listed && which ? listed[which] ?? null : null;
+}
+
+/** The table's entry for a group, however it is written. */
+function groupOf(group: string): Hammett | undefined {
   const chain = S_THEN_O.exec(group.trim().replace(/[−–]/g, '-'));
-  const hyphened = chain && /^[\s-]*(?:ME|CH3|CH₃)$/i.test(chain[1]) ? S_OME : undefined;
   // (the table has no other group of this kind: S-OPh is not SOPh, so it has no value rather than the sulfoxide's)
-  if (chain && !hyphened) return null;
+  if (chain) return /^[\s-]*(?:ME|CH3|CH₃)$/i.test(chain[1]) ? S_OME : undefined;
   const name = plainGroup(group);
   // (own names only: toString or constructor isn't a group)
-  const listed = hyphened ?? TABLE_GROUPS.get(Object.hasOwn(ALIASES, name) ? plainGroup(ALIASES[name]) : name);
-  if (!listed) return null;
-  const p = position.trim().toLowerCase().replace(/[−–]/g, '-');
-  if (p === 'm' || p === 'meta') return listed.sm;
-  if (p === 'p' || p === 'para') return listed.sp;
-  // (no σp⁻ measured is no value, as in HAMMETT, never σp in its place: they are far apart for a group that gives its
-  // lone pair, −0.12 and −0.83 for N(CH3)2)
-  if (p === 'p-' || p === 'para-' || p === 'p minus' || p === 'para minus') return listed.spMinus ?? null;
-  return null;
+  return TABLE_GROUPS.get(Object.hasOwn(ALIASES, name) ? plainGroup(ALIASES[name]) : name) ?? SPELLED_GROUPS.get(spelled(group));
 }
+
+/**
+ * Which constant a position asks for. One the survey has none of for a group is no value, as in HAMMETT, never another in
+ * its place: σp⁻ and σp are far apart for a group that gives its lone pair, −0.12 and −0.83 for N(CH3)2.
+ */
+function placeOf(position: string): 'sm' | 'sp' | 'spMinus' | null {
+  const p = position.trim().toLowerCase().replace(/[−–]/g, '-');
+  if (p === 'm' || p === 'meta') return 'sm';
+  if (p === 'p' || p === 'para') return 'sp';
+  return p === 'p-' || p === 'para-' || p === 'p minus' || p === 'para minus' ? 'spMinus' : null;
+}
+
+const PLACES = [['sm', 'σm'], ['sp', 'σp'], ['spMinus', 'σp⁻']] as const;
 
 export const CHEM_FUNCTIONS: Record<string, FnDef> = {
   // SIGMA(group, [position]): the Hammett σ of a substituent ("NO2", "OMe", "Cl"…)
@@ -72,8 +94,12 @@ export const CHEM_FUNCTIONS: Record<string, FnDef> = {
       if (isError(pos)) return pos;
       const v = hammettSigma(g, pos);
       if (v !== null) return v;
-      const sp = /^\s*p(?:ara)?\s*(?:[-−–]|minus)\s*$/i.test(pos) ? hammettSigma(g) : null;
-      if (sp !== null) return ERR.na(`No σp⁻ was measured for ${g} (Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165). Its σp is ${sp.toFixed(2).replace('-', '−')}: SIGMA("${g.replace(/"/g, '""')}","para")`);
+      const listed = groupOf(g), which = placeOf(pos);
+      if (listed && which) {
+        // (a group the survey has, without this constant: said, with those it has)
+        const has = PLACES.flatMap(([key, sign]) => { const x = listed[key]; return typeof x === 'number' ? [`${sign} ${x.toFixed(2).replace('-', '−')}`] : []; });
+        return ERR.na(`No ${PLACES.find((x) => x[0] === which)![1]} was measured for ${g} (Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165)${has.length ? `, only ${has.join(' and ')}` : ''}.`);
+      }
       return ERR.na(`No Hammett σ for ${g} (${pos}): try a group such as "NO2", "CN", "Cl", "OMe", "NMe2" or "CO2Me", and "para", "meta" or "para-"`);
     },
   },
