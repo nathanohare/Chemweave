@@ -995,12 +995,15 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     const find = itemFinder(items);
     // (each structure with its repeat brackets, and with the brackets or box drawn round it)
     const move = structureMover(doc), round = shapesRound(doc, items), beside = textBeside(doc, items, round);
+    // (text beside a box goes where the box goes, not to a place of its own as a loose thing of the scheme)
+    const withBox = new Set([...beside].flatMap(([ref, ids]) => (plan.shifts.has(ref) ? ids.map((id) => 'c' + id) : [])));
     for (const [ref, d] of plan.shifts) {
+      if (withBox.has(ref)) continue;
       if (Math.hypot(d.x, d.y) < 1e-9) continue;
       const it = find(ref);
       if (!it) continue;
       moveShapesRound(doc, round, it, d);
-      moveTextBeside(doc, beside, it, d, (ref) => plan.shifts.has(ref));
+      moveTextBeside(doc, beside, it, d, () => false);
       if (it.atoms.length) move(it.atoms, d, () => atomsShiftedBy(find, plan.shifts, d));
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
       else if (it.shape !== undefined) moveItemShape(doc, it.shape, d, atomsShiftedBy(find, plan.shifts, d));

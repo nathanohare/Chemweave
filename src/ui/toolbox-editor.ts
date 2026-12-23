@@ -193,6 +193,8 @@ export class ToolboxEditor {
    * box, and a button drawn again before the mouse comes up would lose its click.
    */
   private change(f: (s: ToolboxState) => ToolboxState, rename = false): void {
+    // (a drag under way holds a cell of the grid as it was: a change made with a key ends it)
+    this.endDrag?.();
     const before = this.hooks.get();
     const next = f(before);
     if (next === before) return;

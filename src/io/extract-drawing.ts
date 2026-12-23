@@ -6,6 +6,7 @@ import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
 import { withCompoundParts } from '../editor/compound-parts';
+import { arrowKind } from '../chem/reaction';
 import { orbitalIdSource, orbitalPartsOf } from '../chem/orbitals';
 import { hybridPartsOf, showLostCharges } from '../editor/hybrid-brackets';
 import { fragSpans, fragAtomsIn } from './kept-refs';
@@ -63,7 +64,15 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
     }
     for (const id of ids.arrows) {
       const r = doc.arrows.get(id);
-      if (r) { out.addArrow(structuredClone(r)); seen(id); }
+      if (!r) continue;
+      const copy = structuredClone(r);
+      // (a reagent arrow copied without its main arrow stays plain, not a reaction step of its own, as when that arrow is deleted)
+      if (r.reagentFor !== undefined && !ids.arrows.has(r.reagentFor)) {
+        delete copy.reagentFor;
+        if (arrowKind(r) === 'plain' && arrowKind(copy) !== 'plain') copy.kind = 'plain';
+      }
+      out.addArrow(copy);
+      seen(id);
     }
     // (in the drawing's order, not the order they were picked in: a paste numbers them in this
     // order, and an orbital's parts are told apart by their order, coordinators #796)

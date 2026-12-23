@@ -11,6 +11,7 @@ import { bracketRegions } from './polymer';
 import { moveItemShape, reactionSteps, ROLES, schemeItems, type Item } from './reaction';
 import type { Measure } from '../editor/arrange';
 import { captionSpecies } from './species';
+import { figureHeld } from '../editor/frames';
 
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
 const outlines = (s: Shape): boolean => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && !s.frame && !s.holder && !s.pin && !s.orb && !isDataFrame(s);
@@ -105,14 +106,17 @@ const BESIDE_BONDS = 0.75;
 /**
  * The text written beside the brackets or box round each structure (`round`, from shapesRound), by the structure's
  * ref: a ‡ or a charge at a corner, or a short name, which goes where its bracket goes. Not text a step reads as its
- * own (a reagent, a species), text tied to a structure, grouped text, or one taller than the box.
+ * own (a reagent, a species, a + sign between two), text tied to a structure, grouped text, text of a diagram or
+ * a locked figure, or text taller than the box.
  */
 export function textBeside(doc: Doc, items: readonly Item[], round: ReadonlyMap<string, readonly number[]>): Map<string, number[]> {
   const out = new Map<string, number[]>();
   if (!round.size) return out;
-  const texts = items.filter((it) => { const c = it.caption === undefined || it.plus ? undefined : doc.captions.get(it.caption); return !!c && !c.attach && c.grp === undefined && !it.results; });
+  const held = new Set(figureHeld(doc).locked.captions);
+  for (const s of doc.shapes.values()) if (s.frame && isDataFrame(s) && !s.smart) for (const id of s.frame.captions) held.add(id);
+  const texts = items.filter((it) => { const c = it.caption === undefined ? undefined : doc.captions.get(it.caption); return !!c && !c.attach && c.grp === undefined && !it.results && !held.has(c.id); });
   if (!texts.length) return out;
-  const read = new Set(reactionSteps(doc, [...items]).flatMap(({ roles }) => ROLES.flatMap((k) => roles[k])));
+  const read = new Set(reactionSteps(doc, [...items]).flatMap(({ roles }) => [...ROLES.flatMap((k) => roles[k]), ...(roles.plusses ?? [])]));
   const near = BESIDE_BONDS * doc.style.bondLength;
   const boxes = [...round].map(([ref, ids]) => ({ ref, box: boxOf(ids.flatMap((id) => { const s = doc.shapes.get(id)!; return turnedCorners(s, shapeMid(s), shapeTurn(s)); })) }));
   for (const it of texts) {

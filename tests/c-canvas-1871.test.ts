@@ -11,6 +11,8 @@ import { Renderer } from '../src/render/renderer';
 import { emptyTable } from '../src/table';
 import { makePin } from '../src/chem/pins';
 import { extractDrawing, insertDrawing } from '../src/io/clipboard';
+import { readCdxml } from '../src/io/cdxml';
+import { writeCdxml } from '../src/io/cdxml-write';
 import { arrowKind, plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { drawnObjects } from '../src/cli/compare';
 import { arrowPoints, shapePorts, turnsIn } from '../src/objects';
@@ -18,6 +20,7 @@ import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
 import { makeSmart, cleanUpCycle, readSmart } from '../src/chem/smart-scheme';
 import { ToolboxEditor } from '../src/ui/toolbox-editor';
 import { defaultToolboxes, withGrid } from '../src/ui/toolboxes';
+import { askEquation } from '../src/ui/equation-dialog';
 import { ask } from '../src/ui/ask';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -151,6 +154,9 @@ describe('a structure in a frame swapped for another in one change', () => {
     doc.edit('Swap', () => {
       for (const id of old) doc.removeAtom(id);
       now = ethane(doc, 100, 104);
+      // (longer than the frame is wide)
+      let last = now[1];
+      for (const x of [121, 135, 149]) { const id = doc.addAtom(x, 104, 6).id; doc.addBond(last, id, 1); now.push(last = id); }
       ethane(doc, 400, 100);
     });
     const f = doc.shapes.get(frame)!.frame!;
@@ -158,6 +164,21 @@ describe('a structure in a frame swapped for another in one change', () => {
     expect(f.empty).toBeUndefined();
     doc.undo();
     expect([...doc.shapes.get(frame)!.frame!.atoms].sort()).toEqual([...old].sort());
+  });
+
+  it('holds the new one beside its other text, and when the old one was a salt with a typed ion', () => {
+    for (const ion of [false, true]) {
+      const doc = new Doc();
+      let old: number[] = [], frame = 0, text = 0, now: number[] = [];
+      doc.edit('Draw', () => {
+        old = ethane(doc, 100, 100);
+        text = doc.addCaption({ x: 100, y: 130, runs: [{ text: ion ? 'Cl-' : 'Example' }], justify: 'center' }).id;
+        frame = doc.addShape({ kind: 'rect', x1: 60, y1: 60, x2: 140, y2: 140, frame: { atoms: old, captions: [text], arrows: [], shapes: [], padX: 10, padY: 10, fit: true } }).id;
+      });
+      doc.edit('Swap', () => { for (const id of old) doc.removeAtom(id); if (ion) doc.removeCaption(text); now = ethane(doc, 100, 100); });
+      expect(doc.shapes.get(frame)!.frame).toMatchObject({ atoms: now, captions: ion ? [] : [text] });
+      expect(doc.shapes.get(frame)!.frame!.empty).toBeUndefined();
+    }
   });
 
   it('still empties the frame when nothing new is in it', () => {
@@ -185,6 +206,9 @@ describe('a reagent arrow pasted without the arrow of its step', () => {
     const copy = to.arrows.get([...alone.arrows][0])!;
     expect(copy.reagentFor).toBeUndefined();
     expect(arrowKind(copy)).toBe('plain');
+    // (by way of a ChemDraw file too, as a paste in another window comes)
+    const other = readCdxml(writeCdxml(extractDrawing(doc, { ...NONE(), arrows: new Set([reagent]) }), { name: 't.cdxml' })).doc;
+    expect([...other.arrows.values()].map(arrowKind)).toEqual(['plain']);
     // (with its main arrow it is that arrow's again, and has no kind of its own)
     const both = insertDrawing(to, extractDrawing(doc, { ...NONE(), arrows: new Set([main, reagent]) }), { x: 0, y: 200 });
     const own = [...both.arrows].map((id) => to.arrows.get(id)!).find((r) => r.reagentFor !== undefined)!;
@@ -246,7 +270,7 @@ describe('Clean Up Reaction with text beside brackets or a box', () => {
   }
 
   it('moves the ‡ of a transition state, a charge or a name with them', () => {
-    for (const kind of ['bracket', 'rect'] as const) for (const text of ['‡', '2+', 'TS-1']) {
+    for (const kind of ['bracket', 'rect'] as const) for (const text of ['‡', '+', '2+', 'TS-1']) {
       const [atom, shape, words] = scheme(kind, text);
       expect(Math.abs(atom)).toBeGreaterThan(1);
       expect(shape).toBeCloseTo(atom, 6);
@@ -259,15 +283,50 @@ describe('Clean Up Reaction with text beside brackets or a box', () => {
   });
 });
 
+describe('Arrange Scheme as a cycle', () => {
+  function boxed(locked: boolean) {
+    const doc = new Doc(), { ed } = makeEditor(doc);
+    let ids: number[] = [], text = 0;
+    doc.edit('Draw', () => {
+      ethane(doc, 7, 0);
+      doc.addArrow({ ...ARROW, tail: { x: 30, y: 0 }, head: { x: 90, y: 0 } });
+      ids = ethane(doc, 127, 0);
+      doc.addShape({ kind: 'rect', x1: 114, y1: -15, x2: 140, y2: 15 });
+      text = doc.addCaption({ x: 142, y: -10, runs: [{ text: '‡' }], justify: 'left' }).id;
+      if (locked) doc.addShape({ kind: 'rect', x1: 141, y1: -20, x2: 200, y2: 20, locked: true, frame: { atoms: [], captions: [text], arrows: [], shapes: [], padX: 5, padY: 5, fit: false }, energy: {} } as never);
+      doc.addArrow({ ...ARROW, tail: { x: 160, y: 0 }, head: { x: 220, y: 0 } });
+      ethane(doc, 250, 0);
+    });
+    const at = () => [doc.atoms.get(ids[0])!, doc.captions.get(text)!].map((p) => ({ x: p.x, y: p.y }));
+    const was = at();
+    expect(ed.arrangeScheme({ kind: 'cycle' })).toBe(true);
+    return at().map((p, i) => ({ x: p.x - was[i].x, y: p.y - was[i].y }));
+  }
+
+  it('takes the ‡ beside a box where the box goes', () => {
+    const [atom, text] = boxed(false);
+    expect(Math.hypot(atom.x, atom.y)).toBeGreaterThan(1);
+    expect(text.x).toBeCloseTo(atom.x, 6);
+    expect(text.y).toBeCloseTo(atom.y, 6);
+  });
+
+  it('leaves the text of a locked figure beside the box where it is', () => {
+    const [atom, text] = boxed(true);
+    expect(Math.hypot(atom.x, atom.y)).toBeGreaterThan(1);
+    expect(text).toEqual({ x: 0, y: 0 });
+  });
+});
+
 describe('Clean Up Cycle', () => {
   it('takes the box drawn round a structure along with it', () => {
     const doc = new Doc();
     const m = plainMeasure(doc);
-    let id = 0, box = 0, ids: number[][] = [];
+    let id = 0, box = 0, mark = 0, ids: number[][] = [];
     const at = [{ x: 0, y: -100 }, { x: 170, y: -20 }, { x: 70, y: 100 }, { x: -70, y: 100 }, { x: -110, y: 0 }];
     doc.edit('Draw', () => {
       ids = at.map((p) => ethane(doc, p.x, p.y));
       box = doc.addShape({ kind: 'rect', x1: 150, y1: -32, x2: 190, y2: -8 }).id;
+      mark = doc.addCaption({ x: 193, y: -30, runs: [{ text: '‡' }], justify: 'left' }).id;
       const s = NONE();
       for (const x of ids.flat()) s.atoms.add(x);
       at.forEach((p, i) => {
@@ -278,11 +337,12 @@ describe('Clean Up Cycle', () => {
     });
     expect(readSmart(doc, m, id)).toBeTruthy();
     const mid = () => { const a = doc.atoms.get(ids[1][0])!, s = doc.shapes.get(box)!; return { x: (s.x1 + s.x2) / 2 - a.x, y: (s.y1 + s.y2) / 2 - a.y }; };
-    const was = mid(), x0 = doc.atoms.get(ids[1][0])!.x;
+    const c0 = doc.captions.get(mark)!, was = mid(), x0 = doc.atoms.get(ids[1][0])!.x;
     let ok = false;
     doc.edit('Clean Up Cycle', () => { ok = cleanUpCycle(doc, m, id); });
     expect(ok).toBe(true);
     expect(Math.abs(doc.atoms.get(ids[1][0])!.x - x0)).toBeGreaterThan(1);
+    expect(doc.captions.get(mark)!.x - c0.x).toBeCloseTo(doc.atoms.get(ids[1][0])!.x - x0, 6);
     expect(mid().x).toBeCloseTo(was.x, 6);
     expect(mid().y).toBeCloseTo(was.y, 6);
   });
@@ -309,6 +369,35 @@ describe('Customize Toolboxes, Undo while a button is dragged', () => {
     expect(q('.tbe-ghost')).toBeNull();
     send(window, 'pointerup', 400);
     expect(JSON.stringify(st.grids!.custom)).toBe(before);
+  });
+});
+
+describe('Customize Toolboxes, a button moved with a key while another is dragged', () => {
+  it('ends the drag, so letting go takes no button out', () => {
+    let st = withGrid(defaultToolboxes(), 'custom', { cols: 2, rows: 2, cells: ['cmd:a', 'cmd:b', null, null] });
+    const ed = new ToolboxEditor({
+      get: () => st, set: (s) => { st = s; }, catalogue: () => [], describe: (key) => ({ key, label: key }),
+      title: () => 'Custom Toolbox', given: () => [], palette: () => null, flyGrid: () => ({ cols: 1, rows: 1, cells: [null] }), newPlace: () => ({ x: 0, y: 0 }),
+    } as never);
+    ed.open('custom');
+    const cell = document.querySelector<HTMLElement>('dialog.tbe .tbe-cell')!;
+    const send = (el: EventTarget, type: string, x: number) => el.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: x, button: 0, buttons: 1, bubbles: true, isPrimary: true, pointerId: 1 }));
+    send(cell, 'pointerdown', 5);
+    send(window, 'pointermove', 400);
+    cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true, cancelable: true }));
+    send(window, 'pointerup', 400);
+    expect(st.grids!.custom.cells).toEqual(['cmd:b', 'cmd:a', null, null]);
+  });
+});
+
+describe('Enter in the empty box of the equation window', () => {
+  it('keeps the window open', () => {
+    void askEquation({ tex: '', font: 'Arial', ok: 'Insert' });
+    const box = document.querySelector('textarea')!, sent = vi.fn();
+    box.form!.addEventListener('submit', sent);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(sent).not.toHaveBeenCalled();
+    expect(box.isConnected).toBe(true);
   });
 });
 
