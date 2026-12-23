@@ -320,7 +320,7 @@ Two tools turn a structure in 3-D as you drag it. Press on a structure (or on th
   - The structure stays live in 3-D: drag it again and it turns on from where it is. Once you change an atom or bond of it, the next turn builds the shape again from the drawing as it is then.
   - If no 3-D shape can be built (R groups, labels that can't be read), or none matches the drawing (the bold bonds and wedges contradict each other), the structure is turned flat instead and a message says why.
 
-**Format ▸ Rotate and Flip ▸ 3-D Rotation…** (and **Perspective** on a structure's right-click menu) turns the selected structures by angles you type: about X (left–right; positive tips the top toward you), then Y (up–down; positive brings the left side toward you), then Z (in the page, clockwise), as the real 3-D shape or as a flat sheet. **Flatten** makes turned structures ordinary flat drawings again: they keep how they look but forget their depth.
+**Format ▸ Rotate and Flip ▸ 3-D Rotation…** (and **Perspective** on a structure's right-click menu) turns the selected structures by angles you type: about X (left–right; positive tips the top toward you), then Y (up–down; positive brings the left side toward you), then Z (in the page, clockwise), as the real 3-D shape or as a flat sheet. **Flatten** makes turned structures ordinary flat drawings again: they keep how they look but forget their depth. A chair that would show another configuration without its depth, such as one rotated half round, keeps it and says so: rotate it back first, or choose Flatten again to flatten it anyway.
 
 A turned structure keeps its 3-D positions in the CDXML file (ChemDraw's `xyz`), as **Place on Page** in the [3-D model](#3-d-model) window does.
 
