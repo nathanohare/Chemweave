@@ -94,6 +94,8 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   const filled = HIGHER_VALENCE.has(head.z) || ((head.z === 7 || head.z === 8) && !!head.hCount);
   const beside = engine && (head.z === 7 || head.z === 8 || HALOGENS.has(head.z)) && lines.some((b) => wanted.get(b) !== null);
   if (!filled && head.z !== 9 && head.z !== 1 && !beside) return [];
+  // (N, O, Cl and Br, whose pair the engine gives itself to an aluminum with a − drawn, AlMe2−; an I it would fill with hydrogens)
+  const engineGives = beside && !filled && head.z !== 53;
   const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
   const room = (lowestValence(head.z) ?? 0) - used;
   if (room < 1) return [];
@@ -105,7 +107,7 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
   // (then the lighter metal keeps the bond, whichever line was drawn first)
   return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x) || metalZ(metal(x)) - metalZ(metal(y))).slice(room)
-    .filter((b) => filled || wanted.get(b) !== 0);
+    .filter((b) => !engineGives || wanted.get(b) !== 0);
 }
 
 /**

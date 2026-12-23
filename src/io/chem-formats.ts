@@ -25,8 +25,8 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
-import { C4W_NS, c4wBondLook, cmlLabel, MAX_CML_LABEL } from './cml';
-import { Doc, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
+import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL } from './cml';
+import { Doc, PARTIAL, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { ETA_LIGAND_VALENCE, elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSinglet, SYMBOLS, v2000LineMass } from '../chem/elements';
 import { hLabel, statedHLabel } from '../chem/hydrogen-count';
@@ -1588,6 +1588,9 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         if (a === undefined || c === undefined) continue;
         const o = order ?? '1';
         const f: FBond = { a, b: c, order: o === '2' || o === 'D' ? 2 : o === '3' || o === 'T' ? 3 : o === 'A' || o === '1.5' ? 1.5 : 1 };
+        // (a partial and a quadruple bond, as this program writes them, read as when a structure in a Word file is)
+        const cml = b && !mrv ? cmlBondOrder(b) : 1;
+        if (cml === PARTIAL || cml === 4) f.order = cml;
         if (mrv && queryType) { f.order = 1; f.query = true; }
         if (convention === 'cxn:coord') f.dative = true;
         const st = b ? kids(b, 'bondStereo')[0] : undefined;

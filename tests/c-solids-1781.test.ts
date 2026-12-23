@@ -110,6 +110,14 @@ describe('a label bridging two metals', () => {
     doc.edit('charge', () => { for (const a of doc.atoms.values()) if (a.label === 'AlMe2') doc.updateAtom(a.id, { charge: -1 }); });
     expect(formula(doc)).toBe('C4H12Al2Cl2 2−');
   });
+  // (the atoms drawn, no hydrogen more, and the charge drawn: two of Me2AlX, Elschenbroich, as above)
+  it.each([['F', 'C4H12Al2F2'], ['H', 'C4H14Al2'], ['I', 'C4H12Al2I2'], ['SPh', 'C16H22Al2S2'], ['SMe', 'C6H18Al2S2'], ['OH', 'C4H14Al2O2'], ['NH2', 'C4H16Al2N2'], ['PPh2', 'C28H32Al2P2'], ['OMe', 'C6H18Al2O2'], ['Br', 'C4H12Al2Br2']])('two %s on AlMe2 with the − charge drawn on one aluminum or both have no hydrogen more', (x, want) => {
+    for (const charged of [1, 2]) {
+      const doc = bridge(x, ['AlMe2', 'AlMe2'], x);
+      doc.edit('charge', () => { for (const a of [...doc.atoms.values()].filter((b) => b.label === 'AlMe2').slice(0, charged)) doc.updateAtom(a.id, { charge: -1 }); });
+      expect(formula(doc), String(charged)).toBe(want + (charged === 1 ? '−' : ' 2−'));
+    }
+  });
   it('gives the same structure whichever line was drawn first', () => {
     const smiles = (doc: Doc) => { const m = RDKit.get_mol(toMolfile(doc, doc.atoms.keys()).molblock); try { return m.get_smiles() as string; } finally { m.delete(); } };
     for (const x of ['F', 'H', 'Cl', 'OMe', 'SPh']) expect(smiles(bridge(x, ['Ti', 'Pd'])), x).toBe(smiles(bridge(x, ['Pd', 'Ti'])));

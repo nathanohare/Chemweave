@@ -212,6 +212,19 @@ describe('a Chem4Word CML file opened with File ▸ Open', () => {
     doc.edit('look', () => { doc.updateBond([...doc.bonds.keys()][0], { display }); });
     expect([...open(doc).bonds.values()].map((b) => b.display)).toEqual([display]);
   });
+  it.each([[0.5, 'solid'], [0.5, 'dash'], [4, 'solid'], [1.5, 'solid'], [3, 'solid']] as const)('keeps a bond of order %f drawn %s, and the structure', (order, display) => {
+    const doc = order === 4 ? chain([75, 75]) : chain([6, 6, 7]);
+    doc.edit('order', () => { doc.updateBond([...doc.bonds.keys()][0], { order, display }); });
+    const back = open(doc), first = [...back.bonds.values()][0];
+    expect([first.order, first.display]).toEqual([order, display]);
+    expect(smilesOf(back)).toBe(smilesOf(doc));
+  });
+  it('reads a partial bond of another program as dashed', () => {
+    const doc = chain([6, 7]);
+    doc.edit('order', () => { doc.updateBond([...doc.bonds.keys()][0], { order: 0.5 }); });
+    const text = writeCml(doc.contents(), 'g').replace(/ c4w:display="\w+"/g, '');
+    expect([...sceneToDoc(readScene('cml', text)!, ACS_1996, null, { fromFile: true }).doc.bonds.values()].map((b) => [b.order, b.display])).toEqual([[0.5, 'dash']]);
+  });
   it('keeps the mark of a group placed on a chair with no face given', () => {
     const doc = chain([6, 8]);
     doc.edit('face', () => { doc.updateBond([...doc.bonds.keys()][0], { faceGuessed: true }); });

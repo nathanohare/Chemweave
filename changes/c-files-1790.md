@@ -7,3 +7,4 @@ Fixed: Canvas: a counterion drawn inside a polymer's brackets has its formula an
 Fixed: Canvas: a curved arrow from ChemDraw has the same arrowhead as a straight one.
 Fixed: Canvas: opening a CML file that holds a Word document's structure keeps its bold, dashed, dative and other bond styles.
 Fixed: 3-D Model: a singlet carbene copied with Copy MOL is pasted as a singlet, not a triplet.
+Fixed: Canvas: opening a CML file saved here keeps a partial bond and a quadruple bond, which came back as single and triple.

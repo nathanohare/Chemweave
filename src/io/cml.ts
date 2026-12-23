@@ -454,17 +454,19 @@ function cmlOrder(b: Element): string {
 }
 /** The note for a Word file whose Chem4Word structures have quadruple bonds. */
 export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
+/** A CML bond's order as the number it is read as, for File ▸ Open of a CML file (cmlMolecule in chem-formats.ts): 0.5 for a partial bond, 4 for a quadruple one. */
+export const cmlBondOrder = (b: Element): number => orderValue(cmlOrder(b));
 const STEREO_OUT: Partial<Record<Bond['display'], string>> = { wedge: 'W', hashWedge: 'H', wavy: 'S', bold: 'Thick', hollowWedge: 'W', wavyWedge: 'S' };
 /**
  * What a CML bond says of its look beside its stereo mark, for File ▸ Open of a CML file (cmlMolecule
- * in chem-formats.ts), as readRoot reads it: Chem4Word's thick bond, the look written in c4w:display
+ * in chem-formats.ts), as readRoot reads it: Chem4Word's thick bond, a partial bond's dashes, the look written in c4w:display
  * while the stereo mark is still the one written beside it (a wedge, a wavy or a plain bond needs
  * none), and a group placed on a chair with no face given (Bond.faceGuessed).
  */
 export function c4wBondLook(b: Element, order: number): { display?: Bond['display']; faceGuessed?: true } {
   const stereo = stereoMark(all(b, 'bondStereo')[0], order);
   const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
-  const says = own && own !== 'solid' && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo ? own as Bond['display'] : stereo === 'Thick' ? 'bold' : undefined;
+  const says = own && own !== 'solid' && (DISPLAYS as readonly string[]).includes(own) && (STEREO_OUT[own as Bond['display']] ?? '') === stereo ? own as Bond['display'] : stereo === 'Thick' ? 'bold' : order === PARTIAL && !stereo && own !== 'solid' ? 'dash' : undefined;
   const guessed = !stereo && (b.getAttributeNS(C4W_NS, 'faceGuessed') ?? b.getAttribute('c4w:faceGuessed')) === 'true';
   return { ...(says ? { display: says } : {}), ...(guessed ? { faceGuessed: true } : {}) };
 }
