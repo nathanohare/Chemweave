@@ -10,7 +10,7 @@ import { atomWarnings } from '../src/chem/warnings';
 import { labelTip, labelTipBonds } from '../src/chem/label-tip';
 import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
 import { countElectrons } from '../src/chem/electrons';
-import { captionChemWarning, readSpecies, speciesFormula, speciesSmiles } from '../src/chem/species';
+import { captionChemWarning, loneIon, readSpecies, speciesFormula, speciesSmiles } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { writeCdxml } from '../src/io/cdxml-write';
 
@@ -167,6 +167,16 @@ describe('an ion on its own typed with an en dash, a space at its end or in brac
     for (const t of ['SO42–', 'SO42- ', 'SO4 2-']) expect(read(t), t).toEqual(good(S));
     expect(read('[Fe(CN)6]4-').warnings).toEqual([]);
     expect(read('Xyz–').warnings.join()).toMatch(/can't be read as chemistry/);
+    expect(loneIon('SO4––', 0)?.atoms).toHaveLength(5);
+  });
+  it('is said not to be read where it would have 92 hydrogens or 53 atoms, whichever dash is typed', () => {
+    // (textbook: nonahydridorhenate(VII) and the Zintl ions, Greenwood and Earnshaw)
+    for (const dash of ['-', '−', '–']) for (const t of ['ReH92', 'Bi53', 'Pb94', 'PtH42', 'Re2H82']) {
+      expect(read(t + dash).warnings.join(), t + dash).toMatch(/can't be read as chemistry/);
+      expect(readSpecies(t + dash), t + dash).toBeNull();
+    }
+    // (nor a salt of sulfate with a charge it doesn't have)
+    for (const t of ['Fe2(SO4)32-', 'Al2(SO4)32+']) expect(readSpecies(t), t).toBeNull();
   });
 });
 

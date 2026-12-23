@@ -3910,9 +3910,11 @@ function overOxidized(name: string, ext: number, charge: number): boolean {
  * hydrogens it doesn't write (typedIonShort).
  */
 export const unreadIon = (label: string, ext: number, charge: number): boolean => {
+  // (an en dash for the sign, ReH92–)
+  label = label.replace(/–/g, '−');
   if (/^B\d+H\d+2[-−]$/.test(label.trim()) && chargeDigitAt(label.trim()) !== undefined) return true;
   if (typedIonShort(label.trim(), ext)) return true;
-  const count = /^([A-Z][a-z]?)(H?)\d\d+[-−+]$/.exec(label.trim());
+  const count = /^([A-Z][a-z]?)(\d?H)?\d\d+[-−+]$/.exec(label.trim());
   if (count && elementNumber(count[1]) !== undefined && (!count[2] || isMetal(elementNumber(count[1])!)) && chargeDigitAt(label.trim()) === undefined) return true;
   const m = ext === 0 ? /^((?:F|Cl|Br|I)2)([-−+]?)$/.exec(label.trim()) : null;
   if (m) return !NICKNAMES[m[1]] && (!!charge || !!m[2]);

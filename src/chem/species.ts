@@ -296,7 +296,7 @@ function readFormula(body: string, written: number): Species | null {
   // (more than one charge only on a metal with its ligands in brackets, Fe(CN)6 3−: on the metal, as a label's is; not on a
   // salt that has none, Ca(OTf)2)
   const ion = Math.abs(written) > 1 ? written : 0;
-  if (ion && (leadingMetal(body) === null || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body))) return null;
+  if (ion && (leadingMetal(body) === null || !body.includes('(') || Math.abs(ion) > MAX_CHARGE || readSalt(body) || readMetalSalt(body))) return null;
   const label = body + (ion ? '' : written > 0 ? '+' : written < 0 ? '-' : '');
   let g = labelGraph(label, 0);
   if (!g || g.atoms.some((a) => a.dummy)) return null;
@@ -930,8 +930,8 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
  * named inorganic ion (ClO4 −, NO3 −, PF6 −): the rest are read from their text. Null for any other label.
  */
 export function loneIon(label: string, charge: number): MiniGraph | null {
-  // (an en dash for the sign, SO42–)
-  if (!charge) label = label.trim().replace(/–$/, '-');
+  // (an en dash for the sign, SO42– or SO4––)
+  if (!charge) label = label.trim().replace(/–/g, '-');
   const q = charge || labelCharge(label);
   if (!q || Math.abs(q) > 6 || (charge && labelCharge(label))) return null;
   const ion = readSpecies(charge ? label.trim() + (q > 0 ? '+' : '-').repeat(Math.abs(q)) : label, { fragments: true });
