@@ -4,14 +4,14 @@
 
 import { fitEnergyUnit } from '../energy-unit';
 import type { SeriesData } from '../sheet/chart';
-import { BoxCache, ChartBox, boxData, PX_PER_PT } from '../sheet/chart-box';
+import { BoxCache, ChartBox, boxData, sharedLook, type SharedLook, PX_PER_PT } from '../sheet/chart-box';
 import { drawChart, chartCanvas } from './chart-draw';
 
 /** The most numbers and labels kept of the large charts' series, so that a page of them is not worked out again each time it is drawn. */
 const KEPT_VALUES = 20_000_000;
 /** The numbers and labels held by a chart's series: labels that several of them share count once. */
 export const valuesIn = (d: SeriesData[]): number => d.reduce((n, s) => n + s.ys.length, 0) + [...new Set(d.map((s) => s.cats))].reduce((n, c) => n + c.length, 0);
-const data = new BoxCache<SeriesData[]>(boxData, valuesIn, KEPT_VALUES);
+const data = new BoxCache<SeriesData[]>(boxData, valuesIn, KEPT_VALUES, (b) => sharedLook(b) ?? b);
 
 /** The box's series. */
 export const chartBoxData = (b: ChartBox): SeriesData[] => data.get(b);
@@ -48,8 +48,22 @@ function canvasAvailable(): boolean {
  * chart itself is still saved with its data); only where there is no canvas at all is it a blank pixel.
  */
 export function chartBoxPng(b: ChartBox, w: number, h: number, scale = 3): string {
-  return chartPngOrNull(b, w, h, scale) ?? warningPng(Math.max(1, Math.round(w * PX_PER_PT)), Math.max(1, Math.round(h * PX_PER_PT))) ?? BLANK_PNG;
+  // (a chart its file shows in many places: one picture for all of the same size, and past MAX_PICTURES sizes one of those
+  // it has, since every place draws the chart itself and this only stands in for it)
+  const shared = sharedLook(b, 1), many = !!shared && shared.chart.places > 1, key = `${Math.round(w * 100)}x${Math.round(h * 100)}x${scale} ${fitEnergyUnit()}`;
+  const had = many && madeAlready(shared, key);
+  if (had) return had;
+  const url = chartPngOrNull(b, w, h, scale);
+  if (shared && url && (many || !shared.pictures.size)) noteMade(shared, key, url);
+  return url ?? warningPng(Math.max(1, Math.round(w * PX_PER_PT)), Math.max(1, Math.round(h * PX_PER_PT))) ?? BLANK_PNG;
 }
+
+/** The most pictures drawn of a chart shown in several places. */
+const MAX_PICTURES = 20;
+/** The picture drawn of such a chart at this size, or one of another size when it has its most. */
+const madeAlready = (shared: SharedLook, key: string): string | undefined =>
+  shared.pictures.get(key) ?? (shared.chart.pictures.length < MAX_PICTURES ? undefined : shared.pictures.values().next().value ?? shared.chart.pictures[0]);
+const noteMade = (shared: SharedLook, key: string, url: string): void => { shared.chart.pictures.push(url); shared.pictures.set(key, url); };
 
 /** chartBoxPng, or null where the chart could not be drawn (or there is no canvas). */
 function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | null {
@@ -72,26 +86,33 @@ function chartPngOrNull(b: ChartBox, w: number, h: number, scale = 3): string | 
 /**
  * The picture of a chart to write into a file for other programs: drawn from the chart's data now, at `w` × `h`
  * points, since the picture kept with the chart is only made again in its dialog and is old after the chart's data
- * or look was changed another way. Where nothing can be drawn (no canvas), `stored` is what there is.
+ * or look was changed another way. Where nothing can be drawn (no canvas), `stored` is what there is. `standIn`: it is
+ * only for programs that can't draw the chart, so one its file shows at a great many sizes needs no picture for each.
  */
-export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string): string {
+export function chartPictureNow(b: ChartBox, w: number, h: number, stored: string, standIn = false): string {
+  // (`energy`: the unit its fits' energies are in, a setting, so a picture drawn before it changed is not taken)
+  const energy = fitEnergyUnit();
+  const shared = standIn ? sharedLook(b) : undefined, size = `${Math.round(w * 100)}x${Math.round(h * 100)}x3 ${energy}`;
+  const made = shared && madeAlready(shared, size);
+  if (made) return made;
   // (boxes are never changed in place, so a picture drawn once at a size is kept: a painted page asks again at every repaint)
-  // (and by the unit its fits' energies are in, a setting)
-  const key = `${Math.round(w * 100)}x${Math.round(h * 100)} ${fitEnergyUnit()}`;
-  let per = drawn.get(b);
+  const key = `${Math.round(w * 100)}x${Math.round(h * 100)} ${energy}`;
+  const of = sharedLook(b) ?? b;
+  let per = drawn.get(of);
   const hit = per?.get(key);
   if (hit) return hit;
   const url = chartPngOrNull(b, w, h);
   // (a chart that can't be drawn keeps the picture stored with it, a better stand-in than a grey box; that is not
   // kept here, so the next ask tries drawing again, and each picture of the chart gets its own stored one)
   if (!url) return stored;
-  if (!per) drawn.set(b, per = new Map());
+  if (shared) noteMade(shared, size, url);
+  if (!per) drawn.set(of, per = new Map());
   if (per.size > 8) per.clear();
   per.set(key, url);
   return url;
 }
 
-const drawn = new WeakMap<ChartBox, Map<string, string>>();
+const drawn = new WeakMap<object, Map<string, string>>();
 
 /**
  * What chartPictureNow gives, as the fields of the picture it stands in for: the whole chart is drawn

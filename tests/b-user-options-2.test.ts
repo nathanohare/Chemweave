@@ -8,8 +8,10 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { analysisPrefs, parseAnalysisPrefs, setAnalysisPrefs } from '../src/chem/analysis-prefs';
 import { bookFromText, csvText } from '../src/io/sheet-files';
+import { chartPictureNow } from '../src/render/chart-box-paint';
 import { DEFAULT_SETTINGS, parseSettings } from '../src/settings';
 import { fitPoints, fitResults, R_GAS } from '../src/sheet/fit';
+import { newChartBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
 import { hrmsSentence } from '../src/si/blocks';
 import { molFacts } from '../src/si/chem';
@@ -96,6 +98,21 @@ describe('Molar energies', () => {
     p.units.energy = 'kJ/mol';
     setAnalysisPrefs(p);
     expect([u.fitEnergyUnit(), u.conformerEnergyUnit(), u.fromKcal(1, 'kJ/mol')]).toEqual(['kJ/mol', 'kJ/mol', 4.184]);
+  });
+
+  it('draws a chart in a document or on a slide again when the unit changes', () => {
+    const ctx = new Proxy({} as Record<string, unknown>, { get: (t, k) => (k === 'measureText' ? (x: string) => ({ width: 6 * x.length }) : k in t ? t[k as string] : () => undefined), set: (t, k, v) => { t[k as string] = v; return true; } });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as never);
+    let n = 0;
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => `data:image/png;base64,${n++}`);
+    try {
+      const box = newChartBox('column', 300, 200), first = chartPictureNow(box, 300, 200, '');
+      expect(chartPictureNow(box, 300, 200, '')).toBe(first);
+      const p = structuredClone(analysisPrefs());
+      p.units.energy = 'kcal/mol';
+      setAnalysisPrefs(p);
+      expect(chartPictureNow(box, 300, 200, '')).not.toBe(first);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it('is kept with the settings, and a unit that isn’t one is left out', () => {

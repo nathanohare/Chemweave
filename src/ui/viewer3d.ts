@@ -9,6 +9,7 @@
 // and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
 
 import { trimChars } from '../text/space-runs';
+import { writePicture } from '../io/clipboard';
 import { FloatBox } from './float-box';
 import { popupHost } from './popup-host';
 import { SYMBOLS } from '../chem/elements';
@@ -670,10 +671,8 @@ export class Viewer3d {
     // (the PNG goes in as a promise, so the clipboard is asked while the click still counts: Safari and
     // the macOS app insist on this)
     const png = new Promise<Blob>((resolve, reject) => off.toBlob((b) => (b ? resolve(b) : reject(new Error('no picture'))), 'image/png'));
-    png.catch(() => { /* told below, also when the clipboard is refused before the picture is made */ });
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-      this.flash('Copied the 3-D view as a picture.');
+      this.flash(await writePicture(png) ?? 'Copied the 3-D view as a picture.');
     } catch {
       this.flash('Could not copy the picture here. Take a screenshot instead.');
     }
