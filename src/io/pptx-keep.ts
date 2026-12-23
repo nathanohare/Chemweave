@@ -162,6 +162,13 @@ const RUN_XML: Parameters<typeof onlyFitting<RunKept>>[1] = {
   lat: { names: new Set(['latin']) }, ea: { names: new Set(['ea']) }, cs: { names: new Set(['cs']) }, sym: { names: new Set(['sym']) }, end: { names: new Set(['rtl', 'extLst']) },
 };
 
+const LEVELS = new Set(Array.from({ length: 9 }, (_, i) => `lvl${i + 1}pPr`));
+
+/** Whether a placeholder's text styles kept in our tag (its a:lstStyle's levels, as XML) can go back into a master or layout. */
+export function soundLevels(lst: unknown): boolean {
+  try { return fits(lst, { names: LEVELS }); } catch { return false; }
+}
+
 const XFRM = new Set(['xfrm']), BODY_PR = new Set(['bodyPr']);
 
 /** The run's looks as read, set on what it kept once the run's own values are final. */
@@ -217,9 +224,9 @@ const PPT_U: Record<string, string> = {
 const WORD_U = Object.fromEntries(Object.entries(PPT_U).filter(([w]) => w !== 'doubleAccounting').map(([w, p]) => [p, w]));
 
 /** A run's underline kind by Word's name, from PowerPoint's (undefined: a single line). */
-export const wordUnderline = (u: string): string | undefined => WORD_U[u];
+export const wordUnderline = (u: string): string | undefined => (Object.hasOwn(WORD_U, u) ? WORD_U[u] : undefined);
 /** PowerPoint's u for a run's underline kind. */
-export const pptUnderline = (kind: string | undefined): string => (kind && PPT_U[kind]) || 'sng';
+export const pptUnderline = (kind: string | undefined): string => kind && Object.hasOwn(PPT_U, kind) ? PPT_U[kind] : 'sng';
 
 // ---------------------------------------------------------------- paragraphs
 
@@ -399,6 +406,15 @@ export function keptBox(pbox: string | undefined): { x: number; y: number; w: nu
   return { x, y, w, h, tx: k.x, ty: k.y, wrap: k.wrap, boxH: k.boxH };
 }
 
+/** A text body's settings without the lengths of them that are no length ("wide", "NaN"), which PowerPoint calls damaged. */
+function soundBody(bp: Element): Element {
+  const bad = ['lIns', 'tIns', 'rIns', 'bIns', 'spcCol'].filter((a) => bp.hasAttribute(a) && !Number.isFinite(emuOf(bp.getAttribute(a))));
+  if (!bad.length) return bp;
+  const sound = bp.cloneNode(true) as Element;
+  for (const a of bad) sound.removeAttribute(a);
+  return sound;
+}
+
 /**
  * A PowerPoint text box's frame, to write back while the box isn't resized here (null without one).
  * A box in a group is kept in slide coordinates (`t`: the groups' scale and offset, in points),
@@ -420,7 +436,7 @@ export function keptFrame(sp: Element, c: Omit<Caption, 'id'>, t?: { sx: number;
   const rot = Math.round(Number(xf.getAttribute('rot') ?? 0)) || 0;
   const on = (a: string) => ['1', 'true'].includes(xf.getAttribute(a) ?? '');
   // (its bodyPr with a: too, so a box that grows with its text, a:spAutoFit, is still found to)
-  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(bp), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), t2: spacingSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
+  const k: FrameKept = { xf: xfrmXml(x, y, cx, cy, rot, on('flipH'), on('flipV')), bp: xmlAsA(soundBody(bp)), ...(c.ph ? { ph: c.ph } : {}), x: c.x, y: c.y, wrap: c.wrap ?? null, boxH: c.boxH ?? null, fit: c.fit ?? null, dir: c.dir ?? null, rot: c.rot ?? null, t: textSig(c), t2: spacingSig(c), cols: c.cols ?? null, colGap: c.colGap ?? null, ...(c.inBox ? { d: c.inBox.dy, in: inBoxSig(c.inBox) } : !c.ph && c.boxH !== undefined ? { d: inBoxDy(c, { l: 0, t: 0, r: 0, b: 0 }, undefined, 18) } : {}) };
   return JSON.stringify(k);
 }
 

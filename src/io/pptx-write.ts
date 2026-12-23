@@ -971,7 +971,7 @@ class Writer {
   private hlink: LinkXml = (link) => {
     const from = this.curPath;
     if (!from) return '';
-    const jump = ({ '#first': 'firstslide', '#last': 'lastslide', '#next': 'nextslide', '#prev': 'previousslide', '#return': 'lastslideviewed', '#end': 'endshow' } as Record<string, string>)[link];
+    const jumps: Record<string, string> = { '#first': 'firstslide', '#last': 'lastslide', '#next': 'nextslide', '#prev': 'previousslide', '#return': 'lastslideviewed', '#end': 'endshow' }, jump = Object.hasOwn(jumps, link) ? jumps[link] : undefined;
     if (jump) return `<a:hlinkClick r:id="" action="ppaction://hlinkshowjump?jump=${jump}"/>`;
     const id = slideOfLink(link);
     if (id !== null) {
@@ -1303,7 +1303,12 @@ class Writer {
     // (an SVG picture fill goes with a PNG of it for PowerPoint, made here before the shapes are written)
     for (const sh of doc.shapes.values()) {
       const src = sh.picFill?.src;
-      if (src && !this.uprightFills.has(src) && srcTurn(src) > 1) this.uprightFills.set(src, await uprightPicture(fromDataUrl(src), this.opts.svgToPng));
+      if (src && !this.uprightFills.has(src) && srcTurn(src) > 1) {
+        // (one that can't be read is left with its look's own fill, said so; one that can't be drawn upright goes in as it is)
+        let pic: ReturnType<typeof fromDataUrl> | null = null;
+        try { pic = fromDataUrl(src); } catch { this.pictureLost(); }
+        if (pic) try { this.uprightFills.set(src, await uprightPicture(pic, this.opts.svgToPng)); } catch { /* as it is */ }
+      }
       if (!src || this.svgFills.has(src) || !/^data:image\/svg\+xml[;,]/.test(src)) continue;
       try {
         const px = sh.picFill!.px ?? { w: Math.abs(sh.x2 - sh.x1), h: Math.abs(sh.y2 - sh.y1) };

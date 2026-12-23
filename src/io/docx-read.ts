@@ -4287,7 +4287,7 @@ class DocxReader {
     const svg = blip ? Array.from(blip.getElementsByTagNameNS('*', 'svgBlip'))[0] : undefined;
     let target = this.relTarget(rAttr(svg, 'embed')) ?? this.relTarget(rAttr(blip, 'embed'));
     // Picture Format: Word's effects, and the original when sharpening or Remove Background is worked into the blip
-    const got = readPictureFx(blip, kid(pic, 'spPr'));
+    const got = readPictureFx(blip, kid(pic, 'spPr'), (c) => this.colourOf(c));
     if (got.dropped) this.warn('pictureFx');
     if (got.reshaped) this.warn('pictureShape');
     // (without the original, the layer's effects stay worked in and are not done again)
@@ -4364,7 +4364,7 @@ class DocxReader {
     const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = { l: f('l'), t: f('t'), r: f('r'), b: f('b') };
     const cropped = cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) && (crop.l || crop.t || crop.r || crop.b);
-    const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null).fx;
+    const got = readPictureFx(kid(pic, 'blipFill', 'blip'), null, (c) => this.colourOf(c)).fx;
     const fx = got ? tidyFx({ ...(got.bright ? { bright: got.bright } : {}), ...(got.contrast ? { contrast: got.contrast } : {}), ...(got.recolor ? { recolor: got.recolor } : {}), ...(got.alpha ? { alpha: got.alpha } : {}), ...(got.clear ? { clear: got.clear } : {}) }) : undefined;
     if (!cropped && !fx) return null;
     return { ...(cropped ? { crop } : {}), ...(fx ? { fx } : {}), w: m.w, h: m.h };
