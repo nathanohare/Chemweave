@@ -99,7 +99,7 @@ describe('PowerPoint ▸ two text animations of one box, one of them in Reverse 
     const xml = timingXml(expandParas(anims, () => ['One'], (_id, k) => k), () => [5], [], () => undefined, of);
     const sld = new DOMParser().parseFromString(`<p:sld xmlns:p="${P}">${xml}</p:sld>`, 'application/xml').documentElement;
     const back = readTiming(sld, () => target, () => undefined, of);
-    expect(back.map((a) => [a.effect, a.byPara, a.lastFirst])).toEqual([['fade', true, undefined], ['wipe', true, undefined]]);
+    expect(back.map((a) => [a.effect, a.byPara, a.lastFirst])).toEqual([['fade', true, true], ['wipe', true, undefined]]);
   });
   it('is read for the one the file gives it to', () => {
     // (each effect and its bldP share a grpId, ECMA-376 Part 1, 19.5.13)

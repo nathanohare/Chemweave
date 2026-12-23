@@ -11,6 +11,7 @@ import { recolorMarkup } from '../print-color';
 import { forgetPictures, picturesForPrint } from './print-pictures';
 import type { PageSetup, PaperName } from '../sheet/page-setup';
 import { DEFAULT_MARGINS, SHEET_PAPERS, paperFromFile } from '../sheet/page-setup';
+import { inchesRead, inchesShown, inchesStep, inchesText, lengthUnit } from './length-unit';
 
 /** The pages a mode makes for the choices (at their own size), and what goes with them. */
 export interface PrintJob {
@@ -495,12 +496,12 @@ export class PrintScreen {
     } else {
       els.push(this.select('Paper', o.paper, [['setup', 'As Set Up'], ...Object.entries(PAPERS).map(([k, p]): [string, string] => [k, p.name])], (v) => this.change({ paper: v as PrintOptions['paper'] })));
       els.push(this.select('Orientation', o.orientation, [['auto', 'Automatic'], ['portrait', 'Portrait Orientation'], ['landscape', 'Landscape Orientation']], (v) => this.change({ orientation: v as PrintOptions['orientation'] }), 'Automatic turns the paper when the pages fit it better on their side.'));
-      els.push(this.select('Margins', o.margins, [['none', 'No Margins'], ['narrow', 'Narrow Margins (0.25 in)'], ['normal', 'Normal Margins (0.5 in)'], ['wide', 'Wide Margins (1 in)'], ['custom', 'Custom Margins']], (v) => this.change({ margins: v as PrintOptions['margins'] }, true), mode === 'drawing' ? undefined : 'Space around the pages, in addition to their own margins.'));
+      els.push(this.select('Margins', o.margins, [['none', 'No Margins'], ['narrow', `Narrow Margins (${inchesText(0.25)})`], ['normal', `Normal Margins (${inchesText(0.5)})`], ['wide', `Wide Margins (${inchesText(1)})`], ['custom', 'Custom Margins']], (v) => this.change({ margins: v as PrintOptions['margins'] }, true), mode === 'drawing' ? undefined : 'Space around the pages, in addition to their own margins.'));
       if (o.margins === 'custom') {
         const grid = document.createElement('div');
         grid.className = 'ps-margins';
         for (const edge of ['top', 'bottom', 'left', 'right'] as const) {
-          grid.append(this.numberField(`${edge[0].toUpperCase() + edge.slice(1)} (in)`, o.marginIn[edge], { min: 0, max: 5, step: 0.05 }, (v) => this.change({ marginIn: { ...this.o.marginIn, [edge]: v } })));
+          grid.append(this.numberField(`${edge[0].toUpperCase() + edge.slice(1)} (${lengthUnit()})`, Number(inchesShown(o.marginIn[edge])), { min: 0, max: Number(inchesShown(5)), step: lengthUnit() === 'in' ? 0.05 : 0.1 }, (v) => this.change({ marginIn: { ...this.o.marginIn, [edge]: inchesRead(String(v), this.o.marginIn[edge]) ?? this.o.marginIn[edge] } })));
         }
         els.push(grid);
       }
@@ -673,7 +674,7 @@ export class PrintScreen {
       const at = edge === 'top' ? m.top : edge === 'bottom' ? h - m.bottom : edge === 'left' ? m.left : w - m.right;
       if (across) line.style.top = `${px(at)}px`;
       else line.style.left = `${px(at)}px`;
-      line.title = `${edge[0].toUpperCase() + edge.slice(1)} margin: ${+(m[edge] / 72).toFixed(2)} in (drag to change)`;
+      line.title = `${edge[0].toUpperCase() + edge.slice(1)} margin: ${inchesText(m[edge] / 72)} (drag to change)`;
       line.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         this.stage.setPointerCapture(e.pointerId);
@@ -689,7 +690,7 @@ export class PrintScreen {
     if (!d) return;
     const along = d.edge === 'top' || d.edge === 'bottom' ? e.clientY : e.clientX;
     const moved = (along - d.start) / (96 * d.k) * (d.edge === 'bottom' || d.edge === 'right' ? -1 : 1);
-    const v = Math.round(Math.min(5, Math.max(0, d.was + moved)) * 20) / 20;
+    const v = inchesStep(Math.min(5, Math.max(0, d.was + moved)));
     // (a sheet's margins are its page setup: the line follows the pointer, and letting go sets it in one step)
     if (this.src.sheet) {
       d.now = v;

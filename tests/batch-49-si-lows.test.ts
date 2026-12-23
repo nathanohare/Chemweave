@@ -19,7 +19,7 @@ vi.mock('../src/text/spelling', async (orig) => {
 beforeAll(() => {
   const g = globalThis as unknown as Record<string, unknown>;
   g.CSS = { highlights: new Map() };
-  g.Highlight = class { constructor(..._r: Range[]) {} };
+  g.Highlight = class extends Set<Range> {};
 });
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
