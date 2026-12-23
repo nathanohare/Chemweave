@@ -333,7 +333,7 @@ export function dataPart(text: string): string {
   text = plainHeading(plainMinus(plainDelta(text)));
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   // (first a temperature given in both units, "δ 298 [25 °C]: 171.4", blanked while its bracket still says it is one)
-  text = text.replace(/(^|[^\w.])([-−]?\d{1,3})(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
+  text = text.replace(/(^|[^\w.])([-−]?\d{1,3}(?:\.\d{1,2})?)(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   // (but an optical rotation's [α] or [a]D stays, never a footnote's [a], so that its number ends the list: withoutOtherData)
   text = text.replace(/\[[^\]]*\]/g, (g, at: number) => (g === '[α]' || (g === '[a]' && /^\s?[_^]?\s?(?:\d\d\s?)?D/.test(text.slice(at + 3, at + 12))) ? g : ' '));
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
@@ -441,9 +441,10 @@ function shiftsIn(text: string, from: number, to: number, ratios = false): numbe
 /** Whether what follows a δ in its bracket is one shift alone, "170.5", "170.5 ppm", or with a peak's details after it,
  *  "170.5 (s)", "7.26 (s, 1H)", "128 (2C)" (PEAK_DETAILS_START); never with a reference's or a solvent's bracket after it,
  *  "77.16 (CDCl3 as reference)", "77.16 (ref. CDCl3)" (rule-6 review of batch 1446). */
-function oneShift(inside: string): boolean {
+function oneShift(inside: string, after: string): boolean {
   const first = /\d+(?:\.\d+)?/.exec(inside);
-  if (first && temperatureTwice(inside, first.index, first.index + first[0].length, true)) return false;
+  // (one with decimals and no shifts after the bracket, "(δ 25.6 (299 K))", is the shift)
+  if (first && temperatureTwice(inside, first.index, first.index + first[0].length, true)) return first[0].includes('.') && !/\d/.test(after);
   const m = /^[\s:]*[-−]?\d{1,5}(?:[.,]\d{1,6})?\s*(?:ppm\s*)?(?:\(([^()]{0,80})\)\s*)?$/.exec(inside);
   if (!m) return false;
   const details = m[1];
@@ -471,7 +472,7 @@ function withoutDeltaBrackets(text: string): string {
     // (a ratio's numbers count toward the two only beside a shift, "(δ, CDCl3/CD3OD 9:1, 170.5)"; alone, "(δ, ppm,
     // CDCl3/CD3OD 9:1, 25 °C)", the bracket is the header's)
     const shifts = shiftsIn(text, d + 1, close);
-    const inside = text.slice(d + 1, close), one = oneShift(inside);
+    const inside = text.slice(d + 1, close), one = oneShift(inside, text.slice(close + 1, close + 400));
     // (never a literature comparison's one shift, "cf. lit. (δ 171.36 (s))"; a decimal comma before a peak's details,
     // "(δ 171,36 (s))", is read as the point it is, never as two shifts)
     if (one && withoutLiteratureBrackets(text.slice(0, close + 1))[at] === '(') {
