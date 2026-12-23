@@ -80,29 +80,35 @@ export function withoutFrequencies(text: string, found?: (mhz: number) => void):
 }
 
 /** The two or three numbers of a solvent ratio written with decimals, "9.5/0.5", "95.0:5.0", "9.5:0.5:0.1"; read by withoutDecimalRatios. */
-const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?::(\d{1,3}(?:\.\d{1,2})?))?(?![\d.]|\s{0,3}\((?!v\/v)|\s{0,3}ppm)/g;
+const DECIMAL_RATIO = /(\d{1,3}(?:\.\d{1,2})?)\s{0,2}[/:]\s{0,2}(\d{1,3}(?:\.\d{1,2})?)(?:[/:](\d{1,3}(?:\.\d{1,2})?))?(?![\d.]|\s{0,3}\((?!v\/v)|\s{0,3}ppm)/g;
 /** A mixture at the end of a text, "CDCl3/CD3OD ", "CDCl3–CD3OD (", and at the start of one, " CDCl3/CD3OD": [1] the mixture. (A hyphen
  *  joins no two solvents: it is in a name, "DMSO-d6", or a label, "C-3".) */
 const MIXTURE_BEFORE = /(?:^|[\s,;(])([A-Za-z([][\w₀-₉()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w₀-₉()[\]-]{1,24}?(?:\s{0,3}[/:+]\s{0,3}[A-Za-z([][\w₀-₉()[\]-]{1,24}?)?)[\s,(=]{0,4}$/;
 const MIXTURE_AFTER = /^\s{0,3}(?:v\/v\s{1,3})?(?:(?:in|of)\s{1,3})?([A-Za-z([][\w₀-₉()[\]-]{1,24}\s{0,3}(?:[/:+‒–—]|and)\s{0,3}[A-Za-z([][\w₀-₉()[\]-]{1,24})/;
 /** The text with the decimal ratios of its solvents, "CDCl3/CD3OD 9.5/0.5", blanked, its length kept: their numbers are no shifts. Only
- *  a pair that makes a whole number of parts, up to 100, or three with colons, beside a mixture with an NMR solvent in it. One reader for Check NMR Data and the SI Project checks. */
+ *  a pair that makes a whole number of parts, up to 100, or three, beside a mixture with an NMR solvent in it. One reader for Check NMR Data and the SI Project checks. */
 export function withoutDecimalRatios(text: string): string {
-  return text.replace(DECIMAL_RATIO, (w: string, a: string, b: string, c: string | undefined, at: number) => {
-    const sum = Number(a) + Number(b) + Number(c ?? 0);
-    // (three parts need no whole sum, "9.5:0.5:0.1"; the third has no space before it: "9.5:0.5: 77.0" is a ratio and a shift)
-    if (!/\./.test(w) || sum > 100.005 || (c === undefined ? Math.abs(sum - Math.round(sum)) > 0.005 : w.includes('/')) || /[\w.]/.test(text[at - 1] ?? '')) return w;
+  return text.replace(DECIMAL_RATIO, (all: string, a: string, b: string, c: string | undefined, at: number) => {
+    const pair = Number(a) + Number(b), sum = pair + Number(c ?? 0);
+    const near = (x: number, y: number): boolean => Math.abs(x - y) <= 0.005;
+    // (a third number larger than a pair that makes whole parts by itself, "9.5:0.5:77.0", is the first shift, unless the three make 100)
+    const shift = c !== undefined && near(pair, Math.round(pair)) && Number(c) > pair && !near(sum, 100);
+    const w = shift ? all.slice(0, all.length - c!.length - 1) : all;
+    // (three parts need no whole sum, "9.5:0.5:0.1"; the third has no space before it: "9.5:0.5: 77.0" is a ratio and a shift. With
+    // slashes, "9.5/0.5/0.1", the first two or all three make 1, 10 or 100, as slashes stand between shifts too)
+    const parts = c === undefined || shift ? near(pair, Math.round(pair)) : !all.includes('/') || [1, 10, 100].some((n) => near(pair, n) || near(sum, n));
+    if (!/\./.test(w) || (shift ? pair : sum) > 100.005 || !parts || /[\w.]/.test(text[at - 1] ?? '')) return all;
     const before = text.slice(Math.max(0, at - 60), at), after = text.slice(at + w.length, at + w.length + 60);
     const mixture = MIXTURE_BEFORE.exec(before)?.[1] ?? MIXTURE_AFTER.exec(after)?.[1];
-    return mixture && findSolvent(subscriptsPlain(mixture)) ? ' '.repeat(w.length) : w;
+    return mixture && findSolvent(subscriptsPlain(mixture)) ? ' '.repeat(w.length) + (shift ? ` ${c}` : '') : all;
   });
 }
 const subscriptsPlain = (t: string): string => t.replace(/[₀-₉]/g, (c) => String(c.charCodeAt(0) - 0x2080));
 
 /** The numbers of a ratio of isomers with its name before it, "dr 3:1", "d.r. = 95:5", "E/Z = 9:1", "er 98.5:1.5". */
-const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|ratio(?:\s{1,3}of\s[a-z]{1,16})?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
-/** The two whole numbers of a solvent ratio with a colon and the mixture after it, "9:1 CDCl3/CD3OD". */
-const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])(\d{1,2}:\d{1,2})(?=\s{1,3}[A-Za-z([])/g;
+const ISOMER_RATIO = /((?:^|[^A-Za-z./])(?:[der]\.?r\.?|[EZ]\/[EZ]|ratio(?:\s{1,3}of(?:\s[a-z]{1,16})?)?)\s{0,3}(?:[=:≈~>]|ca\.)?\s{0,3}[>~]?\s{0,2})(\d{1,3}(?:\.\d{1,2})?(?:\s{0,2}:\s{0,2}\d{1,3}(?:\.\d{1,2})?){1,3}|\d{1,2}\/\d{1,2})(?!\d|\.\d|\/)/g;
+/** The two whole numbers of a solvent ratio with a colon and the mixture after it, "9:1 CDCl3/CD3OD", "100:1 CDCl3/CD3OD". */
+const RATIO_BEFORE_MIXTURE = /(^|[^\w.:/])((?:100|\d{1,2}):(?:100|\d{1,2}))(?=\s{1,3}[A-Za-z([])/g;
 /** The text with its ratios, of isomers ("dr 3:1") and of a solvent mixture named after them ("9:1 CDCl3/CD3OD"), blanked, its length
  *  kept: their numbers are no shifts. One reader for Check NMR Data and the SI Project checks. */
 export function withoutRatios(text: string): string {
@@ -514,9 +520,9 @@ export function preambleParts(text: string): string[] {
 export const NAMES_COMPOUND = /(?:^|[^A-Za-z])(?:compound|cmpd|product|entry|sample|isomer|no\.?)\s{1,3}$/i;
 /** A unit after a number that makes it no shift: a temperature, concentration, amount, time, percentage, pressure,
  *  count of scans, length or coupling ("25 °C", "25 ºC", "25 ℃", "25 C", "25 deg C", "0.1 M", "2 mmol", "1 atm", "5 wt%",
- *  "16 scans", "5 mm", "8 Hz"), or a count of signals ("4 signals", "2 peaks"; outside review of PR #1290); a bare C,
+ *  "16 scans", "2 drops", "5 mm", "8 Hz"), or a count of signals ("4 signals", "2 peaks"; outside review of PR #1290); a bare C,
  *  "25 C", is bareCelsius. */
-const UNIT_AFTER = /^(?:\s{0,3}-?\s{0,3}(?:[°º˚℃]|deg(?:rees?)?\s{0,3}C(?![A-Za-z])|K(?![A-Za-z])|m?M(?![A-Za-z])|m?mol(?![A-Za-z])|m?g(?![A-Za-z])|m?L(?![A-Za-z])|µL|mm(?![A-Za-z])|atm(?![A-Za-z])|wt\s{0,3}%|%|h(?![A-Za-z])|min(?![A-Za-z])|scans?(?![A-Za-z])|(?:signals?|peaks?|lines?|resonances?|carbons?)(?![A-Za-z])|equiv|[Hh][Zz]))/;
+const UNIT_AFTER = /^(?:\s{0,3}-?\s{0,3}(?:[°º˚℃]|deg(?:rees?)?\s{0,3}C(?![A-Za-z])|K(?![A-Za-z])|m?M(?![A-Za-z])|m?mol(?![A-Za-z])|m?g(?![A-Za-z])|m?L(?![A-Za-z])|µL|mm(?![A-Za-z])|atm(?![A-Za-z])|wt\s{0,3}%|%|h(?![A-Za-z])|min(?![A-Za-z])|scans?(?![A-Za-z])|drops?(?![A-Za-z])|(?:signals?|peaks?|lines?|resonances?|carbons?)(?![A-Za-z])|equiv|[Hh][Zz]))/;
 /** A bare C after a number, "25 C" (after a space, before no letter, digit, brace, "=", "≡", "(" or "-", nor any other dash
  *  with a letter or digit after it: "13C", "170 C=O", "128 C-2" and "159.8 C–O" are none; but the C of a range of
  *  temperatures, "25 C–30 C", is one). */
@@ -804,6 +810,8 @@ function scan(text: string): Scanned {
   if (out) return out;
   out = scanOnce(text);
   if (scanned.size >= 64) scanned.delete(scanned.keys().next().value!);
+  // (of texts with very many brackets never closed, only the last: each scan keeps the place of every one)
+  if (out.unclosed.size > 1000) for (const [t, s] of scanned) if (s.unclosed.size > 1000) scanned.delete(t);
   scanned.set(text, out);
   return out;
 }
@@ -895,7 +903,8 @@ export function reportHeaders(text: string): ReportHeader[] {
         const c = afterComma(text, index + before.length, freq);
         if (c.whole) { before = before.slice(0, before.length - c.lead.length - 1); freq = c.value; }
       }
-      out.push({ index, length: m[0].length, before, freq, after: m[3], late });
+      const list = late ? -1 : listInHeader(m[3], text.slice(index + m[0].length));
+      out.push(list < 0 ? { index, length: m[0].length, before, freq, after: m[3], late } : { index, length: m[0].length - 1 - m[3].length + list, before, freq, after: m[3].slice(0, list), late });
     }
     HEADER_ALL.lastIndex = no ? index + 1 : index + m[0].length;
   }
@@ -908,6 +917,15 @@ export function reportHeaders(text: string): ReportHeader[] {
   }
   lastHeaders = { text, out };
   return out;
+}
+
+/** Where the peak list starts in a header that holds it, "(101 MHz, CDCl3, δ 170.5 (C=O), 128.4)", from `after` its frequency: the place of its
+ *  δ; -1 for none. Only where no shift follows the bracket (`rest`), and never a reference's or the solvent's own, "(101 MHz, CDCl3, δ 77.16 as reference)". */
+function listInHeader(after: string, rest: string): number {
+  const m = /[,;]\s{0,3}(?:δ|𝛿)\s{0,3}[HC]?\s{0,3}[-−]?\d{1,3}(?:\.\d|\s{0,3}[,;(])/u.exec(after);
+  if (!m || /[δ𝛿]|\d\.\d|\d\s{0,3}\(/u.test(rest)) return -1;
+  const at = m.index + m[0].search(/[δ𝛿]/u), list = after.slice(at);
+  return holdsReferenceWord(list) || findSolvent(list) || /\b(?:residual|solvent)\b/i.test(list) ? -1 : at;
 }
 
 /** The header of a report, "(400 MHz, CDCl3)": the first bracket with a frequency that no shift stands before

@@ -10,6 +10,7 @@ import { J_ASSIGNED, J_READ, J_VALUE, withoutUncertainties } from './j-label';
 import { reportSolvent, sampleOf } from './known-peaks';
 import { preferredSolvent } from './solvents';
 import { ATOM_LABEL, NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutDecimalRatios, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, carbonCountAt, withoutListLabels, withoutRatios } from './frequency';
+import { withoutShiftLabels } from './shift-labels';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)", "170 (C=O)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -306,7 +307,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // (the δ of the heading, not one written again after a comma before a later shift of the same
   // list: "δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)")
   // (but a δ after the header's comma, "(101 MHz, CDCl3), δ 171, 60", is the heading: outside review of PR #1290)
-  if (delta >= 0 && (!/,\s*$/.test(body.slice(0, delta)) || /^[\s,]*$/.test(body.slice(0, delta)))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
+  if (delta >= 0 && (!/,\s*$/.test(body.slice(0, delta)) || /^[\s,]*$/.test(body.slice(0, delta)))) body = withoutShiftLabels(body.slice(delta + 1), true);
   // (and with a space before the H or C, "δ H7 (s, 1H)", where a proton's or carbon's details show that the number is the shift)
   body = body.replace(/^\s{1,3}[HC](?=(?:[-−]?\d{1,3}(?:\.\d{1,3})?|\d{1,3}\.\d{1,3}\s{0,3}[-‒–—−]\s{0,3}\d{1,3}(?:\.\d{1,3})?)\s{0,3}\(\s{0,3}(?:\d{1,3}\s{0,3}[HC]|(?:br\s{0,3})?[sdtqm]{1,4})\b)/, '');
   // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
@@ -316,12 +317,10 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
   body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   body = withoutListLabels(body).replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
-  // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them)
-  // (the first of several labels of one shift, its C taken off above, "δC1, C2: 128.4")
-  if (nuc === '13C' && delta >= 0) body = body.replace(/^(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}(?=C-?\d{1,2}[a-z'′]{0,2}\s{0,3}[:=])/, '');
-  body = withoutListLabels(body).replace(/([,;]\s{0,3})[CH]-?\d{1,2}[a-z'′]{0,2}\s{0,3}[:=]\s{0,3}(?=\d)/g, '$1');
+  // (labels before the shifts of a list, "C 1 171, C 2 60", "C2: 128.4", as the SI Project reads past them: withoutShiftLabels)
+  body = withoutShiftLabels(body, false);
   // (two signals of one carbon in rotamers, "δC 170/169")
-  if (nuc === '13C' && delta >= 0) body = (/^\d{2,3}\/\d/.test(body) ? body.replace(/(^|[,;]\s{0,3})(\d{2,3})\/(\d{2,3})(?=\s{0,3}(?:ppm|[,;(]|$))/g, (w: string, pre: string, a: string, b: string) => (Number(a) + Number(b) === 100 ? w : `${pre}${a}, ${b}`)) : body).replace(/^(\d{2,3}, \d{2,3})\s{0,3}ppm/, '$1');
+  if (nuc === '13C' && delta >= 0) body = (/^\d{2,3}\/\d/.test(body) ? body.replace(/(^|[,;]\s{0,3})(\d{2,3})\/(\d{2,3})(?=\s{0,3}(?:ppm|[,;(]|$))/g, '$1$2, $3') : body).replace(/^(\d{2,3}, \d{2,3})\s{0,3}ppm/, '$1');
   const closes = bracketCloses(body);
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*(\\()`, 'g');
@@ -355,6 +354,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // or the first shift), one with a full stop or closing bracket and more numbers after it, "of compound 1.2. 170.5",
       // "(entry 3.1) 170.5". In the list it is one, also at its end: "minor isomer 170.9, 60.1", "…; minor isomer 21.04.")
       if (!m[2] && NAMES_COMPOUND.test(body.slice(Math.max(0, m.index - 12), m.index)) && (/^\s{0,3}:/.test(body.slice(m.index + m[1].length, m.index + m[1].length + 4))
+        || (delta < 0 && !out.peaks.length && conditionsToColon(body, m.index + m[1].length))
         || (delta < 0 && !out.peaks.length && /^\s{0,3}(?:\.(?!\d)|\))[^\d]*\d/.test(body.slice(m.index + m[1].length))))) continue;
       if (run && !RUN_GAP.test(body.slice(runEnd, m.index))) run = false;
       // (a count of carbons, "2C" or "2xC" (carbonCountAt), is no shift, as in the SI Project: it is the count of the shift
@@ -399,6 +399,15 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     }
   }
   return out;
+}
+/** Whether only conditions stand between a heading's number and its colon, at most 60 characters on: "entry 3, 25 °C: 170.5". */
+function conditionsToColon(body: string, from: number): boolean {
+  const colon = body.slice(from, from + 60).search(/:(?!\d)/);
+  if (colon < 0) return false;
+  for (const n of body.slice(from, from + colon).matchAll(/[-−]?\d{1,5}(?:\.\d{1,6})?/g)) {
+    if (!isCondition(body, from + n.index, from + n.index + n[0].length)) return false;
+  }
+  return true;
 }
 /** What may stand between a count of carbons with no bracket, "2C" (carbonCountAt), and the shift before it: a carbon's label and a comma. */
 const COUNT_GAP = /^(?:\s{1,3}C(?:q|[HD][23₂₃]?)?)?\s{0,3},?\s{0,3}$/;

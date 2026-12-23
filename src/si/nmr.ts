@@ -17,10 +17,11 @@
 import { markFloat } from './pyjson';
 import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
-import { decimalCommas } from '../chem/nmr/decimal-comma';
+import { LIST_END, decimalCommas } from '../chem/nmr/decimal-comma';
 import { bracketCloses, bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE, withoutUncertainties } from '../chem/nmr/j-label';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutListLabels, withoutRatios } from '../chem/nmr/frequency';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice, withoutDecimalRatios, withoutRatios } from '../chem/nmr/frequency';
+import { outsideBrackets, withoutShiftLabels } from '../chem/nmr/shift-labels';
 import { LOCK_BRACKET, nmrSolventOf, reportSolvent, sampleOf, withoutExchange } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
@@ -71,7 +72,7 @@ export function frequency(text: string): number | null {
 export const solventOf = (text: string, header = headerSolvent(text)): string => header?.name ?? namedSolvent(text)?.name ?? '';
 
 /** A solvent of the preamble that belongs to a literature comparison, up to its comma: "cf. lit. CD3OD,". */
-const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}[,;])|\bcf\.?\s{0,3}lit\.?\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}$)/gi;
+const LITERATURE_PART = /\b(?:cf\.?(?:\s{0,3}lit\.?)?|compare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}[,;])|(?:\bcf\.?(?:\s{0,3}lit\.?)?|\blit\.|\bcompare)\s{1,3}(?:in\s{1,3})?[^\s,;:.()δ]{1,30}(?=\s{0,3}$)/gi;
 
 /** The solvent a report names when its header names none: one named in the header's text and the preamble before the first shift,
  *  "1H NMR (400 MHz) 10% CD3OD in CDCl3 δ 7.26" or "10% [D4]-methanol in CDCl3" (the one after "in"); else the first deuterated one, or the first named, in the
@@ -310,7 +311,7 @@ function closesAtEnd(x: string): boolean {
 /** A part of a header that is only the shift's name or unit: "δ", "ppm", "δ/ppm", "δ ppm", "δ (ppm)", "δ in ppm", "ppm
  *  (δ)", "δH", "δ H", "δ2H", "δ 13C", "δ29Si", "δ7Li", "δ(2H)", "δ{2H}", "δ(D)", "chemical shift"; read with plain digits
  *  too, "δ²H" (isShiftUnit). */
-const SHIFT_UNIT = /^(?:chemical\s{1,3}shifts?\s{0,3})?(?:(?:δ|𝛿)\s{0,3}(?:[({]\s{0,3}(?:\d{1,3}\s{0,3})?[A-Z][a-z]?\s{0,3}[)}]|(?:\d{1,3}\s{0,3})?(?:[A-Z][a-z]?)?)\s{0,3}(?:\/|in\s)?\s{0,3}\(?\s{0,3})?(?:ppm\)?)?(?:\s{0,3}\(\s{0,3}(?:δ|𝛿)\s{0,3}\))?$/i;
+const SHIFT_UNIT = /^(?:chemical\s{1,3}shifts?\s{0,3})?(?:[(/]\s{0,3}|(?:δ|𝛿)\s{0,3}(?:[({]\s{0,3}(?:\d{1,3}\s{0,3})?[A-Z][a-z]?\s{0,3}[)}]|(?:\d{1,3}\s{0,3})?(?:[A-Z][a-z]?)?)\s{0,3}(?:\/|in\s)?\s{0,3}\(?\s{0,3})?(?:ppm\)?)?(?:\s{0,3}\(\s{0,3}(?:δ|𝛿)\s{0,3}\))?$/i;
 const isShiftUnit = (x: string): boolean => SHIFT_UNIT.test(x) || SHIFT_UNIT.test(plainDigits(x));
 /** A part of a header that is a nucleus, "2H", "13C{1H}", "²H" (with plain digits), "D": no solvent. */
 const ISOTOPE = /^(?:\d{1,3}[A-Z][a-z]?|D)(?:\s{0,3}\{[^}]{0,20}\})?$/;
@@ -328,7 +329,8 @@ export function dataPart(text: string): string {
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   // (first a temperature given in both units, "δ 298 [25 °C]: 171.4", blanked while its bracket still says it is one)
   text = text.replace(/(^|[^\w.])([-−]?\d{1,3})(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
-  text = text.replace(/\[[^\]]*\]/g, ' ');
+  // (but an optical rotation's [α] stays, so that its number ends the list: withoutOtherData)
+  text = text.replace(/\[[^\]]*\]/g, (g) => (/^\[[αa]\]$/.test(g) ? g : ' '));
   // (decimal commas, "170,5, 128,4", as points, and a solvent ratio's decimals, "CDCl3/CD3OD 9.5/0.5", taken out, as in Check NMR Data)
   text = withoutRatios(withoutDecimalRatios(decimalCommas(text)));
   // (nor a literature comparison's before the list, "cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5", as in Check NMR Data)
@@ -366,7 +368,15 @@ export function dataPart(text: string): string {
   }
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
   // (and a note on which compound it is, "of 3 (major isomer)", before the first shift, as in Check NMR Data)
-  return unlabelled(withoutHeadingNote(withoutFrequencies(data)), d >= 0);
+  return unlabelled(withoutHeadingNote(withoutFrequencies(withoutOtherData(data))), d >= 0);
+}
+
+/** A peak list without the data an SI paragraph goes on with after its shifts, "; [α]D 25.3 (c 1.0, CHCl3)", "; HRMS … Found: 123.0443", as
+ *  Check NMR Data ends its lists (LIST_END); a word inside a peak's brackets, "(C-F, 19F NMR coupled)", ends none, nor another nucleus's list. */
+function withoutOtherData(data: string): string {
+  const outside = outsideBrackets();
+  for (const m of data.matchAll(LIST_END)) if (!m[1] && outside(data, m.index) && /\d/.test(data.slice(0, m.index))) return data.slice(0, m.index);
+  return data;
 }
 
 /** Whether a text ends with a solvent's name or a mixture with one in it: "in CDCl3", "CDCl3 / TFA", "dimethyl sulfoxide-d6". */
@@ -410,6 +420,8 @@ function shiftsIn(text: string, from: number, to: number, ratios = false): numbe
   for (const x of text.slice(from, to).matchAll(/[-−]?\d{1,5}(?:[.,]\d{1,6})?/g)) {
     const at = from + x.index;
     if (/[\w.]/.test(text[at - 1] ?? '') || isCondition(text, at, at + x[0].length)) continue;
+    // (nor a name's locant, "1,2,3-trichlorobenzene")
+    if (/^[\d,'′]{1,40}[-‐][A-Za-z]/.test(text.slice(at, at + 42))) continue;
     // (nor a ratio's, "CDCl3/CD3OD 9:1")
     if (!ratios && inRatio(text, at, at + x[0].length)) continue;
     n++;
@@ -461,16 +473,6 @@ function withoutDeltaBrackets(text: string): string {
   return text;
 }
 
-/** Tells whether a place in a text is outside brackets, the places asked in order from the start of each text. */
-function outsideBrackets(): (text: string, at: number) => boolean {
-  let last = '', counted = 0, depth = 0;
-  return (text, at) => {
-    if (text !== last || at < counted) { last = text; counted = 0; depth = 0; }
-    for (; counted < at; counted++) { if (text[counted] === '(') depth++; else if (text[counted] === ')') depth--; }
-    return depth === 0;
-  };
-}
-
 /**
  * The peak list without the headings and atom labels Check NMR Data reads past too (chem/nmr/check.ts
  * parseBlock): a δH or δC heading, glued to the first shift or not ("δH7.26", "δC 170.5"; though not
@@ -487,20 +489,9 @@ function unlabelled(data: string, afterDelta: boolean): string {
   // (another nucleus glued to its shift, "δF-62.1", "δ31P5.3", or "ppm", "δ ppm-62.1", so the shift is read with its sign)
   if (afterDelta) data = data.replace(/^\s*ppm(?=[−-]?\d)/, '').replace(OTHER_NUCLEUS, '');
   data = data.replace(LATER_NUCLEUS, ' ');
-  // (a carbon's label with a dash between it and its shift, "C1 – 171.36", is no range; "δH7 – 6.8" is one)
-  if (afterDelta) data = data.replace(/^\s*C-?(\d{1,2})[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=(\d{1,3})\.\d)/, (w: string, n: string, v: string) => (Number(v) > Number(n) ? ' ' : w));
-  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z'′″]*(?:\s|:))(?!\d{1,2}(?:[–—-]|\s{1,3}(?:and|[–—])\s{1,3})[CH]?\d{1,2}\s{0,3}:|\d{1,3}[a-z'′″]*\s{0,3}(?:[:=]|\/\s{0,3}(?:[CH]\d|\d{1,3}[a-z'′]{0,2}\s{0,3}[:=]))|\d{1,2}[a-z'′]*\s{1,3}\d{1,3}(?:\.\d|\s{0,3}(?:[,;(]|$))|(?:[12]?\d|30)[a-z'′]{0,2}\s{0,3},\s{0,3}[CH]?\d{1,3}[a-z'′]{0,2}\s{0,3}[:=])/, '');
   // (δF and δP too, whose shifts are often negative: "δF-63 (s, 3F)", "δP–12"; not a label's number, "δF-1 -63.2", "δF-1 (-63.2)")
   if (afterDelta) data = data.replace(/^\s*[FP][−–-](?=\d+(?:\.\d+)?\s{0,3}(?:$|[,;]|ppm|\((?!\s{0,3}[−-]?\d+\.\d)))/, '-');
-  data = withoutListLabels(data);
-  return data
-    // (an atom's label with a space before its number and none of ":" or "=" after it, "C 1 171.36")
-    .replace(/(^\s*|[,;]\s*)[CH]\s{1,3}\d{1,2}[a-z'′]{0,2}\s{1,3}(?=\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
-    // (an atom's label with a space before its number, or several with a slash or comma, with a ":" or "=" after it: "C 1: 171.36",
-    // "C1/3: 171.36", "C2, 6 = 128.4")
-    .replace(/(^\s*|[,;]\s*)(?:C(?:q|H[23]?)?|H)(?:\s{1,3}\d{1,3}|-?\d{1,3})[a-z'′″]{0,2}(?:\s{0,2}(?:[/,–—-]|and|&)\s{0,2}[CH]?-?\d{1,3}[a-z'′″]{0,2}){0,4}\s{0,3}[:=]\s{0,3}(?=[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
-    // (and with a dash between it and its shift, "C1 – 171.36": no range)
-    .replace(/([,;]\s*)C-?\d{1,2}[a-z'′″]{0,2}\s{1,3}[–—-]\s{1,3}(?=\d{1,3}\.\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+  return withoutShiftLabels(data, afterDelta)
     // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
     // decimal shift in its brackets, "δC1 (170.5)")
     .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d|\s*[−-]?\d+\s*\((?!\s*[−-]?\d+\.\d))/g, ' ')
@@ -508,7 +499,7 @@ function unlabelled(data: string, afterDelta: boolean): string {
     // (a carbon's or hydrogen's label, "C1", "Cq-4", "Ha-2", "Ar-2", gives its shift, of at most three
     // decimals, so an HRMS "C12 (144.0000)" stays as written; any other label, "T1 (2.50)", "F-2
     // (141.2)", is dropped with its brackets, neither it nor its number a shift)
-    .replace(/(^\s*|[,;]\s*)([A-Z][a-z]?)-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?)\s*\)/g, (w, pre: string, label: string, v: string, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|Ar|Ph)$/.test(label) ? pre + v : pre))
+    .replace(/(^\s*|[,;]\s*)([A-Z][a-z]?)-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?)\s*(?:ppm\s*)?\)/g, (w, pre: string, label: string, v: string, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|Ar|Ph)$/.test(label) ? pre + v : pre))
     .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
