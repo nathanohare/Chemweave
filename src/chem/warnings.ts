@@ -15,7 +15,7 @@ import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
-import { labelBridge } from './diatomic-bridge';
+import { chargedBridge, labelBridge } from './diatomic-bridge';
 import { atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
@@ -237,7 +237,8 @@ export function atomWarnings(doc: Doc, a: Atom, /** How many lone pairs are draw
     // (nor on an ionic or a dative bond, which takes none of its valence)
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
-    else if (labelBridge(doc, a)) { /* nothing to say */ }
+    else if (chargedBridge(doc, a)) out.push(`The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
+    else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) out.push('This N2 is read as a neutral diazoalkane ligand, C=N⁺=N⁻, that gives the metal a lone pair. Draw its two atoms if you mean another form.'); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) out.push(`“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)

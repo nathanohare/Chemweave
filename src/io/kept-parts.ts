@@ -156,7 +156,7 @@ export interface KeptReadOptions {
 }
 
 /** What is said when a damaged part kept for other programs was left out. */
-export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings, was damaged and was left out.';
+export const DAMAGED_KEPT = 'Something in this file that Chemweave only keeps for other programs, such as an add-in\'s settings or the file\'s properties, was damaged and was left out.';
 
 /** Everything another program left in the file that this app doesn't read; undefined when there is none. */
 export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptParts | undefined {
@@ -201,7 +201,7 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     }
   }
   if (trees.length) out.trees = trees;
-  const docProps = readDocProps(pkg);
+  const docProps = readDocProps(pkg, damaged);
   if (docProps) out.docProps = docProps;
   if (opts.theme) {
     // (a theme with pictures of its own, which would need their parts too, is made afresh)
@@ -230,11 +230,11 @@ const CORE_PROPS: [keyof typeof CORE_NS, string][] = [
 /** The extended properties a person types in (File > Properties); the rest are counts made afresh on each save. */
 const APP_KEPT = ['Template', 'Manager', 'Company', 'HyperlinkBase'];
 
-/** The file's document properties (null when it has none). */
-function readDocProps(pkg: PackageReader): KeptProps | null {
+/** The file's document properties (null when it has none). `damaged`: called for a part of them that can't be read. */
+function readDocProps(pkg: PackageReader, damaged: () => void): KeptProps | null {
   const root = (type: string): Element | null => {
     const path = pkg.relOfType('', type);
-    try { return path ? pkg.xml(path)?.documentElement ?? null : null; } catch { return null; }
+    try { return path ? pkg.xml(path)?.documentElement ?? null : null; } catch { damaged(); return null; }
   };
   const core: Record<string, string> = {}, app: Record<string, string> = {};
   for (const el of kids(root(REL.coreProps))) {

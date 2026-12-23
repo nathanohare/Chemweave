@@ -4,7 +4,7 @@
 // for the space under their slide go on to more pages, unless the Print screen's Long Notes scales them to
 // fit one page or cuts them off.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { notesLayout, notesPageSetup, notesPagesSvg, type NotesPrint } from '../../src/deck/notes-pages';
+import { commentPagesSvg, handoutPageSvg, handoutSetup, notesLayout, notesPageSetup, notesPagesSvg, outlinePagesSvg, type NotesPrint } from '../../src/deck/notes-pages';
 import { notesLookOf } from '../../src/deck/notes-look';
 import { Deck } from '../../src/deck/deck';
 import { cleanOptions, defaultOptions } from '../../src/print-job';
@@ -104,6 +104,52 @@ describe('decision: notes pages print all the notes, formatted', () => {
       const head = [...parse(print(words(1500), {}, undefined, m)[1]).querySelectorAll('text')].find((t) => /continued/.test(t.textContent!))!;
       expect(measure(head.textContent!, Number(head.getAttribute('font-size')), 'bold')).toBeLessThanOrEqual(notesLayout(WIDE, m.notesPage).notes.w);
     }
+  });
+
+  it('starts notes on the next page, or smaller, where their space is lower than one line', () => {
+    // (a landscape page, a 4:3 slide's picture at three quarters of it, and type of 48 points: 36 points are left under the picture)
+    const m = master(), slide = { w: 720, h: 540 };
+    m.notesPage = { size: 48, landscape: true, slide: 0.75 };
+    const on = (long: NotesPrint['long']) => notesPagesSvg(m, slide, '<svg/>', { text: 'Say hello' }, 3, measure, () => '<g class="slide"/>', { long, formatted: true });
+    expect(notesLayout(slide, m.notesPage).notes.h).toBeLessThan(48);
+    const pages = on('pages');
+    expect(lines(pages[0])).toEqual([]);
+    expect(lines(pages[1]).map((l) => l.text)).toEqual(['Say hello']);
+    // (nothing came before it)
+    expect(pages[1]).toContain('>Slide 3 Notes<');
+    const [one, ...more] = on('shrink');
+    expect(more).toEqual([]);
+    expect(lines(one)[0].size).toBeLessThanOrEqual(36);
+    expect(on('cut').map(lines)).toEqual([[]]);
+  });
+
+  it('names a font with a word that starts with a digit so that it is found', () => {
+    const m = master();
+    m.notesPage = { font: 'Source Sans 3' };
+    m.notesHF = { header: 'Example Lab', footer: '', date: false, pageNumbers: true };
+    // (CSS Fonts Level 4, font-family: such a name has to be quoted)
+    for (const t of parse(print('Short.', {}, undefined, m)[0]).querySelectorAll('text')) expect(t.getAttribute('font-family')).toBe('"Source Sans 3"');
+    // (handouts, comments and the outline are printed in the deck's own font)
+    m.bodyFont = 'Source Sans 3';
+    const plain = (s: string, size: number) => s.length * size / 2, page = { w: 612, h: 792 };
+    for (const svg of [
+      handoutPageSvg(m, { w: 960, h: 540 }, handoutSetup(m.handout), ['<svg/>'], 1, () => ''),
+      commentPagesSvg(page, 1, [{ author: 'Researcher', date: '', text: 'Note' }], plain, m.bodyFont)[0],
+      outlinePagesSvg(page, [{ no: 1, title: 'Fischer Esterification', body: null }], plain, m.bodyFont)[0],
+    ]) {
+      const fonts = [...parse(svg).querySelectorAll('text')].map((t) => t.getAttribute('font-family'));
+      expect(new Set(fonts)).toEqual(new Set(['"Source Sans 3"']));
+    }
+  });
+
+  it('measures text in a font of such a name too', async () => {
+    const set: string[] = [];
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return { set font(f: string) { set.push(f); }, measureText: (t: string) => ({ width: t.length * 50 }) }; } });
+    vi.resetModules();
+    const { measureText } = await import('../../src/render/renderer');
+    expect(measureText('Hello', 12, 'Source Sans 3')).toBe(30);
+    measureText('Hello', 12, "Arial, 'Liberation Sans', sans-serif");
+    expect(set).toEqual([' 100px "Source Sans 3"', " 100px Arial, 'Liberation Sans', sans-serif"]);
   });
 
   it('makes no page or line of blank lines and spaces alone', () => {

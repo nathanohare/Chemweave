@@ -13,7 +13,7 @@ import { writeDocx, type DocxDeps } from '../src/io/docx-write';
 import { readRtf } from '../src/io/rtf';
 import { readDocumentFile } from '../src/io/doc-files';
 import { unzipDocx } from '../src/si/ms-read';
-import { authorities, markedParas, setAuthority } from '../src/document/index-toa';
+import { authorities, markedPlaces, setAuthority } from '../src/document/index-toa';
 import { newDocument, objectParas, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { htmlToRich } from '../src/text/html';
 import { listInfo } from '../src/text/paragraphs';
@@ -95,7 +95,7 @@ describe('a very large file with an index', () => {
     const d = marked();
     const xe: IndexMark[] = Array.from({ length: 300_000 }, (_, i) => ({ main: `e${i}` }));
     const t = { ...d, objects: { ...d.objects, 1: { kind: 'table', table: { cols: [200], rows: [[{ runs: [{ text: 'x' }], paras: [{ xe }] }]] } } as DocText['objects'][number] } };
-    expect(markedParas(t)).toEqual([1]);
+    expect(markedPlaces(t).map((m) => m.para)).toEqual([1]);
   });
 });
 
