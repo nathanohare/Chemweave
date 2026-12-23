@@ -350,7 +350,7 @@ if (typeof window !== 'undefined') {
     if (textSelected(e.target)) copyTurn++;
   }, true);
   // (text the app itself shows as selected, in a caption or a document: its own listener has put it on the clipboard by now. A copy with nothing selected puts nothing there)
-  for (const ev of ['copy', 'cut'] as const) window.addEventListener(ev, (e) => { if (e.defaultPrevented && e.clipboardData?.types.length) copyTurn++; });
+  for (const ev of ['copy', 'cut'] as const) window.addEventListener(ev, (e) => { if (e.defaultPrevented && e.clipboardData?.types?.length) copyTurn++; });
   // (the window itself losing focus: a blur is also seen, in the capture phase, as the focus moves between
   // things inside the page, as a text box or atom label opens for Paste, which is no leaving of the window)
   window.addEventListener('blur', (e) => { if (e.target === e.currentTarget) writeRefused = false; }, true);
