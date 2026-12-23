@@ -285,6 +285,9 @@ function endNoteName(a: string): string {
   return n.suffix && n.given ? `${n.family}, ${n.given}, ${n.suffix}` : a;
 }
 
+/** Words of a group's name that say nothing of which group it is. */
+const SMALL_WORDS = new Set(['the', 'and', 'for', 'von', 'van', 'der', 'des', 'del', 'los', 'las', 'les', 'die']);
+
 /** A reference as an EndNote record: the one EndNote gave when nothing was changed here, else written afresh. */
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
@@ -296,9 +299,11 @@ export function endNoteRecord(r: Reference): string {
     const rec = parseNoDoctype(link.record).documentElement;
     const had = endNoteAuthors(rec);
     for (const a of had) if (isGroupInEndNote(a)) groups.set(authorOfEndNote(a), a);
-    const names = new Set(had.map(authorOfEndNote)), words = (a: string) => a.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+    const names = new Set(had.map(authorOfEndNote)), words = (a: string) => (a.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter((w) => !SMALL_WORDS.has(w));
     // (one of them is gone, and the name reads as a group's or shares a word with the one gone: a person can be put in its place)
-    const gone = new Set([...groups.keys()].filter((a) => !r.authors.includes(a)).flatMap(words));
+    // (one whose braces are taken off is still there, as a person)
+    const bare = (a: string) => a.replace(/^\{(.*)\}$/, '$1'), here = new Set(r.authors.map(bare));
+    const gone = new Set([...groups.keys()].filter((a) => !here.has(bare(a))).flatMap(words));
     renamed = (a) => gone.size > 0 && !/[,{}]/.test(a) && !names.has(a) && (groupLike(a) || words(a).some((w) => gone.has(w)));
     const was = refFromEndNote(rec, r.id);
     // (as in cslFromRef: a title kept with its tags is EndNote's own)
