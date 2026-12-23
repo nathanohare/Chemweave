@@ -1047,6 +1047,8 @@ dialog.ask:has(.ask-group) { width: min(92vw, 600px); }
 dialog.library-location { width: min(92vw, 560px); box-sizing: border-box; }
 dialog.library-location .ask-form { grid-template-columns: minmax(0, 1fr); }
 dialog.library-location .ask-form > p { margin: 4px 0; }
+dialog.ask.library-check { width: min(92vw, 640px); box-sizing: border-box; }
+dialog.ask.library-check .ask-row.ask-check { max-width: none; }
 /* Slide Show > Record: the microphone warning is a message, so it does not need the width of a settings window. */
 dialog.ask.record-warning { width: min(92vw, 480px); }
 dialog.ask.record-warning .ask-form > p.muted { margin: 4px 0; }
@@ -5537,6 +5539,7 @@ dialog.key-views { width: min(96vw, 620px); max-height: 92vh; }
 .ai-bar .ai-chip { border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; background: var(--bg); color: var(--text); font-size: var(--fs-sm); line-height: 18px; }
 .ai-bar .ai-chip.off { text-decoration: line-through; color: var(--muted); }
 .ai-bar .ai-chip.fixed { cursor: default; }
+.ai-bar .ai-whole { height: 20px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--bg); color: var(--text); font-size: var(--fs-sm); }
 .ai-bar .ai-links { display: flex; gap: 8px; white-space: nowrap; }
 .ai-bar .ai-link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font-size: var(--fs-sm); }
 .ai-muted { color: var(--muted); }

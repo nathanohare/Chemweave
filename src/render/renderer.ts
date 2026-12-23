@@ -345,6 +345,8 @@ export class Renderer {
         for (const n of doc.neighbors(id)) doc.dirtyRects.push({ x1: Math.min(a.x, n.x), y1: Math.min(a.y, n.y), x2: Math.max(a.x, n.x), y2: Math.max(a.y, n.y) });
       }
     }
+    // (a bracket's mark comes and goes with the one facing it, which may be far away)
+    if (this.showWarnings && !doc.allDirty) for (const id of this.checks?.bracketsChanged ?? []) { const s = doc.shapes.get(id); if (s) doc.dirtyRects.push(paintedBox(s, doc.style.lineWidth)); }
     if (doc.allDirty || doc.dirtyRects.length > 20000) {
       this.atomCache.clear();
       this.bondCache.clear();
@@ -1141,14 +1143,14 @@ export class Renderer {
     const heldAtoms = figureHeld(doc).hidden.atoms;
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
-      this.drawShapeList(ctx, doc, shapes, vis);
+      this.drawShapeList(ctx, doc, shapes, vis, warns, checks);
       if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks)) return;
       this.drawArrowList(ctx, doc, doc.arrows.values(), vis);
       this.drawCaptionList(ctx, doc, doc.captions.values(), vis, warns, checks);
     } else {
       // objects put in order with Format > Order, back to front (issue #406)
       for (const run of runs) {
-        if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
+        if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis, warns, checks);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
         else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks, run.atoms);
@@ -1184,7 +1186,7 @@ export class Renderer {
   }
   private stackDoc: Doc | null = null;
 
-  private drawShapeList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Shape>, vis: Rect): void {
+  private drawShapeList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Shape>, vis: Rect, warns: Rect[] = [], checks: Renderer['checks'] | null = null): void {
     const st = doc.style;
     for (const s of list) {
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
@@ -1195,6 +1197,7 @@ export class Renderer {
       if (ink) markInk(ctx, true);
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
       if (ink) markInk(ctx, false);
+      if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }
   }
 

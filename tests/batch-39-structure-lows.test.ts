@@ -35,15 +35,15 @@ describe('R numbers after a named group, on an onium, and after a group alone', 
 });
 
 describe('Contract Label says why a group joined at a later atom of its first label is refused', () => {
-  // F–CH2CH2 with the rest joined at the label's far CH2: the group can't be written from its first atom
+  // F2CHCH2 with the rest joined at the label's far CH2: the group can't be written from its first atom
   it('names the join, not the label\'s text', () => {
     const doc = new Doc();
     const ids = new Set<number>();
     doc.edit('d', () => {
-      const f = doc.addAtom(0, 0, 9), l = doc.addAtom(20, 0, 6, { label: 'CH2CH2' }), c = doc.addAtom(40, 0, 6);
-      doc.addBond(f.id, l.id);
-      doc.addBond(l.id, c.id, 1, 'solid', { beginAttach: 3 });
-      ids.add(f.id); ids.add(l.id);
+      const l = doc.addAtom(20, 0, 6, { label: 'CHCH2' }), c = doc.addAtom(40, 0, 6);
+      for (const y of [-14, 14]) { const f = doc.addAtom(0, y, 9); doc.addBond(f.id, l.id); ids.add(f.id); }
+      doc.addBond(l.id, c.id, 1, 'solid', { beginAttach: 2 });
+      ids.add(l.id);
     });
     const r = gs.selectedGroup(doc, ids);
     expect('error' in r && r.error).toMatch(/later atom of its first label/);

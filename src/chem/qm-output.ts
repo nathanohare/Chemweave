@@ -472,13 +472,62 @@ function sameBonding(a: QmAtom[], pa: [number, number, number][], b: QmAtom[], p
 /** How much a distance between the same two atoms may differ in two prints of one geometry, Å: over the rounding of coordinates
  *  copied with two or three decimals. Above OTHER_GEOMETRY it is another geometry; between the two, one close to it. */
 const SAME_GEOMETRY = 0.02, OTHER_GEOMETRY = 0.1;
-/** The most a distance between two atoms differs between two jobs with the same atoms in the same order, Å (turning or moving the
- *  whole molecule changes none). 0 when the order differs or a job printed no atoms, as nothing can be said. */
-function geometryChange(a: QmAtom[], b: QmAtom[]): number {
-  if (!a.length || a.length !== b.length || a.some((x, i) => x.el !== b[i].el)) return 0;
-  const far = (atoms: QmAtom[], i: number, j: number) => Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y, atoms[i].z - atoms[j].z);
+/** The most atoms compared when two jobs list them in another order (the work grows with the cube of their number). */
+const MAX_REORDERED = 1000;
+/** The most a distance between two atoms differs between two jobs, Å (turning or moving the whole molecule changes none). With the
+ *  atoms listed in another order, also when only like atoms are swapped, the least it can be however they are matched
+ *  (reorderedChange). 0 when a job printed no atoms, as
+ *  nothing can be said, and null when the order differs in a molecule too large to match. */
+function geometryChange(a: QmAtom[], b: QmAtom[]): number | null {
+  if (!a.length || a.length !== b.length) return 0;
+  if (a.some((x, i) => x.el !== b[i].el)) return a.length > MAX_REORDERED ? null : reorderedChange(a, b);
   let most = 0;
   for (let i = 0; i < a.length; i++) for (let j = 0; j < i; j++) most = Math.max(most, Math.abs(far(a, i, j) - far(b, i, j)));
+  // (two hydrogens swapped, at one geometry otherwise or one close to it)
+  if (most > SAME_GEOMETRY && a.length <= MAX_REORDERED) {
+    const swapped = reorderedChange(a, b);
+    if (swapped <= SAME_GEOMETRY) return 0;
+    if (swapped <= OTHER_GEOMETRY) return Math.min(most, swapped);
+  }
+  return most;
+}
+
+const far = (atoms: QmAtom[], i: number, j: number): number => Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y, atoms[i].z - atoms[j].z);
+
+/**
+ * The change between two geometries whose atoms are in another order, Å: each atom's distances to the atoms of each element, sorted,
+ * against those of the atom of its element most like it, and the largest difference left. Whichever atom is really the same one, its
+ * sorted distances differ by no more than the distances themselves do, so this never says more than the true change.
+ */
+function reorderedChange(a: QmAtom[], b: QmAtom[]): number {
+  const around = (atoms: QmAtom[]) => {
+    // (each element's places together, sorted in place: lists made anew for each atom took seconds for 1,000)
+    const of = new Map<string, number[]>();
+    atoms.forEach((x, i) => { const l = of.get(x.el); if (l) l.push(i); else of.set(x.el, [i]); });
+    const els = [...of.keys()].sort().map((el) => of.get(el)!);
+    return atoms.map((_, i) => {
+      const out = new Float64Array(atoms.length);
+      let n = 0;
+      for (const l of els) {
+        const start = n;
+        for (const j of l) out[n++] = far(atoms, i, j);
+        out.subarray(start, n).sort();
+      }
+      return out;
+    });
+  };
+  const from = around(a), to = around(b);
+  let most = 0;
+  a.forEach((x, i) => {
+    let least = Infinity;
+    for (let j = 0; j < b.length && least > most; j++) {
+      if (b[j].el !== x.el) continue;
+      let d = 0;
+      for (let k = 0; k < from[i].length && d < least; k++) d = Math.max(d, Math.abs(from[i][k] - to[j][k]));
+      least = Math.min(least, d);
+    }
+    if (Number.isFinite(least)) most = Math.max(most, least);
+  });
   return most;
 }
 
@@ -529,10 +578,11 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // energy; and, when the energy is not a composite job's own, the last one that isn't a composite
   // job, whose own (0 K) based values give no thermal correction, if there is one)
   // (and at the energy's geometry: not frequencies run before a job that moves the atoms, up to the energy's own,
-  // nor at coordinates of their own before an energy at others)
+  // nor at coordinates that differ from the energy's, in a job before it or after it)
   const moveBetween = (i: number): number => parts.findIndex((p, k) => k > i && k <= eIdx && !!p.movesGeometry);
   const onState = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
-  const fits = onState.map((f, i) => f && moveBetween(i) < 0 && !(i < eIdx && geometryChange(parts[i].atoms, e.atoms) > OTHER_GEOMETRY));
+  const change = parts.map((p) => geometryChange(p.atoms, e.atoms));
+  const fits = onState.map((f, i) => f && moveBetween(i) < 0 && (change[i] ?? Infinity) <= OTHER_GEOMETRY);
   const lastFit = fits.lastIndexOf(true);
   const plainFit = fits.map((f, i) => f && !isComposite(parts[i])).lastIndexOf(true);
   const tAt = lastFit >= 0 && lastFit !== eAt && isComposite(parts[lastFit]) && plainFit >= 0 ? plainFit : lastFit;
@@ -547,10 +597,11 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const out: QmResult = { ...e, unfinished };
   // (a frequency job with no thermochemistry (a stopped or cut-off log) still tells whether the molecule is a
   // transition state: its imaginary count is kept when no job's thermal values are used, from the last such job on the
-  // energy's state, unless a later job moves the atoms (an optimization after it): its count is then of another geometry)
+  // energy's state, unless a later job moves the atoms (an optimization after it) or its coordinates differ from the energy's: its count is
+  // then of another geometry)
   if (tAt < 0 && e.imaginary === null) {
     const f = parts.map((p) => p.imaginary !== null && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e)).lastIndexOf(true);
-    if (f >= 0 && !parts.slice(f + 1).some((p) => p.movesGeometry)) {
+    if (f >= 0 && !parts.slice(f + 1).some((p) => p.movesGeometry) && (change[f] ?? Infinity) <= OTHER_GEOMETRY) {
       out.imaginary = parts[f].imaginary;
       out.note = [out.note, `The imaginary frequency count (${parts[f].imaginary}) is from job ${no(f)} of the log, which has no thermochemistry (the log stopped before it).`].filter(Boolean).join(' ');
     }
@@ -590,7 +641,7 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
     // energy that is missing, as the energy job is one with an energy when any job has one, and a log
     // with none is not read)
     if (t.theory !== e.theory || composite || eComposite || raw || noEnergy) {
-      if (t.theory !== e.theory || composite || eComposite) out.theory = `${e.theory}//${t.theory}`;
+      if (t.theory !== e.theory || composite || eComposite) out.theory = e.theory && t.theory ? `${e.theory}//${t.theory}` : e.theory;
       const from = `The ${what} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'})`;
       out.note = noEnergy
         ? `Job ${no(eIdx)}'s ${e.missing} energy was not found, so job ${no(tAt)}'s thermal corrections (${t.theory || 'its route'}) are not added to its SCF energy: no enthalpy or free energy is given.`
@@ -612,9 +663,10 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const stateNote = stateLeft >= 0 ? [`The enthalpy and free energy of job ${no(stateLeft)} are on another charge or spin state (${stateText(parts[stateLeft])}) than the energy of job ${no(eIdx)} (${stateText(e)}), so they are not used.`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
-  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (${moveBetween(movedLeft) >= 0 ? `job ${no(moveBetween(movedLeft))} moved the atoms` : 'their coordinates differ'}), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
-  const near = tAt >= 0 && tAt < eIdx ? geometryChange(parts[tAt].atoms, e.atoms) : 0;
-  const nearNote = near > SAME_GEOMETRY && (out.free !== null || out.enthalpy !== null) ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by up to ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
+  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (${moveBetween(movedLeft) >= 0 ? `job ${no(moveBetween(movedLeft))} moved the atoms` : change[movedLeft] === null ? 'or may be: they list the atoms in another order, and are too large to compare' : 'their coordinates differ'}), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
+  const near = tAt >= 0 ? change[tAt] ?? 0 : 0;
+  const nearNote = out.free === null && out.enthalpy === null ? []
+    : near > SAME_GEOMETRY ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by up to ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
   const notes = [out.note, ...later, ...unused, ...movedNote, ...nearNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
@@ -923,10 +975,23 @@ function readOrca(text: string, name: string): QmResult {
   // as ORCA carries every flag over; but a composite (-3c) or semiempirical method brings its own
   // basis set and correction, and a method with a correction in its name or no DFT one (HF, MP2,
   // coupled cluster) takes no D3 or D4 from the job before)
+  // (a method set in a block, "%method Functional BP86 end", isn't read, so neither it nor the jobs after it are named the method before:
+  // their level is left blank until a job names its own)
   const levels: OrcaLevel[] = [];
+  let unread = false;
   for (const job of inputs) {
     const own = orcaLevel(job), prev = levels[levels.length - 1];
-    if (!levels.some((x) => x.method) && plainHartreeFock(job, own)) own.method = 'HF';
+    if (!unread && !levels.some((x) => x.method) && plainHartreeFock(job, own)) own.method = 'HF';
+    const block = blockMethod(job);
+    // (%method Method DFT after a functional, or a CASSCF job's own block after one, changes nothing)
+    if (block === 'functional' || otherMethod(block, own.method)) unread = true;
+    else if (own.method) unread = false;
+    else if (block && !(block === 'dft' && prev && prev.method !== 'HF') && !prev?.method.toLowerCase().includes(block)) unread = true;
+    if (unread) {
+      levels.push({ method: '', disp: '', basis: own.basis || (prev?.basis ?? ''), solv: own.solv || (prev?.solv ?? '') });
+      theories.push('');
+      continue;
+    }
     const whole = ownBasisMethod(own.method);
     const newMethod = (p: OrcaLevel): OrcaLevel => ({ ...own, basis: own.basis || (whole ? '' : p.basis), disp: own.disp || (whole || !takesDispersion(own.method) ? '' : p.disp), solv: own.solv || p.solv });
     const now = own.method ? (prev ? newMethod(prev) : own) : own.basis || own.disp || own.solv
@@ -1042,6 +1107,8 @@ function readOrcaJob(text: string, name: string, theory: string): QmResult {
 /** The input file's lines (as echoed in the output) → the level of theory. */
 export function orcaTheory(input: string[]): string {
   const own = orcaLevel(input);
+  const block = blockMethod(input);
+  if (block === 'functional' || otherMethod(block, own.method)) return '';
   return levelText(plainHartreeFock(input, own) ? { ...own, method: 'HF' } : own);
 }
 
@@ -1055,9 +1122,26 @@ interface OrcaLevel { method: string; disp: string; basis: string; solv: string 
  */
 function plainHartreeFock(input: string[], own: OrcaLevel): boolean {
   if (own.method || !own.basis) return false;
-  const code = input.map(orcaComments);
-  return code.some((l) => /^\s*!/.test(l) && orcaWords(l.replace(/^\s*!/, '')).some((w) => /^(?:r|u|ro)hf$/i.test(w)))
-    && !code.some((l) => /^\s*%(?:casscf|mrci|ci|mdci|mp2|xtb|autoci|mrcc|ice|cipsi|dmrg)\b/i.test(l) || /(?:^|\s)(?:functional|exchange|correlation|method)\s+[A-Za-z]/i.test(l));
+  return input.map(orcaComments).some((l) => /^\s*!/.test(l) && orcaWords(l.replace(/^\s*!/, '')).some((w) => /^(?:r|u|ro)hf$/i.test(w))) && !blockMethod(input) && !input.map(orcaComments).some((l) => /^\s*%(?:ci|mdci|mp2)\b/i.test(l));
+}
+
+/**
+ * What an ORCA input's blocks say about the method: "functional" when %method names one (or an exchange or correlation part), which goes
+ * over the keyword line, as the blocks are read after it (ORCA 6.0 manual, "Input priority and processing order",
+ * https://www.faccts.de/docs/orca/6.0/manual/contents/structure.html); else the method %method names (hf, dft …) or the block of a
+ * method that runs by its block (casscf …), in lower case; '' when they say nothing.
+ */
+function blockMethod(input: string[]): string {
+  const text = input.map(orcaComments).join('\n');
+  // (every %method block, up to its end)
+  const block = text.split(/%method\b/i).slice(1).map((rest) => { const end = /\bend\b/i.exec(rest); return end ? rest.slice(0, end.index) : rest; }).join('\n');
+  if (/(?:^|\s)(?:functional|exchange|correlation)[\s=]+[A-Za-z]/i.test(block)) return 'functional';
+  return (/(?:^|\s)method[\s=]+([A-Za-z]\w{0,20})/i.exec(block)?.[1] ?? /^\s*%(casscf|mrci|xtb|autoci|mrcc|ice|cipsi|dmrg)\b/im.exec(text)?.[1] ?? '').toLowerCase();
+}
+
+/** Whether a block, %method Method HF or %casscf, runs another method than the functional the keyword line names. */
+function otherMethod(block: string, method: string): boolean {
+  return (block === 'hf' || block === 'casscf') && !!method && takesDispersion(method) && !ownBasisMethod(method);
 }
 
 /**
@@ -1093,6 +1177,19 @@ const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cp
 /** An ORCA basis set's name, lower case (see orcaLevel). */
 const ORCA_BASIS = /^(?:(?:ma-)?(?:zora-|dkh-)?(?:ma-)?def2|(?:[a-z]+-){0,2}cc-p|3-21|4-31|6-21|6-31|6-311|sto-|(?:aug-)?pcseg|x2c-|sarc|lanl(?:2|08)|(?:aug-)?pc[js]?-\d|(?:s?aug-)?ano-|cep-|epr-|iglo-|sdd$|crenb[ls]$|d95|(?:def-)?(?:sv|svp|sv\(p\)|tzv|tzvp|tzvpp|tzv\(p\)|qzvp|qzvpp|dzp)$)/;
 
+/** What a %basis block sets itself, up to its own end: the sets given to one element in it, NewGTO … end, left out. */
+function blockItself(rest: string): string {
+  let out = '', from = 0, inner = false;
+  for (const m of rest.matchAll(/\b(newgto|addgto|newecp|newauxjgto|newauxjkgto|newauxcgto|addauxjgto|addauxjkgto|addauxcgto|end)\b|%/gi)) {
+    if (m[0] === '%') return out + (inner ? '' : rest.slice(from, m.index));
+    if (m[1].toLowerCase() !== 'end') { if (!inner) out += rest.slice(from, m.index); inner = true; continue; }
+    if (!inner) return out + rest.slice(from, m.index);
+    inner = false;
+    from = m.index + m[0].length;
+  }
+  return inner ? out : out + rest.slice(from);
+}
+
 function orcaLevel(input: string[]): OrcaLevel {
   const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => orcaWords(orcaComments(l.replace(/^\s*!/, '')))).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
@@ -1120,6 +1217,11 @@ function orcaLevel(input: string[]): OrcaLevel {
     if (ORCA_BASIS.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }
+  // (or in its block, %basis Basis "def2-TZVP" end, which goes over the keyword line, as at blockMethod; its AuxJ, AuxJK and AuxC are
+  // fitting sets: ORCA 6.1 manual, as at ORCA_AUX_WORD)
+  const basisBlock = input.map(orcaComments).join('\n').split(/%basis\b/i)[1] ?? '';
+  const inBlock = /\bbasis[\s=]+"([\w+().,* -]{1,60})"/i.exec(blockItself(basisBlock))?.[1];
+  if (inBlock) basis = basisName(inBlock);
   const block = input.join('\n');
   const smd = /smd\s+true/i.test(block) ? /smdsolvent\s+"([^"]+)"/i.exec(block)?.[1] : undefined;
   if (smd) solv = `SMD(${solventName(smd)})`;

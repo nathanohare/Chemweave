@@ -122,7 +122,7 @@ import { arrowClash, arrowPath, bendSide, halfHead, isSBez, cleanUpArrow, drawnE
 import { electronsOf } from '../chem/atom-electrons';
 import { arrowFromPair, drawPairs, loosePairs, makeRoomForPair, morePairs, pairCount, pairDirs, pairLook, pairMoves, pairsClearOf, pairsMissing } from '../chem/lone-pairs';
 import { chargesByAtoms, chargeSpot, signSize } from '../chem/charge-signs';
-import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, chargeShown, signsOf, followPins, hasPins, makePin, mapArrowPins, mapCurve, shapeAxis, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readScheme, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { cellExtras, putInCells, refitTableFigures, tableCells, tableContents } from './table-figs';
@@ -142,9 +142,9 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
 import { pinnedTo, withCompoundParts } from './compound-parts';
-import { repeatBracketsOf, structureRemover } from '../chem/move-structure';
+import { groupsAmong, heldGroups, repeatBracketsOf, structureRemover, layoutWithGroups } from '../chem/move-structure';
 import { refitHybridBrackets } from './hybrid-brackets';
-import { relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
+import { BRACKETS_UNSETTLED, bracketsUnsettled, heldWith, relaidWithBrackets, repeatReadings, sameRepeats, type Relaid } from '../chem/bracket-refit';
 import { copiedIds } from '../io/extract-drawing';
 export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, joinTied, focusOf as focusOfUnit, type Room, clearOffset, roomBox, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, heldBy, clearOfCopies, rotation, mirrorX, mirrorY, carriesContents } from './arrange';
@@ -1052,6 +1052,8 @@ export class Editor {
   changed(): void {
     this.onChange();
     this.requestScene();
+    // (a 3-D turn, a chair or a straightened chain that left repeat brackets round other atoms says so)
+    if (bracketsUnsettled(this.doc)) this.onNotice(BRACKETS_UNSETTLED, 6000);
   }
 
   setTool(name: string): void {
@@ -3853,7 +3855,7 @@ export class Editor {
     } else if (t.kind === 'chain') {
       doc.edit('Chain', () => {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
-        const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p));
+        const pts = chainPoints(a, p, bondLength(doc, a), doc.style.chainAngle, this.chainFirstUp(a, p, this.chainStep(d)), this.chainStep(d));
         let cur = a;
         // (a chain drawn along a bond leaves it as it is: a double bond stays double)
         for (let i = 1; i < pts.length; i++) cur = bondTo(doc, cur, pts[i], 1, 'solid', 6, true, this.pickableAtom);
@@ -5025,6 +5027,7 @@ export class Editor {
     const atoms = new Set<number>();
     for (const id of changed) if (!atoms.has(id)) for (const x of doc.fragmentOf(id)) atoms.add(x);
     const from = boxOf(doc, atoms, arrows.map((r) => r.id))!;
+    for (const id of repeatBracketsOf(doc)(heldWith(doc, atoms))) { const b = shapeBox(doc.shapes.get(id)!); from.x1 = Math.min(from.x1, b.x1); from.y1 = Math.min(from.y1, b.y1); from.x2 = Math.max(from.x2, b.x2); from.y2 = Math.max(from.y2, b.y2); }
     // (past the end of a label at its right, and clear of one at the product's left: OCOCH₃, HO)
     for (const id of atoms) for (const b of m.atomBoxes(doc.atoms.get(id)!)) from.x2 = Math.max(from.x2, b.x2 - 0.25 * doc.style.bondLength);
     const main = out.fragments().filter((f) => [...f].some((id) => changed.has(id))).sort((p, q) => q.size - p.size)[0] ?? new Set<number>();
@@ -5796,8 +5799,9 @@ export class Editor {
     if (this.boxHeld(holder)) { this.onSmartLocked(); return false; }
     let ok = false;
     this.doc.edit('Paste into Species', () => {
+      const groups = heldGroups(this.doc);
       const sel = insertDrawing(this.doc, drawing, { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 }, 'Paste', keepGroups);
-      ok = fillHolder(this.doc, this.fullMeasure(), holder, [...sel.atoms], [...sel.captions]);
+      ok = layoutWithGroups(this.doc, [...groups, ...groupsAmong(this.doc, sel)], () => fillHolder(this.doc, this.fullMeasure(), holder, [...sel.atoms], [...sel.captions]));
     });
     if (this.doc.shapes.has(frame)) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
@@ -5832,9 +5836,9 @@ export class Editor {
       const read = readSmart(this.doc, m, id);
       const sl = read?.slots[k];
       if (!sl) return false;
-      const take = structureRemover(this.doc);
+      const take = structureRemover(this.doc), groups = heldGroups(this.doc);
       const sel = insertDrawing(this.doc, drawing, { x: (sl.box.x1 + sl.box.x2) / 2, y: (sl.box.y1 + sl.box.y2) / 2 }, 'Draw');
-      return setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions], take);
+      return layoutWithGroups(this.doc, [...groups, ...groupsAmong(this.doc, sel)], () => setSlotStructure(this.doc, m, id, k, [...sel.atoms], [...sel.captions], take));
     });
   }
   /** Place a drawn 2-D structure directly into step k's reagent slot (above or below) in one atomic step. */
@@ -5855,9 +5859,9 @@ export class Editor {
             x: (l.arrow.tail.x + l.arrow.head.x) / 2,
             y: (l.arrow.tail.y + l.arrow.head.y) / 2 + (part === 'above' ? -L : L),
           };
-      const take = structureRemover(this.doc);
+      const take = structureRemover(this.doc), groups = heldGroups(this.doc);
       const sel = insertDrawing(this.doc, drawing, at, 'Draw');
-      return setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions], take);
+      return layoutWithGroups(this.doc, [...groups, ...groupsAmong(this.doc, sel)], () => setStepStructure(this.doc, m, id, k, part, [...sel.atoms], [...sel.captions], take));
     });
   }
   smartSlotRuns(id: number, k: number, parts: TextPart[]): boolean { return this.smartEdit(id, 'Type Species', (m) => setSlotRuns(this.doc, m, id, k, parts), true); }
@@ -6520,9 +6524,14 @@ export class Editor {
     this.changed();
   }
 
-  private chainFirstUp(a: Vec & { id?: number }, p: Vec): boolean {
+  /** The angle steps (degrees) a chain being drawn points in: the increment in Settings, or 15° while Alt (or Space) is held. */
+  private chainStep(d: Drag): number {
+    return d.alt ? 15 : this.options.snapAngleStep;
+  }
+
+  private chainFirstUp(a: Vec & { id?: number }, p: Vec, step: number): boolean {
     // Lean the first bond towards the side the pointer is on, relative to the snapped axis.
-    const ang = snapAngle(angleOf(sub(p, a)));
+    const ang = snapAngle(angleOf(sub(p, a)), step * DEG);
     const axis = fromAngle(ang);
     const off = (p.x - a.x) * perp(axis).x + (p.y - a.y) * perp(axis).y;
     return off <= 0;
@@ -6684,8 +6693,8 @@ export class Editor {
     this.onChange();
   }
 
-  /** Select one atom or bond and bring it into view (from the list of warnings). */
-  reveal(kind: 'atom' | 'bond' | 'caption', id: number): void {
+  /** Select one atom, bond, text box or bracket and bring it into view (from the list of warnings). */
+  reveal(kind: 'atom' | 'bond' | 'caption' | 'shape', id: number): void {
     const doc = this.doc;
     let p: Vec;
     if (kind === 'caption') {
@@ -6693,6 +6702,10 @@ export class Editor {
       if (!c) return;
       const b = this.r.captionBox(c);
       p = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    } else if (kind === 'shape') {
+      const s = doc.shapes.get(id);
+      if (!s) return;
+      p = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     } else if (kind === 'atom') {
       const a = doc.atoms.get(id);
       if (!a) return;
@@ -7381,7 +7394,8 @@ export class Editor {
         if (a && !a.label && a.z === 6 && (doc.adj.get(id) ?? []).every((x) => s.bonds.has(x))) gone.add(id);
       }
     }
-    return repeatBracketsOf(doc)(gone);
+    // (and the signs of charges that go, moved away from their atoms and not picked: the copy of a Cut has them)
+    return [...repeatBracketsOf(doc)(gone), ...signsOf(doc, gone)];
   }
 
   /** The atoms Delete keeps of `s` (`picked` with its compound parts): those of a bond Shift+clicked out of the selection, unless picked on their own. */
@@ -7516,8 +7530,11 @@ export class Editor {
 
   private erase(h: NonNullable<Hit>): void {
     const doc = this.doc;
-    if (h.kind === 'atom') doc.removeAtom(h.id);
-    else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
+    if (h.kind === 'atom') {
+      // (with the signs that show its charge, as Delete takes them)
+      for (const id of signsOf(doc, new Set([h.id]))) doc.removeShape(id);
+      doc.removeAtom(h.id);
+    } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
     else {
@@ -7548,7 +7565,10 @@ export class Editor {
     for (const aid of [b.a1, b.a2]) {
       const a = doc.atoms.get(aid);
       if (point && !a?.multi) continue;
-      if (a && doc.degree(aid) === 0 && !a.label && a.z === 6) doc.removeAtom(aid);
+      if (!a || doc.degree(aid) !== 0 || a.label || a.z !== 6) continue;
+      // (with its charge sign, wherever that was moved to)
+      for (const s of signsOf(doc, new Set([aid]))) doc.removeShape(s);
+      doc.removeAtom(aid);
     }
   }
 
@@ -9646,13 +9666,13 @@ export class Editor {
   /** Space is down: while drawing a bond or an arrow, it frees the angle as Alt does (for where the system takes Alt + drag, as many Linux desktops do). */
   private spaceHeld = false;
 
-  /** A bond or arrow being drawn, whose angle Alt (or Space) frees from the 15° steps however late it is pressed. */
+  /** A bond or arrow being drawn, whose angle Alt (or Space) frees from its steps however late it is pressed, or a chain, which it draws in 15° steps. */
   private freeAngleTool(d: Drag): boolean {
-    return d.mode === 'draw' && d.button === 0 && (this.tool.kind === 'bond' || this.tool.kind === 'arrow');
+    return d.mode === 'draw' && d.button === 0 && (this.tool.kind === 'bond' || this.tool.kind === 'arrow' || this.tool.kind === 'chain');
   }
 
   /**
-   * Alt or Space pressed or let go while drawing a bond or an arrow: the angle is freed (or snaps
+   * Alt or Space pressed or let go while drawing a bond, an arrow or a chain: the angle is freed (or snaps
    * again) at once, without waiting for the pointer to move. Returns whether the key was used.
    * The Alt key's default is stopped, so Windows doesn't take it for the window menu, and letting
    * it go doesn't send the keys to the menu bar.
@@ -11815,6 +11835,7 @@ export class Editor {
       fixedLength: this.options.fixedLength,
       snapping: this.smartGuides || !!this.moveSnap || this.guidesSnap(),
       asksChain: !!this.askChainLength,
+      chainStep: this.options.snapAngleStep,
       bondEnd: d?.mode === 'move' && !!d.pivot,
       // (a marquee's Shift is read as the button goes down: it adds only to what was selected then)
       selected: d?.mode === 'marquee' ? !!d.hadSel && d.shift : this.hasSelection(),
@@ -12501,7 +12522,7 @@ export class Editor {
       const end = this.snapEnd(start, d.last, L, startAtom?.id, d, t.order);
       bonds([{ a: start, b: end.pt, order: t.display === 'solid' || t.display === 'bold' || t.order === 2 ? t.order : 1 }]);
     } else if (t.kind === 'chain') {
-      const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last));
+      const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last, this.chainStep(d)), this.chainStep(d));
       poly(pts, false);
       ctx.fillStyle = PREVIEW;
       ctx.font = `${10 / this.r.view.scale}px sans-serif`;
@@ -12963,7 +12984,8 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => atomPickable(doc, a.id)).sort((p, q) => dist(p, c) - dist(q, c));
   // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
   const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
-    : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
+    // (nor an atom whose own signs, stuck to it, show its charge: a spare sign put beside it is none of them)
+    : near.find((a) => showsCharge(a) && !chargeShown(doc, a, s) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
   if (!owner) {
     // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
     if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });

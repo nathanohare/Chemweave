@@ -510,6 +510,7 @@ export class SheetFormulas {
     const s = v.sheet;
     if (!s || !v.wb) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
     const above = R.r1 > 0 ? s.shownText(R.r1 - 1, R.c1) : '';
     const top = R.r2 > R.r1 ? s.shownText(R.r1, R.c1) : '';
@@ -524,6 +525,7 @@ export class SheetFormulas {
     const wb = v.wb;
     if (!wb) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const d = el('dialog', 'ask nm-dialog');
     const form = el('form');
     form.method = 'dialog';
@@ -629,6 +631,7 @@ export class SheetFormulas {
     const wb = v.wb;
     if (!s || !wb) return;
     v.commitEdit();
+    if (v.editing) return; // (refused by its cell's rule: the alert is answered first)
     const R = v.sel.range;
     if (R.r1 === R.r2 && R.c1 === R.c2) { this.host.flash('Select the headings and the cells under them (or beside them) first.'); return; }
     const d = el('dialog', 'ask');

@@ -23,7 +23,8 @@ import { histogram } from '../sheet/chart-stats';
 import { chartCanvas, chartItems, chartFits, markupRuns, percentData, percentStacked } from '../render/chart-draw';
 import { itemsToSvg } from '../render/svg';
 import { copyPictureItems, copySvg } from '../io/clipboard';
-import { saveFileDialog, writeFile, PICTURE, SVG } from '../io/files';
+import { writeFile, PICTURE, SVG } from '../io/files';
+import { saveCopy } from '../io/save-copy';
 import { canvasPng } from '../render/picture';
 
 export interface ChartHost {
@@ -379,12 +380,12 @@ export class SheetCharts {
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
     const name = `${(c.title || 'Chart').replace(/[\\/:*?"<>|_^{}]+/g, ' ').trim() || 'Chart'}.${type.extension}`;
-    const where = await saveFileDialog(name, type);
-    if (!where) return;
-    const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
-    const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
-    await writeFile(where.ref, where.name, data, type);
-    this.host.flash(`Saved ${where.name}.`);
+    await saveCopy(name, type, async (where) => {
+      const p = this.pictureOf(c, Math.max(72, Math.min(1200, Number(got.dpi) || 300)));
+      const data = svg ? itemsToSvg(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }) : new Uint8Array(await (await canvasPng(p.canvas)).arrayBuffer());
+      await writeFile(where.ref, where.name, data, type);
+      this.host.flash(`Saved ${where.name}.`);
+    }, (e) => { throw e; });
   }
 
   /** Put SLOPE, INTERCEPT and RSQ formulas for a series' straight line into cells, so they follow the data. */
@@ -742,17 +743,20 @@ export function withStacking(c: Chart, stacked: boolean, percent: boolean): Char
  * A chart made another kind, stacked and 100% stacked only where the new kind stacks (columns, bars, areas and lines). A 100% stacked chart's value axis is set again (withStacking) where
  * 100% goes, on the axis it was on (a bar chart's value axis is its x axis), and where it moves to
  * the other axis (bars made columns, or columns bars). The titles, limits and gridlines go with the values and the categories (turnedAxes).
+ * Another kind made lines is plain lines, as Excel's Line is a type apart from Stacked Line: stacked lines read as if each
+ * were its own values. Stacked turns it on again.
  */
 export function withKind(was: Chart, k: ChartKind): Chart {
   // (Pie is a pie, and a doughnut's hole is no setting of the others)
   const { hole: _hole, ...c } = was;
+  const stacks = canStack(k) && (k !== 'line' || c.kind === 'line');
   if ((c.kind === 'bar') !== (k === 'bar') && !isXY(c.kind) && !isXY(k)) {
     // (a 100% chart's limits are set again: they go before the axes change places)
     const pct = !!c.stacked && !!c.percent;
     const turned = turnedAxes(pct ? withStacking(c, true, false) : c, k);
-    return canStack(k) ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
+    return stacks ? withStacking(turned, !!c.stacked, pct) : withStacking(turned, false, false);
   }
-  return canStack(k) ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
+  return stacks ? { ...c, kind: k } : { ...withStacking(c, false, false), kind: k };
 }
 
 /**

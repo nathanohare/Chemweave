@@ -12,7 +12,7 @@ import { Value, isError, readTyped, sigFigs15, toText } from './values';
 import { extent, type Arg } from './args';
 import { formatValue } from './numfmt';
 import { shiftFormula } from './formula';
-import { dateSerial, daysInMonth } from './dates';
+import { dateSerial, daysInMonth, monthOf } from './dates';
 
 export type ValidationKind = 'any' | 'whole' | 'decimal' | 'list' | 'date' | 'time' | 'length' | 'custom';
 export type ValidationOp = 'between' | 'notBetween' | 'equal' | 'notEqual' | 'greaterThan' | 'lessThan' | 'greaterThanOrEqual' | 'lessThanOrEqual';
@@ -164,6 +164,15 @@ export function readDate(text: string): number | null {
     if (!/[a-z]/i.test(s) || isNaN(t)) return null;
     const dt = new Date(t);
     [y, m, d] = [dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate()];
+    // Feb 31, 2026 is read as March 3: neither the month nor the day typed. A second month's name is no date either
+    const months = (s.match(/[a-z]+/gi) ?? []).map(monthOf).filter((x) => x);
+    if (months.some((x) => x !== m)) return null;
+    // the numbers typed, without a time of day: the day is one of them, or left out (Feb 2026 is its first day)
+    const typed = (s.replace(/\d+:[\d:]*/g, ' ').match(/\d+/g) ?? []).map(Number), at = typed.indexOf(d);
+    if (at >= 0) typed.splice(at, 1);
+    else if (d !== 1 || typed.length !== 1 || typed[0] <= 31) return null;
+    // (with no year it is this year's, as in Excel, where a browser says 2001)
+    if (!typed.length) y = new Date().getFullYear();
   }
   // (Excel's dates start in 1900: an earlier year, 0050 say, is not a date)
   // a day the month doesn't have (2/31/2026) is not a date, rather than rolling into the next month

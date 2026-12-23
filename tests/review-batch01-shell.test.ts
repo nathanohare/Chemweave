@@ -450,7 +450,7 @@ describe('F338: Check Structure steps through the problems the Warnings box list
     expect(p).toContain('labelWarnings');
     expect(p).toContain('captionWarning(');
     expect(body('captionWarning')).toContain('captionChemWarning(');
-    expect(body('checkStructure')).toContain("w.kind === 'bond' ? editor.sel.bonds : editor.sel.captions");
+    expect(body('checkStructure')).toContain("w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions");
   });
   it('a text box\'s problem is gone to when it is the only one', () => {
     const revealed: [string, number][] = [];
