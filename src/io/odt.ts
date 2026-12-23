@@ -338,7 +338,9 @@ function odLevel(el: Element, level: number): OdLevel {
 /** The multilevel scheme a list style's levels make: undefined for the usual 1. a. i., one of the library's, else the list's own (as docx-read's). */
 function schemeOfStyle(levels: Map<number, OdLevel>): string | undefined {
   const all = LIST_SCHEMES[0].levels.map((l, i) => levels.get(i + 1)?.number ?? l);
-  const whole = LIST_SCHEMES.find((sc) => all.every((l, i) => l.fmt === sc.levels[i].fmt && l.text === sc.levels[i].text));
+  // (a level with no number of its own says nothing of the scheme of numbers that show the levels above them, as in rtf's schemeOf)
+  const showsAbove = all.some((l, i) => i > 0 && !!levels.get(i + 1)?.number && Array.from({ length: i }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+  const whole = LIST_SCHEMES.find((sc) => all.every((l, i) => (showsAbove && !levels.get(i + 1)?.number) || (l.fmt === sc.levels[i].fmt && l.text === sc.levels[i].text)));
   return (whole ? whole.id : ownSchemeId(all)) || undefined;
 }
 
