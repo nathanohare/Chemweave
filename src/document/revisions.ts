@@ -381,18 +381,21 @@ function changedLines(runs: TextRun[]): { ins: string; del: string; stays: strin
 
 /** At most this many paragraphs with the same entry are compared for a part of their words. */
 const MOST_ALIKE = 200;
+/** Enough words to know a part of a text by. */
+const enough = (s: string): boolean => s.trim().length >= 12 && /\s/.test(s.trim());
 
 /**
  * A document just opened, with what its tracked changes mean for index entries and marked citations known again as when they were
  * made. A file has each entry where it is, but not that the one on text put in is the one on text deleted elsewhere (a move, which
  * leaves it once) or came with a copy of text that is still there (it goes when the copy is rejected). They are told by the text:
- * the same words, or a part of them, with an entry that says the same. Table cells whose text was cut, and is in a table put in,
+ * a paragraph put in whole with the same words and an entry that says the same, or the start of one with enough of them. Anything less
+ * sure is left as it is in the file, since an entry there twice is better than one lost (Mark All gives many paragraphs the same entry). Table cells whose text was cut, and is in a table put in,
  * are known as cut too (noteCut).
  */
 export function relinkMoved<T extends WithObjects>(t: T): T {
   if (!hasChangesAnywhere(t)) return t;
   type Place = { x: object; at: ParaStyle; del: string; stays: string; used: boolean };
-  type Put = { x: object; at: ParaStyle; says: string; ins: string; whole: boolean; came: boolean };
+  type Put = { x: object; at: ParaStyle; says: string; ins: string; whole: boolean };
   const from = new Map<string, Place[]>(), put: Put[] = [], tablesPut = new Set<number>();
   for (const { runs, paras } of allTexts(t)) {
     for (const r of runs) if (r.obj !== undefined && parseRev(r.rev)?.kind === 'ins') tablesPut.add(r.obj);
@@ -403,7 +406,8 @@ export function relinkMoved<T extends WithObjects>(t: T): T {
       if (!line) return;
       for (const x of [...(p?.xe ?? []), ...(p?.ta ?? [])]) {
         const says = saysOf(x);
-        if (line.ins.trim()) put.push({ x, at: p, says, ins: line.ins, whole: !line.del && !line.stays, came: line.came });
+        const whole = !line.del && !line.stays;
+        if (line.ins.trim() && (whole || (line.came && enough(line.ins)))) put.push({ x, at: p, says, ins: line.ins, whole });
         // (cut and pasted next to where it was, in one paragraph: it is there still)
         const here = !!line.del && line.ins.includes(line.del);
         if (line.del.trim() || line.stays.trim()) mapPush(from, says, { x, at: p, del: here ? '' : line.del, stays: here ? line.stays + line.del : line.stays, used: false });
@@ -416,12 +420,11 @@ export function relinkMoved<T extends WithObjects>(t: T): T {
   const byWords = new Map<string, Place[]>();
   for (const [says, places] of from) for (const p of places) if (p.del.trim()) mapPush(byWords, `${says}\n${p.del}`, p);
   const left = put.filter((d) => { const got = byWords.get(`${d.says}\n${d.ins}`); while (got?.length && got[0].used) got.shift(); return !moved(d, got?.find((p) => p.at !== d.at)); });
-  // then a part of them: text cut from the middle of a paragraph, or pasted into one
-  // (however few, for the last paragraph pasted, which the text after it is joined to)
-  const alike = (a: string, { ins, came }: Put) => a === ins || (came && a.startsWith(ins)) || (Math.min(a.length, ins.length) > 2 && (a.includes(ins) || ins.includes(a)));
+  // then a part of them (some deleted before, or typed since), and whole paragraphs copied
+  const alike = (a: string, b: string) => enough(a) && enough(b) && (a.includes(b) || b.includes(a));
   for (const d of left) {
     const places = (from.get(d.says) ?? []).slice(0, MOST_ALIKE).filter((p) => p.at !== d.at);
-    if (!moved(d, places.find((p) => !p.used && p.del.trim() && alike(p.del, d))) && (d.whole || d.came) && places.some((p) => alike(p.stays + p.del, d))) copiedEntries.add(d.x);
+    if (!moved(d, places.find((p) => !p.used && alike(p.del, d.ins))) && d.whole && places.some((p) => p.stays + p.del === d.ins)) copiedEntries.add(d.x);
   }
   // the cells cut: the same text and marks are in a table put in
   const marked = (p: ParaStyle | undefined) => !!(p?.marks || p?.xe || p?.ta);
@@ -442,9 +445,9 @@ export function relinkMoved<T extends WithObjects>(t: T): T {
 
 const mapPush = <K, V>(m: Map<K, V[]>, k: K, v: V): void => { const got = m.get(k); if (got) got.push(v); else m.set(k, [v]); };
 
-/** A cut cell's bookmarks after one is added or taken away: still those of a cut cell. */
-export function stillCut(was: ParaStyle | undefined, marks: string[]): string[] {
-  if (was?.marks && cutLists.has(was.marks)) cutLists.add(marks);
+/** A cut cell's bookmarks, index entries or citations after one is added or taken away: still those of a cut cell. */
+export function stillCut<L extends object>(was: ParaStyle | undefined, marks: L): L {
+  if ([was?.marks, was?.xe, was?.ta].some((l) => l && cutLists.has(l))) cutLists.add(marks);
   return marks;
 }
 /** Whether a paragraph is of a cell cut so: its bookmarks are the pasted copy's now. */

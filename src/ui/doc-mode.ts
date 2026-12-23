@@ -2501,7 +2501,7 @@ export class DocumentMode {
   private wireInput(): void {
     const ta = this.ta;
     ta.addEventListener('keydown', (e) => this.onKey(e));
-    ta.addEventListener('beforeinput', (e) => this.beforeInput(e));
+    ta.addEventListener('beforeinput', (e) => { this.left = null; this.beforeInput(e); });
     ta.addEventListener('input', () => this.onInput());
     // (in Read Mode nothing is typed, by an input method or a dead-key accent either)
     ta.addEventListener('compositionstart', () => { if (!this.reading) this.compositionStart(); });
@@ -3993,7 +3993,7 @@ export class DocumentMode {
   private wirePointer(v: DocView): void {
     const s = v.scroller;
     // (what is clicked is on the screen already: picking it doesn't scroll the window)
-    s.addEventListener('pointerdown', (e) => { if (e.button === 0) this.activate(v); this.stayPut(() => this.pointerDown(e)); });
+    s.addEventListener('pointerdown', (e) => { this.left = null; if (e.button === 0) this.activate(v); this.stayPut(() => this.pointerDown(e)); });
     const hoverMove = (e: PointerEvent) => {
       // the mouse over the other pane: its own cursor (the pane being worked in stays the same)
       if (this.dragging || v === this.view) { this.pointerMove(e); return; }
@@ -5797,7 +5797,7 @@ export class DocumentMode {
       case 'word-count': { const f = this.file; if (!f) return true; const lay = f.layout(); this.proofing.wordCount(lay.pages.length, lay.text.lines.length, this.ribbonButton('word-count')); return true; }
       case 'edit-equation': { const m = this.pickedMath(); if (m === null) { this.host.flash('Click an equation first (or double-click it).'); break; } void this.editEquation(m); break; }
       case 'track-changes': void this.toggleTracking().then(() => this.goBack()); break;
-      case 'review-name': void this.askReviewName(); break;
+      case 'review-name': void this.askReviewName().then(() => this.goBack()); break;
       case 'design-default': void this.designDefault(); return true;
       case 'selection-pane': this.arranging.selectionPane(this.ribbonButton('selection-pane')); return true;
       case 'markup-all': case 'markup-simple': case 'markup-none': case 'markup-original': {

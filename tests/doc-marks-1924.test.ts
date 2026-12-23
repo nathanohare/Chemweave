@@ -39,7 +39,7 @@ const lines = (t: { runs: TextRun[]; paras?: ParaStyle[] }): string[] => rt.plai
   return `${s}[${(p.marks ?? []).join('+')}|${(p.xe ?? []).map((x) => x.main).join('+')}|${(p.ta ?? []).map((x) => x.short).join('+')}]`;
 });
 const cellsOf = (t: DocText): string[][] => Object.values(t.objects).flatMap((o) => (o.kind === 'table' ? o.table.rows.flat().map(lines) : []));
-type Priv = { startCell(id: number, r: number, c: number): boolean; startHf(page: number, kind: 'header' | 'footer'): boolean; stopBox(): void; cellRange: unknown };
+type Priv = { startCell(id: number, r: number, c: number): boolean; startBox(id: number): boolean; startHf(page: number, kind: 'header' | 'footer'): boolean; stopBox(): void; cellRange: unknown };
 const priv = (dm: unknown) => dm as Priv;
 
 const open = async (t: Partial<DocText>) => {
@@ -82,6 +82,19 @@ describe('text moved with Track Changes on, saved and opened again', () => {
     await paste();
     const t = await reopened(f.t, 'a.docx');
     expect(lines(decideEverywhere(t, false))).toEqual([`Alpha one${on('A')}`, `Beta two${off}`, `End here${off}`]);
+  }, SLOW);
+  it('entries that say the same in paragraphs nothing was moved between all stay', async () => {
+    const ins = rev('ins'), del = rev('del'), benzene = (): ParaStyle => ({ xe: [{ main: 'benzene' }] });
+    const kept = async (runs: TextRun[], paras: ParaStyle[], accept: boolean) => lines(decideEverywhere(await reopened(doc({ runs, paras }), 'a.docx'), accept));
+    // (a word deleted in one, and put in in the other: what Mark All marked)
+    const word = [{ text: 'Benzene is ' }, { text: 'the ', rev: del }, { text: 'solvent
+In benzene ' }, { text: 'the ', rev: ins }, { text: 'rate is low' }];
+    for (const yes of [true, false]) for (const s of await kept(word, [benzene(), benzene()], yes)) expect(s).toContain('[|benzene|]');
+    // (a paragraph typed before a marked one has its entry until it is rejected)
+    const typed = [{ text: 'benzene
+', rev: ins }, { text: 'Aldehydes
+more on benzene here' }];
+    expect(await kept(typed, [benzene(), {}, benzene()], false)).toEqual(['Aldehydes[|benzene|]', 'more on benzene here[|benzene|]']);
   }, SLOW);
   it('cells cut and pasted leave nothing where they were cut', async () => {
     const { f, take, paste, p } = await open({ runs: [objectRun(1, {}), { text: '\nEnd\n' }], paras: [{}, {}, {}], objects: { 1: table({ runs: [{ text: 'One' }], paras: [marked('A')] }, { runs: [{ text: 'Two' }], paras: [marked('B')] }) } });
@@ -147,6 +160,12 @@ describe('Make Compound Numbers', () => {
   it('links a number whose letter was replaced with Track Changes on by its new letter', () => {
     expect(linked([{ text: 'Ester ' }, b('1'), b('a', 'del'), b('b', 'ins'), { text: ' was made.' }]).si).toEqual([{ b: 'c-b' }]);
   });
+  it('leaves a number of which some digits are a tracked change as typed', () => {
+    for (const runs of [[b('1', 'ins'), b('2')], [b('1'), b('2', 'ins')], [b('1'), { text: 'a', rev: rev('del') }, b('2')]]) {
+      const all = [{ text: 'Ester ' }, ...runs, { text: ' was made.' }], { t } = linked(all);
+      expect(t.runs).toEqual(all);
+    }
+  });
   it('links a number whose digits are in two runs as one number', () => {
     expect(linked([{ text: 'Ester ' }, b('1'), { ...b('2'), color: '#ff0000' }, { text: ' was made.' }]).si).toEqual([{ '': 'c-12' }]);
   });
@@ -169,7 +188,7 @@ it('a page number copied for another program is the page, in the text and in a c
 
 describe('a command started from a table cell or a header', () => {
   const start = (more: Partial<DocText> = {}) => docMode({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: table({ runs: [{ text: 'Ketone' }] }) }, ...more }, { flash: () => {}, openReferences: async () => {} });
-  it.each(['track-changes', 'doc-properties', 'note-options', 'page-borders', 'manage-references'])('%s: typing goes on in the cell, whether it is used or canceled', async (cmd) => {
+  it.each(['track-changes', 'doc-properties', 'note-options', 'page-borders', 'manage-references', 'review-name'])('%s: typing goes on in the cell, whether it is used or canceled', async (cmd) => {
     for (const reply of [{}, null]) {
       win.reply = reply;
       const { dm, f, ta } = await start();
@@ -181,6 +200,17 @@ describe('a command started from a table cell or a header', () => {
       expect(cellsOf(f.t)[0][0]).toBe('Ketonez[||]');
       expect(rt.plainText(f.t.runs)).toBe('￼\nEnd');
     }
+  }, SLOW);
+  it.each(['text box', 'header'])('goes on in a %s too', async (where) => {
+    const box = { kind: 'textbox', w: 200, h: 60, runs: [{ text: 'Note' }], paras: [{}], float: { wrap: 'square', x: 0, y: 0 } };
+    const { dm, f, ta } = await docMode({ runs: [objectRun(1, {}), { text: '\nEnd' }], paras: [{}, {}], objects: { 1: box } as never, hf: { bodies: { header: { runs: [{ text: 'Note' }], paras: [{}] } } } as never }, { flash: () => {} });
+    expect(where === 'header' ? priv(dm).startHf(0, 'header') : priv(dm).startBox(1)).toBe(true);
+    f.box!.ed.setCaret(4);
+    dm.run('doc-properties');
+    await settle();
+    type(ta, 'z');
+    expect(f.box!.ed.text).toBe('Notez');
+    expect(rt.plainText(f.t.runs)).toBe('￼\nEnd');
   }, SLOW);
   it('is not gone back to once a key was pressed in the text', async () => {
     const { dm, f, ta } = await start();

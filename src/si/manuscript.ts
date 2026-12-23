@@ -182,8 +182,8 @@ const HEADING_STYLE = /^(?:heading\s*\d|title|subtitle|toc\s*\d|tocheading|capti
 /** Where typed compound numbers are not looked for: paragraphs in heading styles, and the text from the references on. */
 export interface TypedScope { paras?: readonly ({ style?: string } | undefined)[]; /** The references start at this object (a bibliography). */ stopAt?: (obj: number) => boolean; /** Runs the markup view leaves out: read as if not there (`paras` are those without them). */ gone?: Gone }
 
-/** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). */
-interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean }
+/** A typed compound number: where it starts, its digits end and its letters end in the text its runs give (textRead), its number and the letters after it, and whether it is deleted (one that isn't can have deleted text in it, which is no part of it). `split`: its digits are not one stretch of text decided at once (some typed with Track Changes on, or with deleted text between them), so one field can't stand for them. */
+interface TypedId { at: number; digits: number; end: number; num: string; letters: string; del: boolean; split: boolean }
 
 /** The text of some runs, a field as one character and those `gone` left out, and where each run starts in it. */
 function textRead(runs: readonly TextRun[], gone?: Gone): { full: string; starts: number[] } {
@@ -215,7 +215,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
   // the bold text, runs side by side as one (a letter or prime typed with Track Changes on, or in another color, is a run of its
   // own), and deleted text apart, as it is no part of a number that stays (lettersAfter)
   const original = isOriginal(scope.gone);
-  type Bold = { text: string; places: number[]; del: boolean };
+  type Bold = { text: string; places: number[]; revs: string[]; del: boolean };
   const bold: Bold[] = [];
   let live: Bold | null = null, cut: Bold | null = null;
   runs.forEach((r, i) => {
@@ -224,11 +224,12 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     if (!del) cut = null;
     if (!reads) { cut = null; if (!del) live = null; return; }
     let to: Bold | null = del ? cut : live;
-    if (!to) { to = { text: '', places: [], del }; bold.push(to); if (del) cut = to; else live = to; }
+    if (!to) { to = { text: '', places: [], revs: [], del }; bold.push(to); if (del) cut = to; else live = to; }
     to.text += r.text;
-    for (let k = 0; k < r.text.length; k++) to.places.push(starts[i] + k);
+    const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}` : '';
+    for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
   });
-  for (const { text, places, del } of bold) {
+  for (const { text, places, revs, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
       const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
       // (a run may go on past the references' heading: one bold run over several paragraphs)
@@ -244,7 +245,8 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       const lineStart = full.lastIndexOf('\n', a - 1) + 1;
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
-      out.push({ at: a, digits: places[m.index! + m[1].length - 1] + 1, end: b, num: m[1], letters: m[2], del });
+      const digits = places[m.index! + m[1].length - 1] + 1;
+      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
     }
   }
   // (in order, without a deleted number in the middle of one that stays)
@@ -375,7 +377,8 @@ export function linkTypedIds(t: DocText, view: SiView, gone?: Gone): { t: DocTex
   };
   const scope: TypedScope = { gone, paras: (gone ? withoutGone(t, gone) : t).paras, stopAt: (obj) => objects[obj]?.kind === 'bib' };
   const convert = (runs: TextRun[], top = false): TextRun[] => {
-    const found = typedIds(runs, top ? scope : { gone }), { starts } = textRead(runs, gone), original = isOriginal(gone);
+    // (a number of which some digits are a tracked change stays as typed: a field in its place could not be accepted or rejected in part)
+    const found = typedIds(runs, top ? scope : { gone }).filter((x) => !x.split), { starts } = textRead(runs, gone), original = isOriginal(gone);
     let next = 0;
     const out: TextRun[] = [];
     runs.forEach((r, i) => {

@@ -76,6 +76,12 @@ describe('Enter right after a mention', () => {
     expect(editKind(of(spans), 3, 3, '\n', text)).toEqual({ kind: 'locked', src });
     expect(editKind(of(spans), 3, 3, 'Q', text)).toEqual({ kind: 'field', src });
     expect(editKind(spans, 3, 3, '\n', text)).toEqual({ kind: 'field', src: SRC });
+    // (also when it starts with a mention, after the words before it, or between two)
+    const first = shownOf('@{c-1}a and'), two = shownOf('x@{c-1}@{c-1}y');
+    expect(editKind(of(first.spans), 2, 2, '\n', first.text)).toEqual({ kind: 'locked', src });
+    expect(editKind(of(two.spans), 3, 3, '\n', two.text)).toEqual({ kind: 'locked', src });
+    const led = of(first.spans).map((x) => ({ ...x, start: x.start + 11, end: x.end + 11 }));
+    expect(editKind(led, 11, 11, '\n', `Figure S1. ${first.text}`)).toEqual({ kind: 'custom', at: 11 });
     const end = shownOf('x@{c-1}\nNext');
     expect(editKind(of(end.spans), 3, 3, '\n', end.text)).toEqual({ kind: 'custom', at: 3 });
   });
