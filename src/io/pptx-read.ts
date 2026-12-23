@@ -2340,22 +2340,8 @@ class Reader {
         // (a hidden group hides each thing in it by itself, as each is saved: nameNew)
         const wasHidden = this.inHidden;
         const hides = wasHidden || isOn(kid(el, 'nvGrpSpPr', 'cNvPr')?.getAttribute('hidden') ?? null);
-        this.inHidden = hides;
-        this.groupDepth++;
-        try {
-          if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
-          else this.tree(s, layout, el, inner, doc);
-        } finally { this.mirrored = wasMirrored; this.inHidden = wasHidden; this.groupDepth--; }
-        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
-        // on save, not kept (coordinators #713)
-        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
-        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
-          this.picPending.length = pending;
-          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
-        }
-        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
-        else {
+        const joined = () => {
           // (a group inside it is now part of it)
           this.ownGroups = this.ownGroups.filter((g) => g.from < before);
           const inGroup = this.tables.slice(queued);
@@ -2368,7 +2354,26 @@ class Reader {
           for (const m of [doc.atoms, doc.captions, doc.arrows, doc.shapes] as Map<number, { id: number; grp?: number; grpName?: string }>[]) {
             for (const x of m.values()) if (x.id >= before && x.grp !== undefined) { if (own) x.grpName = own; else delete x.grpName; }
           }
+        };
+        this.inHidden = hides;
+        this.groupDepth++;
+        try {
+          if (this.groupDepth > MAX_GROUP_NESTING) this.deepShapes(s, layout, el, inner, doc);
+          else this.tree(s, layout, el, inner, doc);
+        } catch (e) {
+          // (one that could not be read whole: what was read of it is still its group, not one undone in PowerPoint, ungrouped)
+          if (!diagramTag && !refusal(e)) joined();
+          throw e;
+        } finally { this.mirrored = wasMirrored; this.inHidden = wasHidden; this.groupDepth--; }
+        // structures' pictures in a turned or flipped group show them unturned: they are drawn again
+        // on save, not kept (coordinators #713)
+        // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
+        if (gb && (gb.flipH || gb.flipV || Math.abs(normDegrees(gb.rot)) > 1e-6)) {
+          this.picPending.length = pending;
+          for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
         }
+        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
+        else joined();
         // a flipped or turned group: everything in it flipped, then turned, together about the group's middle
         if (gb && (fromKids.x || fromKids.y)) {
           const ids = <T extends { id: number }>(m: Map<number, T>) => new Set([...m.values()].filter((e) => e.id >= before).map((e) => e.id));
