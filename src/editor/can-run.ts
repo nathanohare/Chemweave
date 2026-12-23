@@ -72,7 +72,7 @@ export const WHY = {
   goTo: 'Select something first, then Go to Selection brings it into view.',
   cropOne: 'Select one picture to crop.',
   picture: 'Select a picture first.',
-  altText: 'Click a picture, chart or structure first, then Alt Text.',
+  altText: 'Click a picture, shape, table, chart or structure first, then Alt Text.',
   align: 'Select two or more structures, captions, arrows or shapes to line them up.',
   distribute: 'Select three or more structures, captions, arrows or shapes to space them evenly.',
   distributeFocal: 'Select three or more structures, captions, arrows or shapes to space their focal points evenly.',
