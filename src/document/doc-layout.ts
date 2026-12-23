@@ -1748,6 +1748,8 @@ export class DocLayouter {
     if (!pages.some((p) => p.hf.bodies)) return out;
     // (the bookmarks and paragraph texts fields look up, found once for all the pages)
     const fieldCache: { marks?: Map<string, number>; texts?: string[]; cells?: Map<string, string> } = {};
+    // (a part of a document, printed by itself: a bookmark's words and page are the whole document's)
+    const whole = this.whole?.t, wholeCache: typeof fieldCache = {};
     // a bookmark's page as the text's own fields have it (settled by layout's passes)
     const pageOfPara = pageOfPlace(this.tocPages, this.innerPages);
     // (the words of a bookmarked paragraph as the view shows them: without the text it leaves out, with what the objects in it show)
@@ -1761,7 +1763,7 @@ export class DocLayouter {
       const shown = new Map<number, string>();
       const fieldShown = (id: number, o: FieldObj): string => {
         let s = shown.get(id);
-        if (s === undefined) { s = hfFieldText(o, t, num, pages.length + pagesLeftOut(t), pageOfPara, fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
+        if (s === undefined) { const far = whole && o.target !== undefined && o.code !== 'abovebelow'; s = hfFieldText(o, far ? whole : t, num, pages.length + pagesLeftOut(t), pageOfPara, far ? wholeCache : fieldCache, lines[pg.first]?.para ?? 0, bodyFields, gone); shown.set(id, s); }
         return s;
       };
       const own = (id: number, room: number): InlineBox | null => {

@@ -2924,7 +2924,8 @@ export class SheetMode {
       // printed pages: shrunk to fit the cell, as the grid shows it (points to pixels: 4/3)
       const k = fit ? Math.min(1, (fit.w - 4) / (b.w * 4 / 3), (fit.h - 4) / (b.h * 4 / 3)) : 1;
       const size = `style="width:${b.w * k}pt;height:${b.h * k}pt"`;
-      return svg ? svg.replace('<svg ', () => `<svg ${size} `) : `<img src="${url}" ${size} alt="">`;
+      // (its labels are the structure's own, whatever the cell's font is)
+      return svg ? svg.replace('<svg ', () => `<svg ${size.slice(0, -1)};font-weight:400;font-style:normal;direction:ltr" `) : `<img src="${url}" ${size} alt="">`;
     };
     // what the cell shows (its table's look and its conditional formatting too), not only what it was given
     const st = s.shownStyleAt(r, c);

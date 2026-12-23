@@ -297,6 +297,16 @@ export function breakLines({ blocks }: Pick<Pagination, 'blocks'>): { rows: Set<
     for (const [r1, r2] of b.rows) rows.add(r1).add(r2 + 1);
     for (const [c1, c2] of b.cols) cols.add(c1).add(c2 + 1);
   }
+  // (few pages, in however many areas: one by one)
+  if (blocks.reduce((k, b) => k + b.rows.length * b.cols.length, 0) <= 200_000) {
+    const key = (r: number, c: number) => r * 1_000_000 + c, corners = new Set<number>();
+    for (const b of blocks) for (const [r] of b.rows) for (const [c] of b.cols) corners.add(key(r, c));
+    for (const b of blocks) for (const [r1, r2] of b.rows) for (const [c1, c2] of b.cols) {
+      if (corners.has(key(r2 + 1, c1))) innerRows.add(r2 + 1);
+      if (corners.has(key(r1, c2 + 1))) innerCols.add(c2 + 1);
+    }
+    return { rows, cols, innerRows, innerCols };
+  }
   // A page's top (or left) edge is a break when another page ends there, in its own area or one beside it: one that starts at the same column (or row).
   const starts = blocks.map((b) => ({ rows: new Set(b.rows.map(([r]) => r)), cols: new Set(b.cols.map(([c]) => c)) }));
   const share = (a: Set<number>, b: Set<number>) => { const [few, many] = a.size < b.size ? [a, b] : [b, a]; for (const v of few) if (many.has(v)) return true; return false; };

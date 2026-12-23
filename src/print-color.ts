@@ -54,6 +54,11 @@ function isTint(v: string): boolean {
   const c = parseColor(v);
   return !!c && luma(c) >= 0.5 && luma(c) <= 0.97;
 }
+/** A light color, however pale, but not white itself. */
+function isPale(v: string): boolean {
+  const c = parseColor(v);
+  return !!c && luma(c) >= 0.5 && luma(c) < 0.999;
+}
 
 /** Whether a style attribute paints a light color behind something (a cell's or a box's background). */
 function lightInCss(css: string): boolean {
@@ -62,11 +67,11 @@ function lightInCss(css: string): boolean {
 }
 
 const OUTLINED = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line']);
-/** Whether a tag is an SVG shape drawn as an outline or a line alone, in a light color or white. */
+/** Whether a tag is an SVG shape with an outline (or a line) in a light color or white. */
 function lightOutline(name: string, attrs: string): boolean {
   if (!OUTLINED.has(name.toLowerCase())) return false;
   const c = parseColor(/\sstroke\s*=\s*["']([^"']*)["']/.exec(attrs)?.[1] ?? '');
-  return !!c && luma(c) >= 0.5 && (name.toLowerCase() === 'line' || /\sfill\s*=\s*["']none["']/.test(attrs));
+  return !!c && luma(c) >= 0.5;
 }
 
 /** Every color in a value ("1px solid red", "#f00", "rgb(1, 2, 3)"), each changed; url(…) references kept. */
@@ -125,7 +130,7 @@ export function recolorMarkup(html: string, mode: ColorMode): string {
       return `${sp}${an}${eq}${quote}${recolorValue(v, mode, p)}${quote}`;
     });
     const line = mode === 'bw' && !ink && lightOutline(name, attrs);
-    const edge = tint && / data-edge="1"/.test(attrs) ? ' stroke="#000000" stroke-width="0.75"' : '';
+    const edge = / data-edge="1"/.test(attrs) && isPale(/\sfill="([^"]*)"/.exec(attrs)?.[1] ?? '') ? ' stroke="#000000" stroke-width="0.75"' : '';
     return `<${name}${tint ? ' data-tint="1"' : ''}${edge}${line ? ' data-ink="line"' : ''}${out}>`;
   });
 }

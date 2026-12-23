@@ -124,7 +124,7 @@ export function fixInk(page: HTMLElement, tones: ReadonlyMap<Element, Tone> = ne
       const byFill = inkOf(cs.fill), ink = byFill ?? inkOf(cs.stroke);
       if (ink && seen * alphaOf(byFill ? cs.fillOpacity : cs.strokeOpacity) > 0.05) marks.push({ el, box: boxed(), order, white: ink === 'white' });
     } else if (line && el instanceof SVGGeometryElement) {
-      const ink = inkOf(cs.stroke), before = el.previousElementSibling, own = before && el.getAttribute('d') && before.getAttribute('d') === el.getAttribute('d') ? before : undefined;
+      const ink = inkOf(cs.stroke), before = shapeBefore(el), own = before && el.getAttribute('d') && before.getAttribute('d') === el.getAttribute('d') ? before : undefined;
       if (ink && seen * alphaOf(cs.strokeOpacity) > 0.05) {
         const b = boxed(), m = matrixOf(el), wide = m ? ((parseFloat(cs.strokeWidth) || 0) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c))) / 2 : 0;
         lines.push({ el, box: { x1: b.x1 - wide, y1: b.y1 - wide, x2: b.x2 + wide, y2: b.y2 + wide }, order, white: ink === 'white', own });
@@ -310,7 +310,7 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
         const copy = el.cloneNode(false) as SVGElement;
         copy.removeAttribute('data-ink');
         copy.removeAttribute('id');
-        if (fill || held.has(el)) copy.style.fill = held.has(el) ? 'none' : to;
+        if (fill || held.has(el)) copy.style.fill = held.has(el) || el.getAttribute('data-ink') === 'line' ? 'none' : to;
         if (stroke || held.has(el)) copy.style.stroke = to;
         if (held.has(el)) copy.style.strokeWidth = '1';
         again.append(copy);
@@ -323,6 +323,14 @@ function overlay(marks: readonly Mark[], grounds: readonly Ground[], held: Reado
   }
   for (const go of add) go();
   return add.length > 0;
+}
+
+/** The shape drawn just before one, also where each is in a group cut to the same rectangle (svg.ts itemsToSvg). */
+function shapeBefore(el: Element): Element | null {
+  const g = el.parentElement, cut = g?.getAttribute('clip-path');
+  if (el.previousElementSibling || !cut) return el.previousElementSibling;
+  const last = g!.previousElementSibling;
+  return last?.getAttribute('clip-path') === cut ? last.lastElementChild : null;
 }
 
 const meets = (a: InkBox, b: InkBox) => a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1;

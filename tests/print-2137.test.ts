@@ -37,8 +37,11 @@ describe('Structures in Black and White', () => {
     const { mode, wb } = rig(), s = wb.sheets[0];
     wb.edit('t', () => { s.setStructure(0, 0, wedge()); });
     const page = (lines?: boolean) => mode.printedSheet({ selection: false, ignoreArea: false, file: 'f', ...(lines ? { lines } : {}) })!.pages[0];
-    expect(page(true)).toMatch(/<svg style="width:[\d.]+pt;height:[\d.]+pt"/);
+    expect(page(true)).toMatch(/<svg style="width:[\d.]+pt;height:[\d.]+pt;/);
     expect(recolorMarkup(page(true), 'bw')).toMatch(/fill="#000000"[^>]*data-ink="1"/);
+    // (its labels stay as drawn in a bold cell)
+    wb.edit('t', () => s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { bold: true, italic: true }));
+    expect(page(true)).toMatch(/font-weight:700[^>]*><svg style="[^"]*font-weight:400;font-style:normal/);
     // (a gray picture unless asked for)
     expect(page()).not.toContain('<svg');
   });
@@ -75,6 +78,16 @@ describe('a part of a document printed by itself', () => {
     expect(got.some((x) => x.includes('First') && x.endsWith('1'))).toBe(true);
     expect(got.some((x) => x.includes('Second') && x.endsWith(last))).toBe(true);
     expect(got.some((x) => x.includes('Alkene') && x.includes(last))).toBe(true);
+  });
+  it("shows a bookmark's page and words in a header as in the whole document", () => {
+    const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
+    const paras = Array.from({ length: 121 }, (_x, i) => (i === 120 ? { ...P, marks: ['Last'] } : P));
+    const f = new DocFile({ ...d, runs: [{ ...n, text: `${'line\n'.repeat(120)}Results` }], paras, hf: { ...d.hf, bodies: { header: { runs: [{ ...n, text: 'See ' }, objectRun(1, n), { ...n, text: ' on ' }, objectRun(2, n)] } } },
+      objects: { 1: { kind: 'field', code: 'ref', target: 'Last' }, 2: { kind: 'field', code: 'pageref', target: 'Last' } } } as never, measure);
+    const header = (lay: ReturnType<DocFile['printLayout']>) => /See (\w+) on (\d+)/.exec(JSON.stringify(lay.hfs, (k, v) => (k === 'pieces' ? (v as { text: string; shown?: string }[]).map((p) => p.shown ?? p.text).join('') : v)))?.[0];
+    const whole = header(f.printLayout({ mode: 'none' }));
+    expect(whole).toMatch(/See Results on [2-9]/);
+    expect(header(f.layoutApart({ ...f.t, runs: [{ ...n, text: 'line\nline' }], paras: [P, P], track: undefined }, { mode: 'none' }))).toBe(whole);
   });
   it('prints as the current page the one with the row the cursor is in, in Draft view', () => {
     const d = newDocument(), n = runStyleOf(d.styles.Normal), P = paraFromStyle(d.styles.Normal, {});
@@ -126,6 +139,14 @@ describe('a huge print area', () => {
     for (const x of shown) expect(x.index).toBe(b.rows.findIndex(([r]) => r === x.rows[0]) + 1);
     expect(performance.now() - t0).toBeLessThan(10_000);
   });
+  it('has the same breaks whether its pages are gone through one by one or not, in many areas too', () => {
+    const blocks = [{ rows: [[0, 9], [10, 19]], cols: [[0, 4], [5, 9]], first: 1, over: false }, { rows: [[20, 29]], cols: [[5, 9]], first: 5, over: false }, { rows: [[0, 9]], cols: [[12, 14]], first: 6, over: false }] as never as Parameters<typeof breakLines>[0]['blocks'];
+    const far = { rows: Array.from({ length: 1000 }, (_x, i) => [1000 + i, 1000 + i]), cols: Array.from({ length: 300 }, (_x, i) => [1000 + i, 1000 + i]), first: 7, over: false } as never as (typeof blocks)[0];
+    const few = breakLines({ blocks }), many = breakLines({ blocks: [...blocks, far] });
+    expect([...few.innerRows].sort()).toEqual([10, 20]);
+    expect([...few.innerCols]).toEqual([5]);
+    expect([[...many.innerRows].filter((r) => r < 1000).sort(), [...many.innerCols].filter((c) => c < 1000)]).toEqual([[10, 20], [5]]);
+  });
   it('has the same pages in both orders as when each was listed', () => {
     const area = { r1: 0, c1: 0, r2: 120, c2: 25 };
     for (const order of ['over', undefined]) {
@@ -149,6 +170,7 @@ describe('orbitals in Pure Black and White', () => {
   const lobe = (more: object) => drawing((d) => { d.addShape({ kind: 'geo', geo: 'orbLobe', x1: 30, y1: 10, x2: 60, y2: 60, filled: true, ...more } as never); });
   it('outline a light lobe that has no outline of its own', () => {
     expect(recolorMarkup(lobe({ fillColor: '#ffcc66', color: '#ffcc66', lineWidth: 0 }), 'bw')).toMatch(/stroke="#000000" stroke-width="0.75"[^>]* fill="#ffffff"/);
+    expect(recolorMarkup(lobe({ fillColor: '#ffffcc', color: '#ffffcc', lineWidth: 0 }), 'bw')).toMatch(/stroke="#000000"[^>]* fill="#ffffff"/);
     // (a dark one is black, one with an outline keeps that, and a background stays white)
     expect(recolorMarkup(lobe({ fillColor: '#303030', color: '#303030', lineWidth: 0 }), 'bw')).not.toContain('stroke');
     expect(recolorMarkup(lobe({ fillColor: '#ffcc66', color: '#ffcc66' }), 'bw').match(/stroke="/g)).toHaveLength(1);

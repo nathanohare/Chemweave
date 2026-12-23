@@ -105,6 +105,13 @@ describe('light outlines in Pure Black and White', () => {
     const own = `${fill(box(20, 20, 80, 60), '#802020')}${line(box(20, 20, 80, 60), '#ffcc66', 4)}`;
     const paper = printed(own), dark = printed(`${fill(box(0, 0, 100, 100), '#203060')}${own}`);
     for (const y of [19, 21]) { expect(seen(paper, 50, y)).toBe(BLACK); expect(seen(dark, 50, y)).toBe(WHITE); }
+    // (also where the fill and the outline are each in a group cut to the same rectangle, or one shape)
+    const cut = (x: string) => `<g clip-path="url(#c)">${x}</g>`, [a, b] = own.split(/(?=<path d="[^"]*" fill="none")/);
+    const clip = '<defs><clipPath id="c"><rect x="0" y="0" width="200" height="100"/></clipPath></defs>';
+    expect(printed(clip + cut(a) + cut(b)).querySelectorAll('[data-again]')).toHaveLength(0);
+    const one = `<path d="${box(20, 20, 80, 60)}" fill="#802020" stroke="#ffcc66" stroke-width="4"/>`, lit = printed(`${fill(box(0, 0, 100, 100), '#203060')}${one}`);
+    expect([seen(lit, 50, 19), seen(lit, 50, 40)]).toEqual([WHITE, BLACK]);
+    expect(printed(one).querySelectorAll('[data-again]')).toHaveLength(0);
   });
 });
 

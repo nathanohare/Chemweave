@@ -216,6 +216,14 @@ function markBands(ctx: CanvasRenderingContext2D, on: boolean): void {
   if ('band' in ctx) (ctx as { band: boolean }).band = on;
 }
 
+/** Tell a recording (vector.ts) whether what follows is an orbital's own fill, and get how it was. */
+function markEdge(ctx: CanvasRenderingContext2D, on: boolean): boolean {
+  if (!('edge' in ctx)) return false;
+  const c = ctx as { edge: boolean }, was = c.edge;
+  c.edge = on;
+  return was;
+}
+
 /** Tell a recording (vector.ts) whether what follows is ink, not a background, and get how it was; a real canvas has no use for it. */
 function markInk(ctx: CanvasRenderingContext2D, on: boolean): boolean {
   if (!('ink' in ctx)) return false;
@@ -1204,9 +1212,9 @@ export class Renderer {
       // (lines and brackets are strokes, but white ones on a colored shape are looked after too)
       const ink = s.kind === 'symbol' || s.kind === 'line' || s.kind === 'bracket';
       if (ink) markInk(ctx, true);
-      if ('edge' in ctx) (ctx as { edge: boolean }).edge = isOrbitalPart(s);
+      markEdge(ctx, isOrbitalPart(s));
       this.drawShape(ctx, s, st.lineWidth, st.labelSize);
-      if ('edge' in ctx) (ctx as { edge: boolean }).edge = false;
+      markEdge(ctx, false);
       if (ink) markInk(ctx, false);
       if (s.kind === 'bracket' && checks?.forShape(s)) warns.push(b);
     }
@@ -2149,10 +2157,12 @@ export class Renderer {
         if (s.shadow) {
           // as a box's: the oval moved down and to the right, showing only where it sticks out
           ctx.save();
+          const edge = markEdge(ctx, false);
           ctx.fillStyle = '#c0c0c0';
           ctx.beginPath();
           ovalShadow(ctx, x + w / 2, y + h / 2, w / 2, h / 2, boxShadow(s, lw));
           ctx.fill();
+          markEdge(ctx, edge);
           ctx.restore();
           ctx.beginPath();
         }
