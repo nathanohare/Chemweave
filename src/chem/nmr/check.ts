@@ -4,11 +4,12 @@
 // peaks belong to nothing (with the solvent or impurity they may be).
 
 import { charBefore, guarded } from '../../regex-behind';
-import { bracketStop, multParts, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
+import { LIST_END, decimalCommas } from './decimal-comma';
+import { bracketStop, multParts, plainDelta, plainDigits, plainMinus, plainSpaces, peakCount, peakMultiplicity, plainJSpaces } from './peak-details';
 import { J_ASSIGNED, J_READ, J_VALUE } from './j-label';
-import { reportSolvent } from './known-peaks';
+import { reportSolvent, sampleOf } from './known-peaks';
 import { preferredSolvent } from './solvents';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, withoutReferences, MULTIPLET_LETTER, carbonCountAt } from './frequency';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, SHIFT_DECIMAL, isCondition, temperatureTwice, listStartsAt, reportFrequency, reportHeader, withoutFrequencies, withoutFrequencyBrackets, withoutHeadingNote, withoutLiteratureList, headerParts, MULTIPLET_LETTER, carbonCountAt } from './frequency';
 
 /** Whether the text has a whole number with a peak's details in brackets after it, "7 (s, 1H)", "128 (2C)", "7 (d, J = 8 Hz)"; not a
  *  heading's number with a note, "of 3 (R = 4-MeOC6H4)", "3 (major isomer, 60%)", "5 (crude)", "4 (2 equiv)". */
@@ -32,6 +33,8 @@ export interface MeasuredPeak {
   mult?: string;
   /** Coupling constants, Hz, largest first. */
   j?: number[];
+  /** The same as written, when that is another order: "dt, J = 3.1, 6.2 Hz" is a doublet of 3.1. */
+  jWritten?: number[];
   /** Integral (1H, number of H) or carbon count (13C, "(2C)"). */
   n?: number;
   /** The text the peak was read from. */
@@ -138,14 +141,6 @@ function inLabel(body: string, at: number): boolean {
   return NON_SHIFT_PREFIX.test(c);
 }
 
-/**
- * What ends a peak list: another nucleus's NMR list, or the data an SI paragraph goes on with
- * (HRMS, MS, IR, a melting point, an optical rotation, Rf, an elemental analysis).
- */
-// (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
-// an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
-
 export { plainDigits };
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
@@ -157,7 +152,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // Project reads it). A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   // (a range's en dash and figure dash stay: plainJSpaces would make them hyphens)
-  const t = plainDigits(plainMinus(plainSpaces(text)))
+  // (and an italic 𝛿 from a PDF is a δ)
+  const t = plainDigits(plainMinus(plainSpaces(plainDelta(text))))
     // (a heading joined by hyphens or dashes, "1H-NMR", "13C–NMR", "13C{1H}-NMR", "13C-{1H} NMR", with a space
     // instead, as Import SI reads it, so every pattern below knows it)
     // (a line may break at the hyphen, "1H-\nNMR", and APT come between, "13C APT-NMR": it shows every carbon,
@@ -192,7 +188,7 @@ export function parsePeakLists(text: string): MeasuredList[] {
   if (!marks.length && !leadEnd?.[1]) {
     const from = leadEnd ? lead + leadEnd[0].length : 0;
     // (guessed from the list's own numbers, not an HRMS m/z after it)
-    const text = t.slice(from, stops.find((x) => x > 0 && x >= from) ?? t.length);
+    const text = decimalCommas(t.slice(from, stops.find((x) => x > 0 && x >= from) ?? t.length));
     blocks.push({ nuc: guessNucleus(text), text });
   }
   marks.forEach((m, k) => {
@@ -205,7 +201,8 @@ export function parsePeakLists(text: string): MeasuredList[] {
     // (never across data that ended the earlier list, "δH 7.26 (s, 1H), HRMS m/z 123.45. δH 2.10 …")
     const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
       && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
-    const part = t.slice(m.at, end);
+    // (decimal commas, "7,05 (s, 1H)", as points, a list at a time)
+    const part = decimalCommas(t.slice(m.at, end));
     // (a number with its details in brackets, "7 (s, 1H)", counts too, but only after the heading: a heading of its
     // own, "1H NMR (400 MHz, CDCl3, 298 K) of 3 (major isomer):", has a number and a bracket with no shift in it)
     const dec = (x: string) => {
@@ -278,8 +275,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   if (named) { out.solvent = named.solvent; if (named.note) out.solventNote = named.note; }
   else if (head) {
     // (else a solvent's usual name anywhere in the header, "CDCl3 + D2O", from the shared table of solvents; not a
-    // reference's, "CDCl3 capillary", "external reference (TMS, CDCl3)": withoutReferences, outside review of PR #1282)
-    const sol = preferredSolvent(withoutReferences(head.before + ', ' + head.after));
+    // reference's, "CDCl3 capillary", "external reference (TMS, CDCl3)", nor the lock's: sampleOf, outside review of PR #1282)
+    const sol = preferredSolvent(headerParts(head.before + ', ' + head.after).map(sampleOf).join(', '));
     if (sol) out.solvent = sol.name;
   }
   // (a header after the shifts, "δ 7.26 (s, 1H) (400 MHz, CDCl3)", is taken out of the text; the shifts stay)
@@ -311,6 +308,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       if (tooLong(body, m)) { re.lastIndex = digitsEnd(body, m.index); continue; }
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
+      // (a temperature given both ways at the end of the heading, "(δ 20 (293 K)): 7.26", is no shift)
+      if (m[2] === undefined && temperatureTwice(body, m.index, m.index + m[1].length)) { re.lastIndex = m.index + m[0].length; continue; }
       const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a > 20 || b > 20) continue;
       const whole = peakBracket(body, m.index + m[0].length);
@@ -416,14 +415,19 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // "J(C–F) 245 Hz". The J stands alone, after no letter)
   // (its dashes as plain hyphens first, as the SI Project checks read them: a figure dash or a horizontal bar,
   // "J 19F‒1H" or "J 19F―1H"; outside review of PR #1244)
-  const js = [...plainJSpaces(s).matchAll(J_READ)].flatMap((m) => [...m[1].matchAll(J_VALUE)].map((v) => Number(v[0].replace(',', '.'))));
+  const read = [...plainJSpaces(s).matchAll(J_READ)].flatMap((m) => [...m[1].matchAll(J_VALUE)].map((v) => ({ v: Number(v[0].replace(',', '.')), at: m.index })));
   // "J = 15.9 Hz, 7.1 Hz" (or "15.9 Hz and 7.1 Hz", "15.9 Hz & 7.1 Hz": an "and" or "&" after Hz)
   // puts later values outside the first match
   // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
   // (the comma's own check looks at the character before it, so the Hz just read isn't taken from the next value: "15.9 Hz, 7.1 Hz, 2.0 Hz")
   const later = [...s.matchAll(LATER_HZ), ...s.matchAll(/[Hh][Zz]\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*[Hh][Zz])/g)];
-  for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!js.includes(v)) js.push(v); }
-  if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
+  for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!read.some((x) => x.v === v)) read.push({ v, at: m.index }); }
+  if (read.length) {
+    // (as written, for the drawn multiplet, whose first letter has the first J; and largest first, to compare with the predicted ones)
+    const written = read.sort((a, b) => a.at - b.at).map((x) => x.v).filter((x) => Number.isFinite(x) && x > 0);
+    out.j = [...written].sort((a, b) => b - a);
+    if (written.some((x, i) => x !== out.j![i])) out.jWritten = written;
+  }
   const n = peakCount(s, nuc === '1H' ? 'H' : 'C');
   if (n !== null) out.n = n;
   return out;
@@ -676,8 +680,9 @@ export function measuredLines(list: MeasuredList, sf: number, width = 0.9, match
     // (a multiplicity of more lines than any real one, as "nonnonnonnonnon" would be with 59,049, is
     // drawn as the plain peak)
     if (letters.reduce((k, l) => k * ((SPLIT[l] ?? 0) + 1), 1) > MAX_LINES) letters.length = 0;
+    const js = p.jWritten ?? p.j;
     letters.forEach((l, i) => {
-      const k = SPLIT[l] ?? 0, j = p.j?.[i] ?? p.j?.[p.j.length - 1] ?? 7;
+      const k = SPLIT[l] ?? 0, j = js?.[i] ?? js?.[js.length - 1] ?? 7;
       if (!k) return;
       const bin = [1];
       for (let a = 0; a < k; a++) bin.push((bin[a] * (k - a)) / (a + 1));

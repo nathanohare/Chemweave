@@ -21,8 +21,9 @@ import { DEFAULT_MARGINS, hasLines, resolveTable, strokeOf, type TableStyleDef }
 import { docMeasure } from './doc-file';
 import { fontKind, publishedAdvances } from '../text/font-measure';
 import { drawMath } from './math';
-import { paintChartBox, chartPictureNow } from '../render/chart-box-paint';
-import { fxSrcToShare, hasFx, traceShape } from '../render/picture-fx';
+import { paintChartBox, chartPictureAs } from '../render/chart-box-paint';
+import { fxSrcToShare, hidesPart, showsFx, traceShape } from '../render/picture-fx';
+import { fillLeftOut } from '../render/fx-ready';
 import { drawParaBorders, drawParaShading } from './para-borders';
 import { bodyFromZones, hfKeyFor, numbersFor, plainSize, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
@@ -391,9 +392,10 @@ function headingsByPage(t: DocText, lay: DocLayout): Map<number, PdfHeading[]> {
 /**
  * Every page of a document as shapes and text. `drawing` records a structure or table (its
  * picture's own coordinates and the box it shows); each is scaled into the place it has on
- * its page.
+ * its page. `missed`, when given, is told of pictures left out of a page because the settings that
+ * hide part of them couldn't be worked in; one in a header or footer once, not for every page it is on.
  */
-export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, style: DocStyle) => Picture | null): PrintPage[] {
+export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, style: DocStyle) => Picture | null, missed?: (n: number) => void): PrintPage[] {
   const width = (ch: string, size: number, family: string, bold: boolean, italic: boolean) =>
     docMeasure(ch, size, family, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`);
   // (Times New Roman, Arial and their stand-ins: letter by letter, kerned as laid out)
@@ -406,6 +408,8 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
   // (each page's headers and footers, found once)
   const hfsOn = new Map<number, PlacedHf[]>();
   for (const h of lay.hfs) hfsOn.set(h.page, [...(hfsOn.get(h.page) ?? []), h]);
+  const told = new Set<number>();
+  const leftOut = (id: number, n: number) => { if (!told.has(id)) { told.add(id); missed?.(n); } };
   return lay.pages.map((p) => {
     const ctx = new VectorContext(width, advances);
     const c = ctx as unknown as CanvasRenderingContext2D;
@@ -453,7 +457,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         outline(s.off);
         c.fill();
         done();
-        if (!(obj?.kind === 'picture' && hasFx(obj.fx))) {
+        if (!(obj?.kind === 'picture' && showsFx(obj))) {
           c.fillStyle = '#fff';
           outline(0);
           c.fill();
@@ -478,16 +482,23 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
         if (m) drawMath(c, m, o.x, o.y + m.ascent, m.family, m.color);
       } else if (obj?.kind === 'picture' && obj.chart && !obj.rot) {
         // a chart drawn from its data at its size now, as on screen (its saved picture is only made again in its dialog)
+        const from = ctx.items.length;
         paintChartBox(c as unknown as CanvasRenderingContext2D, obj.chart, o.x, o.y, o.w, o.h);
+        // (flipped as on screen: its shapes mirrored in place, as a figure's are)
+        if (turn) pushAll(ctx.items, turnItems(ctx.items.splice(from), o, turn));
       } else if (obj?.kind === 'picture') {
         // (a picture whose effects hide part of it and can't be worked in now is left out, never printed whole: fxSrcToShare)
-        const src = obj.chart && !obj.fx ? chartPictureNow(obj.chart, o.w, o.h, obj.src) : fxSrcToShare(obj);
-        if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px: obj.px, ...(obj.crop ? { crop: obj.crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
+        const { src, px, crop } = obj.chart ? chartPictureAs(obj.chart, o.w, o.h, obj.src) : { src: fxSrcToShare(obj), px: obj.px, crop: obj.crop };
+        if (!src && obj.src) leftOut(o.id, 1);
+        if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px, ...(crop ? { crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
       } else if (obj?.kind === 'drawing') {
         const drawn = drawing(obj.contents, t.drawingStyle);
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
         const fr = obj.frame;
         const pic = drawn && fr ? { ...drawn, box: { x1: fr.x, y1: fr.y, x2: fr.x + fr.w, y2: fr.y + fr.h } } : drawn;
+        // (a figure of nothing but pictures left out has no picture at all: they are counted from the figure)
+        const gone = drawn ? drawn.missed ?? 0 : obj.contents.shapes.filter((s) => (s.kind === 'picture' ? !s.hidden && !!s.src && showsFx(s) && hidesPart(s.fx) : fillLeftOut(s))).length;
+        if (gone) leftOut(o.id, gone);
         if (pic) pushAll(ctx.items, turn ? turnItems(placeItems(pic, o), o, turn) : placeItems(pic, o));
       }
       if (look?.frame) {

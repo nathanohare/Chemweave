@@ -21,7 +21,7 @@ import { drawLayout, drawMarks } from '../text/draw';
 import { drawMath } from '../document/math';
 import { selectionRects, selectionRectsNear, wavyLines, type TextLayout } from '../text/layout';
 import { imageFor, onImageReady } from '../render/images';
-import { fxCanvas, fxSideFor, hasFx, traceShape } from '../render/picture-fx';
+import { fxCanvas, fxSideFor, hasFx, showsFx, traceShape } from '../render/picture-fx';
 import { paintChartBox } from '../render/chart-box-paint';
 import { drawParaBorders, drawParaShading } from '../document/para-borders';
 import { meet } from './print-ink';
@@ -1131,7 +1131,7 @@ export class DocView {
     if (!obj) return;
     const look = lookOf(obj);
     // a picture changed in Picture Format (cut to a shape, background out) casts its own shadow
-    const own = obj.kind === 'picture' && !obj.chart && hasFx(obj.fx);
+    const own = obj.kind === 'picture' && showsFx(obj);
     if (look?.shadow && !own) {
       // a shadow is a box's: the figure sits on white, and the white casts it
       const s = SHADOWS[look.shadow];

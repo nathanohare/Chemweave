@@ -241,11 +241,12 @@ describe('shared folders', () => {
     expect(officeOwnerPaths('C:\\a\\SI document.docx')).toEqual(['C:\\a\\~$SI document.docx', 'C:\\a\\~$ document.docx']);
     expect(officeOwnerPaths('/a/Data.xlsx')).toEqual(['/a/~$Data.xlsx']);
     expect(officeOwnerPaths('/a/Scheme.cdxml')).toEqual([]);
-    // the user name, then again in UTF-16 at byte 55
+    // Word's 162 bytes: the user name's length and the name in 54, its length again in 2, then the name in UTF-16
     const b = new Uint8Array(162);
     const name = 'Robin';
     b[0] = name.length;
-    for (let i = 0; i < name.length; i++) { b[1 + i] = name.charCodeAt(i); b[55 + 2 * i] = name.charCodeAt(i); }
+    for (let i = 0; i < name.length; i++) { b[1 + i] = name.charCodeAt(i); b[56 + 2 * i] = name.charCodeAt(i); }
+    b[54] = name.length;
     expect(parseOfficeOwner(b)).toMatchObject({ user: 'Robin', by: 'office' });
   });
 

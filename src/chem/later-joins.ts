@@ -63,7 +63,7 @@ const skeleton = (g: MiniGraph): string =>
  *   the label joins by, the other the N's lone pair, as in a bridging cyanide M–C≡N→M′
  *   (μ-cyanido-κC:κN, IUPAC Red Book 2005, IR-9.2.5). Not a group joined by its N, O or S (N(CN)2, OCN,
  *   SCN), whose own atom may bridge the two;
- * - one line to a label that is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3), wherever on it the line
+ * - one line, or a dative bond, to a label that is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3), wherever on it the line
  *   is drawn: its N, O, P or S gives the lone pair, never a carbon with no pair to give. A group with a
  *   bond of its own to make (CH3CO2, PhCO, HOCH2C#C) keeps it.
  */
@@ -73,7 +73,9 @@ export function metalEnds(doc: Doc, id: number): Map<number, { k: number; gives:
   if (!a?.label || a.group || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   const label = a.label;
   const lines = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
-  if (!lines.length || lines.some((b) => outsideValence(b) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || !otherIsMetal(doc, b, id))) return out;
+  // (a drawn dative bond to the metal, as a file gives such a line back, is one line as well)
+  const given = lines.length === 1 && lines[0].display === 'dative' && lines[0].a1 === id;
+  if (!lines.length || lines.some((b) => (outsideValence(b) && !given) || b.order !== 1 || isWedge(b.display) || b.display === 'wavy' || !otherIsMetal(doc, b, id))) return out;
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   if (lines.length === 1) {

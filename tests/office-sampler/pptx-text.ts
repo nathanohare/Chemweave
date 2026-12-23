@@ -73,7 +73,7 @@ box('Anti-aliasing forced and compatible line spacing', 'kept', '§21.1.2.1.1 bo
 // a text box with several paragraphs (a text box's own box and paragraphs together)
 {
   const id = txt('Text box with three paragraphs', 'supported', '§21.1.2.2.6 p', (v) => { const p = paraOf(v, id); const tb = p?.parentElement; return !!tb && tb.getElementsByTagNameNS(NS.a, 'p').length >= 3; });
-  const id2 = txt('Line break inside a paragraph (Shift+Enter)', 'loss', '§21.1.2.2.1 br', (v) => { const p = paraOf(v, id); const tb = p?.parentElement; return !!tb && tb.getElementsByTagNameNS(NS.a, 'br').length >= 1; }, 'pptx-read.ts:2775 (a:br read as a new paragraph)');
+  const id2 = txt('Line break inside a paragraph (Shift+Enter)', 'kept', '§21.1.2.2.1 br', (v) => { const p = paraOf(v, id); const tb = p?.parentElement; return !!tb && tb.getElementsByTagNameNS(NS.a, 'br').length >= 1; });
   cur.push((s) => textBox(s.id(), `${id} text box`, s.cell(), para(r(`${id} ${id2} first paragraph`, 'sz="1200"')) + `<a:p>${r('second, line one', 'sz="1200"')}<a:br><a:rPr lang="en-US" sz="1200"/></a:br>${r('line two', 'sz="1200"')}</a:p>` + para(r('third', 'sz="1200"'))));
 }
 {

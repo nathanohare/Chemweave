@@ -29,7 +29,7 @@ describe('NMR panel Spectrum window after the selection changes', () => {
     const src = readFileSync('src/main.ts', 'utf8');
     // (main.ts is the app's shell and can't be loaded in a test: the empty-selection branch is checked in its source)
     const empty = src.slice(src.indexOf('Select a structure to see its formula and masses.'));
-    expect(empty.slice(0, empty.indexOf('return;'))).toContain('nmrPanel.attach(panel, [])');
+    expect(empty.slice(0, empty.indexOf('return;'))).toContain('nmrPanel.attach(panel, [], true)');
     const host: NmrHost = { url: '', graph: vi.fn(async () => null), redraw: vi.fn(), copy: vi.fn(async () => {}), flash: vi.fn() } as unknown as NmrHost;
     const nmr = new NmrPanel(host);
     const win = { visible: true, refresh: vi.fn(), forget: vi.fn(), highlight: vi.fn(), close: vi.fn(), open: vi.fn() };

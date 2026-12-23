@@ -12,6 +12,7 @@ import type { Vec } from '../geom';
 import { dist } from '../geom';
 import { electronsOf, OCTET } from './atom-electrons';
 import { groupNumber } from './elements';
+import { shellOf } from './lone-pairs';
 import { arrowRules, isLonePair, pairOwner, sameEnd, unpairedOn, type PushEnd } from './mechanism';
 
 /** The atoms an end is on: an atom, a pair's or sign's atom, a bond's or gap's two. */
@@ -45,11 +46,17 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
     if (!s) return null;
     const { symbol } = s;
     if (isLonePair(s) || (symbol === 'Electron' && k === 1)) return e;
-    if (symbol === 'CircleMinus' && arrowRules.fromMinus) return e;
     const o = pairOwner(doc, s);
+    // (a minus whose atom has only bonds, that of BH4−, is no lone pair)
+    if (symbol === 'CircleMinus' && arrowRules.fromMinus) {
+      const x = o === null ? null : shellOf(doc, o), a = o === null ? undefined : doc.atoms.get(o);
+      if (!x || x.nb >= k) return e;
+      // (nor that of a label's own boron or aluminum, BH4 or BF4; the minus of a CO2 or SO3 is an oxygen's)
+      if (a?.label && groupNumber(a.z) === 13) return null;
+    }
     return o === null ? (symbol === 'CirclePlus' ? null : e) : startAt(doc, { kind: 'atom', id: o }, k);
   }
-  const x = electronsOf(doc, e.id), a = doc.atoms.get(e.id);
+  const x = electronsOf(doc, e.id, true), a = doc.atoms.get(e.id);
   // (gone: undone while the arrow was being drawn)
   if (!a) return null;
   if (x) return x.nb - (k === 2 ? unpairedOn(doc, e.id) : 0) >= k ? e : null;
@@ -60,10 +67,10 @@ export function startAt(doc: Doc, e: PushEnd, k: 1 | 2): PushEnd | null {
 
 /** Can an atom take part in a new bond: it has room in its shell, or a bond that can give way? */
 function takesBond(doc: Doc, id: number): boolean {
-  const a = doc.atoms.get(id), x = electronsOf(doc, id);
+  const a = doc.atoms.get(id), x = electronsOf(doc, id, true);
   if (!a || !x) return !!a;
-  const shell = x.nb + 2 * (x.bonds + x.h);
-  if (shell < (a.z === 1 ? 2 : 8)) return true;
+  const shell = x.nb + 2 * (x.bonds + x.h) + x.dative;
+  if (shell < (a.z <= 2 ? 2 : 8)) return true;
   if (!OCTET.has(a.z) && a.z !== 1 && a.z !== 17 && a.z !== 35 && a.z !== 53) return true;
   // (a full shell: only by losing a bond, which a lone anion such as Cl⁻ has none of, and an O⁻ would not)
   // (its hydrogens count, though none is drawn: water, H₃O⁺, HBr)

@@ -12,7 +12,7 @@
 //   picture (a structure's, which Excel moves with its cell), or after a sort by the same value
 //   in its column (a structure's SMILES, a property column's numbers).
 
-import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle } from '../sheet/workbook';
+import { Sheet, Filter, Condition, makeStructure, type Cell, type CellStyle, type Structure } from '../sheet/workbook';
 import { cellName, colName, colOf, keyOf, quoteSheet, rowOf, splitAreas, MAX_COLS, MAX_ROWS, type Range } from '../sheet/refs';
 import { formulaRefs, mapRefs, shiftFormula, type RefToken } from '../sheet/formula';
 import type { CellRef } from '../sheet/refs';
@@ -22,7 +22,7 @@ import { isCard } from '../sheet/compound';
 import { structurePrint } from '../sheet/structure-doc';
 import { minOf } from './min-max';
 import { xml } from './ooxml';
-import type { ModelSheet, Wrote } from './xlsx';
+import type { ModelCell, ModelSheet, Wrote } from './xlsx';
 
 /** The hidden name, one for each sheet (scoped to it), listing the columns and rows its part points at. */
 export const GRID_NAME = '_ChemIllustrator_Grid';
@@ -799,6 +799,9 @@ function countOf(wanted: Set<number>, sheets: { keys: Iterable<number>; at: (k: 
 /** A chemistry formula put back by restoreSheet: as saved, as it is now, and what its cell (and those its array took) held before. */
 export interface PutBack { x: ModelSheet['cells'][number]; r: number; c: number; formula: string; was: Cell | undefined; cleared: [number, Cell][] }
 
+/** The most places looked through to tell whether values are still in the blocks formulas read (cutAway). */
+const MAX_PLACES = 5_000_000;
+
 /**
  * Chemistry formulas that read a cell which was cut and pasted elsewhere in Excel: their cells keep the value Excel shows
  * (the number given back), as the formula would read the empty place the cell left. A cell was cut, not cleared, when its
@@ -828,9 +831,41 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
     const cut = l.filter((e) => (now.get(e.h) ?? 0) > e.n - gone.get(e.h)!).sort((a, b) => a.row - b.row);
     if (cut.length) cols.set(c, cut); else cols.delete(c);
   }
+  // (by sheet and value, where the values that left their cells are now, and where all of the saved cells holding them were)
+  type Place = { r: number; c: number };
+  type Places = Map<string, Map<number, Place[]>>;
+  const note = (into: Places, sheet: string, h: number, at: Place) => {
+    let of = into.get(sheet);
+    if (!of) into.set(sheet, (of = new Map()));
+    const l = of.get(h);
+    if (l) l.push(at); else of.set(h, [at]);
+  };
+  const wasAt: Places = new Map(), nowAt: Places = new Map();
+  for (const { s, ms, raw } of sheets) {
+    const key = s.name.toLowerCase();
+    if (Array.isArray(ms.held)) for (const [row, col, h] of ms.held) if (gone.has(h)) note(wasAt, key, h, { r: row, c: col });
+    for (const [k, v] of raw) { const h = spillHash(v); if (h && gone.has(h)) note(nowAt, key, h, { r: rowOf(k), c: colOf(k) }); }
+  }
+  /** How many places a value has that pass `test`, each `key` counted once (−1 once too many were looked through: not known). */
+  let looks = MAX_PLACES;
+  const counted = new Map<string, number>();
+  const count = (key: string, l: Place[] | undefined, test: (p: Place) => boolean): number => {
+    const had = counted.get(key);
+    if (had !== undefined) return had;
+    const n = (looks -= l?.length ?? 0) < 0 ? -1 : (l ?? []).filter(test).length;
+    counted.set(key, n);
+    return n;
+  };
+  /** Whether as many cells of a block (as saved, and now) hold a value as did. */
+  const stillIn = (h: number, was: string, now: string, a: Range, b: Range): boolean => {
+    const inside = (R: Range) => (p: Place) => p.r >= R.r1 && p.r <= R.r2 && p.c >= R.c1 && p.c <= R.c2;
+    const key = (t: string, sheet: string, R: Range) => `${t} ${h} ${R.r1} ${R.c1} ${R.r2} ${R.c2} ${sheet}`;
+    const before = count(key('was', was, a), wasAt.get(was)?.get(h), inside(a)), after = count(key('now', now, b), nowAt.get(now)?.get(h), inside(b));
+    return before >= 0 && after >= before;
+  };
   const rawOf = new Map(sheets.map((x) => [x.s.name.toLowerCase(), x.raw]));
   let kept = 0;
-  for (const { s, put, raw } of sheets) for (const f of put) {
+  for (const { s, put } of sheets) for (const f of put) {
     const was = formulaRefs(f.x.formula!), is = formulaRefs(f.formula);
     if (was.length !== is.length) continue;
     const reads = was.some((r, i) => {
@@ -844,13 +879,21 @@ export function cutAway(sheets: { s: Sheet; ms: ModelSheet; m: Mover; raw: Map<n
         if (c < c1 || c > c2) continue;
         let lo = 0, hi = l.length;
         while (lo < hi) { const mid = (lo + hi) >> 1; if (l[mid].row < r1) lo = mid + 1; else hi = mid; }
-        // (a formula that moved with its row reads another place, where the value may be)
-        for (; lo < l.length && l[lo].row <= r2; lo++) if (empty(there?.get(keyOf(l[lo].row - r1 + to1, c - c1 + at1)))) return true;
+        for (; lo < l.length && l[lo].row <= r2; lo++) {
+          // (a formula that moved with its row reads another place, where the value may be)
+          const row = l[lo].row - r1 + to1, h = l[lo].h;
+          if (!empty(there?.get(keyOf(row, c - c1 + at1)))) continue;
+          // (a value that only went to another cell of the same block, as in a sort of rows with an empty cell in it, is still read)
+          const wasOn = (r.sheet ?? s.name).toLowerCase(), nowOn = (t.sheet ?? s.name).toLowerCase();
+          if (r.b && stillIn(h, wasOn, nowOn, { r1, c1, r2, c2 }, { r1: to1, c1: at1, r2: to1 + r2 - r1, c2: at1 + c2 - c1 })) continue;
+          // (a fixed cell that is empty now: whether a sort or a cut and paste of its row emptied it can't be told, so
+          // the value Excel shows is kept, and that is said, rather than another number shown without a word)
+          return true;
+        }
       }
       return false;
     });
-    // (what it reads is as it was saved: a sort took all of it along)
-    if (!reads || (typeof f.x.reads === 'number' && f.x.reads === readsKey(f.formula, s.name, (r, c) => spillHash(raw.get(keyOf(r, c)) ?? null)))) continue;
+    if (!reads) continue;
     s.setCell(f.r, f.c, f.was);
     for (const [k, cell] of f.cleared) s.setCell(rowOf(k), colOf(k), cell);
     kept++;
@@ -876,6 +919,10 @@ export function restoreSheet(
   s: Sheet, ms: ModelSheet, raw: Map<number, Wrote>, m: Mover, pictures: Map<string, { r: number; c: number }>,
   same: (a: Wrote, b: Wrote) => boolean, hidden: string,
   inArray: (r: number, c: number) => boolean = () => false,
+  /** The workbook's saved structures by the SMILES each was saved as, for cells copied in Excel (restoreCopies). */
+  copies?: ReadonlyMap<string, ModelCell | null>,
+  /** The saved structure whose picture is over a cell now, where it was saved as the text there. */
+  drawn: Drawn = () => undefined,
 ): Restored {
   const out: Restored = { structures: 0, changed: 0, put: [] };
   for (const col of ms.chemCols) {
@@ -937,6 +984,8 @@ export function restoreSheet(
   const byExcel = (r: number, c: number) => !!s.cell(r, c)?.input?.startsWith('=') || inArray(r, c);
   const holds = (i: number, r: number, c: number) => !claimed.has(keyOf(r, c)) && same(raw.get(keyOf(r, c)) ?? null, ms.cells[i].wrote)
     && !(savedAsValue(i) && byExcel(r, c));
+  /** Whether a saved cell is a structure whose SMILES its format hid: text typed and shown is not it, wherever it went. */
+  const onlyHidden = (i: number) => !!ms.cells[i].structure && !ms.cells[i].shown;
   const claim = (i: number, r: number, c: number) => { at.set(i, { r, c }); claimed.add(keyOf(r, c)); };
   // saved as a value, and its cell (where the grid says it is now) given a formula in Excel: that
   // formula took its place, and it is not looked for in other cells holding the same value
@@ -956,16 +1005,20 @@ export function restoreSheet(
     const byCol = new Map<string, number[]>();
     // the cells holding a value, by row, for a structure looking in other columns
     const sorted = new Map<string, number[]>();
+    // (those in the format that hides a SMILES are listed on their own as well, under HIDE and the key: onlyHidden)
+    const HIDE = 'hidden|';
     for (const [k, v] of raw) {
       if (v === null || v === '') continue;
       const key = valueKey(v);
       // (not a cell already claimed: each formula not found would look through them all, and hold none of them)
       if (!wanted.has(key) || claimed.has(k)) continue;
-      const list = byValue.get(key);
-      if (list) list.push(k); else byValue.set(key, [k]);
-      const ck = `${key}|${colOf(k)}`;
-      const rows = byCol.get(ck);
-      if (rows) rows.push(rowOf(k)); else byCol.set(ck, [rowOf(k)]);
+      for (const kk of s.cell(rowOf(k), colOf(k))?.style?.numFmt === hidden ? [key, HIDE + key] : [key]) {
+        const list = byValue.get(kk);
+        if (list) list.push(k); else byValue.set(kk, [k]);
+        const ck = `${kk}|${colOf(k)}`;
+        const rows = byCol.get(ck);
+        if (rows) rows.push(rowOf(k)); else byCol.set(ck, [rowOf(k)]);
+      }
     }
     for (const rows of byCol.values()) rows.sort((a, b) => a - b);
     // the nearest row holding it in a column, outward from where it was (the upper one of two as near); one found
@@ -980,6 +1033,12 @@ export function restoreSheet(
         const dl = L >= 0 ? r0 - rows[L] : Infinity, dr = R < rows.length ? rows[R] - r0 : Infinity;
         const left = dl <= dr;
         const j = left ? L : R;
+        // (one taken since, from the other list it is in, or by a structure of another column)
+        if (claimed.has(keyOf(rows[j], c0))) {
+          rows.splice(j, 1);
+          if (left) { L--; R--; }
+          continue;
+        }
         if (holds(i, rows[j], c0)) { claim(i, rows[j], c0); rows.splice(j, 1); return true; }
         if (left) L--; else R++;
       }
@@ -988,7 +1047,7 @@ export function restoreSheet(
     ms.cells.forEach((x, i) => {
       if (at.has(i) || replaced.has(i) || x.wrote === null || x.wrote === '') return;
       const r0 = m.row(x.r) ?? x.r, c0 = m.col(x.c);
-      const key = valueKey(x.wrote);
+      const key = (onlyHidden(i) ? HIDE : '') + valueKey(x.wrote);
       // (a cell other than a structure's looks in its own column only)
       if (c0 !== null && nearestIn(i, key, c0, r0)) return;
       if (!x.structure) return;
@@ -1017,18 +1076,11 @@ export function restoreSheet(
           continue;
         }
         const r = rowOf(k), c = colOf(k);
-        if (c !== c0 && holds(i, r, c) && (x.shown || s.cell(r, c)?.style?.numFmt === hidden)) { best = k; break; }
+        if (c !== c0 && holds(i, r, c)) { best = k; break; }
         if (left) L--; else R++;
       }
       if (best !== null) {
         claim(i, rowOf(best), colOf(best));
-        // and off the by-column list, so a later cell with the same value does not look at it
-        const rows = byCol.get(`${key}|${colOf(best)}`);
-        if (rows) {
-          let lo = 0, hi = rows.length;
-          while (lo < hi) { const mid = (lo + hi) >> 1; if (rows[mid] < rowOf(best)) lo = mid + 1; else hi = mid; }
-          if (rows[lo] === rowOf(best)) rows.splice(lo, 1);
-        }
       }
     });
   }
@@ -1051,15 +1103,9 @@ export function restoreSheet(
     // (chem: false in an entry from an older build meant unset, not off: only chemOff, which this program writes for it, is off)
     const style = x.fix ? tidy({ ...cur?.style, ...x.fix, ...(x.fix.chemOff || 'chem' in x.fix ? { chem: x.fix.chemOff ? false : x.fix.chem ? true : undefined } : {}), chemOff: undefined } as Record<string, unknown>) : cur?.style;
     if (x.structure) {
-      // (with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
-      // read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first
-      // M  END is its last line, with no data lines after it)
-      const mb = x.source?.molblock;
-      const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
-      const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
-      const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
-      const src = one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined;
-      s.setCell(p.r, p.c, { structure: makeStructure(x.structure, src), style });
+      // (another structure's cell with the same SMILES, R1's over R2's, copied over this one in Excel: the one whose picture is there)
+      const shows = drawn(p.r, p.c, x.wrote);
+      s.setCell(p.r, p.c, { structure: savedStructure(shows?.structure ? shows : x)!, style });
       out.structures++;
       // a row grown to fit it here (Excel was given a set height): it keeps fitting (only the height its own row was fitted to)
       const h = s.rowHeights.get(p.r);
@@ -1151,10 +1197,48 @@ export function restoreSheet(
     const to = m.row(r);
     if (to !== null && s.rowHeights.get(to) === px) { s.setRowHeight(to, undefined); s.setFittedRow(to, px); }
   }
+  if (copies) out.structures += restoreCopies(s, raw, copies, hidden, inArray, drawn);
   // a structure's SMILES that couldn't be put back is shown (its cell's format hid it under the picture)
   const shown = [...s.cells].filter(([k, cell]) => !cell.structure && cell.style?.numFmt === hidden && structureCols.has(colOf(k)) && typeof raw.get(k) === 'string');
   for (const [k, cell] of shown) s.setCell(rowOf(k), colOf(k), { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) });
   return out;
+}
+
+/** The saved structure whose picture is over a cell, if it was saved as this text. */
+export type Drawn = (r: number, c: number, wrote: Wrote) => ModelCell | undefined;
+
+/**
+ * A saved cell's structure, with the molfile it was read from, while it is one molfile and nothing more, as an SD file is
+ * read: an SD file saves it back as read, so no line may end its record ($$$$…), and its first M  END is its last line,
+ * with no data lines after it.
+ */
+function savedStructure(x: ModelCell): Structure | undefined {
+  if (!x.structure) return undefined;
+  const mb = x.source?.molblock;
+  const lines = typeof mb === 'string' ? mb.replace(/\r\n?/g, '\n').split('\n') : [];
+  const end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
+  const one = end > 0 && lines.slice(end + 1).every((l) => !l.trim()) && !lines.some((l) => l.startsWith('$$$$'));
+  return makeStructure(x.structure, one ? { molblock: mb as string, print: structurePrint(x.structure) } : undefined);
+}
+
+/**
+ * Structure cells copied in Excel, to another column or sheet too: each cell with the SMILES a structure was saved as, still
+ * in the format that hides it, is that structure again: the one whose picture came with it, where that is known. Where
+ * different structures were saved as that SMILES (null) and no picture tells which, the SMILES is shown instead. Gives how many.
+ */
+export function restoreCopies(s: Sheet, raw: ReadonlyMap<number, Wrote>, copies: ReadonlyMap<string, ModelCell | null>, hidden: string, inArray: (r: number, c: number) => boolean = () => false, drawn: Drawn = () => undefined): number {
+  let n = 0;
+  for (const [k, v] of raw) {
+    const x = typeof v === 'string' && v !== '' ? copies.get(v) : undefined;
+    if (x === undefined) continue;
+    const r = rowOf(k), c = colOf(k), cell = s.cell(r, c);
+    if (!cell || cell.structure || cell.input?.startsWith('=') || cell.style?.numFmt !== hidden || inArray(r, c)) continue;
+    const from = drawn(r, c, v) ?? x, structure = from && savedStructure(from);
+    if (!structure) { s.setCell(r, c, { ...cell, style: tidy({ ...cell.style, numFmt: undefined }) }); continue; }
+    s.setCell(r, c, { structure, style: tidy({ ...cell.style, numFmt: from.fix?.numFmt ?? undefined }) });
+    n++;
+  }
+  return n;
 }
 
 /** A style without its unset parts (undefined when nothing is set); Formula Style set off (chem: false) is a setting, and stays. */

@@ -65,6 +65,8 @@ export class JournalFolder implements SiFolder {
   maxHeldBytes = MAX_HELD_BYTES;
   /** Called when what Undo and Redo would do changes (for the Edit menu). */
   onChange: (() => void) | null = null;
+  /** Called when a change goes into a step (not when Undo or Redo puts one back). */
+  onRecord: (() => void) | null = null;
   /**
    * Goes up each time a file is written, moved or put back, at the start and again at the end of
    * it, so what was worked out from the folder is known to be current while this has not moved.
@@ -194,6 +196,7 @@ export class JournalFolder implements SiFolder {
   }
 
   private record(): UndoStep {
+    this.onRecord?.();
     if (!this.open) {
       this.open = { label: 'Change', changes: [] };
       this.implicit = setTimeout(() => { this.implicit = 0; if (this.depth === 0) this.finish(); }, 600) as unknown as number;
@@ -430,9 +433,9 @@ export class JournalFolder implements SiFolder {
     // DiskFolder.readOrLink), that still reads so once written: a file in a linked folder, there
     // before or new, which the write puts in the place the link leads to, outside the project.
     // Taking it away would take that file away, and what it held isn't known. A file that is a link
-    // itself is replaced by a file of the project's own (the write puts its temporary file in its
-    // place), which reads now: that is recorded as a new file, so Undo takes it away with the
-    // step's other changes)
+    // itself is refused by the desktop app (folders.rs not_over_project_link), as the link would be
+    // lost; where it isn't, the file of the project's own put in its place, which reads now, is
+    // recorded as a new file, so Undo takes it away with the step's other changes)
     if (got === 'link') unreadable = (await this.inner.readBytes(path).catch(() => null)) === null;
     const before = got === 'link' ? null : got;
     const touches = (c: Change): boolean => (c.kind === 'write' ? c.path === path : under(path, c.from) || under(path, c.to));

@@ -253,7 +253,8 @@ describe('Excel lows 1443 ▸ a formula over a block found elsewhere on its shee
     const raw = new Map(cells.map((x) => [keyOf(to(x.r, x.c) + down, x.c), x.wrote] as const));
     let changed = 0;
     wb.build(() => {
-      for (const x of cells) s.setCell(to(x.r, x.c) + down, x.c, { input: String(x.wrote) });
+      // (a structure's SMILES is in the format that hides it, as it is saved)
+      for (const x of cells) s.setCell(to(x.r, x.c) + down, x.c, { input: String(x.wrote), ...('structure' in x ? { style: { numFmt: ';;;' } } : {}) });
       changed = restoreSheet(s, ms, raw, m, new Map(), Object.is, ';;;').changed;
     });
     return { changed, input: s.cell(to(row, 1) + down, 1)?.input };

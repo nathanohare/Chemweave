@@ -259,10 +259,12 @@ describe('Outline View ▸ text typed after a citation', () => {
   });
   it('is not raised on the new slide Shift+Tab makes of a line, where the number is', () => {
     const o = outline([{ text: 'First\n' }, ...cited]);
+    o.deck.tickRef(0, { id: 'r1', type: 'journal', title: 'Example', authors: [] } as never, true, true);
     o.type('First\nYield1 is high');
     o.box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     expect(o.body()).toEqual([{ text: 'First' }]);
-    expect(o.title(1)).toEqual([{ text: 'Yield' }, { text: '1', sup: true }, { text: ' is high' }]);
+    // (still a citation of its reference)
+    expect(o.title(1)).toEqual([{ text: 'Yield' }, { text: '1', cite: 'r1', sup: true }, { text: ' is high' }]);
     // (one step of Undo)
     o.deck.undo();
     expect(o.deck.slides).toHaveLength(1);

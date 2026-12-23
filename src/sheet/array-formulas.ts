@@ -287,7 +287,8 @@ function topLevelComma(toks: { t: string; v?: unknown }[]): boolean {
 export function readFileFormula(text: string): string {
   const { masked, unmask } = maskParts(text);
   let f = masked.replace(/_xlfn\.|_xlws\.|_xlpm\./g, '');
-  f = f.replace(/\bANCHORARRAY\(\s*((?:\u0001\d+\u0002|[\p{L}\p{M}\p{Nd}_.]+)?!?\$?[A-Za-z]{1,3}\$?\d+)\s*\)/giu, '$1#');
+  // (what the brackets hold, then whether it is a cell, so no character is tried in two places)
+  f = f.replace(/\bANCHORARRAY\(([^()]*)\)/gi, (all, inside: string) => (/^(?:\u0001\d+\u0002!?|[\p{L}\p{M}\p{Nd}_.]+!)?\$?[A-Za-z]{1,3}\$?\d+$/u.test(inside.trim()) ? `${inside.trim()}#` : all));
   // (SINGLE itself, not a name ending in it: A.SINGLE(1) stays)
   f = f.replace(notAfter(/SINGLE\(/gi, /[\p{L}\p{M}\p{Nd}_.]/u), '@(');
   return '=' + unmask(f);

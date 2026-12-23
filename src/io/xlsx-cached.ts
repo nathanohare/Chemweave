@@ -30,6 +30,8 @@ interface Kept {
 const kept = new WeakMap<Cell, Kept>();
 /** For formulas whose references can't be read here: every cell's input when the file was read. */
 const bookSigs = new WeakMap<Workbook, number>();
+/** The formula cells that gave an error here when their file was opened: what reads one of them counts it as it was. */
+const errorsRead = new WeakSet<Cell>();
 
 /**
  * How many rows and columns the file says a dynamic array formula's cell fills, for a formula this program can't work
@@ -379,12 +381,7 @@ class Reader {
   private sheetsOf(name: string): Sheet[] {
     const one = this.book.sheetNamed(name);
     if (one) return [one];
-    const at = name.indexOf(':');
-    if (at < 0) return [];
-    const i = this.book.sheets.indexOf(this.book.sheetNamed(name.slice(0, at)) as Sheet);
-    const j = this.book.sheets.indexOf(this.book.sheetNamed(name.slice(at + 1)) as Sheet);
-    if (i < 0 || j < 0) return [];
-    return this.book.sheets.slice(Math.min(i, j), Math.max(i, j) + 1);
+    return this.book.sheetsSpanned(name);
   }
 
   private one(sheet: Sheet, r: RefToken, keptIn?: (s: Sheet, r1: number, c1: number, r2: number, c2: number) => void): number {
@@ -435,6 +432,10 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
     }
   }
   if (unreadable) bookSigs.set(book, inputsSig(book));
+  for (const s of book.sheets) for (const [k, v] of s.values) {
+    const cell = isError(v) ? s.cells.get(k) : undefined;
+    if (cell) errorsRead.add(cell);
+  }
 }
 
 /** A block of cells a formula reads. */
@@ -521,12 +522,15 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
    * What a formula reads (nothing for one that can't be read here, as INDIRECT's, which is not looked through); null for
    * a kept value whose own cells changed.
    */
-  const readBy = (s: Sheet, cell: Cell): Look | null => {
+  const readBy = (s: Sheet, cell: Cell, k: number): Look | null => {
     const entry = kept.get(cell), none: Look = { blocks: [], names: [] };
     if (entry?.sig === null) {
       bookSig ??= inputsSig(book);
       return bookSig === bookSigs.get(book) ? none : null;
     }
+    // (an error that wasn't there when the file was opened, or whose formula was rewritten since, a sheet of its span
+    // deleted: the value it had in the file is not known any more, so what read that is out of date)
+    if (!entry && !errorsRead.has(cell) && cell.input?.startsWith('=') && isError(s.values.get(k))) return null;
     const reads = entry || cell.input?.startsWith('=') ? names.read(s, cell.input ?? '') : null;
     if (entry && (!reads || ((reader.all(s, reads) + reads.used) >>> 0) !== entry.sig)) return null;
     return reads ? looks(s, reads) : none;
@@ -571,7 +575,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
       depth.delete(o.node);
       if (o.on) o.on.next[o.at] = o.at + 1;
     };
-    if (!begin(s, first, readBy(s, first))) return changed();
+    if (!begin(s, first, readBy(s, first, k))) return changed();
     while (open.length) {
       const top = open[open.length - 1];
       const got = top.inside.next();
@@ -583,7 +587,7 @@ export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Rang
         if (was === false) return changed();
         if (was) { if ('on' in x) x.on.next[x.at] = x.at + 1; continue; }
         if (loop !== undefined) top.low = Math.min(top.low, loop);
-        else if ('name' in x ? !begin(sheet, readsKey(sheet, x.name), looks(sheet, x.name)) : !begin(sheet, node as Cell, readBy(sheet, node as Cell), x.on, x.at)) return changed();
+        else if ('name' in x ? !begin(sheet, readsKey(sheet, x.name), looks(sheet, x.name)) : !begin(sheet, node as Cell, readBy(sheet, node as Cell, keyOf(x.on.rows[x.at], x.on.col)), x.on, x.at)) return changed();
         continue;
       }
       open.pop();
