@@ -321,7 +321,7 @@ describe('a compound label already used in a document or spreadsheet', () => {
     expect(seen).toEqual([{ n: 1, replaced: [] }]);
     expect(await free(own((dm as unknown as { docKey(f: unknown): string }).docKey(f)))).toBe(true);
     expect(seen).toHaveLength(1);
-  });
+  }, 30_000);   // (the first of these to run loads Document mode, slow on a busy machine)
   it('puts nothing in where the cursor moved while the label was looked at', async () => {
     const at: { move: () => void } = { move: () => {} };
     const { dm, f } = await docMode({}, { labelsAllow: async () => { at.move(); return true; } });
