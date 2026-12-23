@@ -51,6 +51,8 @@ export interface SparklineGroup {
   hidden?: boolean;
   minAxis?: SparkAxisLimit;
   maxAxis?: SparkAxisLimit;
+  /** The cells holding the date of each point, from an Excel file whose group has a date axis: kept and saved back (the points are drawn evenly here). */
+  dates?: string;
   /** Right to left. */
   rtl?: boolean;
 }
