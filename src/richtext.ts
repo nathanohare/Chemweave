@@ -296,6 +296,9 @@ export function applyStyles(runs: TextRun[], edits: readonly { start: number; en
 /** The change a button makes: off if every character already has it, otherwise on. */
 export function togglePatch(current: RunStyle, key: Toggle, base: RunStyle = {}): Partial<RunStyle> {
   const on = !current[key];
+  // (an underline's kind and color, and a double strikethrough, go with the line: put on again, it is a plain one)
+  if (!on && key === 'underline') return { underline: undefined, ukind: undefined, ucolor: undefined };
+  if (!on && key === 'strike') return { strike: undefined, dstrike: undefined };
   // turning a subscript or superscript off goes back to formula style if that is the default
   if (!on) return key !== 'formula' && POSITION.includes(key) && base.formula ? { [key]: undefined, formula: true } : { [key]: undefined };
   const patch: Partial<RunStyle> = { [key]: true };

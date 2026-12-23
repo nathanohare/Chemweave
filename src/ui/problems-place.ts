@@ -2,6 +2,7 @@
 // On the Canvas, alone or beside a document or sheet in a split screen, it counts the drawing's
 // problems; on the other ribbons, those of every structure in the file (mode-problems.ts).
 
+import { nearWarnings } from '../chem/warnings';
 import type { Doc } from '../model';
 import type { PlacedDrawing, FileProblems } from './mode-problems';
 import { fileChecksUnchanged } from './shell-guards';
@@ -57,7 +58,8 @@ export class ProblemsPlace<T extends { mode: string }> {
     const list = this.host.drawings(tab);
     // (nothing to redo while the same drawings are there unchanged)
     // (each drawing by its own number too: a cell's drawing made again can have the same version and atom count)
-    const key = list.map((d) => `${d.where}:${this.numberOf(d.doc)}:${d.doc.version}:${d.doc.atoms.size}`).join('|');
+    // (and by the setting for atoms near another structure, which changes what counts in all of them)
+    const key = `${nearWarnings.on}|` + list.map((d) => `${d.where}:${this.numberOf(d.doc)}:${d.doc.version}:${d.doc.atoms.size}`).join('|');
     if (fileChecksUnchanged(this.key, key, this.host.box.button.isConnected)) return;
     this.key = key;
     this.host.box.setFile(this.host.check(list), HINTS[tab.mode] ?? 'Double-click a structure to open it in the drawing tools, where each problem is marked.');

@@ -169,7 +169,7 @@ export function matchingScripts(text: readonly TextRun[], query: string, hits: [
 /** The change a look makes to a run's formatting (null: none). */
 export function lookPatch(look: ReplaceLook): Partial<rt.RunStyle> | null {
   const p: Partial<rt.RunStyle> = {};
-  if (look.plain) Object.assign(p, { bold: undefined, italic: undefined, underline: undefined, sub: undefined, sup: undefined, formula: undefined });
+  if (look.plain) Object.assign(p, { bold: undefined, italic: undefined, underline: undefined, ukind: undefined, ucolor: undefined, sub: undefined, sup: undefined, formula: undefined });
   if (look.bold) p.bold = true;
   if (look.italic) p.italic = true;
   if (look.underline) p.underline = true;
