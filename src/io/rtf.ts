@@ -457,8 +457,8 @@ export function hyperlinkOf(inst: string): string | undefined {
 interface SectState { at: number; kind: BreakKind; hfs: Map<HfKey, HfBody>; titlePg: boolean; pgnStart?: number; restart?: boolean; pgnFormat?: PageNumFormat; pageSwitch?: PageNumFormat; page: Partial<PageSetup> }
 /** A section's properties (RTF 1.9.1, Section Formatting Properties) that are read here. */
 const SECT_WORDS = new Set(['sectd', 'sbknone', 'sbkcol', 'sbkpage', 'sbkeven', 'sbkodd', 'titlepg', 'pgnstarts', 'pgnrestart', 'pgncont', ...Object.values(PGN_WORDS), 'pgwsxn', 'pghsxn', 'marglsxn', 'margrsxn', 'margtsxn', 'margbsxn', 'headery', 'footery']);
-/** What says that the properties of a section are over: a paragraph's or a row's own. */
-const SECT_ENDS = new Set(['pard', 'par', 'cell', 'row', 'trowd', 'sect']);
+/** What says that the properties of a section are over: a paragraph's end or a row's own. */
+const SECT_ENDS = new Set(['par', 'cell', 'row', 'trowd', 'sect']);
 const newSect = (at: number): SectState => ({ at, kind: 'nextPage', hfs: new Map(), titlePg: false, page: {} });
 
 /**
@@ -1438,8 +1438,7 @@ class RtfReader {
     if (kind === 'sect') {
       // (the section it begins, its paper and margins as the one before's: \\sectd and the words after it are about this one)
       m.was ??= { sec: this.sec, later: this.laterSect };
-      sec = newSect(-1);
-      sec.page = { ...this.sec.page };
+      sec = this.nextSect(-1);
       this.sec = sec;
       this.laterSect = true;
     }
@@ -1447,13 +1446,16 @@ class RtfReader {
     return true;
   }
 
+  /** The section after the one being read, with its properties until a \\sectd puts the document's back (its headers and footers are Link to Previous's). */
+  private nextSect(at: number): SectState {
+    const { kind, titlePg, pgnStart, restart, pgnFormat, page } = this.sec;
+    return { ...newSect(at), kind, titlePg, pgnStart, restart, pgnFormat, page: { ...page } };
+  }
+
   /** A section of the body begins at the next paragraph, on a new page unless it says otherwise. */
   private newSection(): void {
     this.laterSect = true;
-    // (its paper and margins as the section before's until \\sectd puts the document's back)
-    const was = this.sec.page;
-    this.sec = newSect(this.b.paraCount);
-    this.sec.page = { ...was };
+    this.sec = this.nextSect(this.b.paraCount);
     this.later.push(this.sec);
   }
 
@@ -1578,7 +1580,8 @@ class RtfReader {
     // (the picture property's value: its picture, and nothing else)
     if (st.dest === 'pib' && w !== 'pict') { if (w === 'bin') this.skipBin(n); else if (w === 'uc') st.uc = n ?? 1; else if (w === 'u') this.skipFallback(st.uc); else if (SKIP.has(w)) st.dest = 'skip'; return; }
     if (this.noSect && st.dest === 'text') {
-      if (SECT_WORDS.has(w)) return;
+      // (a \\pard may come between them, with the \\intbl after it that says the text is the cell's still)
+      if (SECT_WORDS.has(w) && (this.note || this.ps.intbl)) return;
       if (SECT_ENDS.has(w)) this.noSect = false;
     }
     switch (w) {
@@ -1776,10 +1779,10 @@ class RtfReader {
           this.newSection();
         }
         return;
-      // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): Different First Page, the first number and its format
+      // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): how it starts, Different First Page, the first number and its format
       case 'sectd':
-        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.pgnFormat = undefined;
-        if (this.laterSect) this.sec.page = {};
+        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.restart = undefined; this.sec.pgnFormat = undefined;
+        if (this.laterSect) { this.sec.page = {}; this.sec.kind = 'nextPage'; }
         return;
       // how a later section starts (RTF 1.9.1: \\sbknone on the same page, \\sbkeven and \\sbkodd on the next even or odd one)
       case 'sbknone': if (this.laterSect) this.sec.kind = 'continuous'; return;
@@ -1822,8 +1825,8 @@ class RtfReader {
         // (paragraphs read before it with no cell ended are not this row's, nor is a break in an empty one)
         if (this.maybe && !this.maybe.cells && !this.note && (this.cell.runs.length || this.maybe.breaks)) {
           // (the paragraph being read, with no text yet, is still the row's, in the groups round it too: a \\trowd is often in a group of its own)
-          // (so is it where that group's \\pard put off the \\intbl, {\\pard\\trowd ...}: the paragraph round the group is still in the cell)
-          const here = !!this.ps.intbl, round = this.intblAt.length > 0 && this.intblAt[this.intblAt.length - 1] === this.psStack.length - 1;
+          // (so is it where that group's \\pard, or one round it, put off the \\intbl, {\\pard{\\trowd ...}}: the paragraph round the groups is still in the cell)
+          const here = !!this.ps.intbl, round = this.intblAt.length > 0;
           const inRow = (here || round) && !this.paraHasText(true), saved = inRow ? [...this.intblAt] : [];
           this.settleMaybe();
           if (inRow) {
@@ -2052,7 +2055,10 @@ class RtfReader {
       const l = levels[i];
       return l && NFC_FORMAT[l.nfc] ? { fmt: NFC_FORMAT[l.nfc], text: l.text || d.text } : d;
     });
-    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => d.fmt === mine[i].fmt && d.text === mine[i].text));
+    // (a level of bullets, or one the list leaves out, says nothing of the scheme of numbers that show the levels above them: 1.1.1 under two of bullets is the legal one's)
+    const silent = (i: number) => !levels[i] || levels[i].nfc === 23 || levels[i].nfc === 255;
+    const showsAbove = levels.some((l, i) => !silent(i) && i > 0 && Array.from({ length: Math.min(i, 9) }, (_, k) => `%${k + 1}`).some((t) => l.text.includes(t)));
+    const known = LIST_SCHEMES.find((sc) => sc.levels.every((d, i) => (showsAbove && silent(i)) || (d.fmt === mine[i].fmt && d.text === mine[i].text)));
     const id = known ? known.id || undefined : ownSchemeId(mine) ?? undefined;
     this.schemeCache.set(levels, id);
     return id;
