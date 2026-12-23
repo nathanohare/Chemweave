@@ -81,6 +81,9 @@ export const errName = (e: unknown): string => (e instanceof Error ? (e.name && 
 /** Whether a file is a Word document of today's kind whatever its name: some programs save one as .doc. (Also one with a password to open, whose reader says so.) */
 export const isWordPackage = (bytes: Uint8Array): boolean => zipHas(bytes, 'word/document.xml') || passwordKind(bytes) === 'ooxml';
 
+/** What is said of an old-style Word file (.doc) with a password to open. */
+export const lockedDoc = (name: string): string => `“${name}” is an old-style Word file (.doc) protected with a password. Open it in Word, take the password off, save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.`;
+
 /** Read one file of the manuscript folder (by its extension; a .doc by what it holds). `bytes` null: it could not be opened just now. */
 export async function readFile(name: string, bytes: Uint8Array | null, opts: ReadOptions = {}): Promise<Source> {
   const ext = suffix(name);
@@ -103,6 +106,7 @@ export async function readFile(name: string, bytes: Uint8Array | null, opts: Rea
       return newSource(name, kind, { error: `“${name}” could not be read (${errName(e)}). It may be damaged; try saving it again from the program that made it.` });
     }
   }
+  if (ext === '.doc' && bytes && passwordKind(bytes)) return newSource(name, 'other', { error: lockedDoc(name) });
   if (ext === '.doc') return newSource(name, 'other', { error: `“${name}” is an old-style Word file (.doc). Open it in Word and save it as .docx (File ▸ Save As ▸ Word Document), then add that file instead.` });
   return newSource(name, 'other', { error: `“${name}” is not a PDF, Word .docx or ChemDraw .cdxml or .cdx file, so it was not read.` });
 }

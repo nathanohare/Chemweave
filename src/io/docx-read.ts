@@ -66,6 +66,9 @@ import { BIB_MARK, CHART_NAME, CHUNK_FIELD, CHUNK_REL, CHUNK_TEXT, CITE_FIELD, S
 import { wordTablePrintMatches, wordChangedCells, chartPrintMatches } from './native-print';
 import { citationNumbers, citationTexts, cleanRef, type Piece as BibPiece, type Reference } from '../document/references';
 import { bibFieldApp, placeRef, readCiteField, readMendeleyTag, styleFromCsl, zoteroStyleOf, MANAGERS, type CiteLive, type CiteManager, type ManagerCite } from '../document/live-cites';
+import { soundChart, soundStyle, soundTable, storedContents } from './clip-check';
+import { storedFromPicture } from '../document/own-clip';
+import { MAX_PLACE } from './far-places';
 import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
@@ -214,7 +217,8 @@ const WARN = {
   ole: 'Linked objects (and embedded ones that could not be read) came in as pictures.',
   hfPictures: 'Pictures and tables in the header and footer were left out.',
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
-  drawingTooLarge: 'Some drawings or tables saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.',
+  drawingTooLarge: 'Some drawings, tables or charts saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.',
+  drawingOriginalDamaged: 'The picture some drawings were made from is damaged in this file, so those drawings came in without it.',
   drawingOriginal: 'Some drawings made from a picture are shown many times in this file. Their last copies came in without the picture they were made from.',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
   diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
@@ -747,8 +751,17 @@ class DocxReader {
     // a .docm's (or macro-enabled template's) macros, which a .docx can't hold
     if ([...pkg.rels(this.main).values()].some((r) => r.type === REL.vbaProject)) this.warn('macros');
     // the sections: each paragraph's section properties end a section, the body's the last
-    // (not those kept in a tracked change's record of what they were)
-    const sects = Array.from(root.getElementsByTagNameNS(this.W, 'sectPr')).filter((e) => e.parentElement?.localName !== 'sectPrChange');
+    // (not those kept in a tracked change's record of what they were, nor one in a table's cell or a text box, where no section can end)
+    const cells = new Map<Element, boolean>();
+    /** Whether it is in a table's cell or a text box (each element round the ones asked about gone through once, however deep a file nests them). */
+    const inCell = (e: Element): boolean => {
+      const up: Element[] = [];
+      let at: Element | null = e, is: boolean | undefined;
+      while (at && (is = cells.get(at)) === undefined) { if (at.localName === 'tc' || at.localName === 'txbxContent') { is = true; break; } up.push(at); at = at.parentElement; }
+      for (const x of up) cells.set(x, !!is);
+      return !!is;
+    };
+    const sects = Array.from(root.getElementsByTagNameNS(this.W, 'sectPr')).filter((e) => e.parentElement?.localName !== 'sectPrChange' && !inCell(e));
     const last = kids(body, 'sectPr')[0] ?? null;
     this.sects = [...sects.filter((e) => e !== last), ...(last ? [last] : [])];
     const first = this.sects[0] ?? null;
@@ -1618,7 +1631,7 @@ class DocxReader {
         this.model = m;
         m.floats = soundFloats(m.floats);
         if (Array.isArray(m.references)) this.liveRefs = m.references.map((r) => cleanRef(r));
-        if (m.drawingStyle) this.drawingStyle = { ...ACS_1996, ...m.drawingStyle };
+        if (m.drawingStyle && typeof m.drawingStyle === 'object') this.drawingStyle = { ...ACS_1996, ...soundStyle({ ...m.drawingStyle }, { ...ACS_1996 }) };
         return;
       } catch {
         // someone else's part, or ours damaged: the file is read as Word shows it
@@ -4009,7 +4022,10 @@ class DocxReader {
       const got = path ? readChart(this.pkg, path, shown.w, shown.h, this.themeColors()) : null;
       if (!got) { this.warn('shapes'); return; }
       const mine = new RegExp(`^${CHART_NAME} (\\d+)$`).exec(name);
-      const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
+      const stored = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
+      // (checked as a pasted chart is: with anything in it that isn't sound, the chart is read as Word has it)
+      const kept = soundChart(stored) ? stored : undefined;
+      if (stored && !kept) this.warn('drawingTooLarge');
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
       // (a chart with points past the most read was edited in Word, which our own save never writes: the points past the cut
@@ -4036,10 +4052,12 @@ class DocxReader {
     const ours = new RegExp(`^${DRAWING_NAME} (\\d+)$`).exec(name);
     const m = ours ? this.model?.drawings?.[Number(ours[1])] : undefined;
     const look = pic ? this.lookOn(kid(pic, 'spPr')) : null;
-    const unchanged = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
+    // (checked before it is compared with the file's: a damaged one can't be drawn to compare)
+    const damaged = !!m?.contents && !this.soundDrawing(m);
+    const unchanged = !!m?.contents && !damaged && this.isOurDrawing(m, pic, descr, group);
     const mineNow = unchanged && this.mayUseDrawing(m);
     // one of ours by its name whose picture is no longer the one written: Word's picture
-    if (m?.contents && !mineNow) this.warn(unchanged ? 'drawingTooLarge' : !pic && group ? 'diagramChanged' : 'drawingChanged');
+    if (m?.contents && !mineNow) this.warn(unchanged || damaged ? 'drawingTooLarge' : !pic && group ? 'diagramChanged' : 'drawingChanged');
     if (m?.contents && mineNow) {
       // cropped or recoloured in Word: the structure (whole, and in its colors), with them kept to save back to Word
       const wordLook = this.wordLookOf(pic, m);
@@ -4684,8 +4702,9 @@ class DocxReader {
     if (!drawings) return false;
     const inside = this.chemdrawIn(this.relTarget(rAttr(ole, 'id')));
     if (!inside) return false;
-    const m = Object.values(drawings).find((d) => d.cdx === inside.print && d.contents);
-    if (!m || !this.mayUseDrawing(m)) return false;
+    const m = Object.values(drawings).find((d) => d?.cdx === inside.print && d.contents);
+    if (!m) return false;
+    if (!this.mayUseDrawing(m)) { this.warn('drawingTooLarge'); return false; }
     const natural = shownSize({ w: m.w, h: m.h }, 1, this.textW);
     const scale = Math.abs(natural.w - shown.w) < 0.75 || m.w <= 0 ? undefined : round(shown.w / m.w, 1e4);
     const contents = structuredClone(m.contents);
@@ -4778,13 +4797,35 @@ class DocxReader {
   /** The picture a drawing of our own part was made from, while there is room for copies of it (the drawing itself opens without). */
   private originalOf(m: KeptDrawing): { fromPicture?: FromPicture } {
     if (!m.fromPicture) return {};
-    if (this.mayUse(m.fromPicture, m.fromPicture, this.originalsRoom)) return { fromPicture: structuredClone(m.fromPicture) };
+    if (this.mayUse(m.fromPicture, m.fromPicture, this.originalsRoom)) {
+      const fromPicture = storedFromPicture(m.fromPicture);
+      if (fromPicture) return { fromPicture };
+      this.warn('drawingOriginalDamaged');
+      return {};
+    }
     this.warn('drawingOriginal');
     return {};
   }
 
-  /** Whether a drawing of our own part may be used as it was made: its tables no larger than one read from a file, and room for the copy. */
+  /** Which drawings of our own part are sound, each checked once. */
+  private readonly soundDrawings = new Map<KeptDrawing, boolean>();
+
+  /** Whether a drawing of our own part is sound, checked field by field as a pasted one is (storedContents), with its size and its figure's area; its contents are then what the check gave. */
+  private soundDrawing(m: KeptDrawing): boolean {
+    const had = this.soundDrawings.get(m);
+    if (had !== undefined) return had;
+    const length = (v: unknown) => typeof v === 'number' && v >= 0 && v <= MAX_PLACE, place = (v: unknown) => typeof v === 'number' && Math.abs(v) <= MAX_PLACE;
+    const contents = length(m.w) && length(m.h) && (!m.frame || (place(m.frame.x) && place(m.frame.y) && length(m.frame.w) && length(m.frame.h))) ? storedContents(m.contents) : null;
+    if (contents) m.contents = contents;
+    // (its alt text and the program it is saved for as an object are words, or left off)
+    for (const k of ['alt', 'ole'] as const) if (m[k] !== undefined && typeof m[k] !== 'string') delete m[k];
+    this.soundDrawings.set(m, !!contents);
+    return !!contents;
+  }
+
+  /** Whether a drawing of our own part may be used as it was made: sound, its tables no larger than one read from a file, and room for the copy. */
   private mayUseDrawing(m: KeptDrawing): boolean {
+    if (!this.soundDrawing(m)) return false;
     const inside: (Contents | undefined)[] = [m.contents];
     // bounded: each drawing once, those inside an energy diagram's species after the one they are in
     for (let i = 0; i < inside.length; i++) {
@@ -4926,14 +4967,14 @@ class DocxReader {
     let carry: Pick<ParaStyle, 'section' | 'pageBreak' | 'colBreak' | 'marks'> = {};
     // (its size is the stored part's word, not the table's in the file: checked as that one's was)
     const same = !!mine?.table && mine.text === tableText(table);
-    const fits = same && this.tableCells.takes(mine.table) && this.mayUse(mine.table);
+    // (a title or notes of a damaged model: a run that is not text with text is left out, and a link that is not text is none)
+    const sound = (rs: unknown): TextRun[] | undefined => (Array.isArray(rs)
+      ? rs.filter((r): r is TextRun => !!r && typeof r === 'object' && typeof (r as TextRun).text === 'string').map((r) => { if (r.link !== undefined && typeof r.link !== 'string') { const { link: _l, ...rest } = r; return rest; } return r; })
+      : undefined);
+    const fits = same && soundTable({ ...mine.table, title: sound(mine.table.title), notes: sound(mine.table.notes) }) && this.tableCells.takes(mine.table) && this.mayUse(mine.table);
     if (same && !fits) this.warn('drawingTooLarge');
     if (mine?.table && fits) {
       final = structuredClone(mine.table);
-      // (a title or notes of a damaged model: a run that is not text with text is left out, and a link that is not text is none)
-      const sound = (rs: unknown): TextRun[] | undefined => (Array.isArray(rs)
-        ? rs.filter((r): r is TextRun => !!r && typeof r === 'object' && typeof (r as TextRun).text === 'string').map((r) => { if (r.link !== undefined && typeof r.link !== 'string') { const { link: _l, ...rest } = r; return rest; } return r; })
-        : undefined);
       if (final.title !== undefined) final.title = sound(final.title);
       if (final.notes !== undefined) final.notes = sound(final.notes);
       // its text bolded, coloured, resized or shaded in Word (its words the same; files with a
@@ -5115,7 +5156,7 @@ class DocxReader {
     this.inCell = true;
     try {
       for (const [ri, tr] of rows.entries()) {
-        if (fit.full && this.plainRow(tr)) continue;
+        if (fit.full && this.plainRow(tr, paraLook)) continue;
         if (fit.full) this.tableCells = this.leftOutCells;
         const trPr = kid(tr, 'trPr');
         // (Repeat Header Rows: a row with it off is not a heading row, ECMA-376 Part 1, 17.4.49)
@@ -5363,7 +5404,10 @@ class DocxReader {
    * depends on it and it need not be read: no field, bookmark, comment, note, list item, change or control. Files have hundreds
    * of thousands of such rows.
    */
-  private plainRow(tr: Element): boolean {
+  private plainRow(tr: Element, look: CellLook | null = null): boolean {
+    // (a list that the table's style, the default paragraph style or the document's defaults put its paragraphs in counts them)
+    this.plainDefault ??= !this.docDefaults.p.numId && !this.chain('paragraph', this.defaultPara).p.numId;
+    if (!this.plainDefault || look?.p.numId) return false;
     // (each element in order, without calling itself: a hostile file nests thousands of them)
     for (let el: Element | null = tr.firstElementChild; el;) {
       const known: 'in' | 'whole' | undefined = el.namespaceURI === this.W ? PLAIN_ROW.get(el.localName) : undefined;
@@ -5372,7 +5416,7 @@ class DocxReader {
       for (let up: Element | null = el; !on && up && up !== tr; up = up.parentElement) on = up.nextElementSibling;
       el = on;
     }
-    return this.plainDefault ??= !this.chain('paragraph', this.defaultPara).p.numId;
+    return true;
   }
   private plainDefault: boolean | undefined;
 
