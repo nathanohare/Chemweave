@@ -15,7 +15,9 @@ export const CELL_NOTE = String.raw`(?!d\.?r)[a-z](?:,[a-z])*(?![\w-])`;
 
 /** Three parts or more, every colon spaced the same way, or the first set apart ("90 : 5:5"; not the last, "dr 10:1 : 5 examples"), or, in a cell, which holds the ratio alone, any way; `num` is the pattern of one part. */
 const partsOf = (num: string, cell: boolean): string => {
-  const end = cell ? `(?:(?=${CELL_NOTE})|${END})` : END;
+  // (in a cell, not before another part, "90:5:5 : 23"; what has a unit or a word after it, ": 23 mg", ": 1H NMR", is no part)
+  const last = `(?:(?!${UNIT})(?=${CELL_NOTE})|${END})`;
+  const end = cell ? `(?:(?=${CELL_NOTE})|${END})(?!\\s*:\\s*\\d+(?:\\.\\d+)?${last})` : END;
   const more = (colon: string): string => String.raw`${num}(?:${colon}${num}){2,6}${end}`;
   return `(?:${more(':')}|${more(String.raw`\s+:\s+`)}|${more(String.raw`:\s+`)}|${num}\\s+:\\s+${num}(?::${num}){1,5}${end}|${more(cell ? String.raw`\s*:\s*` : String.raw`\s+:`)})`;
 };
