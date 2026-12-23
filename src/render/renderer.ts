@@ -3788,8 +3788,8 @@ function traceWave(ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'quadraticCurv
   }
 }
 
-/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart (low waves still with a thick line); any height for another arrow. */
-const waveRoom = (r: Arrow, lw: number): number => (r.equilibrium ? Math.max(lw / 2, shaftOffset(r) - lw) : Infinity);
+/** How high the waves of an equilibrium arrow's two shafts may be, so that they stay a line's width apart, or with a thick line half as far as two straight ones; any height for another arrow. */
+const waveRoom = (r: Arrow, lw: number): number => (r.equilibrium ? Math.max(0, shaftOffset(r) - lw, (shaftOffset(r) - lw / 2) / 2) : Infinity);
 
 /** An arrow's dashes, the same on a straight, bent, curved or double shaft: its own spacing, else by the width of its line. */
 const shaftDash = (r: Pick<Arrow, 'line' | 'hashSpacing'>, lw: number): number[] => (r.line !== 'dashed' ? [] : r.hashSpacing ? hashDash(r.hashSpacing) : [lw * 4, lw * 3]);

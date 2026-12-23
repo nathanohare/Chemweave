@@ -562,13 +562,13 @@ function carbonX(label: string): boolean {
  * Count the electrons of every metal in the structures among `atoms`, a salt's atoms with their grouped
  * counterions: each structure that has a metal, once, in order, whichever structure's atom comes first (a
  * bromide drawn before its metal complex is not the one counted; outside review of PR #1250). `typedIons`: how many
- * text boxes are counterions of the salt.
+ * text boxes are anions of the salt.
  */
 export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons = 0): MetalCount[] {
   const list = [...atoms];
   // (the structures among the atoms, each once: a bare metal ion has counterions when there is more than one)
   const seen = new Set<number>();
-  let structures = typedIons;
+  let structures = 0;
   for (const id of list) {
     if (seen.has(id)) continue;
     structures++;
@@ -581,11 +581,14 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
     const frag = doc.fragmentOf(id);
     for (const x of frag) done.add(x);
     // (a counterion joined by an ionic bond is in the same structure)
-    const ionic = [...frag].some((x) => (doc.adj.get(x) ?? []).some((bid) => doc.bonds.get(bid)?.display === 'ionic'));
+    const ionic = [...frag].some((x) => isMetalAtom(doc.atoms.get(x)) && (doc.adj.get(x) ?? []).some((bid) => {
+      const b = doc.bonds.get(bid), o = b?.display === 'ionic' ? doc.atoms.get(b.a1 === x ? b.a2 : b.a1) : undefined;
+      return !!o && ionCharge(o) < 0;
+    }));
     // (only a d-block metal: no d0 line for the Na+ of a sodium salt, nor 18 electrons for the aluminum of [AlCl4]-, and one with
     // ligands, as the selected-complex count reads, or a bare ion that has counterions, Fe2+ with two Cl-, which is the complex-like
     // part of its salt; outside review of PR #1269)
-    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1 || ionic)));
+    if ([...frag].some((x) => isMetalAtom(doc.atoms.get(x)))) out.push(...countElectrons(doc, id).filter((c) => isTransitionCount(c) && (c.ligands.length > 0 || structures > 1 || (ionCharge(doc.atoms.get(c.metal)!) > 0 && (ionic || typedIons > 0)))));
   }
   return out;
 }
