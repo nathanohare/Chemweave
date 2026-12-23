@@ -25,7 +25,7 @@ import { linesFromBorders, commonBorderWidth, tableBorders, tableShapeKey, share
 import { turnAbout, normDegrees, DEG, type Vec, type Rect } from '../geom';
 import { POINTS, rotation, selectionBox, snapshot, transform, mirrorX, mirrorY } from '../editor/arrange';
 import { BULLETS, autoNumLabel, ListCounter } from '../text/paragraphs';
-import { PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
+import { partKey, PackageError, PackageReader, NS, REL, kids, kid, rAttr, fromEmu, fromEmuOr, emuOf, bytesHash, sameBytes, runTextOf } from './ooxml';
 import { PartRefused } from './xml';
 import { sameData, inBoxDy, putInBox, type BoxText } from '../model';
 import { SLIDE_SIZE_TYPES, FMT_TEXT, FMT_PARA, masterFmt, builtinLayout, isBuiltinLayout, layoutDef, type BuiltinLayout, type PlaceholderFmt } from '../deck/deck';
@@ -690,8 +690,8 @@ class Reader {
 
   /** Each tags part's tags, read once (a shape's are asked for several times). */
   private tagParts = new Map<string, Record<string, string> | null>();
-  /** What has each tags part, and the characters that may still be given to more than the first of them. */
-  private tagHolders = new Map<string, Set<Element | null>>();
+  /** What has each tags part (for our copy of a chart, the chart parts it is a copy of), and the characters that may still be given to more than the first of them. */
+  private tagHolders = new Map<string, Set<Element | string | null>>();
   private tagRoom = SHARED_TAG_CHARS;
   /** The tags part that a shape's drawing came from. */
   private drawingPart = new WeakMap<Record<string, string>, string>();
@@ -705,19 +705,24 @@ class Reader {
     return false;
   }
 
-  /** Whether `holder` may have a part's tags: the first always, then others while there is room (each makes objects of its own of them). */
-  private mayHaveTags(part: string, holder: Element | null, tags: Record<string, string>): boolean {
-    const has = this.tagHolders.get(part);
-    if (!has) { this.tagHolders.set(part, new Set([holder])); return true; }
+  /**
+   * Whether `holder` may have a part's tags: the first always, then others while there is room (each makes objects of its own of them).
+   * Our copy of a chart is read once for all the places that show the same chart part, so it counts for each chart part (`holder` its
+   * path), not for each shape.
+   */
+  private mayHaveTags(part: string, holder: Element | string | null, tags: Record<string, string>): boolean {
+    const ofChart = typeof holder === 'string', key = ofChart ? `chart ${part}` : part, has = this.tagHolders.get(key);
+    if (!has) { this.tagHolders.set(key, new Set([holder])); return true; }
     if (has.has(holder)) return true;
-    const size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + v.length, 0);
+    const size = Object.entries(tags).reduce((n, [k, v]) => n + TAG_COST + k.length + (k === TAG.chart && !ofChart ? 0 : v.length), 0);
     if (size > this.tagRoom) { this.warnings.add(SHARED_TAG_WARNING); return false; }
     this.tagRoom -= size;
     has.add(holder);
     return true;
   }
 
-  private tagsOf(from: string, holder: Element | null): Record<string, string> {
+  /** The tags of `holder`; `user`: what makes things of them, where several places share those (a chart part). */
+  private tagsOf(from: string, holder: Element | null, user: Element | string | null = holder): Record<string, string> {
     const out: Record<string, string> = {}, met = new Set<string>();
     for (const t of kids(kid(holder, 'custDataLst'), 'tags')) {
       const rel = this.r.rels(from).get(rAttr(t, 'id') ?? '');
@@ -734,7 +739,7 @@ class Reader {
         } else got = null;
         this.tagParts.set(rel.target, got);
       }
-      if (!got || !this.mayHaveTags(rel.target, holder, got)) continue;
+      if (!got || !this.mayHaveTags(rel.target, user, got)) continue;
       Object.assign(out, got);
       if (got[TAG.cdxml] !== undefined) this.drawingPart.set(out, rel.target);
     }
@@ -2867,7 +2872,8 @@ class Reader {
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
     // (a chart with points past the most read was edited in PowerPoint, whose own save here never writes them: the points past the cut
     // were not compared, so it must not read as unchanged and hide the note about the cut)
-    const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'))[TAG.chart];
+    // (our copy is read once for all the places that show the same part with it, so they count as one)
+    const tag = got.cut ? undefined : this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart];
     const mine = tag ? ownChart(this.r, path, tag, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
       try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }
