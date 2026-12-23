@@ -165,7 +165,7 @@ describe('Word files', () => {
     const num = `<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
     const inList = '<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>';
     // (a million cells of 63 columns: 15,873 rows; three more are left out)
-    const row = `<w:tr>${'<w:tc><w:p/></w:tc>'.repeat(1)}</w:tr>`, wide = `<w:tr><w:tc><w:p><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:p></w:tc></w:tr>`;
+    const row = '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="63"/></w:tcPr><w:p/></w:tc></w:tr>', wide = `<w:tr><w:tc><w:tcPr><w:gridSpan w:val="63"/></w:tcPr><w:p><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:p></w:tc></w:tr>`;
     const huge = (tblPr: string) => `<w:tbl>${tblPr}<w:tblGrid>${'<w:gridCol w:w="200"/>'.repeat(63)}</w:tblGrid>${wide.repeat(15_900)}${row.repeat(3)}</w:tbl>`;
     const after = async (tblPr: string, styles: string) => {
       const { doc } = await readDocx(docx(`${huge(tblPr)}${p('After', '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>')}<w:sectPr/>`, styles, num));
