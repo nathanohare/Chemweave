@@ -632,7 +632,9 @@ describe('draft pull requests', () => {
     expect(slowRun('main', {})).toEqual(SLOW);
     // without !cancelled(), GitHub skips a job whose needs: failed whatever else its if: says
     for (const id of ['essentials', 'speed', 'speed-startup']) {
-      expect(text('ci.yml'), id).toMatch(new RegExp(`\\n  ${id}:\\n    name: .*\\n    needs: slow-checks\\n(?:    #.*\\n)*    if: .*!cancelled\\(\\) && needs\\.slow-checks\\.outputs\\.`));
+const job = text('ci.yml').split(`\n  ${id}:\n`)[1].split('\n    steps:')[0];
+      expect(job, id).toContain('\n    needs: slow-checks\n');
+      expect(job, id).toMatch(/\n    if: .*!cancelled\(\) && needs\.slow-checks\.outputs\./);
     }
     const byHand = checks('ci.yml', { event: 'workflow_dispatch', draft: null, base: '', head: '', action: '' }).map((x) => x.name);
     for (const n of SLOW) expect(byHand, n).not.toContain(n);
