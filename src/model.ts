@@ -52,6 +52,43 @@ export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
   return b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL;
 }
 
+const N_FAMILY = new Set([7, 15, 33, 51]), S_FAMILY = new Set([16, 34, 52]);
+/** The lone pairs an uncharged atom of group 15 or 16 has to give to an oxygen, by the valence it uses: an amine one, a thioether two, a sulfoxide S=O one. */
+export const pairsToGive = (z: number, used: number): number =>
+  N_FAMILY.has(z) ? (used <= 3 ? 1 : 0) : S_FAMILY.has(z) ? (used <= 2 ? 2 : used <= 4 ? 1 : 0) : 0;
+
+/**
+ * Whether a drawn dative bond is an N-oxide's, a sulfoxide's or a phosphine oxide's or sulfide's, R3N→O:
+ * from an atom of group 15 or 16 (or a label's, PPh3's P) with that pair to give, to an uncharged O, S or Se
+ * with no ordinary bond, which the pair completes. It is the same bond as R3N⁺–O⁻ (IUPAC Red Book 2005, IR-4.6;
+ * P-74.2.1 of the 2013 recommendations), so the oxygen has no hydrogens. The oxygen may give a pair of its own
+ * to a metal, or have a hydrogen or ionic bond. `atom` and `bondsAt` look up the drawing's.
+ */
+export function oxideBond(b: Bond, atom: (id: number) => Atom | undefined, bondsAt: (id: number) => readonly Bond[]): boolean {
+  if (b.display !== 'dative' || b.order !== 1) return false;
+  const from = atom(b.a1), to = atom(b.a2);
+  if (!from || !to || (to.z !== 8 && to.z !== 16 && to.z !== 34) || to.charge || to.radical || to.multi || to.group || (to.label && to.label.trim() !== SYMBOLS[to.z])) return false;
+  if (from.multi || from.charge || from.radical) return false;
+  if (bondsAt(b.a2).some((x) => x !== b && (!outsideValence(x) || x.order === PARTIAL || (x.display === 'dative' && x.a2 === b.a2)))) return false;
+  const around = bondsAt(b.a1), gives = around.filter((x) => x.display === 'dative' && x.a1 === b.a1).length;
+  const own = around.filter((x) => !outsideValence(x)), half = own.filter((x) => x.order === 1.5).length;
+  let used = own.reduce((t, x) => t + x.order, 0), z = from.z;
+  if (from.label && from.label.trim() !== SYMBOLS[z]) {
+    // (a label by the atom it is bonded by; one bonded by a later atom, the N of CH2NMe2, is left as drawn)
+    const g = atomLabelGraph(from, Math.round(used)), first = g?.atoms[0];
+    if (!g || !first || first.charge || first.dummy || labelCharge(from.label)) return false;
+    z = first.z;
+    used += (first.hCount ?? 0) + g.bonds.reduce((t, x) => t + (x.a === 0 || x.b === 0 ? x.order : 0), 0);
+  }
+  // (in a ring drawn with a circle a thiophene's S has two single bonds, and so has an N with a group on it; a
+  // pyridine's N has a double one: Doc.valenceSum)
+  if (half && (S_FAMILY.has(z) || used > 3)) used -= half / 2;
+  return gives <= pairsToGive(z, used);
+}
+/** oxideBond in a drawing. */
+export const isOxideBond = (doc: Doc, b: Bond): boolean =>
+  b.display === 'dative' && oxideBond(b, (id) => doc.atoms.get(id), (id) => [...(doc.adj.get(id) ?? [])].map((x) => doc.bonds.get(x)!));
+
 /**
  * The valence a bond takes from a label's atom it joins, for finding which atom of the label that
  * is (labelAtomAt): none for a dative, hydrogen, ionic or partial bond, one for an aromatic one,
@@ -1207,6 +1244,8 @@ export interface Attachment {
   /** Above or below: its left or right edge lined up with the structure's (absent: middles lined up); shift is then from that edge. */
   align?: 'left' | 'right';
   role: 'label' | 'caption' | 'descriptors';
+  /** An ID label put beyond the captions tied on its side (Number Compounds, under a yield already there), not nearest the structure. */
+  outer?: true;
   /** For descriptors: what is shown, in order, and the ion for m/z and HRMS. */
   show?: DescriptorKey[];
   adduct?: string;
@@ -3413,11 +3452,13 @@ export class Doc {
     // carboxylate's O–C–O) counts as the molfile writer writes it, whatever orders its bonds were
     // drawn with: one Kekulé form, and one atom the anion, with one bond fewer to give (the CH2 at an
     // allyl's end, the O of a formate), so the drawing's formula is the file's.
-    const hapto = this.haptoWritten();
+    // One drawn with a line from the metal to each of its atoms counts the same (lineLigands).
+    const hapto = this.haptoWritten(atomId);
     let own = hapto?.anions.has(atomId) ? 1 : 0, toMetal = 0, aromatic = 0;
     for (const bid of this.adj.get(atomId) ?? []) {
       const b = this.bonds.get(bid)!;
-      if (outsideValence(b)) continue;
+      if (outsideValence(b)) { if (b.a2 === atomId && isOxideBond(this, b)) own += 2; continue; }
+      if (hapto?.spokes.has(bid)) continue;
       const order = hapto?.kekule.get(bid) ?? b.order;
       if (isMetalAtom(this.atoms.get(b.a1 === atomId ? b.a2 : b.a1))) toMetal += order;
       else { own += order; if (order === 1.5) aromatic++; }
@@ -3445,11 +3486,16 @@ export class Doc {
   }
 
   /**
-   * The Kekulé forms of the odd ligands bonded to a metal through their middle, as the molfile
-   * writer writes them (chem/hapto-kekule.ts). Worked out once for each version of the drawing.
+   * The Kekulé forms of the ligands bonded to a metal through their middle, or by a line to each
+   * atom, as the molfile writer writes them (chem/hapto-kekule.ts). Worked out once for each version
+   * of the drawing, and not at all for an atom that can be in none: in a drawing with no hapto bond,
+   * one with no metal of three bonds or more beside it.
    */
-  private haptoWritten(): HaptoKekule | null {
-    if (!this.centresOf.size) return null;
+  haptoWritten(atomId: number): HaptoKekule | null {
+    if (!this.centresOf.size && !(this.adj.get(atomId) ?? []).some((bid) => {
+      const b = this.bonds.get(bid)!, o = b.a1 === atomId ? b.a2 : b.a1;
+      return (this.adj.get(o)?.length ?? 0) >= 3 && isMetalAtom(this.atoms.get(o));
+    })) return null;
     if (this.haptoMemo?.version !== this.version) this.haptoMemo = { version: this.version, got: drawnHaptoKekule(this) };
     return this.haptoMemo.got;
   }

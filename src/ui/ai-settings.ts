@@ -51,6 +51,13 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       retryNote.dataset.unapplied = '';
       retryNote.textContent = 'The last test of this AI model did not work. Save tests it again.';
     }
+    // the Remember box shows how the key of the service chosen is kept, so it follows the service (and
+    // Other's address) unless the person changed it: a key saved before is only moved when they ask
+    let keptSo = String(aiKeyRemembered(cur));
+    const followKept = (v: Record<string, string>, changed: string): string | undefined => {
+      if ((changed !== 'provider' && changed !== 'base') || v.remember !== keptSo) return undefined;
+      return (keptSo = String(aiKeyRemembered({ ...cur, provider: v.provider as AiProvider, base: v.base.trim() })));
+    };
     const r = await ask(title, [
       ...(extras ? [
         { name: 'hOnline', label: 'Online chemical lookup', value: '', type: 'heading' as const, sec: 'online' },
@@ -68,7 +75,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
         help: 'Leave empty for: ' + (['anthropic', 'openai', 'gemini'] as const).map((k) => `${PROVIDERS[k].name.split(' ')[0]} ${PROVIDERS[k].model}`).join(', ') + '. A model must read pictures to read structures.' },
       { name: 'base', label: 'Server URL (Other only)', value: cur.base, placeholder: 'http://localhost:11434/v1',
         help: 'For Other: the service\'s OpenAI-style address, such as https://openrouter.ai/api/v1 or Ollama\'s http://localhost:11434/v1.' },
-      ...(isTauri() ? [] : [{ name: 'remember', label: 'Remember the key in this browser', type: 'checkbox' as const, value: String(carried?.remember ?? aiKeyRemembered(cur)) }]),
+      ...(isTauri() ? [] : [{ name: 'remember', label: 'Remember the key in this browser', type: 'checkbox' as const, value: String(carried?.remember ?? aiKeyRemembered(cur)), follow: followKept }]),
       { name: 'localOnly', label: 'Local only: never send anything off this computer', type: 'checkbox', value: String(cur.localOnly),
         help: 'Only a model on this computer (Ollama or LM Studio, under Other, at a localhost address) is asked; requests to any other address are blocked. For unpublished structures.' },
       { name: 'look', label: 'Assistant shows as', value: cur.assistantLook ?? 'bar', options: [
@@ -178,12 +185,19 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
   }
 }
 
+/** Whether a service's list has the model typed (Ollama lists "llama3.2:latest" and takes "llama3.2" for it). */
+const lists = (names: readonly string[], model: string): boolean => names.includes(model) || (!model.includes(':') && names.includes(`${model}:latest`));
+
 /** Null when the service answers; else why not. */
 async function test(p: AiPrefs): Promise<string | null> {
   try {
     // listing models costs nothing; a service that can't list them gets a tiny question instead
     const names = await aiModels(p).catch(() => null);
-    if (names && names.length && !names.includes(aiModel(p))) return `the service doesn't offer a model called "${aiModel(p)}". It offers: ${names.slice(0, 12).join(', ')}${names.length > 12 ? '…' : ''}.`;
+    if (names && names.length && !lists(names, aiModel(p))) {
+      // (a list can leave out a model the service still takes, under a short name or a new one: asked, before saying so)
+      if (await aiAsk(p, { text: 'Reply with the word OK.', maxTokens: 16 }).then(() => true, () => false)) return null;
+      return `the service doesn't offer a model called "${aiModel(p)}". It offers: ${names.slice(0, 12).join(', ')}${names.length > 12 ? '…' : ''}.`;
+    }
     if (names && names.length) return null;
     await aiAsk(p, { text: 'Reply with the word OK.', maxTokens: 16 });
     return null;

@@ -459,9 +459,9 @@ When the show ends, a window lists each slide's time (🎙 marks the ones with n
 - **Notes Pages**, and the **Outline** (each slide's title and text);
 - **Handouts** with 2, 3, 4, 6 or 9 slides a page. Three a page leaves lines beside each slide for notes.
 
-**Frame Slides** draws a border round the slides. **Print Hidden Slides** shows when the presentation has hidden slides. **Print Comments** adds a page of comments after each slide that has any (with full page slides and notes pages). The layout, color, hidden slides, frame and whether slides are scaled to fit the paper are saved in the PowerPoint file when you print.
+**Frame Slides** draws a border around the slides. **Print Hidden Slides** shows when the presentation has hidden slides. **Print Comments** adds a page of comments after each slide that has any (with full page slides and notes pages). When you print, the PowerPoint file keeps the layout and the color, and whether to print hidden slides, frame the slides and scale them to fit the paper.
 
-**View** tab ▸ **Notes Master…** sets how notes pages are laid out (orientation, the size of the slide's picture, the notes' font, header, footer, date and page number), and **Handout Master…** does the same for handouts (slides per page, orientation, borders round the slides, header, footer, date and page number).
+**View** tab ▸ **Notes Master…** sets how notes pages are laid out (orientation, the size of the slide's picture, the notes' font, header, footer, date and page number), and **Handout Master…** does the same for handouts (slides per page, orientation, borders around the slides, header, footer, date and page number).
 
 ## Links
 

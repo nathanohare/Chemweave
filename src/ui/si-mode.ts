@@ -9,7 +9,7 @@
 
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
-import { dropFailureReason, markFilesTaken } from './window-drop';
+import { dropFailureReason, keyForWindowOver, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
 import { fieldLabelNodes } from './field-label';
 
@@ -101,7 +101,7 @@ import { FOUND_FROM_KEY, HRMS_DIR, MAX_FILE_BYTES as MAX_REPORT_BYTES, PRINT_KEY
 import { readReportFile } from '../si/report-files';
 import { adductDisplay, sameFormula, speciesLabel, ChemError, unreadableFacts, type MolFacts, type Peak } from '../si/chem';
 import { ENGINE_SKIPPED } from '../chem/client';
-import { formulaCharacters } from '../chem/formula';
+import { chargeAtEnd, formulaCharacters } from '../chem/formula';
 import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
@@ -1008,7 +1008,7 @@ export class SiMode {
     wirePen(this.penControls(), this.tableUI, () => this.activeTable?.refocus());
     // (Esc stops Border Painter wherever the typing is: the cells are drawn again after each edge painted)
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
+      if (e.key !== 'Escape' || keyForWindowOver(e, this.pane) || !this.tableUI.painting || !this.pane.isConnected || this.pane.offsetParent === null) return;
       e.preventDefault();
       e.stopPropagation();
       this.tableUI.setPainting(false);
@@ -1201,7 +1201,7 @@ export class SiMode {
     const people = p.people;
     const close = (): void => { pop.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true); if (this.flagPop?.close === close) this.flagPop = null; };
     const outside = (e: MouseEvent): void => { if (!pop.contains(e.target as Node) && !at.contains(e.target as Node)) close(); };
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !(e.target as HTMLElement).closest?.('.cmt-input')) { close(); at.focus(); } };
+    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !keyForWindowOver(e, pop) && !(e.target as HTMLElement).closest?.('.cmt-input')) { close(); at.focus(); } };
     for (const fl of p.allFlags().filter((x) => anchors.includes(x.anchor))) {
       const iso = (d: string): string => (d && !Number.isNaN(Date.parse(d)) ? new Date(d).toISOString() : '');
       const thread: CommentThread = { author: fl.flag.by || 'SI flag', date: iso(fl.flag.at), text: fl.flag.comment, ...(fl.thread.replies.length ? { replies: fl.thread.replies.map((r) => ({ author: r.by || 'SI flag', date: iso(r.at), text: r.text })) } : {}), ...(fl.resolved ? { done: true } : {}) };
@@ -8252,8 +8252,8 @@ export function formulaNode(f: string): Node {
   const span = el('span', 'si-formula');
   // (an ion's charge, written after a space as the analysis gives it, "C10H8N2 2+", or a sign at the
   // end, "C2H3O2−": raised, its number too, never a count to subscript)
-  const ch = /^(.*?)(?:\s+(\d*[+\-−])|([+\-−]))$/.exec(f);
-  const body = ch ? ch[1] : f;
+  const ch = chargeAtEnd(f);
+  const body = ch ? ch.body.trimEnd() : f;
   for (const part of body.split(/(\[\d+[A-Z][a-z]?\]|\d+)/)) {
     if (!part) continue;
     const iso = /^\[(\d+)([A-Z][a-z]?)\]$/.exec(part);
@@ -8261,7 +8261,7 @@ export function formulaNode(f: string): Node {
     else if (/^\d+$/.test(part)) span.append(el('sub', '', part));
     else span.append(document.createTextNode(part));
   }
-  if (ch) span.append(el('sup', '', (ch[2] ?? ch[3]).replace('-', '−')));
+  if (ch) span.append(el('sup', '', (ch.size + ch.sign).replace('-', '−')));
   return span;
 }
 
