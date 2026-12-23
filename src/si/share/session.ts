@@ -143,6 +143,8 @@ export class Session {
     const plain = openHistory(at.files), from = plain.had ? null : await Session.origin(store, at.files, plain.history.state.items), { history, blobs } = from ?? plain;
     const s = new Session(store, copy, me, o.who, history, blobs, at.files, o.now ?? (() => new Date()));
     s.stamp = at.stamp; s.shared = new Set(history.state.entries.map((e) => e.id));
+    // (what was in it before and was replaced or taken out is only in the change files)
+    if (from) await s.fetch(history.state.entries);
     const got = await s.takeIn(false);
     if (from?.older) got.problems.push({ what: 'older', where: '' });
     return { session: s, files: s.files, got };
@@ -150,20 +152,21 @@ export class Session {
 
   /** For a project file with no history: the history it had, as far as the change files know it. */
   private static async origin(store: Store, files: Files, items: Items): Promise<ReturnType<typeof openFrom> | null> {
-    const found = new Map<string, { start: unknown[]; entries: Entry[] }>();
+    const found = new Map<string, { start: unknown[]; entries: Entry[]; done: Set<string> }>();
     for (const { name } of await store.changeFiles()) {
       if (!name.endsWith(CHANGE_FILE_EXT)) continue;
       const b = await store.readChange(name).catch(() => null), f = b && readChangeFile(b);
       if (!f || typeof f === 'string' || !f.start) continue;
       let x = found.get(f.history);
-      if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(f.history, (x = { start, entries: [] })); }
-      pushAll(x.entries, f.entries.filter((e) => f.done.has(e.id)));
+      if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(f.history, (x = { start, entries: [], done: new Set() })); }
+      pushAll(x.entries, f.entries);
+      for (const id of f.done.keys()) x.done.add(id);
     }
     // the one with the most in it, should there be two
-    for (const [id, { start, entries }] of [...found].sort((a, b) => b[1].entries.length - a[1].entries.length || (a[0] < b[0] ? -1 : 1))) try {
+    for (const [id, { start, entries, done }] of [...found].sort((a, b) => b[1].entries.length - a[1].entries.length || (a[0] < b[0] ? -1 : 1))) try {
       const { history: h } = openFrom(new Map(), id, start), was: History = { id, state: newState(h.state.start), ranks: new Map() };
       addEntries(was, entries);
-      if (isSameProject(was.state.items, items)) return openFrom(files, id, start, was.state.entries);
+      if (isSameProject(was.state.items, items)) return openFrom(files, id, start, was.state.entries, new Map(), done);
     } catch { /* not one that can be read: left out */ }
     return null;
   }
@@ -286,7 +289,7 @@ export class Session {
       if (got.had && isSameProject(got.history.state.items, this.state.items)) return got;
       // (saved by a program that knows of no history: what was in the project file before is what it was made from)
       if (!got.had && isSameProject(got.history.state.items, this.state.items)) {
-        const its = openFrom(files, this.history.id, startOf(this.history), this.state.entries.filter((e) => this.shared.has(e.id)), this.history.ranks);
+        const its = openFrom(files, this.history.id, startOf(this.history), this.state.entries, this.history.ranks, this.shared);
         if (its.older) problems.push({ what: 'older', where: '' });
         return its;
       }
@@ -427,7 +430,7 @@ export class Session {
     for (const id of this.done.keys()) if (!this.shared.has(id)) this.done.delete(id);
     const now = this.now().toISOString();
     for (const id of this.absent) if (this.shared.has(id)) { this.done.set(id, now); this.absent.delete(id); }
-    for (const { file } of this.read.values()) for (const [id, at] of file.done) if (this.shared.has(id) && !Number.isNaN(Date.parse(at)) && at > (this.done.get(id) ?? '')) this.done.set(id, at);
+    for (const { file } of this.read.values()) for (const [id, at] of file.done) if (this.shared.has(id) && Date.parse(at) > (Date.parse(this.done.get(id) ?? '') || 0)) this.done.set(id, at);
     for (const id of this.shared) if (!this.done.has(id)) this.done.set(id, now);
     const name = this.ownFile, isOwn = this.state.entries.some((e) => e.who === this.who);
     const entries = isOwn ? this.state.entries.filter((e) => (e.who === this.who || isOutside(e)) && !this.isDone(e.id)) : [];

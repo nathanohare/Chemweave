@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { hashOf, itemsOf, HISTORY_FILE, type Files } from '../src/si/merge/items';
-import { withoutHistory } from '../src/si/merge/history';
+import { addEntries, newHistory, record, withoutHistory } from '../src/si/merge/history';
 import { isConflictCopy, KEEP_DAYS, newWho, Session, type Me } from '../src/si/share/session';
-import { readChangeFile, writeChangeFile } from '../src/si/share/change-file';
+import { madeFrom, openFrom, readChangeFile, startOf, writeChangeFile } from '../src/si/share/change-file';
 import { fixture } from './si-merge-fixture';
 import { C, C2, dec, dice, enc, Person, read, sameItems } from './si-merge-helpers';
 import { Cloud, Computer, settle } from './si-share-cloud';
@@ -385,7 +385,9 @@ describe('a shared SI project', () => {
     // (nor when someone opens it from there)
     b.pc.put('P.chemsi', plain(old, (p) => set(p, C2, '83')));
     const c = await new User(b.pc, 'C').open();
-    expect([c.percent(C), c.percent(C2)]).toEqual(['71', '83']);
+    // (83 was put in a copy from before the 82, so it waits beside it)
+    expect([c.percent(C), c.percent(C2), c.open_.length]).toEqual(['71', '82', 1]);
+    expect(c.open_[0].other).toContain('83');
   });
 
   it('an older copy takes back nothing when a field was saved several times since, by one or by two', async () => {
@@ -399,6 +401,106 @@ describe('a shared SI project', () => {
       for (const u of [a, b]) expect([u.percent(C), u.open_.length], `${names} ${from}`).toEqual(['73', 0]);
       a.pc.put('P.chemsi', withoutHistory(old[from]));
       expect((await new User(a.pc, 'D').open()).percent(C)).toBe('73');
+    }
+  });
+
+  for (let seed = FROM; seed < FROM + RUNS; seed++) it(`run ${seed}: a copy from any moment, changed or not, is told from what was saved since`, () => {
+    const r = dice(seed + 99), pick = <X>(l: readonly X[]): X => l[Math.floor(r() * l.length)], FIELDS = ['yield', 'name', 'mass', 'notes'];
+    const put = (p: Person, id: string, f: string, v: string): Person => p.compound(id, (o) => { o.values[f] = { text: v }; });
+    const p = new Person('x', fixture()), h = newHistory(itemsOf(p.files).items), was: Files[] = [new Map(p.files)], did: string[] = [];
+    for (let i = 0, n = 4 + Math.floor(r() * 25); i < n; i++) {
+      const id = pick([C, C2]), f = pick(FIELDS);
+      // (few values, so that they are often changed back)
+      put(p, id, f, `v${Math.floor(r() * 3)}`);
+      if (record(h.state, { who: pick(['a', 'b']), by: '', at: '' }, itemsOf(p.files).items)) { was.push(new Map(p.files)); did.push(`${id} ${f}`); }
+    }
+    const at = Math.floor(r() * was.length), id = pick([C, C2]), f = pick(FIELDS), isEdited = r() < 0.6;
+    const files = isEdited ? put(new Person('y', was[at]), id, f, 'EDIT').files : was[at];
+    const got = openFrom(files, h.id, startOf(h), h.state.entries, h.ranks), from = got.history.state.entries.filter((e) => !e.who.startsWith('outside-'));
+    sameItems(got.history.state.items, itemsOf(files).items);
+    expect(got.history.state.entries.filter((e) => e.who.startsWith('outside-')).flatMap((e) => e.changes).length).toBeLessThanOrEqual(isEdited ? 1 : 0);
+    // (what was saved in that field after the copy was made is not said to have been before the one who changed it, unless the copy could as well be from now)
+    if (from.length < h.state.entries.length) expect(did.slice(at, from.length).filter((x) => isEdited && x === `${id} ${f}`)).toEqual([]);
+    // (and there is nothing of all that was saved that the project then has not)
+    if (!isEdited && at < h.state.entries.length) { const all = newHistory(new Map(h.state.start)); addEntries(all, [...from, ...h.state.entries]); sameItems(all.state.items, h.state.items); }
+  });
+
+  it('finds the moment an older copy is from among 1,000 saves of two people', () => {
+    const p = new Person('x', fixture()), h = newHistory(itemsOf(p.files).items);
+    let old = p.files;
+    for (let i = 0; i < 1000; i++) {
+      p.compound(i % 2 ? C : C2, (o) => { o.values[i % 3 ? 'yield' : 'name'] = i % 3 ? { percent: `${i % 7}` } : { text: `n${i}` }; });
+      record(h.state, { who: i % 5 ? 'x' : 'y', by: '', at: '' }, itemsOf(p.files).items);
+      if (i === 400) old = new Map(p.files);
+    }
+    const t = performance.now(), from = (f: Files): number => madeFrom(h, itemsOf(f).items).length;
+    expect([from(old), from(p.files), from(new Person('z', p.files).compound(C, (o) => { o.values.yield = { percent: 'x' }; }).files)]).toEqual([401, 1000, 1000]);
+    // (about 2 seconds; one comparison for each save, and again for each left out, took minutes)
+    expect(performance.now() - t).toBeLessThan(30_000);
+  }, 60_000);
+
+  it('a field changed in an older copy waits beside what was saved there since', async () => {
+    const { cloud, a, b } = await two(), old = inFile(a.pc);
+    a.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'N' }; }));
+    await a.yield(C, '71').save(); await a.yield(C, '72').save(); settle(cloud); await b.keep();
+    for (const v of ['73', '74']) await a.yield(C, v).save();
+    a.edit((p) => p.compound(C2, (o) => { o.values.name = { text: 'M' }; })); await a.save(); settle(cloud); await b.keep();
+    a.pc.put('P.chemsi', plain(withoutHistory(old), (p) => set(p, C, '50'))); settle(cloud);
+    expect(await b.save()).toMatchObject({ saved: true, problems: [{ what: 'older', where: '' }] });
+    expect([b.percent(C), read(b.files, C2).values.name.text, b.open_.length]).toEqual(['74', 'M', 1]);
+    expect(b.open_[0].other).toContain('50');
+  });
+  it('a value put in a copy from before two people’s saves waits beside the later one', async () => {
+    const { cloud, a, b } = await two(), old = inFile(a.pc);
+    await b.yield(C2, '82').save(); settle(cloud); await a.yield(C, '71').save(); settle(cloud); await b.keep();
+    a.pc.put('P.chemsi', plain(withoutHistory(old), (p) => set(p, C, '60'))); settle(cloud);
+    for (const u of [a, b]) { await u.save(); settle(cloud); }
+    for (const u of [a, b]) expect([u.percent(C), u.percent(C2), u.open_.length]).toEqual(['71', '82', 1]);
+    expect(a.open_[0].other).toContain('60');
+  });
+  it('an open conflict stays when a program that knows no history saves the project unchanged', async () => {
+    for (const order of ['ab', 'ba']) for (const again of ['', 'a', 'b', 'ab']) {
+      const { cloud, a, b } = await two(), [x, y] = order === 'ab' ? [a, b] : [b, a];
+      a.yield(C, '71'); b.yield(C, '60');
+      await x.save(); settle(cloud); await y.save(); settle(cloud);
+      for (const n of again) { await (n === 'a' ? a : b).keep(); settle(cloud); }
+      const was = read(inFile(a.pc), C).values.yield.percent;
+      a.pc.put('P.chemsi', withoutHistory(inFile(a.pc))); settle(cloud);
+      const c = await new User(a.pc, 'C').open();
+      expect([c.percent(C), c.open_.length], `${order} ${again}`).toEqual([was, 1]);
+    }
+  });
+  it('a file that was deleted is still in the history made again after a program that knows no history saved', async () => {
+    const { cloud, a } = await two();
+    pdf(a, 'gone'); await a.save(); a.edit((p) => { for (const k of [...p.files.keys()]) if (k.endsWith('/spectra/gone.pdf')) p.files.delete(k); }); await a.save(); settle(cloud);
+    const inHistory = (): number => [...inFile(a.pc)].filter(([k, x]) => k !== HISTORY_FILE && !k.endsWith('.pdf') && dec(x) === '%PDF gone').length, had = inHistory();
+    expect(had).toBe(1);
+    a.pc.put('P.chemsi', withoutHistory(inFile(a.pc)));
+    const c = await new User(a.pc, 'C').open();
+    await c.yield(C, '71').save();
+    expect(inHistory()).toBe(1);
+  });
+  it('a change file whose dates were written by hand does not make this one go early', async () => {
+    const { cloud, a, b } = await two();
+    a.days = b.days = 100;
+    await a.yield(C, '71').save(); settle(cloud); await b.yield(C2, '82').save(); settle(cloud); await a.save(); settle(cloud);
+    const id = a.session.state.entries.find((e) => e.by === 'A')!.id, own = a.session.ownFile, theirs = readChangeFile((await a.pc.readChange(b.session.ownFile))!);
+    if (typeof theirs === 'string') throw new Error(theirs);
+    await a.pc.writeChange(b.session.ownFile, writeChangeFile({ ...theirs, start: theirs.start, done: new Map([...theirs.done, [id, 'May 1 2000']]) }));
+    await a.keep(); await a.save();
+    expect((await a.pc.changeFiles()).map((f) => f.name)).toContain(own);
+  });
+  it('an older copy takes back nothing when a field was changed since and changed back', async () => {
+    const name = (u: User, t: string): User => { u.edit((p) => p.compound(C2, (o) => { o.values.name = { text: t }; })); return u; };
+    for (const steps of ['71 N 70', '71 N 72 70', '71 72 N 70 M', '71 N 70 M 71 70', 'N 71 M 70']) for (const from of [0, 1]) {
+      const { cloud, a, b } = await two();
+      await a.yield(C, '70').save(); settle(cloud); await b.keep();
+      const old = [inFile(a.pc)]; let last = '';
+      for (const x of steps.split(' ')) { if (/\d/.test(x)) a.yield(C, x); else name(a, (last = x)); await a.save(); old.push(inFile(a.pc)); }
+      settle(cloud); await b.keep();
+      a.pc.put('P.chemsi', withoutHistory(old[from])); settle(cloud);
+      expect(await b.save(), `${steps} ${from}`).toMatchObject({ saved: true, problems: [{ what: 'older', where: '' }] });
+      expect([b.percent(C), read(b.files, C2).values.name.text, b.open_.length], `${steps} ${from}`).toEqual(['70', last, 0]);
     }
   });
 

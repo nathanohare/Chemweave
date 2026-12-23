@@ -51,35 +51,56 @@ export function readStart(b: Uint8Array): unknown[] | null { try { const v: unkn
 /** How a history starts, as it is written. */
 export const startOf = (h: History): unknown[] => [...h.state.start].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, it]) => [k, it.kind, it.value]);
 
+/** How many comparisons of a whole project with some of the entries madeFrom makes at most: of the likeliest moments, and then around the best of them. */
+const MOMENTS = 24, STEPS = 200;
+
 /**
- * Which of `h`'s entries a project without a history was made from. One that has the older value
- * of what an entry changed, and nothing else of that entry, was made before it: a copy opened
- * earlier and saved now, by a program that knows of no history. (Someone may have put the old
- * value back by hand there, which looks the same; what was saved here then stays.)
+ * Which of `h`'s entries a project without a history was made from. It is the project as it was at
+ * some moment, saved again by a program that knows of no history, maybe with changes: the moment
+ * that leaves the fewest changes to explain. As good as with all of them, it is taken to be made
+ * from all; of older moments that are as good the earliest is, so that a value it may not have had
+ * waits beside the one it brings. What was saved here since then stays. (Someone may have put old values back by hand there, which looks the same.)
+ * `had`: the entries known to have been in the project; one that is not is only taken to be in it
+ * when that explains more.
  */
-export function madeFrom(h: History, items: Items): Entry[] {
+export function madeFrom(h: History, items: Items, had: ReadonlySet<string> | null = null): Entry[] {
   /** What the project has that these entries don't make: how many changes, and for each the entries whose versions it replaces. */
-  interface Fit { entries: Entry[]; size: number; over: Map<string, string[]> }
+  interface Fit { entries: Entry[]; size: number; over: ReadonlyMap<string, string[]>; after: Map<string, string | null> }
   const known = new Map<string, Fit>();
+  let steps = 0;
   const fit = (entries: readonly Entry[]): Fit => {
     const id = entries.map((e) => e.id).join(' '), was = known.get(id);
     if (was) return was;
+    steps++;
     const t: History = { id: h.id, state: newState(h.state.start), ranks: new Map() };
     addEntries(t, entries, h.ranks);
     const { changes, deletions } = changesOf(t.state, '', items);
-    const got: Fit = { entries: t.state.entries, size: changes.length + deletions.length, over: new Map([...changes.map((c): [string, string[]] => [c.key, c.over]), ...deletions.map((d): [string, string[]] => [`deleted ${d.ids.join(' ')}`, [...d.of, ...d.with]])]) };
+    const got: Fit = {
+      entries: t.state.entries, size: changes.length + deletions.length, after: new Map(changes.map((c) => [c.key, c.after])),
+      over: new Map([...changes.map((c): [string, string[]] => [c.key, c.over]), ...deletions.map((d): [string, string[]] => [`deleted ${d.ids.join(' ')}`, [...d.of, ...d.with]])]),
+    };
     known.set(id, got);
     return got;
   };
+  const all = h.state.entries, inIt = new Set<Entry>();
+  // (with all that those known to be in it were made after)
+  if (had) for (const e of all) if (had.has(e.id)) for (const x of all) if (x === e || hasSeen(e, x)) inIt.add(x);
+  const whole = fit(had ? all.filter((e) => inIt.has(e)) : all);
+  let now = whole;
+  if (!now.size) return now.entries;
+  for (const l of moments(h, now.after).slice(0, MOMENTS)) { const f = fit(l); if (f.size < now.size || (f.size === now.size && now !== whole && f.entries.length < now.entries.length)) now = f; }
+
+  // (people who saved apart: it may lack one's changes and have another's that count as later)
   /** Without an entry, and what was made after it: that can't be there without it. */
   const without = (f: Fit, e: Entry): Fit => fit(f.entries.filter((x) => x !== e && !(hasSeen(x, e) && x.n > e.n)));
-  const last = (f: Fit, ids: readonly string[]): Entry | undefined => [...f.entries].reverse().find((x) => ids.includes(x.id));
+  steps = 0;
   // bounded: each round leaves out at least one of the entries
-  for (let now = fit(h.state.entries); ;) {
+  for (;;) {
     let less: Fit | null = null;
     for (const key of now.over.keys()) {
-      // (back through the versions of this one thing, until the project fits better: it may have been saved more than once since)
-      for (let f = now, e = last(f, f.over.get(key)!); e; e = last(f, f.over.get(key) ?? [])) { f = without(f, e); if (f.size < now.size) { less = f; break; } }
+      // (back through the versions of this one thing, and of what differs only since that was begun)
+      const last = (f: Fit): Entry | undefined => { const ids = new Set([...f.over].flatMap(([k, l]) => (k === key || !now.over.has(k) ? l : []))); return ids.size ? [...f.entries].reverse().find((x) => ids.has(x.id)) : undefined; };
+      for (let f = now, e = last(f); e && steps < STEPS; e = last(f)) { f = without(f, e); if (f.size < now.size) { less = f; break; } }
       if (less) break;
     }
     if (!less) return now.entries;
@@ -88,18 +109,54 @@ export function madeFrom(h: History, items: Items): Entry[] {
 }
 
 /**
+ * The entries the project had at each moment (as they came into it, and as each person had it when
+ * they saved), the likeliest first for a project that has `after` where it differs from what they
+ * make together: by how many of the things they changed have another value than they had then.
+ */
+function moments(h: History, after: ReadonlyMap<string, string | null>): Entry[][] {
+  const all = h.state.entries, first = newState(h.state.start).view(null), value = new Map<string, string | null>(), want = new Map<string, string | null>();
+  // (a paragraph, row or column taken out is another one when it is put back: that says nothing)
+  const isGone = (key: string, v: string | null): boolean => v === null && /@[rcp]\/[^/@]+$/.test(key);
+  for (const e of all) for (const c of e.changes) { if (!value.has(c.key)) value.set(c.key, first.shown(c.key)?.value ?? null); want.set(c.key, c.after); }
+  for (const [k, v] of after) if (want.has(k)) want.set(k, v);
+  const out: { entries: Entry[]; off: number }[] = [];
+  const at = new Map(value), isOff = (k: string): number => (at.get(k) === want.get(k) || isGone(k, want.get(k)!) ? 0 : 1);
+  let off = 0;
+  for (const k of at.keys()) off += isOff(k);
+  out.push({ entries: [], off });
+  all.forEach((e, i) => {
+    for (const c of e.changes) { off -= isOff(c.key); at.set(c.key, c.after); off += isOff(c.key); }
+    out.push({ entries: all.slice(0, i + 1), off });
+  });
+  if (new Set(all.map((e) => e.who)).size > 1) all.forEach((e, i) => {
+    const had = all.slice(0, i + 1).filter((x) => x === e || hasSeen(e, x));
+    if (had.length === i + 1) return;
+    const then = new Map(value);
+    for (const x of had) for (const c of x.changes) then.set(c.key, c.after);
+    let n = 0;
+    for (const [k, v] of then) if (v !== want.get(k) && !isGone(k, want.get(k)!)) n++;
+    out.push({ entries: had, off: n });
+  });
+  return out.sort((a, b) => a.off - b.off || a.entries.length - b.entries.length).map((x) => x.entries);
+}
+
+/**
  * A project's files read as having come from a project that started as `start` says, with those
  * of the entries they were made from: what else they have is one change by someone unknown. For a
  * project file with no history of its own (it had none yet, or a program that knows of none saved
- * it). `older`: whether it was made before some of the entries.
+ * it). `had`: as madeFrom has it. `older`: whether it was made before some of the entries.
  */
-export function openFrom(files: Files, id: string, start: unknown[], entries: readonly Entry[] = [], ranks: ReadonlyMap<string, number> = new Map()): ReturnType<typeof openHistory> & { older: boolean } {
+export function openFrom(files: Files, id: string, start: unknown[], entries: readonly Entry[] = [], ranks: ReadonlyMap<string, number> = new Map(), had: ReadonlySet<string> | null = null): ReturnType<typeof openHistory> & { older: boolean } {
   const open = (f: Files, l: readonly Entry[]): ReturnType<typeof openHistory> => openHistory(new Map(f).set(HISTORY_FILE, new TextEncoder().encode(JSON.stringify({ version: 1, id, start, entries: l, ranks: l.map((e) => ranks.get(e.id) ?? null) }))));
   if (!entries.length) return { ...open(files, []), older: false };
   const h: History = { id, state: newState(open(new Map(), []).history.state.start), ranks: new Map(ranks) };
   addEntries(h, entries, ranks);
-  const from = madeFrom(h, itemsOf(files).items);
-  return { ...open(files, from), older: from.length < h.state.entries.length };
+  const from = madeFrom(h, itemsOf(files).items, had), isIn = new Set(from.map((e) => e.id)), older = h.state.entries.some((e) => !isIn.has(e.id) && (!had || had.has(e.id))), got = open(files, from);
+  // (what is in the project came there before what isn't yet; what an older copy brings came after all that was there, but when that was is only known with their places)
+  let top = 0;
+  for (const n of ranks.values()) top = Math.max(top, n);
+  for (const e of got.history.state.entries) if (!got.history.ranks.has(e.id) && (isIn.has(e.id) || !older || ranks.size)) got.history.ranks.set(e.id, ++top);
+  return { ...got, older };
 }
 
 const hashesOf = (v: string | null | undefined): string[] => { if (!v?.startsWith('[')) return []; try { const l = JSON.parse(v) as BlobValue; return l.flatMap((x) => (Array.isArray(x) && isText(x[1]) && isHash(x[1]) ? [x[1]] : [])); } catch { return []; } };
