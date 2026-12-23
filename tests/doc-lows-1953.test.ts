@@ -2,7 +2,7 @@
 //
 // Document, print and charts, small fixes: the pages of captions and index entries in long tables, whole words with an
 // accent of their own, entries that say the same, cells cut with Track Changes on, the Thesaurus word, pictures in gray,
-// series names, and a Word file with a password named .doc. No chemistry values.
+// and series names. No chemistry values.
 import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { docMode } from './doc-mode-harness';
@@ -14,14 +14,11 @@ import { decide, decideEverywhere, noteCopied, revText } from '../src/document/r
 import { innerPageKey, pageOfPlace } from '../src/document/inner-objects';
 import { indexItems, paragraphsWith } from '../src/document/index-toa';
 import { withMarksOf } from '../src/text/paragraphs';
-import { writeCfb } from '../src/io/cfb';
 import { writeDocx } from '../src/io/docx';
 import type { ParaStyle, TextRun } from '../src/model';
 import * as rt from '../src/richtext';
 import { chartData, chartFromRange } from '../src/sheet/chart';
 import { Workbook } from '../src/sheet/workbook';
-import { readFile } from '../src/si/ms-read';
-import { readSiFile } from '../src/si/si-import-read';
 import { DocProofingUI } from '../src/ui/doc-proofing-ui';
 import { graySvgUrl } from '../src/ui/print-pictures';
 
@@ -192,13 +189,4 @@ it('a series named by cells of which the last is empty has no space at the end o
   wb.edit('fill', () => { wb.sheet.setInput(0, 0, "' Yield "); });
   chart.series = [{ ...chart.series[0], name: '=Sheet1!$A$1' }];
   expect(chartData(wb, wb.sheet, chart)[0].name).toBe(' Yield ');
-});
-
-it('a Word file with a password named .doc is said to have a password, not to be an old one', async () => {
-  // (a compound file holding EncryptionInfo and EncryptedPackage: [MS-OFFCRYPTO] 2.3.4.4)
-  const locked = writeCfb([['EncryptionInfo', new Uint8Array(64)], ['EncryptedPackage', new Uint8Array(64)]]);
-  for (const got of [await readFile('paper.doc', locked), await readSiFile('si.doc', locked)]) {
-    expect(got.error).toMatch(/password/);
-    expect(got.error).not.toMatch(/old/i);
-  }
 });

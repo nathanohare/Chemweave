@@ -6,4 +6,3 @@ Fixed: Document: when two paragraphs with the same index entry or marked citatio
 Fixed: Document: index entries, citations and bookmarks of table cells cut with Track Changes on are no longer left behind in the empty cells when all changes are accepted before the document is closed, and the pasted cells keep their bookmarks.
 Fixed: Print: in Grayscale, pictures inside an SVG picture given with image-set or with an escaped address are gray too.
 Fixed: Spreadsheet: a chart series named by several cells of which the last is empty has no space at the end of its name in the legend.
-Fixed: SI Project: Import SI and the manuscript check say that a Word file with a password named .doc has a password, instead of calling it an old Word file.
