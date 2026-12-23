@@ -212,10 +212,10 @@ function* textsIn(o: DocObject | undefined): Generator<TextRun[]> {
   } else if (o?.kind === 'note' || o?.kind === 'textbox') yield o.runs;
 }
 
-/** How much bigger (in characters of its JSON) a copy may get when each of its figures is written out every time it is used. */
+/** How much bigger (in characters of its JSON) a copy may get when each of its figures is written out every time it is used, as saving as .rtf and .odt does with pictures too. */
 const MAX_REPEATED = 1_000_000;
-/** What a drawing or picture used again counts for at most: its data is kept once. */
-const MAX_REPEATED_PICTURE = 10_000;
+/** What a figure or field used again counts for at least: a bibliography or a page number is a few characters here, but each is laid out. */
+const MIN_REPEATED = 1000;
 
 /**
  * Whether figures used many times over (a table with ten of one table in it, that one with ten of a third, and so on; one
@@ -249,8 +249,7 @@ function repeatsTooMuch(runs: TextRun[], objects: Record<number, DocObject>): bo
   const sizeOf = (id: number): number => {
     const known = sizes.get(id);
     if (known !== undefined) return known;
-    const o = objects[id], json = JSON.stringify(o).length;
-    const mine = o.kind === 'drawing' || o.kind === 'picture' ? Math.min(json, MAX_REPEATED_PICTURE) : json;
+    const mine = Math.max(JSON.stringify(objects[id]).length, MIN_REPEATED);
     own += mine;
     const size = mine + total(inside.get(id) ?? new Map());
     sizes.set(id, size);
@@ -282,6 +281,35 @@ function hasCycleOrDeepNest(objects: Record<number, DocObject>): boolean {
 }
 
 /**
+ * The text with a figure or field of its own at each place one is used: Document keeps each in one place, and one table
+ * shown twice could not be drawn. One used again is a copy of the first, and so are those in it. (repeatsTooMuch has said how many there can be.)
+ */
+function eachItsOwn(runs: TextRun[], objects: Record<number, DocObject>): TextRun[] {
+  const seen = new Set<number>();
+  let next = 0;
+  const free = (): number => { while (Object.hasOwn(objects, next)) next++; return next++; };
+  // (a table's title and notes hold words only: a figure there would keep its old number, another figure's in this document)
+  const words = (rs: TextRun[]): TextRun[] => rs.filter((r) => r.obj === undefined);
+  const own = (rs: TextRun[]): TextRun[] => rs.flatMap((r): TextRun[] => {
+    if (r.obj === undefined || !Object.hasOwn(objects, r.obj)) return [r];
+    const id = r.obj;
+    return [...r.text].map((ch) => {
+      const to = seen.has(id) ? free() : id;
+      seen.add(to);
+      objects[to] = inside(objects[id]);
+      return { ...r, text: ch, obj: to };
+    });
+  });
+  const inside = (o: DocObject): DocObject => {
+    if (o.kind === 'note' || o.kind === 'textbox') return { ...o, runs: own(o.runs) };
+    if (o.kind !== 'table') return o;
+    const { title, notes, rows } = o.table;
+    return { ...o, table: { ...o.table, ...(title ? { title: words(title) } : {}), rows: rows.map((row) => row.map((c) => ({ ...c, runs: own(c.runs) }))), ...(notes ? { notes: words(notes) } : {}) } };
+  };
+  return own(runs);
+}
+
+/**
  * A document's own clipboard type not written by the copy made here, checked (see the top of this
  * file); null when its text doesn't read as a copy's, so the clipboard's HTML or text is pasted.
  */
@@ -298,6 +326,7 @@ export function checkedOwn(v: unknown): OwnCopy | null {
     if (got) { objects[id] = got; n++; }
   }
   if (hasCycleOrDeepNest(objects) || repeatsTooMuch(text.runs, objects)) return null;
+  text.runs = eachItsOwn(text.runs, objects);
   const references = Array.isArray(v.references)
     ? v.references.slice(0, MAX_REFS).filter((r): r is Obj => isObj(r) && typeof r.id === 'string' && r.id !== '').map((r) => cleanRef(r))
     : [];
