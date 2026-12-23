@@ -35,7 +35,7 @@ import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, st
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { cutTo } from '../text/space-runs';
-import { bringNear, MAX_PLACE, soundNumbers, type PlaceIn } from './far-places';
+import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
 
 export const CML_NS = 'http://www.xml-cml.org/schema';
 export const C4W_NS = 'http://www.chem4word.com/cml';
@@ -276,7 +276,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
   // structure is then sized to the drawing it is pasted in, at up to 30 points a bond)
   const at = atoms.map((a): PlaceIn => [a, 'x', 'y']);
   soundNumbers(at);
-  const long = bonds.map((b) => { const p = byId.get(b.a1)!, q = byId.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }).filter((l) => l > 1e-6).sort((p, q) => p - q);
+  const long = soundLengths(bonds.map((b) => { const p = byId.get(b.a1)!, q = byId.get(b.a2)!; return Math.hypot(p.x - q.x, p.y - q.y); }).filter((l) => l > 1e-6));
   bringNear(at, (MAX_PLACE * (long.length ? long[long.length >> 1] : 30)) / 60);
   const c: Contents = { atoms, bonds, captions: [], arrows: [], shapes: [] };
   if (wedges.size) shapeWedgesRead(c, wedges, places);
@@ -291,7 +291,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
 function shapeDoc(c: Contents): Doc {
   const d = new Doc();
   d.restoreContents(c);
-  const ls = c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0).sort((x, y) => x - y);
+  const ls = soundLengths(c.bonds.map((b) => { const p = d.atoms.get(b.a1), q = d.atoms.get(b.a2); return p && q ? Math.hypot(p.x - q.x, p.y - q.y) / (p.s ?? 1) : 0; }).filter((l) => l > 0));
   if (ls.length) d.style = { ...d.style, bondLength: ls[ls.length >> 1] };
   return d;
 }
