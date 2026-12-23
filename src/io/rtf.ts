@@ -3487,9 +3487,9 @@ class RtfWriter {
     return open;
   }
 
-  /** A table's paragraph's bookmarks (moved onto it as a file was read), written just before the table, empty, so links to them still find it. */
-  private tableMarks(ps: ParaStyle): string {
-    return this.namedMarks(ps).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
+  /** A table's paragraph's bookmarks (moved onto it as a file was read), written just before the table, empty, so links to them still find it. `own`: the one a table of figures' line for a caption in the table goes to. */
+  private tableMarks(ps: ParaStyle, own?: string): string {
+    return this.namedMarks(own ? { ...ps, marks: [...new Set([...(ps.marks ?? []), own])] } : ps, own).map((m) => `{\\*\\bkmkstart ${rtfText(m)}}{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
@@ -3770,7 +3770,7 @@ class RtfWriter {
       const li = at(p);
       // a table is a paragraph of its own
       const tb = tableAt(p);
-      if (tb) { out += (after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p]) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p]); after = tb.table; continue; }
+      if (tb) { out += (after ? tableGap(after, tb.table) : '') + this.tableMarks(paras[p], ownOf(p)) + await this.table(tb.table, !!paras[p].pageBreak && p > 0, paras[p]); after = tb.table; continue; }
       after = null;
       out += `${await this.lines(g, runsOf, paras, li, at, false, ownOf)}\\par\n`;
     }
