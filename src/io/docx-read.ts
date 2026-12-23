@@ -73,7 +73,7 @@ import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
 import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { chartLostWarning, ownChart, readChart, themeColorsOf, withFileBook } from './office-chart';
-import { applyColorMods, dmlFraction, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
+import { applyColorMods, dmlFraction, partsColorHex, systemColorHex, themeColorHex, wordTintShade } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
 import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
@@ -3912,6 +3912,7 @@ class DocxReader {
     // ST_PresetColorVal, ECMA-376 Part 1, 20.1.10.48)
     else if (c.localName === 'sysClr') hex = systemColorHex(c);
     else if (c.localName === 'prstClr') hex = presetColorHex(c.getAttribute('val') ?? '');
+    else if (c.localName === 'scrgbClr' || c.localName === 'hslClr') hex = partsColorHex(c);
     else if (c.localName === 'schemeClr') {
       const theme = this.themeColors();
       const v = c.getAttribute('val') ?? '';
