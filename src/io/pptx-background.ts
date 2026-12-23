@@ -3,8 +3,8 @@
 // PowerPoint's one to one, so they are PowerPoint's own backgrounds in a saved file, and
 // PowerPoint's come in as they were (the theme's background fills included).
 
-import { emu, fromEmu, hex6, kid, kids, rAttr } from './ooxml';
-import { dmlFraction, opacityOf } from './dml-color';
+import { emu, fromEmuOr, hex6, kid, kids, rAttr } from './ooxml';
+import { dmlDegrees, dmlFraction, opacityOf } from './dml-color';
 import { maxOf } from './min-max';
 import { blipEffectsXml, readPictureFx } from './picture-xml';
 import {
@@ -70,7 +70,7 @@ export interface FillContext {
 }
 
 /** A color on its own, in a holder as a fill has it (a duotone holds two side by side). */
-function holderOf(clr: Element): Element {
+export function holderOf(clr: Element): Element {
   const holder = clr.ownerDocument.createElementNS(clr.namespaceURI, 'solidFill');
   holder.appendChild(clr.cloneNode(true));
   return holder;
@@ -132,7 +132,7 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
           const focus = { x: clamp01((s.l + 1 - s.r) / 2), y: clamp01((s.t + 1 - s.b) / 2) };
           return { kind: 'gradient', shape: path.getAttribute('path') === 'circle' ? 'radial' : 'rect', angle: 0, focus, stops: sortedStops(stops) };
         }
-        const angle = Number(lin?.getAttribute('ang') ?? 0) / 60000;
+        const angle = dmlDegrees(lin?.getAttribute('ang'));
         const scaled = lin?.getAttribute('scaled') === '1' || lin?.getAttribute('scaled') === 'true';
         return { kind: 'gradient', shape: 'linear', angle: +angle.toFixed(3), ...(scaled ? { scaled: true } : {}), stops: sortedStops(stops) };
       }
@@ -156,7 +156,7 @@ export function readOneFill(f: Element, size: { w: number; h: number }, x: FillC
             tile: {
               // (a scale of 0 or below, from a damaged file, is taken as 100%)
               sx: positive(dmlFraction(tile.getAttribute('sx'), 1)), sy: positive(dmlFraction(tile.getAttribute('sy'), 1)),
-              tx: +fromEmu(tile.getAttribute('tx')).toFixed(2), ty: +fromEmu(tile.getAttribute('ty')).toFixed(2),
+              tx: +fromEmuOr(tile.getAttribute('tx')).toFixed(2), ty: +fromEmuOr(tile.getAttribute('ty')).toFixed(2),
               align: (ALIGN.has(algn) ? algn : 'tl') as TileAlign, mirror: (['none', 'x', 'y', 'xy'].includes(flip) ? flip : 'none') as TileMirror,
             },
           };

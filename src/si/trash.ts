@@ -14,6 +14,7 @@
 
 import { parsePyJson, dumpPyJson } from './pyjson';
 import { newFilename, newId, safeFilename } from './ids';
+import { withOwnIds } from './table-ids';
 import { tableFile } from './tables';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
 import { isAppFile } from './folder';
@@ -437,7 +438,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     } else if (!orig && isObj(e.info.edited)) editRec = { ...e.info.edited, original: path };
     await p.setFigureEntry(s, id, { file: path, ...(str(e.info.label) ? { label: str(e.info.label) } : {}), ...(e.info.width ? { width: e.info.width } : {}), ...(editRec ? { chemweave_picture: editRec } : {}), ...(str(e.info.caption) ? { [CAPTION_KEY]: leadMarkerKept(str(e.info.caption)) } : {}) });
   } else {
-    const table = await readTrashedJson(p, join(folder, item));
+    const table = withOwnIds(await readTrashedJson(p, join(folder, item)));
     table.id = id;
     // (an older project's caption, on its line in the text when it was deleted: kept with the table now)
     if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = leadMarkerKept(str(e.info.caption));

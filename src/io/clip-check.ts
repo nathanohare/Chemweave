@@ -117,7 +117,7 @@ const para = { list: oneOf('bullet', 'number'), level: 0, cont: true, soft: true
   noHyphen: true, numLook: { bold: true, italic: true }, marks: [''], tabs: [null], scheme: '', bullet: '', numType: '', startAt: 0, restart: true,
   border: null, shade: '', xe: [null], ta: [null], cc: '', leftOut: () => false } satisfies Record<keyof ParaStyle, Spec>;
 const pin = { on: oneOf('atom', 'bond', 'gap'), ref: ids, at: pt, hand: 0, was: pt, len: 0, dir: pt, turn: pt } satisfies Record<keyof Pin, Spec>;
-const frame = { atoms: ids, speciesAtoms: [ids], captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true } satisfies Record<keyof Frame, Spec>;
+const frame = { atoms: ids, speciesAtoms: [ids], captions: ids, arrows: ids, shapes: ids, padX: 0, padY: 0, fit: true, empty: true } satisfies Record<keyof Frame, Spec>;
 const stereoLabel = { text: '', dx: 0, dy: 0, size: length, italic: true, manual: true, offset: true, fromFile: true, typedOver: { text: '', fromFile: true } } satisfies Record<keyof StereoLabel, Spec>;
 const numberLabel = { dx: 0, dy: 0, size: length, color: '', face: 0 } satisfies Record<keyof NonNullable<Atom['numberLabel']>, Spec>;
 const highlight = { shape: '', ends: '', size: 0, fit: true, shadow: true, soft: true, smooth: true, centre: true, softAmount: 0, softSide: '',

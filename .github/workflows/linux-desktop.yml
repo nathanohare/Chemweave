@@ -6,10 +6,11 @@ name: Linux desktop
 # running, at 100%, 150% and 200%. Why: #871 (2026-11-29), two title bars on KDE Plasma under Wayland,
 # was only seen on a real desktop, because nothing in CI ever showed a window.
 #
-# Building the app takes about 10 minutes, so this runs on the pull request from staging into main
-# (each release), and on pull requests into staging only when they change the Linux window code.
-# A push to staging with such a change runs it too: that run alone saves the Rust build to the
-# cache, which pull requests (whose own saves only they can read) then start from.
+# It runs on the pull request from staging into main (each release), and on a push to staging that
+# changes the Linux window code, so a break shows right after its merge; that run alone saves the
+# Rust build to the cache, which pull requests (whose own saves only they can read) then start from.
+# A pull request into staging runs it only when it changes this check itself: on the window code's
+# pull requests it never failed in its first three weeks (about 200 runs; maintainer, 2026-12-23).
 # KWin 5.27 (Ubuntu 24.04) is what runs here; KWin 6 and real GPUs are on the release check list
 # (docs/release-checks.md). The app is a debug build made here, not the release's own (built on
 # Ubuntu 22.04 by desktop.yml): the window code is the same; the check list runs the release's.
@@ -29,13 +30,16 @@ on:
 permissions:
   contents: read
 
+# (a push by its commit, not its branch: the next merge must not cancel the only run on this one)
 concurrency:
-  group: linux-desktop-${{ github.event.pull_request.number || github.ref }}
+  group: linux-desktop-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
   kwin:
-    name: KWin window check
+    # (after a merge into staging it has another name: that commit is also the head of the pull request
+    # into main, and a run that found nothing to check must not stand in for that pull request's own)
+    name: ${{ github.event.pull_request.draft && 'KWin window check (draft, runs when marked ready)' || github.event_name == 'push' && 'KWin window check (after a merge)' || 'KWin window check' }}
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -52,14 +56,17 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$BASE" = "main" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          git diff --name-only HEAD^1 HEAD > files.txt
+          git -c core.quotepath=false diff --name-only --no-renames HEAD^1 HEAD > files.txt
+          # this check itself: tried on its own pull request, before the merge
+          check='^(scripts/(kwin-smoke\.mjs|kwin-probe\.js|is-main\.mjs)|\.github/workflows/linux-desktop\.yml)$'
           # the Linux window code: the desktop app's own code, settings, permissions and Linux files,
-          # its libraries, the page's title bar and its setting, and this check itself (src/main.ts,
-          # which changes in most pull requests, waits for the release's run)
-          if grep -qE '^(src-tauri/(src/|capabilities/|linux/|build\.rs$|tauri[^/]*\.conf\.json$|Cargo\.(toml|lock)$)|src/ui/title-bar\.ts$|src/settings\.ts$|scripts/kwin-(smoke\.mjs|probe\.js)$|\.github/workflows/linux-desktop\.yml$)' files.txt; then
+          # its libraries, the page's title bar and its setting (src/main.ts, which changes in most
+          # pull requests, waits for the release's run)
+          window='^(src-tauri/(src/|capabilities/|linux/|build\.rs$|tauri[^/]*\.conf\.json$|Cargo\.(toml|lock)$)|src/ui/title-bar\.ts$|src/settings\.ts$)'
+          if grep -qE "$check" files.txt || { [ "$GITHUB_EVENT_NAME" = push ] && grep -qE "$window" files.txt; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Nothing in the Linux window code changed: the KWin check is skipped."
+            echo "Not needed here: the KWin check runs after the merge into staging when the Linux window code changed, and on the pull request into main."
           fi
       - if: steps.plan.outputs.run == 'true'
         uses: actions/setup-node@v7

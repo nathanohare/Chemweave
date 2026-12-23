@@ -156,6 +156,15 @@ describe('a floating picture in a header or footer', () => {
     expect(first.y - first.ascent).toBeGreaterThanOrEqual(o.y + o.h - 0.01);
     expect(h.whole.box.y2).toBeCloseTo(380, 3);
   });
+
+  it('stays on the page, above the footer\'s distance, with a Top and Bottom picture at a place on the page near its foot', () => {
+    for (const y of [335, 345, 350, 355, 360, 365, 372]) for (const n of [1, 2, 3]) {
+      const h = layouter().layout(withHf('footer', [['#1foot'], ...many(n - 1)], { 1: picture(60, 15, { float: float({ wrap: 'topBottom', y, yFrom: 'page' }) }) })).hfs[0];
+      expect(h.whole.lines, `${y} ${n}`).toHaveLength(n);
+      const last = h.whole.lines[n - 1];
+      expect(last.y + (last.below ?? last.descent), `${y} ${n}`).toBeLessThanOrEqual(380.01);
+    }
+  });
 });
 
 describe('space before a paragraph in a header or footer', () => {

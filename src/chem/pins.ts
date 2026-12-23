@@ -6,7 +6,7 @@
 // drag, so they move with the pointer). Moving one by hand keeps the new place if it is still on
 // what it was stuck to, and frees it if it was taken away.
 
-import { CHIRAL_FLAGS, type Arrow, type Doc, type Entity, type Pin, type Shape } from '../model';
+import { CHIRAL_FLAGS, type Arrow, type Atom, type Doc, type Entity, type Pin, type Shape } from '../model';
 import type { Vec } from '../geom';
 import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 import { atomPickable } from '../editor/frames';
@@ -50,15 +50,21 @@ function frameOf(doc: Doc, ref: number[], hand0 = 1): Frame | null {
 }
 
 /**
+ * How many atoms are gone through for the one that tells a mirror image apart: more than any straight run people draw,
+ * and few enough that a straight chain of thousands of atoms isn't walked for each symbol on it.
+ */
+const FRAME_ATOMS = 300;
+
+/**
  * The atom that tells a mirror image apart for a frame from atom `a` toward `b`: the nearest one by
  * bonds (a's own neighbours first, then b's, then theirs) that isn't in line with them. None where
- * the whole structure is one straight line, which looks the same in a mirror.
+ * the structure is one straight line for FRAME_ATOMS atoms, which looks the same in a mirror.
  */
 function offLine(doc: Doc, a: number, b: number): number | undefined {
   const o = doc.atoms.get(a)!, d = sub(doc.atoms.get(b)!, o), l = len(d);
   const seen = new Set([a, b]);
   let ring = [a, b];
-  while (ring.length) {
+  while (ring.length && seen.size < FRAME_ATOMS) {
     const next: number[] = [];
     for (const id of ring) for (const n of doc.neighbors(id).map((x) => x.id).sort((x, y) => x - y)) {
       if (seen.has(n)) continue;
@@ -69,6 +75,32 @@ function offLine(doc: Doc, a: number, b: number): number | undefined {
     ring = next;
   }
   return undefined;
+}
+
+/** Whether atom `c` is among the FRAME_ATOMS atoms nearest `a` and `b`, by the bonds there are now. */
+function joined(doc: Doc, a: number, b: number, c: number): boolean {
+  const seen = new Set([a, b]);
+  let ring = [a, b];
+  while (ring.length && seen.size < FRAME_ATOMS) {
+    const next: number[] = [];
+    for (const id of ring) for (const { id: n } of doc.neighbors(id)) {
+      if (n === c) return true;
+      if (!seen.has(n)) { seen.add(n); next.push(n); }
+    }
+    ring = next;
+  }
+  return false;
+}
+
+/**
+ * Whether the atoms that only frame a pin are still part of its structure: the one its atom is bonded to, and the one
+ * that tells the mirror image apart. One whose bond was cut may be moved by itself, and says nothing of how the
+ * structure lies any more.
+ */
+function framed(doc: Doc, pin: Pin): boolean {
+  const [a, b, c] = pin.ref;
+  if (pin.on === 'atom' && b !== undefined && !doc.bondBetween(a, b)) return false;
+  return c === undefined || joined(doc, a, b, c);
 }
 
 /** The atoms that frame a point on an atom, a bond or a gap: its own, then one for direction and one for handedness. */
@@ -181,9 +213,9 @@ type Outcome = { pin: Pin | undefined; at?: Vec; flipped?: boolean; axis?: Vec }
 
 /**
  * What becomes of a pin whose point is now at `now` (pointing along `axis`, for a thing that points
- * a way): kept, moved and turned with its atoms, held anew, or dropped.
+ * a way): kept, moved and turned with its atoms, held anew, or dropped. `before`: what the change replaced.
  */
-function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = null): Outcome {
+function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = null, before?: ReadonlyMap<string, Entity | null>): Outcome {
   const L = doc.style.bondLength;
   const centre = pinCentre(doc, pin);
   if (!centre) return { pin: undefined };
@@ -192,6 +224,8 @@ function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = 
   const f = frameOf(doc, pin.ref, pin.hand);
   // an atom that framed it is gone (but not the ones it is on): framed afresh where it is
   if (!f) return { pin: makePin(doc, pin.on, pinAtoms(pin), now, axis) ?? undefined };
+  // an atom that framed it was cut off its structure: framed afresh by atoms still in it, on the side it is on
+  if (!framed(doc, pin)) return reframed(doc, pin, now, axis, before);
   const at = placed(f, pin);
   // the way it should point now, its atoms having turned
   const along = pin.dir && axis ? add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y)) : null;
@@ -205,6 +239,21 @@ function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = 
     return { pin };
   }
   return { pin: { ...pin, was: at, hand: f.hand, ...(pin.dir ? { turn } : {}) }, at, flipped: f.hand !== pin.hand, ...(along ? { axis: along } : {}) };
+}
+
+/** A pin framed afresh (settle), one of its framing atoms having been cut off: where the atoms it is on put it now. */
+function reframed(doc: Doc, pin: Pin, now: Vec, axis: Vec | null, before?: ReadonlyMap<string, Entity | null>): Outcome {
+  const own = pin.ref[1] !== undefined && (pin.on !== 'atom' || doc.bondBetween(pin.ref[0], pin.ref[1])) ? frameOf(doc, pin.ref.slice(0, 2)) : null;
+  // (the bond that turned it is gone: it goes as far as its atom moved in the same change)
+  if (!own) {
+    const a = doc.atoms.get(pin.ref[0])!, was = (before?.get('a' + a.id) as Atom | null | undefined) ?? a, at = add(now, sub(a, was));
+    return { pin: makePin(doc, pin.on, pinAtoms(pin), at, axis) ?? undefined, ...(dist(at, now) > EPS ? { at } : {}) };
+  }
+  // (which side of its line it is on is as it was: the atom that told is no longer asked)
+  const f: Frame = { ...own, v: mul(perp(own.u), pin.hand), hand: pin.hand };
+  const at = placed(f, pin), along = pin.dir && axis ? add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y)) : null;
+  const made = makePin(doc, pin.on, pinAtoms(pin), at, along ?? axis) ?? undefined;
+  return dist(at, now) <= EPS && (!along || dist(along, axis!) <= 1e-6) ? { pin: made } : { pin: made, at, ...(along ? { axis: along } : {}) };
 }
 
 const swapHalf = (h: Arrow['headStyle']): Arrow['headStyle'] => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
@@ -222,6 +271,15 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
     ...mapCurve(r, (p) => ({ x: p.x, y: -p.y })),
     ...(r.equilibrium ? {} : { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) }),
   };
+}
+
+/** The atom whose charge this sign, stuck to it, is needed to show (it has no more signs than its charge): let go of it, the charge would be on the atom with nothing to show it. */
+function chargeShownBy(doc: Doc, s: Shape): number | undefined {
+  const signOf = (x: Shape) => (x.kind !== 'symbol' || ![...CHARGE_SIGNS, ...RADICAL_IONS].includes(x.symbol ?? '') ? 0 : /Plus|Cation/.test(x.symbol ?? '') ? 1 : -1);
+  const sign = signOf(s), a = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
+  if (!sign || !a?.hideCharge || Math.sign(a.charge) !== sign) return undefined;
+  const signs = [...doc.shapes.values()].filter((x) => x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === sign);
+  return signs.length <= Math.abs(a.charge) ? a.id : undefined;
 }
 
 /** Symbols that sit on an atom and go with it. */
@@ -308,7 +366,7 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
     for (const end of ['tail', 'head'] as const) {
       const p = r.pin[end];
       if (!p) continue;
-      const o = settle(doc, p, r[end]);
+      const o = settle(doc, p, r[end], REACH, null, before);
       if (o.pin) pin[end] = o.pin;
       if (o.pin !== p) changed = true;
       if (o.at) patch[end] = o.at;
@@ -343,7 +401,9 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
         continue;
       }
     }
-    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s));
+    const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s), before);
+    // a charge sign moved by hand further off than that stays its atom's, beside it without turning round it
+    if (!o.pin) { const home = chargeShownBy(doc, s); if (home !== undefined) o.pin = atomPin(doc, home, o.at ?? c); }
     // (a chiral flag moved by hand is stuck again to its one atom, so it never turns round it)
     if (flag && o.pin && o.pin !== s.pin && o.pin.ref.length > 1) {
       const a = doc.atoms.get(o.pin.ref[0])!;

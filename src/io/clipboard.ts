@@ -16,7 +16,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { copiedThumbs } from './picture-thumb';
-import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
+import { startsAsCdxml, startsAsSvg, svgStartTag } from './cdxml-sniff';
 import { remapField, remapFrames, remapKept, remapStep, type IdMaps, type RefKind } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
@@ -47,7 +47,7 @@ import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
-import { drawingInPng, drawingInSvg, svgStartTag, withoutDrawing } from './picture-drawing';
+import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';

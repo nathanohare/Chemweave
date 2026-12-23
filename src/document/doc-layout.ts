@@ -287,6 +287,8 @@ export interface DocLayout {
   fields: Map<number, string>;
   /** Size each figure, picture and text box is shown at. */
   sizes: Map<number, { w: number; h: number }>;
+  /** The width each figure and picture has to fit in (one wider is shown smaller). */
+  rooms?: Map<number, number>;
   /** Each text box's text, laid out from the top left of the inside of the box. */
   boxes: Map<number, TextLayout>;
   /** The tables in the text. */
@@ -719,11 +721,12 @@ export class DocLayouter {
     paraRuns.forEach((runs, p) => { for (const r of runs) if (r.obj !== undefined) objWidth.set(r.obj, widthOf(p)); });
     // (one in a header or footer: between the margins of the sections that show it, the narrowest of them)
     secs.forEach((x, i) => { for (const b of Object.values(x.hf.bodies ?? {})) for (const r of b?.runs ?? []) if (r.obj !== undefined) objWidth.set(r.obj, Math.min(objWidth.get(r.obj) ?? Infinity, Math.max(36, geoms[i].fullW))); });
-    const sizes = new Map<number, { w: number; h: number }>();
+    const sizes = new Map<number, { w: number; h: number }>(), rooms = new Map<number, number>();
     for (const [k, o] of Object.entries(t.objects)) {
       // (one in its line, with its frame's or shadow's; a floating one can stand in the margin)
       const [el, , er] = (o.kind === 'drawing' || o.kind === 'picture') && !floatOf(o) ? lookExtent(lookOf(o)) : [0, 0, 0, 0];
       const room = Math.max(6, (objWidth.get(Number(k)) ?? textW) - el - er);
+      if (o.kind === 'drawing' || o.kind === 'picture') rooms.set(Number(k), room);
       if (o.kind === 'drawing') sizes.set(Number(k), shownSize(drawingOwnSize(o, () => this.deps.drawingSize(o.contents, t.drawingStyle)), o.scale ?? 1, room));
       else if (o.kind === 'picture') sizes.set(Number(k), shownSize({ w: o.w, h: o.h }, o.scale ?? 1, room));
     }
@@ -762,7 +765,9 @@ export class DocLayouter {
         if (n?.kind !== 'drawing' && n?.kind !== 'picture') continue;
         const [l, , r] = lookExtent(lookOf(n));
         const own = n.kind === 'drawing' ? drawingOwnSize(n, () => this.deps.drawingSize(n.contents, t.drawingStyle)) : { w: n.w, h: n.h };
-        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, Math.max(6, room - l - r)));
+        const most = Math.max(6, room - l - r);
+        rooms.set(x.obj!, most);
+        sizes.set(x.obj!, shownSize(own, n.scale ?? 1, most));
       }
     };
     // (in a text box, between its inner margins)
@@ -1649,7 +1654,7 @@ export class DocLayouter {
     stackFloats(objects, t);
     // the structures and pictures in the text boxes and notes, for picking them (each is drawn with its box or note)
     for (const o of objects.slice()) pushAll(objects, boxObjects(t, { boxes, sizes, notes }, o));
-    return { text: textLayout, pages, objects, fields, sizes, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
+    return { text: textLayout, pages, objects, fields, sizes, rooms, boxes, tables, maths, paraTops, aheadTops: new Map(), pageW: maxW, pageH: maxH, textW: g0.textW, cols: { n: g0.cs.n, w: g0.textW, x: g0.colX }, notes, noteRules, lineNums, frames, hfs, changeBars };
   }
 
   /**
@@ -1736,36 +1741,41 @@ export class DocLayouter {
           return fl && s && !fl.hidden && (fl.wrap === 'square' || fl.wrap === 'topBottom') ? [{ id: g.obj!, fl, s }] : [];
         }));
         let top = topOf(h);
-        if (parts.some((q) => 'lay' in q && floatsIn(q.lay).length)) for (let pass = 0; pass < 3; pass++) {
-          const rects: WrapRect[] = [];
-          top = topOf(h);
-          let at = top, tall = 0;
-          parts.forEach((q, i) => {
-            if (!('lay' in q)) { const th = sum(q.tb.hs); at += th; tall += th; return; }
-            at += q.before;
-            for (const { id, fl, s } of floatsIn(q.lay)) {
-              const { bx, by, bw, bh } = floatSpot(fl, s, extentOf(id), pg.setup, at, isInk(t.objects[id]));
-              rects.push(keptClear(fl, bx - pg.setup.left, by, bw, bh));
-            }
-            const near = rects.filter((r) => r.y2 > at).map((r) => ({ ...r, y1: r.y1 - at, y2: r.y2 - at }));
-            let lay = q.lay;
-            if (near.length) {
-              const key = `${q.key}|${JSON.stringify(near.map((r) => [r.x1, r.y1, r.x2, r.y2, r.wrap, r.side ?? ''].map((v) => (typeof v === 'number' ? +v.toFixed(2) : v))))}`;
-              const got = this.cache.get(key);
-              lay = got ?? this.laidText({ ...q.frame, narrow: (top, lh) => narrowLine(near, top, top + lh, W) }, q.size, this.deps.measure);
-              if (!got) this.cache.set(key, lay);
-              this.used.add(key);
-            }
-            texts[i] = lay;
-            const th = lay.box.y2 - lay.box.y1 + q.after;
-            at += th;
-            tall += q.before + th;
-          });
-          const settled = Math.abs(tall - h) < 0.01;
-          h = tall;
-          if (settled || kind === 'header') break;
+        if (parts.some((q) => 'lay' in q && floatsIn(q.lay).length)) {
+          // (the pass whose text ends nearest above the footer's distance, for one that never settles)
+          let fit: { top: number; room: number; texts: typeof texts } | null = null, done = false;
+          for (let pass = 0; pass < 3 && !done; pass++) {
+            const rects: WrapRect[] = [];
+            top = topOf(h);
+            let at = top, tall = 0;
+            parts.forEach((q, i) => {
+              if (!('lay' in q)) { const th = sum(q.tb.hs); at += th; tall += th; return; }
+              at += q.before;
+              for (const { id, fl, s } of floatsIn(q.lay)) {
+                const { bx, by, bw, bh } = floatSpot(fl, s, extentOf(id), pg.setup, at, isInk(t.objects[id]));
+                rects.push(keptClear(fl, bx - pg.setup.left, by, bw, bh));
+              }
+              const near = rects.filter((r) => r.y2 > at).map((r) => ({ ...r, y1: r.y1 - at, y2: r.y2 - at }));
+              let lay = q.lay;
+              if (near.length) {
+                const key = `${q.key}|${JSON.stringify(near.map((r) => [r.x1, r.y1, r.x2, r.y2, r.wrap, r.side ?? ''].map((v) => (typeof v === 'number' ? +v.toFixed(2) : v))))}`;
+                const got = this.cache.get(key);
+                lay = got ?? this.laidText({ ...q.frame, narrow: (top, lh) => narrowLine(near, top, top + lh, W) }, q.size, this.deps.measure);
+                if (!got) this.cache.set(key, lay);
+                this.used.add(key);
+              }
+              texts[i] = lay;
+              const th = lay.box.y2 - lay.box.y1 + q.after;
+              at += th;
+              tall += q.before + th;
+            });
+            done = Math.abs(tall - h) < 0.01 || kind === 'header';
+            if (!done && tall < h && (!fit || h - tall < fit.room)) fit = { top, room: h - tall, texts: [...texts] };
+            h = tall;
+          }
+          // (none ended above it: moved up to it, over its figure, but never off the page)
+          if (!done && fit) { top = fit.top; texts.splice(0, texts.length, ...fit.texts); } else if (!done) top = topOf(h);
         }
-        // (one that never settles stays where its text was last laid out for, clear of its figures)
         let y = pg.top + top;
         const placed: PlacedHf = { page: pg.index, kind, key, whole: { lines: [], boxWidth: W, box: { x1: x0, y1: y, x2: x0 + W, y2: y }, length: rt.plainText(body.runs).length, measure: this.deps.measure }, texts: [], tables: [], objects: [] };
         // where each paragraph starts in the whole text

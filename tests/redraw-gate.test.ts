@@ -42,7 +42,7 @@ describe('redraw check (standing rule R6)', () => {
     expect(redrawVerdict([], [{ one: 4, many: 70 }]).fail).toBe(true);
   });
 
-  it('runs on every pull request that changes code', () => {
+  it('runs in the Checks workflow (when: tests/ci-workflows.test.ts)', () => {
     expect(readFileSync('.github/workflows/ci.yml', 'utf8')).toContain('node scripts/redraw-gate.mjs http://localhost:4174/ http://localhost:4173/');
   });
 });
