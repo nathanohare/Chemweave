@@ -9,6 +9,8 @@ import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { rotation, snapshot, transform } from '../src/editor/arrange';
+import { sheetTurn } from '../src/editor/perspective';
+import { anglesTurn } from '../src/chem/perspective';
 import { plainMeasure } from '../src/chem/reaction';
 import { toMolfile } from '../src/chem/molfile';
 import { atomWarnings } from '../src/chem/warnings';
@@ -91,6 +93,15 @@ describe('Flatten on a chair rotated on the page', () => {
       if (smilesOf(doc) !== was) got.push(`${x} ${y} ${z} ${said.length}`);
     }
     expect(got).toEqual([]);
+  });
+
+  it('flattens one tilted with Rotate in Perspective at once, whose wedges say what it is', () => {
+    for (const id of ['b-glc-chair', 'a-glc-chair']) for (const at of [[0, 15, 0], [30, 20, 0], [45, 45, 45]] as const) {
+      const { doc, ed, said } = chairAt(id, 0), was = smilesOf(doc);
+      doc.edit('Rotate in Perspective', () => { sheetTurn(doc, doc.atoms.keys()).apply(doc, anglesTurn(...at), true); });
+      ed.flattenSelection();
+      expect([deep(doc), said, smilesOf(doc)], `${id} ${at}`).toEqual([false, [], was]);
+    }
   });
 
   it('keeps the depth of one upside down and says so, and flattens it when it is chosen again', () => {
