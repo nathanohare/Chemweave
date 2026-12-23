@@ -17,10 +17,15 @@ export function frontier(r: HuckelResult, k: number): string {
   return r.somo.includes(k) ? 'SOMO' : r.homo.includes(k) ? 'HOMO' : r.lumo.includes(k) ? 'LUMO' : '';
 }
 
-/** An orbital in one line, for lists and tips: "ψ₂ (HOMO): α + 0.62β". */
-export function levelName(r: HuckelResult, k: number): string {
+/** "ψ₂ (HOMO)", for the list of levels. */
+export function levelTitle(r: HuckelResult, k: number): string {
   const f = frontier(r, k);
-  return `${psi(k)}${f ? ` (${f})` : ''}: ${energyText(r.orbitals[k].x)}`;
+  return f ? `${psi(k)} (${f})` : psi(k);
+}
+
+/** An orbital in one line, for tips: "ψ₂ (HOMO): α + 0.62β". */
+export function levelName(r: HuckelResult, k: number): string {
+  return `${levelTitle(r, k)}: ${energyText(r.orbitals[k].x)}`;
 }
 
 /**
@@ -59,7 +64,7 @@ export function levelDiagram(r: HuckelResult, level: number, pick: (level: numbe
     b.setAttribute('aria-label', name);
     b.style.top = `${y[k]}px`;
     b.style.left = `calc(50% + ${(o.set.indexOf(k) - o.set.length / 2) * (WIDE + 4) + 2}px)`;
-    const arrow = (x: number, up: boolean) => `<path d="M${x} ${up ? 10 : 1}V${up ? 1 : 10}M${x - 2} ${up ? 3.4 : 7.6}L${x} ${up ? 1 : 10}L${x + 2} ${up ? 3.4 : 7.6}"/>`;
+    const arrow = (x: number, up: boolean) => `<path d="M${x} ${up ? 9.5 : 1.5}V${up ? 1.5 : 9.5}M${x - 1.8} ${up ? 3.6 : 7.4}L${x} ${up ? 1.5 : 9.5}L${x + 1.8} ${up ? 3.6 : 7.4}"/>`;
     b.innerHTML = `<svg viewBox="0 0 ${WIDE} ${LINE}" width="${WIDE}" height="${LINE}" aria-hidden="true"><path class="pi-line" d="M1 5.5H${WIDE - 1}"/>${o.occupancy ? arrow(o.occupancy === 2 ? 10 : 13, true) : ''}${o.occupancy === 2 ? arrow(16, false) : ''}</svg>`;
     b.addEventListener('click', () => pick(k));
     box.append(b);

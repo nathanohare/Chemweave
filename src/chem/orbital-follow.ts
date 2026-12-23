@@ -11,7 +11,7 @@ import type { Atom, Bond, Doc, Entity, Shape } from '../model';
 import { atomNormal, inPerspective, outOfFrame } from './atom-frame';
 import { angleOfDir, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import type { V3 } from './perspective';
-import { isPiPart, refitPi } from './pi-orbitals';
+import { clearNodes, isPiPart, refitPi } from './pi-orbitals';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
@@ -37,6 +37,7 @@ export function followOrbitals(doc: Doc, before?: Before): void {
         const lost = parts.some((p) => !p.pin);
         // (its lobes changed by a command, put back by an undo or read from a file: as they are)
         if (lost || near(changed!.moved)) refitPi(doc, parts, lost || near(changed!.other));
+        else if (parts.some((p) => before.has('s' + p.id))) clearNodes(doc, parts);
       }
     } else refit(doc, parts, before, changed?.moved);
   }

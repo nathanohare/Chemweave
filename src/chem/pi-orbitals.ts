@@ -83,6 +83,12 @@ export function readPi(parts: Shape[]): PiObject | null {
 /** Whether a part has a lobe to see (one at a node has none). */
 export const shows = (s: Pick<Shape, 'lineWidth' | 'filled'>): boolean => s.lineWidth !== 0 || !!s.filled;
 
+/** Take off the line or fill that a command gave to the parts with nothing to see (every part of a selected object outlined): an atom at a node shows none. */
+export function clearNodes(doc: Doc, parts: Shape[]): void {
+  const top = Math.max(...parts.map((s) => Math.abs(s.orb?.pi?.c ?? 0))) || 1;
+  for (const s of parts) if (isPiPart(s) && shows(s) && share(s.orb!.pi!.c, top, s.orb!.pi!.equal) <= NODE) doc.updateShape(s.id, { filled: false, lineWidth: 0, pattern: undefined, shadow: undefined });
+}
+
 /** The orbitals of the object's own atoms as the structure is now; null when they are no π system any more. */
 export function solutionOf(doc: Doc, o: PiObject): PiSolution | null {
   const ids = o.atoms.filter((a): a is number => a !== undefined && doc.atoms.has(a));
@@ -144,13 +150,13 @@ function partsOf(doc: Doc, m: Made): { atom: number; shape: Omit<Shape, 'id'> }[
   m.atoms.forEach((atom, i) => {
     const a = doc.atoms.get(atom)!, up = m.up[i], len = look.size * share(m.c[i], top, look.equal), mine = m.settings.atoms?.get(atom);
     for (const end of [0, 1] as const) {
-      const dir = end ? neg(up) : up, seen = len > NODE * look.size;
+      const dir = end ? neg(up) : up, seen = share(m.c[i], top, look.equal) > NODE;
       const pi: PiTag = {
         level: look.level, c: round(m.c[i], 1e4), ...(look.side ? { side: true } : {}), ...(look.equal ? { equal: true } : {}), ...(m.part ? { part: true } : {}),
         ...(mine?.e !== undefined ? { e: mine.e } : {}), ...(mine?.h !== undefined ? { h: mine.h } : {}), ...(k.length ? { k } : {}), ...(m.settings.electrons !== undefined ? { electrons: m.settings.electrons } : {}), ...(m.settings.set ? { set: m.settings.set } : {}),
       };
       const orb: OrbitalTag = { kind: PI_KIND, look: look.look, ...(look.flip ? { flip: true } : {}), ...(look.colours ? { colours: look.colours } : {}), part: 2 * i + end, id: m.id, up: up.map((v) => round(v, 1e6)), ...(look.behind ? { behind: true } : deep && dir[2] > NEARER ? { front: true } : {}), pi };
-      const shape = seen ? { ...lobeAlong(a, dir, len), ...solid(phase(look, (m.c[i] > 0) === (end === 0) ? 0 : 1)) } : nothing(a);
+      const shape = seen ? { ...lobeAlong(a, dir, len), ...paint(look, m.c[i], end) } : nothing(a);
       out.push({ atom, shape: { ...shape, orb }, depth: (a.depth ?? 0) + (dir[2] * len) / 2 });
     }
   });
@@ -174,20 +180,53 @@ function tint(hex: string, white: number): string {
   return '#' + [16, 8, 0].map((s) => Math.round(((n >> s) & 255) * (1 - white) + 255 * white).toString(16).padStart(2, '0')).join('');
 }
 
-/** What a part's look is made of, taken over by a redrawn part from the one it takes the place of (an outline made thicker by hand). */
-const KEEP = ['lineWidth', 'dashed', 'dotted', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur'] as const;
+/** What of a lobe's outline can be changed by hand, and what of its paint, which its phase gives it otherwise. */
+const OUTLINE = ['lineWidth', 'dashed', 'dotted', 'hashSpacing', 'bold', 'lineTransparency', 'shadow', 'shadowSize', 'shadowColor', 'shadowOpacity', 'shadowAngle', 'shadowBlur', 'transparency'] as const;
+const PAINT = ['filled', 'fillColor', 'color', 'fill', 'fill2', 'gradAngle', 'gradRadial', 'pattern', 'patternColor', 'patternSize', 'patternTransparency'] as const;
+
+/** The paint of the lobe at an end of an atom (0: the one it points up), by its coefficient. */
+const paint = (look: Pick<PiLook, 'look' | 'colours' | 'flip'>, c: number, end: number): Partial<Shape> => solid(phase(look, (c > 0) === (end === 0) ? 0 : 1));
+
+/** What was changed by hand on a lobe, against the paint its object gave it. */
+function byHand(s: Shape, look: PiLook): Partial<Shape> {
+  const given = paint(look, s.orb!.pi!.c, s.orb!.part % 2) as Record<string, unknown>, now = s as unknown as Record<string, unknown>, out: Record<string, unknown> = {};
+  // (a color is the same in small letters and capitals; "off" is the same as not set)
+  const plain = (v: unknown) => (typeof v === 'string' ? v.toLowerCase() : v || undefined);
+  for (const k of OUTLINE) if (now[k] !== undefined) out[k] = now[k];
+  for (const k of PAINT) if (plain(now[k]) !== plain(given[k])) out[k] = now[k];
+  return out;
+}
+/** What all of these have alike. */
+function shared(all: Partial<Shape>[]): Partial<Shape> {
+  const [first, ...rest] = all as Record<string, unknown>[];
+  return Object.fromEntries(Object.entries(first ?? {}).filter(([k, v]) => rest.every((o) => k in o && o[k] === v)));
+}
 
 /** Put the parts in the drawing (inside an edit), in the place of `was` where given: the same shapes, group and layer as far as they go. */
-function put(doc: Doc, m: Made, was: Shape[] = []): number[] {
+function put(doc: Doc, m: Made, was: Shape[] = [], repaint = false): number[] {
   const slots = [...was].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), first = slots[0];
   const grp = first?.grp ?? newGroupNumber(doc);
-  const styled = slots.find(shows), own: Partial<Shape> = {};
-  if (styled) for (const k of KEEP) if (styled[k] !== undefined) Object.assign(own, { [k]: styled[k] });
+  // what was changed by hand stays on its lobe; a lobe that wasn't there to see gets what all the others have
+  const old = was.length ? readPi(was) : null, hand = new Map<string, Partial<Shape>>(), there = new Set<string>();
+  const lobe = (s: Pick<Shape, 'orb'>, atom: number) => `${atom}|${s.orb!.part % 2}`;
+  if (old) for (const s of old.parts) {
+    const atom = s.pin?.on === 'atom' ? s.pin.ref[0] : old.atoms[s.orb!.part >> 1];
+    if (atom === undefined) continue;
+    there.add(lobe(s, atom));
+    if (!shows(s)) continue;
+    const h = byHand(s, old.look);
+    // (new phases, or their colors, chosen for the whole object: painted in them)
+    if (repaint) for (const k of PAINT) delete h[k];
+    hand.set(lobe(s, atom), h);
+  }
+  const common = shared([...hand.values()]);
+  // (a lobe deleted by hand, its other half still there, stays deleted)
+  const wanted = partsOf(doc, m).filter(({ atom, shape }) => there.has(lobe(shape, atom)) || !there.has(`${atom}|${1 - (shape.orb!.part % 2)}`));
   const ids: number[] = [];
-  partsOf(doc, m).forEach(({ atom, shape }, i) => {
+  wanted.forEach(({ atom, shape }, i) => {
     const flat = makePin(doc, 'atom', [atom], shapeCentre(shape), shapeAxis(shape)) ?? undefined;
     const pin = flat && pinIn3d(doc, flat, { up: shape.orb!.up as V3 });
-    const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? own : {}), grp, ...(first?.grpName ? { grpName: first.grpName } : {}), ...(first?.grpPath ? { grpPath: [...first.grpPath] } : {}), ...(pin ? { pin } : {}) };
+    const whole: Omit<Shape, 'id'> = { ...shape, ...(shows(shape) ? hand.get(lobe(shape, atom)) ?? common : {}), grp, ...(first?.grpName ? { grpName: first.grpName } : {}), ...(first?.grpPath ? { grpPath: [...first.grpPath] } : {}), ...(pin ? { pin } : {}) };
     const s = slots[i];
     if (!s) { ids.push(doc.addShape({ ...whole, ...(first?.z !== undefined ? { z: slots[slots.length - 1].z } : {}), ...(first?.stack !== undefined ? { stack: first.stack } : {}) }).id); return; }
     // (what the part before had and this one hasn't is taken off it)
@@ -246,7 +285,7 @@ export function redrawPi(doc: Doc, parts: Shape[], look: Partial<PiLook> = {}, s
   // (into a side view: upright; out of it: off the atoms' own planes again)
   const from = !!look.side === !!o.look.side || look.side === undefined ? o : { ...o, look: next, parts: o.parts.map((s) => ({ ...s, orb: { ...s.orb!, up: undefined } })) };
   const atoms = o.atoms as number[];
-  return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts);
+  return put(doc, { atoms, c: coefficients(sol, next.level), look: next, up: upNow(doc, from, atoms), settings: settings ?? o.settings, part: o.part, id: o.parts[0].orb!.id ?? newOrbitalId(doc) }, parts, 'look' in look || 'colours' in look || 'flip' in look);
 }
 
 /**

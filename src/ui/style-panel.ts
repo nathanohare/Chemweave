@@ -25,10 +25,10 @@ import { electronLook, fillElectrons, fillProblems, fromChoices, fromOf, fromVal
 import { D_GEOMETRIES, deltaMarkup, dGeometry, dReadout, ionD, lfseMarkup, resetDSplitLevels, setDSplit, spinMatters, splitLevels, type DGeometry, type DSplit } from '../design/dsplit';
 import { ORBITAL_KIND_NAMES, ORBITAL_LOOK_NAMES, orbitalsAmong, readOrbital, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from '../chem/orbitals';
 import { borrowedWords, NO_PI, piAtomName, piSystems, type PiSettings, type PiSolution } from '../chem/pi-system';
-import { isPiPart, piColours, readPi, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
-import { PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
+import { isPiPart, piColours, readPi, shows, solutionOf, twistOf, type PiLook, type PiObject } from '../chem/pi-orbitals';
+import { energyText, PARAMETER_SETS, type ParameterSet } from '../chem/huckel';
 import { inPerspective } from '../chem/atom-frame';
-import { levelDiagram, levelName, MOST_LEVELS, psi } from './pi-levels';
+import { levelDiagram, levelTitle, MOST_LEVELS, psi } from './pi-levels';
 import { isSmoothPath, reshapeFreeform } from '../design/freeform';
 import { DEG, normDegrees } from '../geom';
 import { isCircle, cropTo, isCurved, headBend, swapHalf, arcSpan, arcRatio, angleOfRatio, spanArrow, upright } from '../objects';
@@ -558,8 +558,8 @@ export class StylePanel {
 
   /** Whether the lobes nearer the reader are drawn over the structure. */
   private layering(behind: boolean, on: (behind: boolean) => void): void {
-    this.select<'depth' | 'behind'>('Layering', [['depth', 'In Front and Behind'], ['behind', 'Behind Molecule']], behind ? 'behind' : 'depth', (v) => on(v === 'behind'));
-    this.tipOnLast('In Front and Behind draws the lobes nearer to you over the molecule. Behind Molecule keeps every bond and label clear of them.');
+    this.select<'depth' | 'behind'>('Layering', [['depth', 'By Depth'], ['behind', 'Behind Molecule']], behind ? 'behind' : 'depth', (v) => on(v === 'behind'));
+    this.tipOnLast('By Depth draws the lobes nearer to you over the molecule and the others behind it. Behind Molecule keeps every bond and label clear of them.');
   }
 
   /** A warning in a box of its own. */
@@ -581,6 +581,8 @@ export class StylePanel {
     const objects = list.map(readPi).filter((o): o is PiObject => !!o), first = objects[0];
     if (!first) { this.shapeControls(shapes); return; }
     const L = this.doc.style.bondLength, ids = shapes.map((x) => x.id), look = first.look;
+    // (the part of an atom at a node has nothing to style)
+    const drawn = shapes.filter(shows);
     const set = (patch: Partial<PiLook>, settings?: PiSettings) => { this.key = ''; this.pi?.restyle(ids, patch, settings); };
     this.heading(objects.length > 1 ? `${objects.length} π Systems` : 'π Molecular Orbitals');
     const one = objects.length === 1 ? solutionOf(this.doc, first) : null;
@@ -588,7 +590,7 @@ export class StylePanel {
       const held = first.atoms.filter((a): a is number => a !== undefined && this.doc.atoms.has(a)), why = held.length ? piSystems(this.doc, held, true) : 'none';
       this.warning(!held.length ? 'These lobes are no longer attached to a structure.' : typeof why === 'string' && why !== 'none' ? NO_PI[why] : 'The atoms under these lobes are no longer a π system. The lobes stay as they were.');
       this.subheading('Outline and Fill');
-      this.shapeControls(shapes, null);
+      this.shapeControls(drawn, null);
       return;
     }
     this.help('Hückel orbitals: each lobe\'s size follows its coefficient, and its shading follows its sign. The lobes turn with the molecule and are recalculated when its bonds or atoms change.');
@@ -620,8 +622,11 @@ export class StylePanel {
       this.body.append(row);
     }
     if (one) this.piValues(first, one, (settings) => set({}, settings));
-    this.subheading('Outline and Fill');
-    this.shapeControls(shapes, null);
+    if (!drawn.length) return;
+    // the fills of all of them together are the phases above; of some of them, picked out in the group, their own
+    const all = drawn.length === objects.reduce((t, o) => t + o.parts.filter(shows).length, 0);
+    this.subheading(all ? 'Outline and Transparency' : 'Outline and Fill');
+    this.shapeControls(drawn, null, all);
   }
 
   /** The energy levels to click, the same as a list, and what is known of the one shown. */
@@ -629,20 +634,31 @@ export class StylePanel {
     const r = s.result;
     if (r.orbitals.length <= MOST_LEVELS) this.body.append(levelDiagram(r, level, pick));
     // highest first, as in the diagram
-    const opts = r.orbitals.map((_, k): Opt<string> => [String(k), levelName(r, k)]).reverse();
+    const opts = r.orbitals.map((_, k): Opt<string> => [String(k), levelTitle(r, k)]).reverse();
     this.select('Energy Level', [...opts, ['-1', 'p Orbitals (Not Mixed)']], String(level), (v) => pick(Number(v)));
+    this.tipOnLast('Click a level in the diagram, or choose it here, to draw that orbital on the molecule. Each lobe\'s size follows its coefficient, and its shading follows its sign. The lobes turn with the molecule and are recalculated when its bonds or atoms change.');
     const o = r.orbitals[level];
     if (o) {
-      const kind = Math.abs(o.x) < 1e-6 && !o.bonding && !o.antibonding ? 'Nonbonding' : o.bonding > o.antibonding ? 'Bonding' : o.bonding < o.antibonding ? 'Antibonding' : 'Nonbonding';
-      const facts = [kind, `${o.occupancy} ${o.occupancy === 1 ? 'Electron' : 'Electrons'}`];
-      if (o.nodes !== null) facts.push(`${o.nodes} ${o.nodes === 1 ? 'Node' : 'Nodes'}`);
-      if (o.set.length > 1) facts.push(`Degenerate with ${o.set.filter((k) => k !== level).map(psi).join(', ')}`);
-      this.note(facts.join(' · '));
+      this.fact('Energy', energyText(o.x), 'α is the energy of a carbon p orbital and β the interaction of two of them in a π bond. β is negative, so α + β lies below α.');
+      const kind = o.bonding > o.antibonding ? 'Bonding' : o.bonding < o.antibonding ? 'Antibonding' : 'Nonbonding';
+      this.fact('Character', kind, 'Bonding when more neighboring atoms have lobes of the same phase than of opposite phases, antibonding when fewer do.');
+      this.fact('Electrons', String(o.occupancy));
+      if (o.nodes !== null) this.fact('Nodes', String(o.nodes), 'Vertical nodes, where the phase changes. The node in the plane of the molecule is not counted.');
+      if (o.set.length > 1) this.fact('Degenerate With', o.set.filter((k) => k !== level).map(psi).join(', '));
     }
-    const all = [`${r.electrons} π Electrons`, `Total ${r.electrons}α + ${r.energy.toFixed(2)}β`];
-    if (r.energy < 0) all[1] = `Total ${r.electrons}α − ${(-r.energy).toFixed(2)}β`;
-    if (r.delocalization !== null) all.push(`Delocalization ${r.delocalization.toFixed(2).replace('-', '−')}β`);
-    this.note(all.join(' · '));
+    const beta = (v: number) => `${v.toFixed(2).replace('-', '−')}β`;
+    this.fact('Total π Energy', `${r.electrons}α ${r.energy < 0 ? '−' : '+'} ${beta(Math.abs(r.energy))}`, `The energy of all ${r.electrons} π electrons.`);
+    if (r.delocalization !== null) this.fact('Delocalization', beta(r.delocalization), 'How much lower the π energy is than with each double bond on its own.');
+  }
+
+  /** A value that is read, not set, on a row of its own. */
+  private fact(label: string, value: string, tip?: string): void {
+    const v = document.createElement('span');
+    v.className = 'ds-value';
+    v.textContent = value;
+    this.row(label, v);
+    this.body.lastElementChild?.classList.add('ds-read');
+    if (tip) this.tipOnLast(tip);
   }
 
   /** What to be careful of in a π system's orbitals. */
@@ -682,7 +698,8 @@ export class StylePanel {
       this.select('Electrons Given', [['', `Auto (${a.electrons})`], ['0', '0'], ['1', '1'], ['2', '2']], mine.e === undefined ? '' : String(mine.e), (v) => withAtom({ e: v === '' ? undefined : Number(v) }));
       field('h', mine.h, `Auto (${(auto?.h[i] ?? s.h[i]).value})`, -10, 10, (v) => withAtom({ h: v }), 'The energy of this atom\'s p orbital is α + hβ. Leave it blank for the published value.');
       const sign = (v: number) => (Math.abs(v) < 0.005 ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`);
-      this.note(`${r.population[i].toFixed(2)} π Electrons · Charge ${sign(r.charge[i])}`);
+      this.fact('π Electron Density', r.population[i].toFixed(2));
+      this.fact('π Charge', sign(r.charge[i]), 'The electrons this atom gives, less its π electron density, with its own charge.');
       if (sys.bonds.length) {
         const j = Math.min(this.piPick.bond, sys.bonds.length - 1), b = sys.bonds[j], key = [sys.atoms[b.a].id, sys.atoms[b.b].id].sort((p, q) => p - q).join('-');
         this.select('Bond', sys.bonds.map((x, k): Opt<string> => [String(k), `${piAtomName(sys, x.a)}–${piAtomName(sys, x.b)}`]), String(j), (v) => { this.piPick.bond = Number(v); this.refresh(true); markBond(); });
@@ -692,7 +709,7 @@ export class StylePanel {
           const { bonds: _, ...rest } = own;
           on(m.size ? { ...rest, bonds: m } : rest);
         }, 'The interaction across this bond is kβ. Leave it blank for the published value.');
-        this.note(`π Bond Order ${r.order[j].toFixed(2).replace('-', '−')}`);
+        this.fact('π Bond Order', r.order[j].toFixed(2).replace('-', '−'));
       }
       if (!ownCount) return;
       const row = document.createElement('div');
@@ -707,7 +724,9 @@ export class StylePanel {
     });
   }
 
-  private shapeControls(shapes: Shape[], title?: string | null): void {
+  /** `phases`: the lobes of an orbital whose fills are set elsewhere, by phase. */
+  private shapeControls(shapes: Shape[], title?: string | null, phases = false): void {
+    const lobes = shapes.every((x) => x.orb);
     const s = shapes[0];
     const lw = this.doc.style.lineWidth;
     const set = (label: string, ok: (x: Shape) => boolean, patch: (x: Shape) => Partial<Shape>) =>
@@ -732,7 +751,7 @@ export class StylePanel {
       // (an icon is listed too, so it can be swapped for a shape and back)
       const own = geoDef(geo.geo);
       const ff = freeformPoints(geo);
-      if (ff) {
+      if (ff && lobes) { /* (a lobe seen in perspective is redrawn for its angle: its outline isn't edited by hand) */ } else if (ff) {
         // a freeform (or ChemDraw curve): closed or open, smooth or with straight sides, through the same points
         const isFree = (x: Shape) => !!freeformPoints(x);
         this.check('Closed', ff.closed, (v) => set(v ? 'Close Shape' : 'Open Shape', isFree, (x) => reshapeFreeform(x, { closed: v }) ?? {}));
@@ -749,14 +768,14 @@ export class StylePanel {
     const f = any(fillable);
     if (f) {
       const now: Fill = !f.filled ? 'none' : f.fill ?? 'solid';
-      this.select('Fill', FILLS, now, (v) => set('Fill', fillable, () => (v === 'none' ? { filled: false } : { filled: true, fill: v === 'solid' ? undefined : v })));
+      if (!phases) this.select('Fill', FILLS, now, (v) => set('Fill', fillable, () => (v === 'none' ? { filled: false } : { filled: true, fill: v === 'solid' ? undefined : v })));
       // a ring fill has no line of its own: its colour unless chosen is the soft blue
       const ringOnly = shapes.every((x) => x.kind === 'ring');
-      if (f.filled) {
+      if (f.filled && !phases) {
         this.color(f.fill === 'gradient' ? 'From color' : 'Fill color', f.fillColor, (v) => set('Fill Color', fillable, (x) => (x.kind === 'ring' && !v ? { fillColor: undefined, color: undefined } : { fillColor: v })),
           ringOnly ? 'Soft blue' : 'Same as the line', ringOnly ? RING_FILL_COLOUR : f.color ?? '#000000');
       }
-      if (f.filled && f.fill === 'gradient') {
+      if (f.filled && f.fill === 'gradient' && !phases) {
         this.color('To color', f.fill2, (v) => set('Gradient Color', fillable, () => ({ fill2: v })), 'White', '#ffffff');
         this.select('Direction', GRAD_DIRS, f.gradRadial ? 'radial' : String(f.gradAngle ?? 90), (v) => set('Gradient Direction', fillable, () => (v === 'radial' ? { gradRadial: true } : { gradRadial: undefined, gradAngle: Number(v) })));
       }
@@ -766,12 +785,12 @@ export class StylePanel {
         this.number('Transparency (%)', Math.round((see.transparency ?? 0) * 100), 5, 0, 100, (v) => set('Transparency', seeable, () => ({ transparency: v ? v / 100 : undefined })), 'How much shows through the fill: 0 is solid');
       }
       // hatching and stippling, over the fill or on their own
-      this.patternPicker('Pattern', f.pattern ?? 'none', (v) => set('Pattern', fillable, () => ({ pattern: v === 'none' ? undefined : (v as Pattern) })));
-      if (f.pattern === 'dots' || f.pattern === 'dense-dots') {
+      if (!phases) this.patternPicker('Pattern', f.pattern ?? 'none', (v) => set('Pattern', fillable, () => ({ pattern: v === 'none' ? undefined : (v as Pattern) })));
+      if (!phases && (f.pattern === 'dots' || f.pattern === 'dense-dots')) {
         const ring = f.kind === 'ring';
         this.densityPicker(patternSpacing(f), ring, (gap) => set('Dot Density', fillable, () => ({ pattern: 'dots', patternSize: gap })));
       }
-      if (f.pattern) {
+      if (f.pattern && !phases) {
         this.color('Pattern color', f.patternColor, (v) => set('Pattern Color', fillable, () => ({ patternColor: v })),
           f.kind === 'ring' ? 'Light gray' : 'Same as the line', f.kind === 'ring' ? RING_PATTERN_COLOUR : f.color ?? '#000000');
         this.number('Pattern Transparency (%)', Math.round((f.patternTransparency ?? 0) * 100), 5, 0, 100, (v) => set('Pattern Transparency', fillable, () => ({ patternTransparency: v ? v / 100 : undefined })),
@@ -800,7 +819,7 @@ export class StylePanel {
           'Each ring casts its own shadow, onto the rings fused to it too; clear for one shadow around the outer edge');
       });
     }
-    if (geo) {
+    if (geo && !(lobes && !geo.text)) {
       this.select('Horizontal Alignment', JUSTIFY, geo.textAlign ?? 'center', (v) => set('Text Alignment', isGeo, () => ({ textAlign: v === 'center' ? undefined : v })));
       this.select('Vertical Alignment', VALIGN, geo.textValign ?? 'middle', (v) => set('Text Alignment', isGeo, () => ({ textValign: v === 'middle' ? undefined : v })));
     }
