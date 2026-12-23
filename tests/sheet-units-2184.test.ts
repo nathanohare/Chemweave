@@ -68,13 +68,17 @@ describe('A chart that the list of sheets of an old Excel file names', () => {
   });
   it('is not looked past from every sheet of a damaged file', () => {
     // (each "sheet" begins at a number just before a listed chart with no end, so each would go through the rest of the file)
-    const n = 1500, step = NUMBER(0, 0, 1).length + BOF(0x20).length, filler = Array.from({ length: 40_000 }, () => rec(0x0203, [])).flat();
+    const n = 2000, one = [...NUMBER(0, 0, 1), ...BOF(0x20)], step = one.length;
     const globals = (at: number) => [...BOF(5), ...Array.from({ length: n }, (_, i) => [...LISTED(at + i * step, `S${i}`, 0), ...LISTED(at + i * step + NUMBER(0, 0, 1).length, `C${i}`, 2)]).flat(), ...EOF];
-    const file = writeCfb([['Workbook', Uint8Array.from([...globals(globals(0).length), ...Array.from({ length: n }, () => [...NUMBER(0, 0, 1), ...BOF(0x20)]).flat(), ...filler])]]);
-    const t = performance.now();
+    const head = globals(globals(0).length), stream = new Uint8Array(head.length + n * step + 2_000_000);
+    stream.set(head);
+    for (let i = 0; i < n; i++) stream.set(one, head.length + i * step);
+    for (let at = head.length + n * step; at < stream.length; at += 4) stream.set([0x03, 0x02], at);
+    const file = writeCfb([['Workbook', stream]]), t = performance.now();
     readXls(file);
-    expect(performance.now() - t).toBeLessThan(1500);
-  });
+    const ms = performance.now() - t;
+    expect(ms).toBeLessThan(3000);
+  }, 60_000);
   it('ends a sheet that lacks its end when it is a sheet of its own', () => {
     expect(cells(chart)[0]).toBe(2);
     expect(cells([...chart, ...BOF(0x10), ...NUMBER(5, 5, 5), ...EOF], (at) => LISTED(at + first.length + chart.length, 'Two', 0))).toEqual(expect.arrayContaining([2, 1]));
