@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber } from '../chem/bench';
 import { ESTIMATE_NOTE, boilingAtOneAtm, nearNormal } from '../chem/boiling-point';
-import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, densityText, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
+import { SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherSubstance, closedCup, densityText, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, plainDegrees, qualifier, readVaporPressure, toCelsius, waterBoils, solutionNamed, waterVapor, withoutSolutions } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -272,6 +272,7 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     // a number that is part of a name ("4-Aminophenol"), of another quantity (kJ/mol, ml/g, %, ×10³), or a temperature
     if (/^-?[A-Za-z]/.test(after) && !m[3]) continue;
     if (/^\s*(?:-\s*\d+(?:\.\d+)?(?![\d.])\s*)?(?:°|deg\s*[CF]\b|deg(?:ree)?s?\b(?!\s*\d)|mm|kpa|atm|wt|%|ppm|k\b|kj|j\b|j\/|kcal|cal\b|ml\/g|g\/100|kmol|mol\b|[x×]\s*10|e[-+]?\d|\.\d|lb\/gal)/i.test(after) || (/^,\d{3}/.test(after) && !(m[1].includes('.') && /^,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b)/.test(after)))) continue;
+    if (hasPowerOfTen(after)) continue;
     // a decimal comma ("1,25 g/mL"): a comma and one or two digits, not a group of thousands; a comma after a number
     // that has a decimal point is a separator only when a temperature follows it, "1.25,20 °C", not "1.5,3.0 g/mL" or
     // "1.0,5%" (outside review of PR #1250)
@@ -293,19 +294,19 @@ export function densityCell(text: string | undefined, name = ''): ValueNote | nu
     if (isBulk(t.slice(start, at), about)) continue;
     // (nor a solution's, "1.26 at 23 °C /TECHNICAL 47% WATER SOLUTION/", or another salt's)
     if (anotherSubstance(about, name) || solutionNamed(t.slice(start, at))) continue;
-    // (nor one whose label has another unit than g/mL, "Density (g/L): 1.25")
-    const labelUnit = m[3] ? null : /(?:^|[\s(,])([km]?g ?\/ ?[a-z]{1,2}[3³]?)[)\]]? ?[:=] ?$/i.exec(before);
+    // (nor one whose label has another unit than g/mL, "Density (g/L): 1.25", "Density (g/L, 20 °C): 1.25")
+    const labelUnit = m[3] ? null : /(?:^|[\s(,])((?:[km]?g|lbs?) ?\/ ?[a-z]{1,3}\^?[3³]?)(?![a-z\d])[^:=;]{0,30}[:=] ?$/i.exec(before);
     if (labelUnit && unitAfterNumber(` ${labelUnit[1]}`) !== 'g/mL') continue;
     // (a number with no unit read and a unit of mass per volume after it that this reading doesn't
     // take, "1.2 g/dL", "1.2 (g/L)": that is the number's unit, not g/mL; "1050 (kg/m3)" is kg/m³)
     const after3 = m[3] ? null : unitAfterNumber(t.slice(end).replace(SLASH_REMARK, ' '));
-    if (after3 === 'other') continue;
+    if (after3 === 'other') { otherUnit = true; continue; }
     const unit = (m[3] ?? '').toLowerCase().replace(/\s+/g, '');
     // g/L is a gas's unit, but sources also write it for a liquid's g/mL ("1.368 g/L at 242 °C"):
     // which one can't be told, so that value is left to the note ("1.977 g/L at 0 °C; 0.789 g/mL" gives the second)
     if (/^(?:mg|lb|g\/l$)/.test(unit)) { otherUnit = true; continue; }
     // (after such a value a number with no unit counts only where it is said to be the liquid's or solid's: "0.0899 g/L; 14.4 times lighter than air")
-    if (otherUnit && !m[3] && !after3 && !/\b(?:liq(?:uid)?|solid)\b/i.test(`${t.slice(Math.max(start, at - 60), at)} ${about.slice(0, 40)}`)) continue;
+    if (otherUnit && !m[3] && !after3 && !/\b(?:liq(?:uid)?|solid|water ?= ?1)\b/i.test(`${t.slice(Math.max(start, at - 60), at)} ${about.slice(0, 40)}`)) continue;
     const f = /^kg\/(?:cum|m3|m³)$/.test(unit) || after3 === 'kg/m3' ? 1 / 1000 : 1;
     const conv = (s: string) => (f === 1 ? num(s) : Number((num(s) * f).toPrecision(Math.max(2, s.replace(/[-−.\s]/g, '').replace(/^0+/, '').length))));
     const a = conv(m[1]), b = m[2] === undefined ? null : conv(m[2]);

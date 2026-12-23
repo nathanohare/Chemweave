@@ -111,7 +111,8 @@ export function readDensity(texts: string[], name = ''): number | null {
         if (g >= 0.05 && g <= 25) return g;
       }
       const rel = RELATIVE_DENSITY.exec(t);
-      if (rel && !/gas|vapou?r|air/i.test(rel[1] ?? '')) {
+      // (nor one whose label has another unit, "Relative density (g/L): 1.25")
+      if (rel && !/gas|vapou?r|air/i.test(rel[1] ?? '') && !/^(?:kg|other)/.test(unitAfterNumber(rel[1] ?? '') ?? '')) {
         const at = rel.index + rel[0].length - rel[2].length;
         // (a decimal comma, "1,25", is not read, and the same range as a density with its unit)
         const v = toNum(rel[2]);
@@ -122,7 +123,7 @@ export function readDensity(texts: string[], name = ''): number | null {
       // percentage or a number with another unit
       // (and a number with a decimal point straight before a comma and a temperature, "0.98,20 °C", whose comma is no
       // decimal comma; a comma and another number that is no temperature, "1.5,3.0 g/mL", is none; outside review of PR #1250)
-      const bare = /^\s*(?:density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg\b))/i.exec(t) ?? /^\s*(?:density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
+      const bare = /^\s*(?:density ?(?:[:=] ?)?)?(\d+(?:\.\d+)?)(?=\s*(?:(?:to|-|–)\s*\d+(?:\.\d+)?\s*)?(?:$|\(|at\b|@|,(?!\d)|\/|deg ?\d))/i.exec(t) ?? /^\s*(?:density ?(?:[:=] ?)?)?(\d+\.\d+)(?=,\s*[−-]?\d+(?:\.\d+)?\s*(?:°|[Dd]eg|K(?:elvin)?\b))/i.exec(t);
       // (nor a number with a unit of mass per volume after it that the reading above doesn't take,
       // "1.2 (g/L)", "1.2/L", "1.2, mg/mL": that is the number's unit, not g/mL; kg/m³ is divided by 1000)
       if (!bare || /mm|(?:^|[^a-z])[kmh]?Pa\b|atm|bar\b/i.test(t) || isGasDensity('', t.slice(bare[0].length))) continue;

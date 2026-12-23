@@ -41,9 +41,11 @@ export function chartTip(k: ChartKind): string {
   return `Insert Chart: ${CHART_NAMES[k]}`;
 }
 
-/** What the "i" by the pane's title says; `example`: nothing selected can be charted, so the pictures show example numbers. */
-function galleryTip(example: boolean): string {
-  const from = example
+/** What the "i" by the pane's title says; `example`: nothing selected can be charted, so the pictures show example numbers; `words`: only the charts of names can be drawn from it. */
+function galleryTip(example: boolean, words = false): string {
+  const from = words
+    ? 'The cells selected hold no numbers: the charts that count names are drawn from them, and the others use example numbers.'
+    : example
     ? 'These charts use example numbers: select cells with numbers, with their header row, to chart those.'
     : 'These charts are drawn from the cells selected, with their header row.';
   return `${from} Click one to insert it. A template puts its own example data in the sheet at the selected cell, with its chart beside it.`;
@@ -158,7 +160,7 @@ export class ChartGallery {
     const src = this.source();
     const v = this.view();
     const round = ++this.round;
-    if (this.info) setInfo(this.info, galleryTip(!src));
+    if (this.info) setInfo(this.info, galleryTip(!src, src?.words));
     this.list.replaceChildren();
     // (the buttons come up at once, empty; each chart is drawn into its own a moment after the one before)
     const todo: (() => void)[] = [];

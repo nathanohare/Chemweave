@@ -3,6 +3,7 @@
 // Base (densityCell), and what Insert ▸ All Charts is drawn from. The densities are made up to test
 // how a text is read, not data: each is a number with the words round it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readBoilingPoint } from '../src/chem/boiling-point';
 import { readDensity, readFlashPoint, readTemperature } from '../src/chem/bench';
 import { densityText, isGasDensity } from '../src/chem/source-values';
 import { densityCell, tempCell } from '../src/kb/compounds';
@@ -76,9 +77,37 @@ describe('a gas\'s density', () => {
   });
 });
 
+describe('a gas\'s density with other things said of it', () => {
+  it('is told by a unit after a source\'s tag', () => {
+    none(['1.25 (20 °C) (lit.) g/L', '1.25 (20 °C) (USCG, 1999) g/L', '1.25 (20 °C) (NTP, 1992) kg/m3', '1.25 (0 °C) (est.) (g/L)']);
+    both(1.05, ['1.05 (20 °C) (lit.) g/mL']);
+  });
+  it('is told by a unit written with a raised -1 or -3 in any letters', () => {
+    none(['1.25 g.l-1', '1.25 gl-1', '1.25 G.L-1', '1.25 g.M-3', '1.25 gdm-3', '1.25 g·dm-3', '1.25 g L-1']);
+    // (the Lab Calculator leaves these unread)
+    for (const t of ['1.05 g.cm-3', '1.05 gcm-3', '1.05 GCM-3', '1.05 g mL-1']) expect(kb(t), t).toBe(1.05);
+  });
+  it('is told by a remark that ends in gas', () => {
+    none(['1.25 (colorless, flammable gas)', '1.25 (colorless, odorless gas)', '1.25 (pale yellow-green gas)', '1.25, 20 °C, colorless gas', '1.25 g/cm3 (sat. vapor)', '14.4 times lighter than air', '2.5 times heavier than air']);
+    both(0.98, ['0.98 (liquid under its own vapor)', '0.98 (colorless liquid)']);
+  });
+  it('is told by its label, with a remark or a temperature in it', () => {
+    none(['Vapor density, lit.: 1.2', 'Gas density, est.: 1.2', 'Density (air, 20 °C): 1.5', 'Density compared with air: 1.5', 'Density (g/L, 20 °C): 1.25', 'Density (lb/gal): 8.3', 'Density (kg/m^3): 1.2', 'Relative density (g/L): 1.25', '1.25 at 1.013e5 Pa (g/L)', '1.25 at 760 mm. Hg (g/L)', '1.25 deg. C']);
+    expect(kb('Density (g/mL, 20 °C): 1.05')).toBe(1.05);
+    both(1.05, ['Specific gravity (water = 1): 1.05']);
+  });
+  it('is not the value before it, where the gas has one of its own', () => {
+    both(0.637, ['0.637 at 20 °C; vapor; 3.4', '0.637 g/mL at 20 °C; gas; 1.2 (20 °C)', '0.637 g/mL; vapor; 2.1', '0.637 g/mL; vapor; 1.6 (air = 1)']);
+    both(1.27, ['0.637 at 20 °C; gas; 1.27 (liquid)']);
+    none(['0.637 at 20 °C; gas;', '0.637 at 20 °C; gas; odorless']);
+    both(0.79, ['1.25 g/L at 0 °C; 0.79 (water = 1)']);
+  });
+});
+
 describe('a density with a power of ten', () => {
   it('is not read as the range "10-3"', () => {
     none(['1.2X10-3 g/cu cm at 25 °C', '1.2×10−3 g/cm3', '1.25 x 10-3 g/cm3', 'Specific gravity: 1.2X10-3', '1.54X10+3 g/cu cm @ 22 °C',]);
+    none(['1.2  x  10-3 g/cu cm', '1.2\tx 10-3 g/cm3', '1.2*10-3 g/cm3', '1.2 * 10^-3 g/cm3', '1.2·10-3 g/cm3', '1.2e-3 g/cm3', '1.2e+3 g/cu cm', 'Specific gravity: 1.2 * 10-3', 'Specific gravity: 1.2e-3']);
     // (a real range still is)
     expect(lab('0.8-0.9 g/mL')).toBe(0.8);
   });
@@ -139,6 +168,7 @@ describe('a temperature written "deg. C"', () => {
     for (const t of ['80 deg. C at 760 mm Hg; 120 °C at 1 atm', '80 degs. C', '80 deg.C', '80 deg. centigrade', '80 ºC', '80 ℃']) {
       expect(readTemperature([t]), t).toBe(80);
       expect(tempCell(t, 'bp')?.value, t).toBe(80);
+      expect(readBoilingPoint([t])?.c, t).toBe(80);
     }
   });
 });
@@ -159,7 +189,10 @@ describe('Insert ▸ All Charts', () => {
     const s = wb.sheet;
     s.setInput(0, 0, 'first');
     s.setInput(FAR, 25, 'last');
-    const looked = vi.spyOn(s, 'value');
+    // (stopped after 1,000 cells: going through all 26 million would only fill the memory)
+    const value = s.value.bind(s);
+    let n = 0;
+    const looked = vi.spyOn(s, 'value').mockImplementation((r, c) => { if (++n > 1000) throw new Error('every cell is gone through'); return value(r, c); });
     expect(source(wb, { r1: 0, c1: 0, r2: FAR, c2: 25 })?.words).toBe(true);
     expect(looked.mock.calls.length).toBeLessThan(100);
     looked.mockRestore();
