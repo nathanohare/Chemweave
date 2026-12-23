@@ -290,11 +290,21 @@ describe('File ▸ Print of a turned sheet picture whose part kept lands off the
     const wb = new Workbook(['Sheet1']);
     wb.build(() => wb.sheet.setInput(0, 0, 'x'));
     wb.sheet.objects = [picture(rot)];
+    // (a print area of the two rows: with none, the pages reach down to the turned box's corners, as below)
+    wb.sheet.pageSetup = { ...wb.sheet.pageSetup, printArea: [{ r1: 0, c1: 0, r2: 1, c2: 5 }] } as typeof wb.sheet.pageSetup;
     // (the part kept, at the box's left, turned a quarter about the box's middle, lands about 149 points below or above it,
     // past the two rows the 40-point box covers)
     const cut = await cropSheetPictures(wb.sheet.objects, async () => ({ w: W, h: W, rgba }), wb.sheet, undefined, onPrintedPage(wb.sheet, deps, { file: '' }));
     expect(cut.missed).toBe(1);
     expect(cut.objects).toEqual([]);
+  });
+  it('prints it with no print area when it lands below: the pages reach down to it', async () => {
+    const wb = new Workbook(['Sheet1']);
+    wb.build(() => wb.sheet.setInput(0, 0, 'x'));
+    wb.sheet.objects = [picture(270)];
+    const cut = await cropSheetPictures(wb.sheet.objects, async () => ({ w: W, h: W, rgba }), wb.sheet, undefined, onPrintedPage(wb.sheet, deps, { file: '' }));
+    expect(cut.missed).toBe(0);
+    expect(cut.objects).toHaveLength(1);
   });
   it('places one with an angle that is not a number unturned, as it is drawn, not at no place', async () => {
     const at = async (rot: number) => (await cropSheetPictures([picture(rot)], async () => ({ w: W, h: W, rgba }))).objects[0].at;

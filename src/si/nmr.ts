@@ -17,10 +17,11 @@
 import { markFloat } from './pyjson';
 import { SYMBOLS } from '../chem/elements';
 import { after, notAfter } from '../regex-behind';
-import { bracketStop, peakCount, peakMultiplicity, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
+import { decimalCommas } from '../chem/nmr/decimal-comma';
+import { bracketStop, peakCount, peakMultiplicity, plainDelta, plainDigits, plainJSpaces, plainMinus } from '../chem/nmr/peak-details';
 import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
-import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, withoutReferences, carbonCountAt, labelNumberAt, temperatureTwice } from '../chem/nmr/frequency';
-import { nmrSolventOf, reportSolvent } from '../chem/nmr/known-peaks';
+import { NAMES_COMPOUND, PEAK_DETAILS_START, bracketOfReference, headerParts, isCondition, lastNumberEnd, listStartsAt, preambleEnd, reportFrequency, referenceAt, reportHeader, withoutFrequencies, withoutLiteratureBrackets, withoutLiteratureList, withoutHeadingNote, withoutOutsideReferences, withoutReference, carbonCountAt, labelNumberAt, temperatureTwice } from '../chem/nmr/frequency';
+import { LOCK_BRACKET, nmrSolventOf, reportSolvent, sampleOf } from '../chem/nmr/known-peaks';
 import { ALIASES, SOLVENT_NAMES, plainChars, findSolvent, plainSolvent, preferredSolvent } from '../chem/nmr/solvents';
 
 export { SOLVENT_NAMES, findSolvent, plainSolvent };
@@ -80,7 +81,7 @@ export function namedSolvent(text: string): { name: string; written: string } | 
   // (each part of the header and the preamble read only up to where it turns to a reference, as the header's own reader
   // reads it: "2H NMR (61 MHz, CDCl3 capillary)" names no solvent of the sample; outside review of PR #1282)
   // (never a literature comparison's bracket in the preamble, "cf. lit. (300 MHz, acetone)", as Check NMR Data reads it)
-  const where = withoutReferences(`${head ? `${head.before}, ${head.after}, ` : ''}${withoutLiteratureBrackets(t.slice(0, preambleEnd(t)))}`);
+  const where = headerParts(`${head ? `${head.before}, ${head.after}, ` : ''}${withoutLiteratureBrackets(t.slice(0, preambleEnd(t)))}`).map(sampleOf).join(', ');
   const lit = t.search(/(?:^|[^A-Za-z])(?:lit|cf|compare|literature)\b/i);
   // (the rest only up to a reference kept outside the sample, "external reference (TMS, CDCl3)", "CDCl3 capillary": after
   // "TMS as internal standard in CDCl3" or "referenced to TMS in CDCl3" the solvent named is the sample's; cut before a
@@ -235,6 +236,9 @@ function cleanPart(part: string): string {
     if (!(y.startsWith('(') && closesAtEnd(y))) break;
     x = y;
   }
+  // (a solvent with another one's lock in its bracket, "CHCl3 (CDCl3 lock)" or "CHCl3 (D2O, lock)", is the first alone)
+  const lock = LOCK_BRACKET.exec(x);
+  if (lock && solventLike(lock[1].trim())) x = lock[1];
   // (a reference after an amount in the trailing bracket, "CHCl3 (0.5 mL, ref. TMS)", is taken out of the bracket only, so
   // it stays closed; a bracket that is all reference, "CDCl3 (capillary)", is the reference of what is before it; outside
   // review of PR #1290)
@@ -250,9 +254,6 @@ function cleanPart(part: string): string {
   }
   // (a bracket around the whole part stays one after its reference is cut, so its amount is still taken out below:
   // "(CHCl3, 0.5 mL, ref. TMS)" is "CHCl3"; outside review of PR #1315)
-  // (a solvent with another one's lock in its bracket, "CHCl3 (CDCl3 lock)", is the first alone)
-  const lock = /^(.*?)\s{0,3}[([]\s{0,3}[^\s,;()[\]]{1,20}\s{1,3}lock(?:\s{0,3}[,;][^()[\]]{0,40})?[)\]]$/i.exec(x);
-  if (lock && solventLike(lock[1].trim())) x = lock[1];
   const whole = x.startsWith('(') && closesAtEnd(x);
   x = (inside && inside !== r![2].trim() ? `${r![1]} (${inside})` : withoutReference(x));
   if (whole && x && !(x.startsWith('(') && closesAtEnd(x))) x = `(${x})`;
@@ -319,9 +320,14 @@ export const solventAssumption = (text: string): string | null => headerSolvent(
 /** The peak list: everything after "δ" (or after the "(400 MHz, CDCl3)" header). */
 export function dataPart(text: string): string {
   // (every way a minus is typed, "–62.1" with an en dash too, as in Check NMR Data)
-  text = plainMinus(text);
+  // (and an italic 𝛿 from a PDF as δ)
+  text = plainMinus(plainDelta(text));
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
+  // (first a temperature given in both units, "δ 298 [25 °C]: 171.4", blanked while its bracket still says it is one)
+  text = text.replace(/(^|[^\w.])([-−]?\d{1,3})(?=\s{0,3}\[)/g, (all, before: string, n: string, at: number) => (temperatureTwice(text, at + before.length, at + all.length) ? before + ' '.repeat(n.length) : all));
   text = text.replace(/\[[^\]]*\]/g, ' ');
+  // (decimal commas, "170,5, 128,4", as points, as in Check NMR Data)
+  text = decimalCommas(text);
   // (nor a literature comparison's before the list, "cf. lit. (δ 171.36, 60.49); δ 171.4, 60.5", as in Check NMR Data)
   text = withoutLiteratureList(text);
   // (the header is no peak list, also with a δ in it: "13C NMR (δ, ppm, 101 MHz, DMSO, 25 °C): 170.5")

@@ -14,6 +14,8 @@ export type Cell = string | number | null;
 export interface KbColumn {
   key: string;
   label: string;
+  /** An imported table's heading as its file has it, where the label is that with a number after it: the file has the heading more than once. */
+  heading?: string;
   /** Numbers: sorted as numbers, right-aligned. */
   numeric?: boolean;
   /** A chemical shift column (ppm): a number typed in the search box is matched against it. */
@@ -542,7 +544,7 @@ export function parseUserTable(text: string, title: string, id: string): KbTable
     let key = h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `c${i}`;
     while (used.has(key)) key += '_';
     used.add(key);
-    const c: KbColumn = { key, label: h };
+    const c: KbColumn = { key, label: h, ...(keep[i].h && keep[i].h !== h ? { heading: keep[i].h } : {}) };
     const shift = headingShift(h);
     if (shift) c.shift = shift;
     if (/^(solvent|nucleus|kind|type|class|group)(?: \(\d{1,5}\))?$/i.test(h)) c.filter = true;
