@@ -55,7 +55,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
   for (const m of text.matchAll(notAfter(/(a|an|A|An)\s+([\p{L}][\p{L}\d\-]*)/gu, /[\p{L}\-\d)\]]/u))) {
     const art = m[1], next = m[2];
     // a capital A inside a sentence is a label ("Compound A is", "Ring A of"), not the article
-    if (art === 'A' && !/(?:^|[.!?]["'”’)]*\s+|\n)$/.test(text.slice(0, m.index!))) continue;
+    if (art === 'A' && !startsSentence(text, m.index!)) continue;
     if (EITHER.test(next)) continue;
     if (/^[A-Z]{2,}/.test(next) && !AN_WORDS.test(next)) {
       // an abbreviation said letter by letter: "an FTIR", "a DFT study" go by the letter's sound
@@ -75,7 +75,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const before = text.slice(Math.max(0, m.index! - 12), m.index! + 1);
     if (m[1] === '.' && ABBREVIATIONS.test(before)) continue;
     // a decimal (".5 equiv"), a dotted abbreviation (U.S. army), a number before it ("1. solid")
-    if (m[1] === '.' && /\d$|\.\p{L}$|\b\p{L}$/u.test(text.slice(0, m.index!))) continue;
+    if (m[1] === '.' && /\d$|\.\p{L}$|\b\p{L}$/u.test(text.slice(Math.max(0, m.index! - 4), m.index!))) continue;
     const word = m[3];
     if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|erythro|threo|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
     const first = Array.from(word)[0];
@@ -85,6 +85,16 @@ export function grammarIssues(text: string): GrammarIssue[] {
     out.push({ start, end: start + first.length, message: 'A sentence starting with a small letter', fix: upper });
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+/** Whether a sentence or a line starts at `at`: at the text's start, after a line break, or after a stop (and a closing quote or bracket) and a space. */
+function startsSentence(text: string, at: number): boolean {
+  if (at === 0 || text[at - 1] === '\n') return true;
+  let i = at;
+  while (i > 0 && /\s/.test(text[i - 1])) i--;
+  if (i === at) return false;
+  while (i > 0 && '"\'”’)'.includes(text[i - 1])) i--;
+  return i > 0 && '.!?'.includes(text[i - 1]);
 }
 
 function articleIssue(at: number, art: string, vowel: boolean): GrammarIssue {

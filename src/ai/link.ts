@@ -414,6 +414,12 @@ export async function hasAiKey(p: AiPrefs): Promise<boolean> {
   return !!webKey(p);
 }
 
+/** Whether a key is kept for Other, for whatever address (hasAiKey says whether it is for the one given). */
+export async function hasOtherKey(): Promise<boolean> {
+  if (isTauri()) return invoke<boolean>('ai_key_has', { provider: 'compatible' });
+  return [false, true].some((where) => { const v = readKeys(where).compatible; return !!v && typeof v !== 'string'; });
+}
+
 /** Whether a model is linked and ready to ask (a service on this computer needs no key). */
 export async function aiReady(p: AiPrefs): Promise<boolean> {
   if (p.provider === 'none') return false;

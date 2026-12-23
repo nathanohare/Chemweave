@@ -8,6 +8,7 @@
 // made, renamed, deleted and put in order here too. Every change shows at once in the toolbox
 // itself, and Undo takes changes back one at a time.
 
+import { keepFocusIn } from './keep-focus';
 import { dragPress } from './drag-press';
 import {
   boxGrid, boxIds, boxTitle, isEditable, isOwnBox, KEEP, MAIN_COLS, overflowOf, withBoxesRestored, withBoxMoved, withBoxShown, withFlyGrid,
@@ -172,6 +173,26 @@ export class ToolboxEditor {
     this.els.jiggle.addEventListener('change', () => this.change((s) => ({ ...s, jiggle: this.els.jiggle.checked ? undefined : false })));
     this.els.cols.addEventListener('change', () => void this.resize(Number(this.els.cols.value), this.grid().rows));
     this.els.rows.addEventListener('change', () => void this.resize(this.grid().cols, Number(this.els.rows.value)));
+    // a press on a cell's × or fly-out mark takes the focus from a grid size just typed, which draws the
+    // board again under the mouse: the button is gone before its click, so what it does is done as the mouse comes up
+    // (by its button, which may be in another cell of the new grid)
+    let pressed: { b: HTMLElement; cell: string; x: number; y: number } | null = null;
+    d.addEventListener('mousedown', (e) => {
+      const b = (e.target as Element).closest<HTMLElement>('.tbe-x, .tbe-mk, .tbe-rule');
+      const cell = b && (this.grid().cells[Number(b.closest<HTMLElement>('.tbe-cell')?.dataset.i)] ?? '');
+      pressed = b && (cell || b.dataset.r) && e.button === 0 ? { b, cell: cell ?? '', x: e.clientX, y: e.clientY } : null;
+    }, true);
+    d.addEventListener('mouseup', (e) => {
+      const p = pressed;
+      pressed = null;
+      if (!p || p.b.isConnected || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return;
+      // (a line between rows: that of the same rows, where the new grid has them)
+      if (p.b.dataset.r) { this.els.board.querySelector<HTMLElement>(`.tbe-rule[data-r="${Number(p.b.dataset.r)}"]`)?.click(); return; }
+      const i = this.grid().cells.indexOf(p.cell);
+      if (i < 0) return;
+      if (p.b.classList.contains('tbe-x')) this.remove(i);
+      else this.newFlyout(i);
+    }, true);
     this.els.preset.addEventListener('change', () => {
       const [c, r] = this.els.preset.value.split('x').map(Number);
       this.els.preset.value = '';
@@ -339,23 +360,10 @@ export class ToolboxEditor {
     });
   }
 
-  /**
-   * Draw part of the window again without losing the keyboard's place: what had the focus is found
-   * again among what was drawn, or else the window itself takes it. (Left on the page, the next key
-   * would not reach this window at all, and Ctrl+Z here takes back its last change. Not the toolbox
-   * list: a letter pressed there goes to another toolbox.)
-   */
+  /** Draw part of the window again without losing the keyboard's place. (Not the toolbox list: a letter pressed there goes to another toolbox.) */
   private keepFocus(redraw: () => void): void {
-    const d = this.d!;
-    const had = document.activeElement;
-    const kinds: [string, string][] = [['.tbe-cell', 'i'], ['.tbe-rule', 'r'], ['.tbe-row', 'key'], ['.tbe-group', 'group']];
-    const was = had && d.contains(had) ? kinds.map(([sel, name]) => ({ sel, name, value: had.closest<HTMLElement>(sel)?.dataset[name] })).find((k) => k.value !== undefined) : undefined;
-    redraw();
-    const now = document.activeElement;
-    if (!d.open || (now && now !== document.body && !(d.contains(now) && (now.matches(':disabled') || now.closest('[hidden]'))))) return;
-    const again = was && [...d.querySelectorAll<HTMLElement>(was.sel)].find((el) => el.dataset[was.name] === was.value && !el.matches(':disabled'));
-    if (again && was.sel === '.tbe-cell') this.focusCell(Number(was.value));
-    else (again ?? d).focus({ preventScroll: true });
+    keepFocusIn(this.d!, [['.tbe-cell', 'i'], ['.tbe-rule', 'r'], ['.tbe-row', 'key'], ['.tbe-group', 'group']], redraw,
+      (el) => { if (el.matches('.tbe-cell')) this.focusCell(Number(el.dataset.i)); else el.focus({ preventScroll: true }); });
   }
 
   /** The toolbox's name, the buttons over and under the grid, and the open fly-out's bar. */
@@ -780,11 +788,14 @@ export class ToolboxEditor {
       // (a drag the system cancelled changes nothing, nor one whose window was closed meanwhile)
       if (!d.open || ev.type === 'pointercancel') return;
       if (!was) { if (from !== null && key.startsWith('pal:')) this.openFolder(key.slice(4)); return; }
-      if (out) { if (from !== null) this.remove(from); return; }
+      // (its cell now: a grid size typed just before the press is taken as the press leaves the box, and lays the cells out anew)
+      const cell = from === null ? null : this.grid().cells.indexOf(this.cellOf(key));
+      if (cell !== null && cell < 0) return;
+      if (out) { if (cell !== null) this.remove(cell); return; }
       if (!over) return;
       const at = Number(over.dataset.i);
-      if (into) this.dropInto(key, from, this.grid().cells[at]!.slice(4));
-      else if (at !== from) this.putAt(key, at);
+      if (into) this.dropInto(key, cell, this.grid().cells[at]!.slice(4));
+      else if (at !== cell) this.putAt(key, at);
     };
     this.endDrag = done;
     window.addEventListener('pointermove', move);

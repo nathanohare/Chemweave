@@ -1,6 +1,7 @@
 // Small windows that ask for a value or two (Rotate…, Scale…). The desktop app can't rely on
 // the browser's own prompt boxes, so these are drawn by the page.
 
+import { macKeys } from './mac-keys';
 import { bindNumericStep, keepInRange, setAutoNumber } from './num-range';
 import { previewSlot, showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
@@ -16,6 +17,8 @@ export interface Field {
   type?: 'number' | 'text' | 'textarea' | 'checkbox' | 'color' | 'password' | 'heading';
   /** Grey example text shown in an empty box. */
   placeholder?: string;
+  /** The gray text again as another field is changed by the person (undefined leaves it). */
+  placeholderFor?: (values: Record<string, string>, changed: string) => Promise<string | undefined>;
   /** Grow a textarea from three to eight rows as lines are entered. */
   growRows?: boolean;
   /** A textarea that Enter sends while its text is one line (a line break at its end, as pasted, not counted); Shift+Enter starts a new line. */
@@ -97,7 +100,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     else if (opts.note) {
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = opts.note;
+      p.textContent = macKeys(opts.note);
       form.append(p);
     }
     if (opts.lines?.length) {
@@ -361,6 +364,25 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         }
       };
       form.addEventListener('change', follow);
+    }
+    const hinted = fields.filter((f) => f.placeholderFor);
+    if (hinted.length) {
+      let asked = 0;
+      const shownFor = new Map<string, number>();
+      form.addEventListener('change', (e) => {
+        const changed = [...inputs].find(([, el]) => el === e.target)?.[0];
+        if (!changed) return;
+        const mine = ++asked;
+        for (const f of hinted) {
+          void f.placeholderFor!(values(), changed).then((text) => {
+            const el = inputs.get(f.name);
+            // (an answer that comes after a later change's is for a choice no longer showing; a change with no answer is none)
+            if (text === undefined || mine < (shownFor.get(f.name) ?? 0) || !el || !('placeholder' in el)) return;
+            shownFor.set(f.name, mine);
+            el.placeholder = text;
+          }, () => {});
+        }
+      });
     }
     // fields switched off by another's value (their own values still come back)
     const gated = fields.filter((f) => f.disabledWhen);

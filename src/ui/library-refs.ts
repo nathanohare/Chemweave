@@ -280,8 +280,11 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can only be made again)
     let had: ZoteroLink | null = null;
     try { had = await host.zotero.read(); } catch (e) {
-      if (!(e instanceof DamagedZoteroLinkError)) { ctx.flash(`The Zotero connection kept on this computer could not be read (${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}). Try again in a moment.`, 8000); return; }
-      ctx.flash('The Zotero connection kept on this computer is damaged, so enter your library and API key again.', 12000);
+      if (!(e instanceof DamagedZoteroLinkError)) {
+        // (one that can never be read, a file with no permission say, can still be replaced: the person decides)
+        const why = (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
+        if (!await ask('Sync with Zotero', [], { ok: 'Enter Again', note: `The Zotero connection kept on this computer could not be read (${why}). Choose Cancel and try again in a moment. If this keeps happening, choose Enter Again to type your library and API key again in its place.` })) return;
+      } else ctx.flash('The Zotero connection kept on this computer is damaged, so enter your library and API key again.', 12000);
     }
     const got = await ask('Sync with Zotero', [
       { name: 'library', label: 'Library', value: had?.library.replace(/^users\//, '') ?? '', placeholder: 'your user ID, or groups/12345', help: 'Your user ID is on zotero.org/settings/keys ("Your userID for use in API calls").' },
