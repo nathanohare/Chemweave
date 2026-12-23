@@ -99,7 +99,7 @@ describe('an oxide drawn with an arrow from an atom inside a label', () => {
       const { doc } = draw([6, [6, { label }], 8], [[0, 1], [1, 2, 1, 'dative']]);
       expect(engine(doc), label).toBe(formula);
       // (in a ChemDraw XML file the bond to the outside meets that atom too)
-      const xml = writeCdxml(doc), id = new RegExp(`<n id="(\\d+)"[^>]*Element="${z}"`).exec(xml)?.[1];
+      const xml = writeCdxml(doc), node = [...xml.matchAll(/<n [^>]*>/g)].find((n) => n[0].includes(` Element="${z}"`)), id = / id="(\d+)"/.exec(node?.[0] ?? '')?.[1];
       expect([...xml.matchAll(/<b [^>]*>/g)].filter((b) => b[0].includes(` B="${id}"`) || b[0].includes(` E="${id}"`)).length, label).toBe(z === 16 ? 3 : 4);
     }
     // (no pair to give in a methoxycarbonylmethyl: still no oxide)
