@@ -249,6 +249,8 @@ export interface OleWriteState {
   mediaNo: number;
   /** The pictures written so far, by type and print: written once and related from each part that shows them. */
   media?: Map<string, { name: string; bytes: Uint8Array }[]>;
+  /** The parts written so far, by their data as read: one that several objects of the file read share is written once. */
+  parts?: Map<Uint8Array, string>;
 }
 
 /**
@@ -262,6 +264,8 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
   const items: string[] = [], shapes: string[] = [], anchors: string[] = [];
   const types = new Map<string, string>();
   const partOf = (from: string, p: KeptOlePart): string => {
+    const had = (state.parts ??= new Map()).get(p.bytes);
+    if (had) return pkg.relate(from, p.rel, `../${had.slice(3)}`);
     const media = /^(emf|wmf|png|jpe?g|gif|bmp|tiff?)$/.test(p.ext) || /\/image$/.test(p.rel);
     // (a picture once, however many parts relate to it: the sheet's object and its VML shape share one, as in Excel's files)
     const key = media ? `${p.ext}|${bytesHash(p.bytes)}` : '';
@@ -278,6 +282,7 @@ export function writeSheetOle(pkg: Package, objects: KeptSheetOle[], sheetPath: 
         m.set(key, list);
       }
     }
+    state.parts.set(p.bytes, name);
     return pkg.relate(from, p.rel, `../${name.slice(3)}`);
   };
   objects.forEach((o, i) => {

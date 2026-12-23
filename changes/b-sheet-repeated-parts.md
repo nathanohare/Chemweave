@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: opening a damaged Excel workbook whose sheets all use the same large sheet, drawing, table or notes part takes much less memory and time. Past a limit the repeats are left out, with a message.
+Fixed: Spreadsheet: a picture shown in many places of an Excel workbook, or an embedded file that several objects share, is held in memory once and saved in the file once, so such workbooks open faster and stay small.
