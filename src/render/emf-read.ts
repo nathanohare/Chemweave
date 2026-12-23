@@ -127,6 +127,13 @@ export function rgbaToPng(rgba: Uint8Array, w: number, h: number): Uint8Array {
 
 type Bitmap = { kind: 'rgba'; w: number; h: number; rgba: Uint8Array; /** Its rows were stored top first (a negative height). */ topDown?: boolean } | { kind: 'file'; mime: string; bytes: Uint8Array };
 
+/** A one-bit mask inside a record: where it starts counting from, where its header and bits are, and what is done where it is 0 (a raster operation's index; 0xAA leaves what is there). */
+interface BlitMask { back: number; x: number; y: number; bmiOff: number; bmiSize: number; bitsOff: number; bitsSize: number }
+/** What some bitmap records have beside a plain one: a mask, a color left out (a ColorRef), the parallelogram it fills. */
+interface BlitMore { mask?: BlitMask; clear?: number; to?: M }
+/** `n` counted round and round a side `of` long. */
+const wrap = (n: number, of: number): number => ((n % of) + of) % of;
+
 /**
  * How many pixels a device-independent bitmap holds: what its header says, or, for a JPEG or PNG
  * inside it (BI_JPEG, BI_PNG), what that picture's own header says, which is what is decoded when it
@@ -531,12 +538,61 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
   let pixels = 0;
   // `fromTop`: the source rectangle is measured from the bitmap's upper left corner, as BitBlt, StretchBlt and AlphaBlend
   // measure it (their source is a device context); StretchDIBits and SetDIBitsToDevice count a bottom-up bitmap's rows from its bottom
+  /** What a raster operation, by its index (the third byte of its code), makes of the pixel at `i`; a clear one leaves what is there. */
+  const combine = (op: number, rgba: Uint8Array, i: number): void => {
+    const all = (v: number) => rgba[i] === v && rgba[i + 1] === v && rgba[i + 2] === v;
+    if (op === 0xaa) rgba[i + 3] = 0;
+    else if (op === 0x00 || op === 0xff) { rgba[i] = rgba[i + 1] = rgba[i + 2] = op; rgba[i + 3] = 255; }
+    else if (op === 0xf0) {
+      const c = parseInt((s.brush.color ?? '#000000').slice(1), 16);
+      rgba[i] = c >> 16; rgba[i + 1] = (c >> 8) & 255; rgba[i + 2] = c & 255; rgba[i + 3] = s.brush.color ? Math.round(s.brush.opacity * 255) : 0;
+    } else if (op === 0x33) { rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2]; }
+    // (masks: white does nothing when ANDed, black nothing when ORed or XORed)
+    else if (op === 0x88 ? all(255) : (op === 0xee || op === 0x66) && all(0)) rgba[i + 3] = 0;
+  };
+  /** The picture `rgba` as a record with a mask draws it: its own operation where the mask is 1, the mask's where it is 0. False when the mask can't be read: then nothing is drawn, not all of it. */
+  const masked = (rgba: Uint8Array, w: number, h: number, op: number, m: BlitMask, off: number, size: number): boolean => {
+    const bits = maskBits(off, size, m);
+    if (!bits) return false;
+    for (let y = 0; y < h; y++) {
+      const row = wrap(m.y + y, bits.h) * bits.w;
+      for (let x = 0; x < w; x++) combine(bits.rgba[(row + wrap(m.x + x, bits.w)) * 4] ? op : m.back, rgba, (y * w + x) * 4);
+    }
+    return true;
+  };
+  /** A record's mask: one bit a pixel, over and over where it is the smaller. Null when it can't be read. */
+  const maskBits = (off: number, size: number, m: BlitMask): { w: number; h: number; rgba: Uint8Array } | null => {
+    if (!m.bmiSize || m.bmiOff + m.bmiSize > size || m.bitsOff + m.bitsSize > size) return null;
+    const bmi = bytes.subarray(off + m.bmiOff, off + m.bmiOff + m.bmiSize), bits = bytes.subarray(off + m.bitsOff, off + m.bitsOff + m.bitsSize);
+    if (bmi.length < 16) return null;
+    const head = u32(off + m.bmiOff), bpp = dv.getUint16(off + m.bmiOff + (head === 12 ? 10 : 14), true);
+    const n = bpp === 1 ? dibPixels(bmi, bits) : null;
+    if (n === null || (pixels += n) > 50e6) return null;
+    // (without its color table: the bits count, not the colors they stand for)
+    const dib = decodeDib(bmi.subarray(0, Math.max(12, head)), bits);
+    return dib?.kind === 'file' ? null : dib;
+  };
   const bitmap = (off: number, size: number, bmiOff: number, bmiSize: number, bitsOff: number, bitsSize: number, rop: number,
-    dest: [number, number, number, number], src: [number, number, number, number], blend?: { constant: number; perPixel: boolean }, fromTop = false) => {
+    dest: [number, number, number, number], src: [number, number, number, number], blend?: { constant: number; perPixel: boolean }, fromTop = false, more: BlitMore = {}) => {
     const [dx, dy, dw, dh] = dest;
+    // (the unit square mapped onto the destination: a rectangle, or PlgBlt's parallelogram)
+    const place: M = more.to ?? [dw, 0, 0, dh, dx, dy];
+    const mask = more.mask, op = (rop >>> 16) & 255;
+    if (!bmiSize && mask) {
+      // (the brush, black or white through a mask: a picture of it, a pixel for each unit; an operation that needs a bitmap does nothing)
+      const own = (o: number) => ([0x00, 0xff, 0xf0].includes(o) ? o : 0xaa);
+      const w = Math.max(1, Math.abs(dw)), h = Math.max(1, Math.abs(dh));
+      if ((own(op) === 0xaa && own(mask.back) === 0xaa) || (pixels += w * h) > 50e6) return;
+      const rgba = new Uint8Array(w * h * 4);
+      if (!masked(rgba, w, h, own(op), { ...mask, back: own(mask.back) }, off, size)) return;
+      put(`<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${mul(place, T).map(num).join(' ')})" href="data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}"/>`);
+      images++;
+      return;
+    }
     if (!bmiSize) {
       // no bitmap: fill the area with the brush, black or white
-      const area = rectPath(dx, dy, dx + dw, dy + dh);
+      const [a, b, c, d, e, f] = place;
+      const area = more.to ? `M${P(e, f)}L${P(e + a, f + b)}L${P(e + a + c, f + b + d)}L${P(e + c, f + d)}Z` : rectPath(dx, dy, dx + dw, dy + dh);
       if (rop === ROP.BLACKNESS) fill(area, { color: '#000000', opacity: 1 });
       else if (rop === ROP.WHITENESS) fill(area, { color: '#ffffff', opacity: 1 });
       else if (rop === ROP.PATCOPY) fill(area);
@@ -550,6 +606,8 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
     if (!dib) return;
     let href: string;
     if (dib.kind === 'file') {
+      // (a mask can't be put on a picture kept as its file)
+      if (mask) return;
       href = `data:${dib.mime};base64,${base64(dib.bytes)}`;
       // (a JPEG or PNG of which only a part is drawn: the whole picture placed so that part fills the
       // destination, cut to it; rows counted from its top, as the picture file has them. Only a part
@@ -559,7 +617,7 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       const [sx, sy, sw, sh] = src;
       const inside = !!whole && sw > 0 && sh > 0 && sx >= 0 && sy >= 0 && sx + sw <= whole.w && sy + sh <= whole.h;
       if (whole && inside && (sx || sy || sw !== whole.w || sh !== whole.h)) {
-        const m = mul([dw, 0, 0, dh, dx, dy], T);
+        const m = mul(place, T);
         const id = `emfclip${++clipIds}`;
         defs.push(`<clipPath id="${id}"><rect width="1" height="1"/></clipPath>`);
         const opacity = blend && blend.constant < 255 ? ` opacity="${num(blend.constant / 255)}"` : '';
@@ -581,18 +639,15 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         for (let y = 0; y < h2; y++) part.set(rgba.subarray(((y0 + y) * w + x0) * 4, ((y0 + y) * w + x0 + w2) * 4), y * w2 * 4);
         rgba = part; w = w2; h = h2;
       }
-      // masks and inverted copies: white does nothing when ANDed, black nothing when ORed
-      if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) {
-        const blank = rop === ROP.SRCAND ? 255 : 0;
-        for (let i = 0; i < rgba.length; i += 4) {
-          if (rop === ROP.NOTSRCCOPY) { rgba[i] = 255 - rgba[i]; rgba[i + 1] = 255 - rgba[i + 1]; rgba[i + 2] = 255 - rgba[i + 2]; continue; }
-          if (rgba[i] === blank && rgba[i + 1] === blank && rgba[i + 2] === blank) rgba[i + 3] = 0;
-        }
-      }
+      // TransparentBlt's color is left clear
+      const clear = more.clear;
+      if (clear !== undefined) for (let i = 0; i < rgba.length; i += 4) if ((rgba[i] | (rgba[i + 1] << 8) | (rgba[i + 2] << 16)) === clear) rgba[i + 3] = 0;
+      if (mask) { if (!masked(rgba, w, h, op, mask, off, size)) return; }
+      // masks and inverted copies
+      else if (rop === ROP.SRCAND || rop === ROP.SRCPAINT || rop === ROP.SRCINVERT || rop === ROP.NOTSRCCOPY) for (let i = 0; i < rgba.length; i += 4) combine(op, rgba, i);
       href = `data:image/png;base64,${base64(rgbaToPng(rgba, w, h))}`;
     }
-    // the unit square mapped onto the destination
-    const m = mul([dw, 0, 0, dh, dx, dy], T);
+    const m = mul(place, T);
     const opacity = blend && blend.constant < 255 ? ` opacity="${num(blend.constant / 255)}"` : '';
     put(`<image width="1" height="1" preserveAspectRatio="none" transform="matrix(${m.map(num).join(' ')})"${opacity} href="${href}"/>`);
     images++;
@@ -720,6 +775,9 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
       `${deco ? ` text-decoration="${deco}"` : ''}${anchor}${reorder && hasDx ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} ${inPath ? PAINT : `fill="${s.textColor}"`} xml:space="preserve">${esc(chars.join(''))}</text>`, clip, inPath);
     if (s.textAlign & 1) cp = [cp[0] + (hasDx ? adv.reduce((a, b) => a + b, 0) : 0), cp[1]];
   };
+
+  /** The mask of a MaskBlt or PlgBlt record, whose fields start at `at`; none when it has no bitmap. */
+  const maskAt = (at: number, back = 0xaa): BlitMask | undefined => (!u32(at + 16) ? undefined : { back, x: i32(at), y: i32(at + 4), bmiOff: u32(at + 12), bmiSize: u32(at + 16), bitsOff: u32(at + 20), bitsSize: u32(at + 24) });
 
   const regionRects = (o: number, len: number): string => {
     if (len < 32) return '';
@@ -1011,6 +1069,30 @@ function readEmf(bytes: Uint8Array, depth: number): EmfSvg | null {
         // AlphaBlend's BLENDFUNCTION ([MS-EMF] 2.3.1.1): SrcConstantAlpha at byte 42, AlphaFormat (1: AC_SRC_ALPHA) at 43
         const blend = type === 114 ? { constant: bytes[o + 42], perPixel: bytes[o + 43] === 1 } : undefined;
         bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), rop, dest, src, blend, true);
+        break;
+      }
+      case 78: { // MaskBlt ([MS-EMF] EMR_MASKBLT)
+        if (size < 128) break;
+        // (two operations: the low three bytes where the mask is 1, the high one where it is 0, as Windows' own MAKEROP4 packs
+        // them, wingdi.h; without a mask the first is for all of it. The bitmap is taken at the destination's size)
+        const mask = maskAt(o + 100, bytes[o + 43]);
+        if (bytes[o + 42] === 0xaa && (!mask || mask.back === 0xaa)) break;
+        const dest: [number, number, number, number] = [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)];
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), u32(o + 40) & 0xffffff, dest, [i32(o + 44), i32(o + 48), dest[2], dest[3]], undefined, true, { mask });
+        break;
+      }
+      case 79: { // PlgBlt: three corners of a parallelogram, the picture's upper left, upper right and lower left ([MS-EMF] EMR_PLGBLT)
+        if (size < 140) break;
+        const [ax, ay, bx, by, cx, cy] = [24, 28, 32, 36, 40, 44].map((at) => i32(o + at));
+        const src: [number, number, number, number] = [i32(o + 48), i32(o + 52), i32(o + 56), i32(o + 60)];
+        bitmap(o, size, u32(o + 96), u32(o + 100), u32(o + 104), u32(o + 108), ROP.SRCCOPY, [ax, ay, bx - ax, cy - ay], src, undefined, true,
+          { mask: maskAt(o + 112), to: [bx - ax, by - ay, cx - ax, cy - ay, ax, ay] });
+        break;
+      }
+      case 116: { // TransparentBlt: the pixels of one color left out ([MS-EMF] EMR_TRANSPARENTBLT)
+        if (size < 108) break;
+        bitmap(o, size, u32(o + 84), u32(o + 88), u32(o + 92), u32(o + 96), ROP.SRCCOPY, [i32(o + 24), i32(o + 28), i32(o + 32), i32(o + 36)],
+          [i32(o + 44), i32(o + 48), i32(o + 100), i32(o + 104)], undefined, true, { clear: u32(o + 40) & 0xffffff });
         break;
       }
       case 80: { // SetDIBitsToDevice

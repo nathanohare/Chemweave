@@ -58,7 +58,9 @@ describe('R-group tables', () => {
     // (the second unit's copy is no atom of the drawing)
     expect(row(d)!.map.filter((id) => id === -1)).toHaveLength(1);
     expect(row(d)!.map.filter((id) => id !== -1).sort((x, y) => x - y)).toEqual([...d.atoms.keys()].sort((x, y) => x - y));
-    expect(row(build('n'))).toBeNull();
+    // (a letter: one unit's molfile with its brackets left to count, for a formula such as (CH2)n; decision #1750)
+    expect(row(build('n'))!.left.map((g) => g.text)).toEqual(['n']);
+    expect(row(d)!.left).toEqual([]);
   });
 
   it('finds the R groups in order', () => {
