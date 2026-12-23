@@ -4400,7 +4400,7 @@ export class Workbook {
 
   /** Does a formula's text, or a name it uses, name all of a block of cells? */
   private namesInText(n: FormulaNode, s: Sheet, r: Range): boolean {
-    return this.refsIn(n.text, n.s).some((ref) => {
+    return this.refsAt(n.text, n.s, rowOf(n.key), colOf(n.key)).some((ref) => {
       if (ref.broken || ref.spill || (ref.sheet !== undefined ? this.sheetNamed(ref.sheet) : n.s) !== s) return false;
       const R = refRange(ref);
       return R.r1 <= r.r1 && R.r2 >= r.r2 && R.c1 <= r.c1 && R.c2 >= r.c2;

@@ -546,6 +546,7 @@ export function moveNameRef(r: RefToken, axis: 'row' | 'col', move: (r: RefToken
   const end = (c: CellRef, step: 1 | -1): CellRef | null => {
     if (!fixed(c)) return c;
     // (its row taken out: the block shrinks, to the first one left inside it)
+    // bounded: at most the sheet's rows or columns
     for (let at = c[axis]; at >= 0 && at < size; at += step) {
       const to = move({ ...r, kind: 'cell', a: { ...c, [axis]: at }, b: undefined });
       if (!to.broken) return { ...c, [axis]: to.a[axis] };
