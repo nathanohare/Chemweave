@@ -142,7 +142,7 @@ export class Session {
       if (!f || typeof f === 'string' || !f.start) continue;
       let x = found.get(f.history);
       if (!x) { const s = await store.readFile(f.start).catch(() => null), start = s && hashOf(s) === f.start ? readStart(s) : null; if (!start) continue; found.set(f.history, (x = { start, entries: [] })); }
-      x.entries.push(...f.entries.filter((e) => f.done.has(e.id)));
+      pushAll(x.entries, f.entries.filter((e) => f.done.has(e.id)));
     }
     // the one with the most in it, should there be two
     for (const [id, { start, entries }] of [...found].sort((a, b) => b[1].entries.length - a[1].entries.length || (a[0] < b[0] ? -1 : 1))) try {
