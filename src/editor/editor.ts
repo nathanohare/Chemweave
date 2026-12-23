@@ -152,6 +152,7 @@ import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinG
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, statedH, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { isotopeOk } from '../chem/warnings';
+import { labelIsotopeAtom, massOwner } from '../chem/label-own-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelKeepsNH, labelLessOneH, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arcSpan, arrowEllipse, arcShoulder, arcRatio, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
@@ -10296,12 +10297,15 @@ export class Editor {
     if (was?.attach) this.doc.updateAtom(id, { attach: undefined, attachNum: undefined });
     // (a mass number is the element's own: a deuterium typed over with NH2 or HN is a plain N, not ²N, and
     // a ¹³C a plain N, not ¹³N. One kept on a hydrogen by an older version, the 119 of an H3Sn, is
-    // the tin's: it stays where the new label has a tin too (SnH3, Bu3Sn))
+    // the tin's: it stays where the new label joins by a tin too (SnH3, Bu3Sn; not CH2SnH3, whose first atom is the C), on that tin)
     const elements = (a: Atom) => (a.label && labelGraph(a.label)?.atoms.map((x) => x.z)) || [a.z];
-    const same = (from: Atom, to: Atom) => (from.z === 1 && from.isotope > 3
-      ? elements(from).some((z) => z > 1 && isotopeOk(z, from.isotope) && elements(to).includes(z))
-      : from.z === to.z || (to.z === 1 && from.isotope > 3 && elements(to)[0] === from.z));
-    if (was?.isotope && now?.isotope && !same(was, now)) this.doc.updateAtom(id, { isotope: 0 });
+    if (was?.isotope && now?.isotope) {
+      const old = was.z === 1 && was.isotope > 3, owner = old ? massOwner(was.label ?? '', was.isotope, isotopeOk) : was.z;
+      // (a tin label's own tin too: Me3Sn typed over a ¹¹⁹Sn, or HSnBu3, which is read from its other end)
+      const heavy = old || (was.z > 1 && now.z !== was.z);
+      if (heavy ? !owner || labelIsotopeAtom(now.label ?? '', owner, elements(now), was.isotope) < 0 : was.z !== now.z) this.doc.updateAtom(id, { isotope: 0 });
+      else if (heavy && now.z !== owner) this.doc.updateAtom(id, { z: owner });
+    }
     const a = this.doc.atoms.get(id);
     if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
   }

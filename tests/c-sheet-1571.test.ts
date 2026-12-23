@@ -273,6 +273,22 @@ describe('picking from a list, after the first version', () => {
     const pick = (r: number, i: number) => { o.priv.validation.dropDown(r, 0, { x: 0, y: 0 }); [...document.querySelectorAll<HTMLElement>('.sh-drop')].at(-1)!.querySelectorAll<HTMLButtonElement>('button')[i].click(); return o.s.shownText(r, 0); };
     return { ...o, pick };
   }
+  it('the unit of the cell gives way to the unit of the item picked, with nothing known of an earlier pick', () => {
+    // (as in a file opened again: the 1.0 mL chosen once is no longer in the list)
+    const o = list(['2', '500', '0.5'], [undefined, '0" µL"', '0%']);
+    o.wb.edit('As opened', () => { o.s.setInput(0, 0, '1'); o.s.patchStyle(block(0, 0), { numFmt: '0.0" mL"' }); });
+    expect(o.pick(0, 1)).toBe('500 µL');
+    // (a format of the cell's own with the same unit stays)
+    o.wb.edit('Own', () => { o.s.patchStyle(block(1, 0), { numFmt: '0.00" µL"' }); });
+    expect(o.pick(1, 1)).toBe('500.00 µL');
+    // (a unit of the whole column goes too, and one before a percentage of a list typed in the rule)
+    const all = list(['2', '500', '0.5'], [undefined, '0" µL"', '0%']);
+    all.wb.edit('As opened', () => { all.s.colStyles.set(0, { numFmt: '0.0" mL"' }); });
+    expect(all.pick(0, 1)).toBe('500 µL');
+    const short = list(['2', '500', '0.5']);
+    short.wb.edit('As opened', () => { short.s.patchStyle(block(0, 0), { numFmt: '0.0" mL"' }); short.s.setValidations([newValidation([block(0, 0, 3, 0)], { kind: 'list', value1: '5%,2 mL' })]); });
+    expect(short.pick(0, 0)).toBe('5%');
+  }, SLOW);
   it('the unit of an earlier pick goes, even once its item is changed in the list', () => {
     const o = list(['1', '500', '0.5'], ['0.0" mL"', '0" µL"', '0%']);
     expect(o.pick(0, 0)).toBe('1.0 mL');
