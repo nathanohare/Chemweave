@@ -547,6 +547,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const type = n.getAttribute('NodeType');
       const t = kids(n).find((k) => k.nodeName === 't');
       // (ChemDraw 25 keeps reagent text such as "MsCl, Et3N" as an AnonymousAlternativeGroup it couldn't interpret)
+      // (one written here with its charge in a symbol beside it, Cl2 with a Radical Anion: as text it would be neutral Cl2)
+      if (ownFile && type === 'Unspecified' && t && Number(n.getAttribute('Charge') ?? 0) && !/[+\-\u2212\u2013]\d*\s*$/.test(t.textContent ?? '')) continue;
       if (t && (type === 'Unspecified' || ((type === 'Fragment' || type === 'Nickname' || type === 'AnonymousAlternativeGroup') && n.getAttribute('NeedsClean') === 'yes'))) {
         const c = captionOf(t);
         if (c) {
@@ -1373,6 +1375,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       const told = arrow.headCenter ?? (own ? 0.875 : undefined);
       if (told === undefined || (Math.abs(cs - hs * told) > 1 && !(arrow.headCenter === undefined && own && cs === 875))) { if (cs === Math.round(hs * 0.75)) delete arrow.headCenter; else arrow.headCenter = Math.min(1, cs / hs); }
     }
+    // (a curve ChemDraw drew with no notch given has its 7/8, as an arrow does)
+    else if (!own && !(cs > 0 && hs > 0) && arrow.headType === 'solid') arrow.headCenter = 0.875;
     if (arrow.line === 'bold' && lookOk('headLength', more.boldWidth)) arrow.boldWidth = more.boldWidth as number;
     if (arrow.line === 'dashed' && lookOk('headLength', more.hashSpacing)) arrow.hashSpacing = Math.max(0.1, more.hashSpacing as number);
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
@@ -2018,7 +2022,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       // carbonate's, which has no hydrogen on a metal (Doc.valenceSum). With OH at both ends it is a carbonate as
       // files written here before had it, both ends with the hydrogen their one bond would give alone)
       const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
-      const implicitOk = auto && (!hasImplicitH(atom.z) || [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
+      // (an element with no valence rule here, aluminum, gallium, lead or a transition metal, has no hydrogens by itself: AlH3 is a label)
+      const implicitOk = auto && (!hasImplicitH(atom.z) ? !hShown : [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
       if (implicitOk && atom.z === 6) atom.showCarbon = true;
       if (!implicitOk) {
