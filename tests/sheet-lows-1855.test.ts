@@ -38,6 +38,9 @@ function worked(formula: string, cells: string[][] = []) {
 describe('Spreadsheet formulas', () => {
   it('ROW and COLUMN of a sheet that is not there are #REF!', () => {
     for (const f of ['=ROW(Gone!B3)', '=COLUMN(Gone!B3)', '=ROW(Gone!B3:B5)']) expect(worked(f), f).toMatchObject({ code: '#REF!' });
+    for (const f of ['=ROWS(Gone!B3:B5)', '=COLUMNS(Gone!B3:C5)', '=COUNTBLANK(Gone!B3)']) expect(worked(f), f).toMatchObject({ code: '#REF!' });
+    // (a cell that holds an error is a cell all the same)
+    expect(worked('=ROWS(A1)', [['=1/0']])).toBe(1);
     expect(worked('=ROW(Sheet1!B3)')).toBe(3);
     expect(worked('=COLUMN(B3)')).toBe(2);
   });
@@ -66,6 +69,29 @@ describe('Spreadsheet merges, fills and tables', () => {
     b.wb.edit('Link', () => b.s.setCell(1, 1, { link: 'https://example.org' }));
     b.wb.edit('Merge', () => b.s.merge(R(0, 0, 1, 1)));
     expect(b.s.cell(0, 0)?.link).toBe('https://example.org');
+  });
+  it('Merge keeps a value beside a cell that has only a link', () => {
+    // (the link in the corner itself stays with the value)
+    const a = sheetOf([['', '5']]);
+    a.wb.edit('Link', () => a.s.setCell(0, 0, { link: 'https://example.org' }));
+    a.wb.edit('Merge', () => a.s.merge(R(0, 0, 0, 1)));
+    expect(a.s.value(0, 0)).toBe(5);
+    expect(a.s.cell(0, 0)?.link).toBe('https://example.org');
+    const b = sheetOf([['', '', '5']]);
+    b.wb.edit('Link', () => b.s.setCell(0, 1, { link: 'https://example.org' }));
+    b.wb.edit('Merge', () => b.s.merge(R(0, 0, 0, 2)));
+    expect(b.s.value(0, 0)).toBe(5);
+    expect(b.s.cell(0, 1)?.link).toBeUndefined();
+    b.wb.undo();
+    expect(b.s.value(0, 2)).toBe(5);
+  });
+  it('Fill gives the column its formula back above a cell typed further down', () => {
+    const { wb, s } = sheetOf([['1'], ['2']]);
+    wb.edit('Column', () => s.setColDef(1, { formula: '=A1*2', firstRow: 0 } as never));
+    wb.edit('Typed', () => { s.setInput(2, 1, '99'); s.setInput(5, 1, '7'); });
+    wb.edit('Fill', () => s.fill(R(1, 1), R(1, 1, 3, 1)));
+    expect(s.cell(2, 1)?.input).toBeUndefined();
+    expect(s.value(5, 1)).toBe(7);
   });
   it("Fill over a cell typed over in a property column takes the column's formula again", () => {
     const { wb, s } = sheetOf([['1'], ['2'], ['3'], ['4']]);
@@ -129,15 +155,24 @@ describe('Spreadsheet rules and printing', () => {
       expect(b.to - b.from).toBeGreaterThan(0.0199);
     }
   });
+  it('a small negative data bar is on the negative side of the axis', () => {
+    const { wb, s } = sheetOf([['-0.01'], ['99.5'], ['-0.5'], ['0']]);
+    wb.edit('Bar', () => s.setCondFormats([newCondFormat([R(0, 0, 3, 0)], { kind: 'bar', color: '#638ec6' } as CfRule)]));
+    const small = s.condLook(0, 0)!.bar!;
+    expect(small.from).toBe(0);
+    expect(small.to).toBeCloseTo(0.02, 10);
+  });
   it('Duplicate Values takes numbers the same to 15 digits as the same, as = does', () => {
     const { wb, s } = sheetOf([['=0.1+0.2'], ['0.3'], ['0.4']]);
     wb.edit('Rule', () => s.setCondFormats([newCondFormat([R(0, 0, 2, 0)], { kind: 'duplicates', look: { fill: '#ffc7ce' } })]));
     expect([0, 1, 2].map((r) => !!s.condLook(r, 0)?.fill)).toEqual([true, true, false]);
   });
   it('a date limit the month does not have is not a date, with the month in letters too', () => {
-    for (const t of ['Feb 31, 2026', '31 Feb 2026', 'February 29, 2025', '2/31/2026']) expect(readDate(t), t).toBeNull();
+    for (const t of ['Feb 31, 2026', '31 Feb 2026', 'February 29, 2025', '2/31/2026', 'Feb 31 2026 3:00', 'Feb 31 2026 mar', 'Dec 31, 2026 may']) expect(readDate(t), t).toBeNull();
     // (day 46081 is February 28, 2026: 46023 is January 1)
-    for (const t of ['Feb 28, 2026', '28 Feb 2026', 'February 28, 2026', '2/28/2026']) expect(readDate(t), t).toBe(46081);
+    expect(readDate('Feb 28')).toBe(readDate(`2/28/${new Date().getFullYear()}`));
+    expect(readDate('Feb 2026')).toBe(46054);
+    for (const t of ['Sat 2/28/2026', 'Feb 28, 2026', '28 Feb 2026', 'February 28, 2026', '2/28/2026']) expect(readDate(t), t).toBe(46081);
   });
   it('page 1 has the room of the title rows when they print there as rows of their own', () => {
     const sizes = { colW: () => 64, rowH: () => 20 }, used = R(0, 0, 199, 2);

@@ -1047,6 +1047,11 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   // INDEX over cells INDIRECT or OFFSET points at reads only the one it picks: the others are not what the formula waits for
   const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
   const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
+  // (each counts cells whatever they hold, so an error in place of a range would pass for one cell)
+  if (name === 'ROWS' || name === 'COLUMNS' || name === 'COUNTBLANK') {
+    const a = argNodes[0];
+    if (a?.t === 'ref' && a.v.sheet !== undefined && !host.hasSheet(a.v.sheet)) return noSheet(a.v.sheet, host);
+  }
   const args = argNodes.map((a, i) => {
     const v = evalNode(a, i === 0 ? quiet : host);
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)

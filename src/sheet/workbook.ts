@@ -1765,19 +1765,23 @@ export class Sheet {
   merge(r: Range): void {
     if (r.r1 === r.r2 && r.c1 === r.c2) return;
     // (a lone apostrophe is an empty cell typed as text: nothing to keep)
-    const held = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure || c?.link || c?.rich); };
-    if (!held(keyOf(r.r1, r.c1))) {
-      const first = this.keysIn(r).filter(held).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b))[0];
-      if (first !== undefined) {
+    const holds = (k: number) => { const c = this.cells.get(k); return !!((c?.input && c.input !== "'") || c?.structure || c?.rich); };
+    const corner = keyOf(r.r1, r.c1);
+    if (!holds(corner)) {
+      // (a link with no text gives way to a value anywhere in the block, and goes to the corner only when there is none)
+      const inOrder = this.keysIn(r).sort((a, b) => rowOf(a) - rowOf(b) || colOf(a) - colOf(b));
+      const first = inOrder.find(holds) ?? inOrder.find((k) => this.cells.get(k)?.link);
+      if (first !== undefined && first !== corner) {
         // moved as Cut and Paste does (formulas that read it follow), in the top-left cell's own
-        // format (its column's or row's when it is empty), with the value's number format when that one has none (a date stays a date); the
-        // cell it came from keeps its own format
-        const corner = this.cells.get(keyOf(r.r1, r.c1)), home = corner ? corner.style : this.emptyStyle(r.r1, r.c1);
+        // format (its column's or row's when it is empty) and with its link when the value has none, with
+        // the value's number format when that one has none (a date stays a date); the cell it came from
+        // keeps its own format
+        const was = this.cells.get(corner), home = was ? was.style : this.emptyStyle(r.r1, r.c1), link = was?.link;
         const own = this.cells.get(first)!.style;
         const style = own?.numFmt && !home?.numFmt ? { ...home, numFmt: own.numFmt } : home;
         this.moveCells({ r1: rowOf(first), c1: colOf(first), r2: rowOf(first), c2: colOf(first) }, this, { row: r.r1, col: r.c1 }, false);
-        const c = this.cells.get(keyOf(r.r1, r.c1));
-        if (c) this.setCell(r.r1, r.c1, { ...c, style });
+        const c = this.cells.get(corner);
+        if (c) this.setCell(r.r1, r.c1, { ...c, style, ...(link && !c.link ? { link } : {}) });
         this.setCell(rowOf(first), colOf(first), { ...this.cells.get(first), style: own });
       }
     }
@@ -2418,6 +2422,24 @@ export class Sheet {
     if (!srcLen) return;
     // (the hidden cells under a merged block take nothing: it would sit there unseen)
     const under = this.underMerge(dst);
+    // a cell typed over in a property column, filled with the column's own formula, takes it from the column again
+    // (not below everything else on the sheet, where only the cell itself makes the column reach: it would
+    // go blank. The cells being filled don't count for that, as they may all take the column's formula)
+    let reach: number | undefined;
+    const takesDef = (r: number, c: number, input: string | undefined): boolean => {
+      const def = this.colDefs.get(c);
+      if (!def || r < def.firstRow || input !== shiftFormula(def.formula, r - def.firstRow, 0)) return false;
+      if (reach === undefined) {
+        reach = -1;
+        for (const [k, x] of this.cells) {
+          const kr = rowOf(k), kc = colOf(k);
+          if (kr <= reach || !(x.input || x.structure)) continue;
+          const d = this.colDefs.get(kc);
+          if (!d || kr < d.firstRow || (this.isOverride(kr, kc) && !inRange(dst, kr, kc))) reach = kr;
+        }
+      }
+      return r <= reach;
+    };
     for (let l = 0; l < lines; l++) {
       if (!vertical && out(src.r1 + l)) continue;
       // the source cells of this column (or row), in order
@@ -2432,21 +2454,6 @@ export class Sheet {
       const textStep = series && !numeric && srcLen > 1 ? textSeriesStep(srcCells.map((s) => s.input)) : null;
       // each target with its place in the run, counted from the first source cell: negative when filling up or left
       const targets: [number, number][] = [...before.map((x, i): [number, number] => [x, i - before.length]), ...after.map((x, i): [number, number] => [x, srcLen + i])];
-      // a cell typed over in a property column, filled with the column's own formula, takes it from the column again
-      // (not where the cell itself is what the column reaches down to)
-      let reach: number | undefined;
-      const takesDef = (r: number, c: number, input: string | undefined): boolean => {
-        const def = this.colDefs.get(c);
-        if (!def || r < def.firstRow || input !== shiftFormula(def.formula, r - def.firstRow, 0)) return false;
-        if (reach === undefined) {
-          reach = -1;
-          for (const [k, x] of this.cells) {
-            const d = this.colDefs.get(colOf(k));
-            if ((x.input || x.structure) && (!d || rowOf(k) < d.firstRow)) reach = Math.max(reach, rowOf(k));
-          }
-        }
-        return r <= reach;
-      };
       for (const [x, pos] of targets) {
         const [r, c] = vertical ? [x, src.c1 + l] : [src.r1 + l, x];
         if (under(r, c)) continue;
@@ -4581,7 +4588,7 @@ export class Workbook {
         for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) {
           const key = keyOf(r, c);
           const own = s.cells.get(key);
-          if (own?.input || own?.structure) continue;
+          if (own?.input || own?.structure || own?.rich) continue;
           if (rowIn === -1 || colIn === -1 || (rowIn === null && colIn === null)) { results.push({ s, key, v: ERR.ref('The data table\'s input cell is missing') }); continue; }
           const dc = dataTableCell(t, r, c);
           // (a table in the first row or column, as a file can hold, has no room for its formula or values)

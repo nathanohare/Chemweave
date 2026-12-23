@@ -314,9 +314,13 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
           const x = nums[i];
           if (x === null) return null;
           const at = Math.max(0, Math.min(1, (x - lo) / span));
-          // (at least a sliver, inside the cell)
-          const from = Math.min(zero, at, 0.98), to = Math.max(zero, at);
-          return { bar: { from, to: Math.max(to, from + 0.02), color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
+          // (at least a sliver, inside the cell, on its own side of the axis)
+          let from = Math.min(zero, at), to = Math.max(zero, at);
+          if (to - from < 0.02) {
+            if (x < 0) { to = Math.max(to, 0.02); from = to - 0.02; }
+            else { from = Math.min(from, 0.98); to = from + 0.02; }
+          }
+          return { bar: { from, to, color: rule.color, gradient: rule.gradient !== false, negative: x < 0 }, hideValue: rule.barOnly };
         };
         break;
       }

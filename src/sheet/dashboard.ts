@@ -98,7 +98,7 @@ export const newTileId = (): number => nextTileId++;
 export interface Resolved {
   sheet: Sheet;
   range: Range;
-  /** Column names from the header row (made unique, as a table's are). */
+  /** Column names from the header row (made unique). */
   names: string[];
   /** The rows of data (header and totals rows left out). */
   rows: number[];
