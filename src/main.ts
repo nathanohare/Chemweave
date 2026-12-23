@@ -434,6 +434,7 @@ import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
 import { notSavedYet, sayIfNotSaved, sayWhenClear } from './ui/message-wait';
+import { macKeys, watchMacTips } from './ui/mac-keys';
 import { runZoteroOn, type ZoteroCommand } from './document/zotero-live';
 import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
@@ -953,10 +954,10 @@ const OFF_BAR: ToolbarItem[] = [
 ];
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
-/** Text that names the Ctrl key, as a Mac reads it (Cmd: the app takes ⌘ wherever it takes Ctrl). */
-const macKeys = (text: string) => (isMac ? text.replace(/\bCtrl\+/g, 'Cmd+') : text);
 // the ribbons' and menus' own tool tips, once
 if (isMac) for (const el of document.querySelectorAll<HTMLElement>('[title*="Ctrl+"]')) el.title = macKeys(el.title);
+// (and those made later, as the pointer or the focus comes to them)
+watchMacTips(document);
 
 /** The keys that do an action, as people read them. */
 function keysOf(ctx: KeyContext, action: string): string[] {
@@ -4209,8 +4210,9 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
   const what = entries.length > 1 ? 'predicted and measured spectra' : `${entries[0].kind} spectrum`;
   const told = added && notes.length ? notes : [];
   const unsaved = notSavedYet(lib.unsavedWhy);
-  const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved;
-  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length || unsaved ? 9000 : 5000,
+  const unread = libraryNoteShowing();
+  const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved + (unread && ` ${unread}`);
+  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length || unsaved || unread ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([id]) });
   void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
@@ -9260,9 +9262,15 @@ function useLibrary(): Promise<Library> {
     // (said here too: the places that only offer its references or compounds have no line for it, and would seem to say it is empty)
     if (library.problem) sayWhenClear($('#flash'), library.problem, () => { if (library.problem) flash(library.problem, 9000); });
     const unread = unreadNote(library.now);
-    if (unread) sayWhenClear($('#flash'), unread, () => flash(unread, 9000));
+    if (unread) sayWhenClear($('#flash'), unread, () => { libraryNote = { text: unread, at: Date.now() }; flash(unread, 9000); });
     return library;
   })());
+}
+/** What the library's file holds that can't be read, said as it was opened. */
+let libraryNote = { text: '', at: 0 };
+/** That note while it may still be showing, for the message that takes its place; else ''. */
+function libraryNoteShowing(): string {
+  return Date.now() - libraryNote.at < 9000 ? libraryNote.text : '';
 }
 library.onChange(() => { referencesWindow.fill(); });
 // (in a browser, changes to it that aren't written yet are asked about, as unsaved tabs are; the desktop app asks as its window closes)
@@ -9686,8 +9694,9 @@ async function addToCompoundLibrary(): Promise<void> {
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || formulaCharacters(c.formula)).filter(Boolean).slice(0, 4).join(', ');
   const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
   const unsaved = notSavedYet(lib.unsavedWhy);
-  const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
-  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
+  const unread = libraryNoteShowing();
+  const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved + (unread && ` ${unread}`);
+  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved || unread ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
   void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
@@ -18461,7 +18470,7 @@ function emptyDrawingTakesDefaultPage(): void {
 }
 
 /** Use the settings saved in a file with Export Settings (or the keys from a hotkeys file). */
-async function importSettingsFile(say: (text: string) => void = flash): Promise<void> {
+async function importSettingsFile(say: (text: string, ms?: number) => void = flash): Promise<void> {
   const got = await openFileDialog([SETTINGS_FILE]).catch((e) => { say(String(e)); return null; });
   if (!got) return;
   const read = importSettings(got.text, currentSettings());
@@ -18474,7 +18483,8 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   // (a file of shortcuts only rebuilds only the Keyboard Shortcuts page, so what is typed on another page is kept;
   // with the Settings window open the message goes in it, as the status bar is under the window)
   const rebuilt = read.only === 'hotkeys' ? settingsWindow.reloadPage(['hotkeys'], ['hotkeys']) : settingsWindow.reloadPage();
-  (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m); else flash(m); } : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
+  const ms = read.cut ? 9000 : undefined;
+  (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m, document, ms); else flash(m, ms); } : (m: string) => say(m, ms))(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.${read.cut ? ` ${read.cut}` : ''}`);
 }
 
 /** The key map of the kind of file showing, which comes before the keys for anywhere (null on a canvas or an SI project). */
