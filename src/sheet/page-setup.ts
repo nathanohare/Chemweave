@@ -18,6 +18,8 @@ export interface PageSetup {
   paper?: PaperName;
   /** Excel's number of a paper from a file that isn't one of SHEET_PAPERS: saved back while `paper` isn't set (pages print here on the usual paper). */
   paperCode?: number;
+  /** A paper's own width and height from an Excel file, as its text ("210mm"), given with paper number `code`: saved back while the paper isn't changed. */
+  paperOwn?: { width: string; height: string; code?: number };
   orientation?: 'portrait' | 'landscape';
   margins?: Margins;
   /** Percentage, 10 to 400 (unset: 100), used when not fitting to pages. */
@@ -80,6 +82,9 @@ export function paperSize(ps: PageSetup | null | undefined, fallback: PaperName 
   return ps?.orientation === 'landscape' ? { w: p.h, h: p.w } : { w: p.w, h: p.h };
 }
 
+/** Whether the paper is one of an Excel file's that isn't in the list here (pages print on the usual paper). */
+export const paperFromFile = (ps: PageSetup | null | undefined): boolean => !ps?.paper && !!(ps?.paperCode || ps?.paperOwn);
+
 /** True when nothing differs from Excel's defaults (nothing worth saving). */
 export function isDefaultSetup(ps: PageSetup | null | undefined): boolean {
   if (!ps) return true;
@@ -89,6 +94,8 @@ export function isDefaultSetup(ps: PageSetup | null | undefined): boolean {
 /** A page setup with one part changed (undefined takes it off); null when nothing is left. */
 export function withSetup(ps: PageSetup | null, patch: Partial<PageSetup>): PageSetup | null {
   const next: PageSetup = { ...ps, ...patch };
+  // (another paper picked: the sizes a file gave the one before go with it)
+  if ('paper' in patch && patch.paper !== ps?.paper) delete next.paperOwn;
   for (const k of Object.keys(next) as (keyof PageSetup)[]) {
     const v = next[k];
     if (v === undefined || (Array.isArray(v) && !v.length)) delete next[k];

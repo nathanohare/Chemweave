@@ -221,12 +221,15 @@ export function newTable(range: Range, existing: TableDef[], style = DEFAULT_TAB
  * (spaces and line breaks too), as formulas name them that way.
  */
 export function tableColumnNames(headers: string[]): string[] {
-  const seen = new Set<string>();
+  // (the next number to try for each name: thousands of the same heading are named in one pass)
+  const seen = new Set<string>(), next = new Map<string, number>();
   return headers.map((h, i) => {
     let name = h.trim() ? h : `Column${i + 1}`;
     if (seen.has(name.toLowerCase())) {
-      let k = 2;
-      while (seen.has(`${name}${k}`.toLowerCase())) k++;
+      const base = name.toLowerCase();
+      let k = next.get(base) ?? 2;
+      while (seen.has(`${base}${k}`)) k++;
+      next.set(base, k + 1);
       name = `${name}${k}`;
     }
     seen.add(name.toLowerCase());

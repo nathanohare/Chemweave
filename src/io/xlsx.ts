@@ -58,6 +58,7 @@ import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, quarterTurned, readObjects, ReadAnchor, sheetKeptInks, inkAnchorXml, cellFinder } from './xlsx-print';
 import { addInkPart, contentPartInk, inkChoice } from './inkml';
+import { paperFromFile } from '../sheet/page-setup';
 import { dataUrlBytes, bytesDataUrl, seenObjectId, type SheetObject } from '../sheet/sheet-objects';
 import type { CellNote } from '../sheet/notes';
 import { keepPivot, needsFile, keepFile, writeKeptPivot, reportCut, pivotLostNote, type PivotFormats } from './xlsx-pivot-kept';
@@ -3193,6 +3194,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (rowsUp || colsLeft) s.setSplit({ rows: rowsUp, cols: colsLeft });
       }
       const ms = savedSheetOf(el, si);
+      // (a new sheet can be given the id of a dashboard's sheet deleted in Excel: one with another name is the dashboard's only
+      // where it holds something of the stand-in Excel was given, a chart's frame or a cell's value)
+      let standInHere = !ms?.dashboard || ms.name === s.name || !Array.isArray(ms.standIn) || !ms.standIn.length;
+      const dashHere = (frames: string[] = []): boolean => {
+        if (standInHere) return true;
+        const given = ms!.standIn!.map(([, w]) => w).filter((w) => w !== null && w !== ''), words = given.filter((w) => typeof w === 'string'), wrote = new Set(words.length ? words : given);
+        return (standInHere = ms!.dashboard!.tiles.some((t) => frames.includes(`Chart ${t.id}`)) || [...raw.values()].some((w) => wrote.has(w)));
+      };
       // (a file this program saved before it moved them has them by the count from 1900)
       const limitOut = limitShift(s, date1904 && (!ms || !!ms.limits1904), 1);
       const af = kid(ws, 'autoFilter');
@@ -3540,11 +3549,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (!mine || dupId) foreignCharts.push(made);
         }
         // (on a dashboard's stand-in, the charts added in Excel: they go to the sheet beside it, with the cells they read)
-        if (ms?.dashboard) dashCharts.set(s, addedToStandIn(ms, charts, frameNames, standInRef(ms, s.name, mover)));
+        if (ms?.dashboard && dashHere([...frameNames.values()])) dashCharts.set(s, addedToStandIn(ms, charts, frameNames, standInRef(ms, s.name, mover)));
         if (charts.length) s.setCharts(charts);
       }
       // a dashboard: the stand-in Excel was given goes, and the dashboard comes back
-      if (ms?.dashboard) {
+      if (ms?.dashboard && dashHere()) {
         const entry = { after: s, cells: [] as [number, Cell][], changed: 0, objects: [] as SheetObject[], notes: [] as [number, CellNote][], charts: dashCharts.get(s) ?? [], ole: [] as KeptSheetOle[],
           hiddenRows: [] as number[], hiddenCols: [] as number[], widths: [] as [number, number][], heights: [] as [number, number][] };
         excelCells.push(entry);
@@ -3677,7 +3686,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (sparks.length) { for (const g of sparks) seenSparkId(g.id); s.setSparklines(sparks); }
       const ps = readPageSetup(ws, definedNames, s.name, allSheetEls.indexOf(el));
       if (ps) s.setPageSetup(ps);
-      if (ps?.paperCode) keptUnshown.add('paper sizes not in the list here');
+      if (paperFromFile(ps)) keptUnshown.add('paper sizes not in the list here');
       if (ps?.even) keptUnshown.add('headers and footers for even pages');
       // links: Excel's own (a cell range takes its link on each of its cells)
       const linkRels = pkg.rels(path!);

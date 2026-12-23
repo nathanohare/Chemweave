@@ -9,7 +9,7 @@ import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName, rangeName } from '../sheet/refs';
 import {
   PageSetup, HeaderFooter, SHEET_PAPERS, PaperName, MARGIN_PRESETS, DEFAULT_MARGINS, withSetup, toggleBreak,
-  codesToWords, wordsToCodes,
+  codesToWords, wordsToCodes, paperFromFile,
 } from '../sheet/page-setup';
 import { readBlock } from '../io/xlsx-print';
 import { defaultPaper } from '../print-layout';
@@ -99,7 +99,7 @@ export class SheetPage {
 
   sizeMenu(x: number, y: number): void {
     // (one from an Excel file that isn't in the list: ticked by itself, and gone from the list once another is picked)
-    const file = !this.setup?.paper && !!this.setup?.paperCode;
+    const file = paperFromFile(this.setup);
     const cur = file ? null : this.setup?.paper ?? defaultPaper(navigator.language);
     popupMenu(x, y, [
       ...(file ? [['✓ From the Excel file', () => {}] as [string, () => void]] : []),
@@ -213,8 +213,8 @@ export class SheetPage {
     const ps = this.setup ?? {};
     const m = ps.margins ?? DEFAULT_MARGINS;
     const fields: Field[] = [
-      { name: 'paper', label: 'Paper size', value: ps.paper ?? (ps.paperCode ? 'file' : defaultPaper(navigator.language)),
-        options: [...(ps.paperCode ? [{ value: 'file', label: 'From the Excel file' }] : []), ...PAPER_KEYS.map((k) => ({ value: k as string, label: SHEET_PAPERS[k].name }))] },
+      { name: 'paper', label: 'Paper size', value: ps.paper ?? (paperFromFile(ps) ? 'file' : defaultPaper(navigator.language)),
+        options: [...(ps.paperCode || paperFromFile(ps) ? [{ value: 'file', label: 'From the Excel file' }] : []), ...PAPER_KEYS.map((k) => ({ value: k as string, label: SHEET_PAPERS[k].name }))] },
       { name: 'orientation', label: 'Orientation', value: ps.orientation ?? 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
       { name: 'scaling', label: 'Scaling', value: ps.fit ? 'fit' : 'scale', options: [{ value: 'scale', label: 'Adjust to a percentage' }, { value: 'fit', label: 'Fit to pages' }] },
       { name: 'scale', label: 'Adjust to', value: String(ps.scale ?? 100), type: 'number', unit: '% of normal size' },
@@ -256,7 +256,7 @@ export class SheetPage {
     const scale = Math.round(num('scale', 100, 10, 400));
     const first = got.firstPage.trim() ? Math.round(num('firstPage', 1, 1, 10000)) : undefined;
     this.set('Page Setup', {
-      paper: got.paper === 'file' || (got.paper === defaultPaper(navigator.language) && !ps.paper && !ps.paperCode) ? undefined : (got.paper as PaperName),
+      paper: got.paper === 'file' || (got.paper === defaultPaper(navigator.language) && !ps.paper && !paperFromFile(ps)) ? undefined : (got.paper as PaperName),
       orientation: got.orientation === 'landscape' ? 'landscape' : undefined,
       fit: fit && (fit.wide || fit.tall) ? fit : undefined,
       scale: fit || scale === 100 ? undefined : scale,

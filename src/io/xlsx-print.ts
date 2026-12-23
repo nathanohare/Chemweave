@@ -32,6 +32,7 @@ export function pageSetupXml(ps: PageSetup | null): { fitToPage: boolean; printO
   const attrs: string[] = [];
   if (ps.paper) attrs.push(`paperSize="${SHEET_PAPERS[ps.paper].code}"`);
   else if (ps.paperCode) attrs.push(`paperSize="${ps.paperCode}"`);
+  if (ps.paperOwn) attrs.push(...(!ps.paper && !ps.paperCode && ps.paperOwn.code !== undefined ? [`paperSize="${ps.paperOwn.code}"`] : []), `paperHeight="${xmlAttr(ps.paperOwn.height)}"`, `paperWidth="${xmlAttr(ps.paperOwn.width)}"`);
   if (ps.scale && ps.scale !== 100) attrs.push(`scale="${Math.round(ps.scale)}"`);
   // (a first page number of 1 from a file restarts the numbering at this sheet when the workbook is printed)
   if (ps.firstPage !== undefined) attrs.push(`firstPageNumber="${ps.firstPage}"`);
@@ -158,6 +159,10 @@ export function readPageSetup(ws: Element, names: Element[], sheetName: string, 
       if (paper) ps.paper = paper;
       else if (Number.isInteger(code) && code > 0 && code < 2 ** 31) ps.paperCode = code;
     }
+    // (18.18.57 ST_PositiveUniversalMeasure: a number and its unit)
+    const width = setup.getAttribute('paperWidth') ?? '', height = setup.getAttribute('paperHeight') ?? '';
+    const measure = /^\d{1,6}(?:\.\d{1,9})?(?:mm|cm|in|pt|pc|pi)$/;
+    if (measure.test(width) && measure.test(height)) ps.paperOwn = { width, height, ...(!ps.paper && !ps.paperCode && code === 0 ? { code } : {}) };
     const o = setup.getAttribute('orientation');
     if (o === 'landscape' || o === 'portrait') ps.orientation = o;
     const scale = num(setup.getAttribute('scale'), 100);
