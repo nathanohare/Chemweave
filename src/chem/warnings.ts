@@ -452,6 +452,9 @@ const ON_BOND = 'This atom sits on a bond it is not part of.';
 const BY_OTHER = 'This atom is very close to another structure, and the two are not joined.';
 const IN_RING = 'This atom is inside a ring and not joined to it.';
 
+/** Whether an atom's warnings are only about where it is drawn (nearWarnings), which never stops it from being read or copied. */
+export const onlyPlace = (text: readonly string[]): boolean => text.every((t) => t === BY_OTHER || t === IN_RING);
+
 /** Black, or the drawing's own color: a structure in another color may be a note drawn over it. */
 const plainInk = (color: string | undefined): boolean => !color || /^#0{3}(?:0{3})?$|^black$/i.test(color);
 
@@ -461,8 +464,11 @@ function placed(doc: Doc, a: Atom): boolean {
     && (doc.adj.get(a.id) ?? []).every((bid) => plainInk(doc.bonds.get(bid)!.color));
 }
 
-/** Are two atoms in one structure (the usual case, a few bonds apart, told without walking all of it). */
-function sameStructure(doc: Doc, a: number, b: number): boolean {
+/**
+ * Are two atoms in one structure (the usual case, a few bonds apart, told without walking all of it)?
+ * `walked` keeps each structure walked, by atom, so two large ones lying over each other are walked once, not once for every pair of atoms.
+ */
+function sameStructure(doc: Doc, a: number, b: number, walked: Map<number, Set<number>>): boolean {
   const near = new Set([a]);
   let front = [a];
   for (let k = 0; k < 6 && front.length; k++) {
@@ -474,7 +480,9 @@ function sameStructure(doc: Doc, a: number, b: number): boolean {
     front = next;
   }
   // (a ring held through a metal's multicenter point is in the metal's structure though no bond of its own leads there)
-  return doc.fragmentOf(a).has(b);
+  let whole = walked.get(a);
+  if (!whole) for (const id of (whole = doc.fragmentOf(a))) walked.set(id, whole);
+  return whole.has(b);
 }
 
 function segDist(p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }): { d: number; t: number } {
@@ -499,6 +507,8 @@ export class StructureChecks {
   private links = new Map<number, Set<number>>();
   /** Atoms of figures hidden at the last update: hiding or showing a figure changes no atom, but what is close to them. */
   private held: ReadonlySet<number> = new Set();
+  /** The structures walked by sameStructure in this update. */
+  private walked = new Map<number, Set<number>>();
   /** nearWarnings at the last update: turning it on or off looks at every atom again. */
   private near = nearWarnings.on;
   /** The atoms each multicenter point stood for when last looked at. */
@@ -538,6 +548,7 @@ export class StructureChecks {
   update(): number[] | null {
     const w = this.watch;
     const doc = this.doc;
+    this.walked.clear();
     const held = figureHeld(doc).hidden.atoms;
     for (const [from, other] of [[held, this.held], [this.held, held]]) for (const id of from) if (!other.has(id)) w.ids.add(id);
     this.held = held;
@@ -714,16 +725,16 @@ export class StructureChecks {
     }
     if (onBond && !onAtom) list.push(ON_BOND);
     if (this.near && !onAtom && !onBond && atomDrawn(doc, a.id) && placed(doc, a)) {
-      if (!doc.adj.get(a.id)?.length) {
-        const ring = ringAround(doc, a, (id) => atomDrawn(doc, id));
-        if (ring && ring.length <= LOOSE_IN_RING) {
-          list.push(IN_RING);
-          for (const id of ring) this.link(a.id, id);
-        }
+      const loose = !doc.adj.get(a.id)?.length, ring = loose ? this.ringOf(a) : null;
+      if (ring) {
+        list.push(IN_RING);
+        for (const id of ring) this.link(a.id, id);
       } else {
         let by = false;
         for (const o of doc.atomsNear(a, NEAR_OTHER * L)) {
-          if (o.id === a.id || !doc.adj.get(o.id)?.length || behind(o.depth) || !placed(doc, o) || !atomDrawn(doc, o.id) || sameStructure(doc, a.id, o.id)) continue;
+          if (o.id === a.id || behind(o.depth) || !placed(doc, o) || !atomDrawn(doc, o.id)) continue;
+          // (a single atom beside a structure is marked with it, but not two single atoms; one inside a small ring has its own warning)
+          if (doc.adj.get(o.id)?.length ? !loose && sameStructure(doc, a.id, o.id, this.walked) : loose || this.ringOf(o)) continue;
           by = true;
           this.link(a.id, o.id);
           found?.(o.id);
@@ -733,6 +744,12 @@ export class StructureChecks {
     }
     if (list.length) this.atoms.set(a.id, list);
     else this.atoms.delete(a.id);
+  }
+
+  /** The small ring a loose atom lies inside, if any. */
+  private ringOf(a: Atom): number[] | null {
+    const ring = ringAround(this.doc, a, (id) => atomDrawn(this.doc, id));
+    return ring && ring.length <= LOOSE_IN_RING ? ring : null;
   }
 
   private link(x: number, y: number): void {

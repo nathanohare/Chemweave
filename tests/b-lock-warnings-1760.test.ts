@@ -74,6 +74,11 @@ function ring(doc: Doc, n: number, x = 200, y = 200): number[] {
   return ids;
 }
 
+it('a warning about where an atom is drawn is never given as why it could not be copied', () => {
+  expect(warnings.onlyPlace(['This atom is inside a ring and not joined to it.'])).toBe(true);
+  expect(warnings.onlyPlace(['This atom is inside a ring and not joined to it.', 'Too many bonds'])).toBe(false);
+});
+
 describe('Structures that nearly touch', () => {
   /** Two chains, the second starting `gap` bond lengths right of the first one's end. */
   function pair(gap: number, color?: string) {
@@ -115,6 +120,39 @@ describe('Structures that nearly touch', () => {
     expect(found(checks).near).toBe(2);
     doc.edit('Join', () => doc.addBond(a[2], b[0]));
     expect(found(checks).near).toBe(0);
+  });
+
+  it('marks a single atom beside a chain with the chain atom, and neither once it is moved off', () => {
+    const doc = new Doc();
+    let end = 0, one = 0;
+    doc.edit('Drawing', () => {
+      const a = doc.addAtom(0, 0), b = doc.addAtom(L, 0);
+      doc.addBond(a.id, b.id);
+      end = b.id;
+      one = doc.addAtom(1.5 * L, 0).id;
+      doc.updateAtom(one, { z: 7 });
+    });
+    const checks = new StructureChecks(doc);
+    expect(found(checks)).toEqual({ near: 2, loose: 0 });
+    expect(checks.list().filter((w) => w.kind === 'atom').map((w) => w.id).sort()).toEqual([end, one].sort());
+    doc.edit('Move', () => doc.updateAtom(one, { x: 3 * L }));
+    expect(found(checks)).toEqual({ near: 0, loose: 0 });
+    doc.edit('Move', () => doc.updateAtom(one, { x: 1.5 * L }));
+    expect(found(checks)).toEqual({ near: 2, loose: 0 });
+  });
+
+  it('walks two large structures lying over each other once each', () => {
+    const doc = new Doc();
+    doc.edit('Chains', () => {
+      for (const dy of [0, 0.4 * L]) for (let k = 0, last = 0; k < 300; k++) {
+        const id = doc.addAtom(k * L * 0.87, dy + (k % 2) * 0.5 * L).id;
+        if (k) doc.addBond(last, id);
+        last = id;
+      }
+    });
+    const walks = vi.spyOn(doc, 'fragmentOf');
+    expect(look(doc).near).toBeGreaterThan(500);
+    expect(walks.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('marks nothing within any template', () => {
