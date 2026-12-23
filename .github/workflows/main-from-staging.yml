@@ -68,7 +68,7 @@ jobs:
           # only a fresh open, never a re-run (which repeats the old event) or a fork (read-only token)
           if [ "$ACTION" = opened ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ] && [ "$HEAD_REPO" = "$GITHUB_REPOSITORY" ]; then
             if gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f base=staging --silent; then
-              gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent -f body="Moved to **staging**: every change goes into staging first, and only staging merges into main (\`.github/workflows/main-from-staging.yml\`). The other checks ran against main: push a commit so they run against staging. To merge this straight into main on purpose, change the base back to main and merge with the bypass box ticked." || echo "::warning::Moved, but the comment could not be posted."
+              gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --silent -f body="Moved to **staging**: every change goes into staging first, and only staging merges into main (\`.github/workflows/main-from-staging.yml\`). The other checks ran against main: push a commit so the ones staging needs run against it. To merge this straight into main on purpose, change the base back to main and merge with the bypass box ticked." || echo "::warning::Moved, but the comment could not be posted."
               echo "Moved from main to staging."
               exit 0
             fi
