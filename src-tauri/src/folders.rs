@@ -771,6 +771,9 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
     if ends_in_separator(&path) {
         return Err(format!("not an SI project's Trash: {path}"));
     }
+    // (no save lists the project's files, and nothing is moved, from the checks until it is out of the way: a save
+    // would find another file missing each time it tried again, and give up)
+    let held = crate::si_file::hold_files();
     // (a trash item that is not there: nothing to delete, as before the folders were checked)
     if p.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && is_si_trash_by(&p, |_| true) {
         return Ok(());
@@ -778,19 +781,50 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
     if !is_si_trash(&p) {
         return Err(format!("not an SI project's Trash: {path}"));
     }
-    // (no save lists the project's files until they are all gone: one would find another file missing
-    // each time it tried again, and give up)
-    let _held = crate::si_file::hold_files();
+    let project = p.ancestors().skip(1).find(|d| d.join("project.json").is_file());
+    // (what is in the undo holding folder already is never saved: nothing waits for it to go)
+    if project.is_some_and(|d| p.starts_with(d.join(UNDO_HOLDING))) {
+        drop(held);
+    } else if let Some(aside) = project.and_then(|d| set_aside(d, &p)) {
+        if let Some(d) = project {
+            crate::si_file::remove_kept_hidden(d, &p);
+        }
+        // (deleting a large one takes a while: other moves and saves go on meanwhile. What can't be deleted
+        // now goes when the project closes, or opens again, with the rest of the holding folder)
+        drop(held);
+        let _ = std::fs::remove_dir_all(&aside);
+        return Ok(());
+    }
     match std::fs::remove_dir_all(&p) {
         Ok(()) => {
-            if let Some(project) = p.ancestors().skip(1).find(|d| d.join("project.json").is_file()) {
-                crate::si_file::remove_kept_hidden(project, &p);
+            if let Some(d) = project {
+                crate::si_file::remove_kept_hidden(d, &p);
             }
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Could not delete {path}: {e}")),
     }
+}
+
+/// Chemweave's undo holding folder in a project (src/si/folder.ts UNDO_HOLDING): never saved, and emptied when the project closes.
+const UNDO_HOLDING: &str = "build/chemweave-undo";
+
+/// Move the project's trash folder, or an entry of it, into the undo holding folder; where it is then, or None when
+/// it was left where it is (it is no folder, the holding folder is a link to somewhere else, a file in it is in use).
+fn set_aside(project: &Path, p: &Path) -> Option<PathBuf> {
+    let holding = project.join(UNDO_HOLDING);
+    let build = holding.parent()?;
+    if !p.symlink_metadata().is_ok_and(|m| m.is_dir()) || (build.symlink_metadata().is_ok() && !in_place(build)) {
+        return None;
+    }
+    std::fs::create_dir_all(&holding).ok()?;
+    if !in_place(&holding) {
+        return None;
+    }
+    let aside = holding.join(format!("trash-{}", crate::si_file::fresh_id()));
+    std::fs::rename(p, &aside).ok()?;
+    Some(aside)
 }
 
 #[cfg(test)]
@@ -1159,6 +1193,7 @@ mod tests {
         assert!(!entry.exists() && root.join("trash").exists());
         si_remove_trash(root.join("trash").to_string_lossy().into_owned()).unwrap();
         assert!(!root.join("trash").exists() && root.join("sections").exists());
+        assert_eq!(std::fs::read_dir(root.join("build").join("chemweave-undo")).unwrap().count(), 0);
         let held = root.join("build").join("chemweave-undo").join("u1");
         std::fs::create_dir_all(&held).unwrap();
         assert!(si_remove_trash(root.join("build").to_string_lossy().into_owned()).is_err());

@@ -19,7 +19,7 @@ import type { Rect } from '../geom';
 import { atomsBox } from '../editor/arrange';
 import { freshGroups } from '../editor/groups';
 import { remapRefs } from '../io/remap-refs';
-import { scaleCaption, scaleShape } from '../deck/scale-drawing';
+import { scaleCaption, scaleShape, scaleTable } from '../deck/scale-drawing';
 import { paintedBox, unionRect } from '../objects';
 import { flagPin } from '../chem/chiral-flag';
 import { mapPin } from '../chem/pins';
@@ -165,8 +165,9 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
   const scaledFlag = (sh: Shape, f: number, ids: readonly number[]): Partial<Shape> => {
     const home = sh.pin?.on === 'atom' && doc.atoms.has(sh.pin.ref[0]) ? sh.pin.ref[0] : undefined;
     const own = [...(home === undefined ? ids : doc.fragmentOf(home))].map((id) => doc.atoms.get(id)!);
-    const c = { x: ((sh.x1 + sh.x2) / 2) * f, y: ((sh.y1 + sh.y2) / 2) * f };
-    const far = (a: { x: number; y: number }): number => Math.hypot(a.x - c.x, a.y - c.y);
+    // (how far an atom is from the flag's box, not its middle: a flag is wide)
+    const off = (v: number, a: number, b: number): number => Math.max(0, Math.min(a, b) * f - v, v - Math.max(a, b) * f);
+    const far = (a: { x: number; y: number }): number => Math.hypot(off(a.x, sh.x1, sh.x2), off(a.y, sh.y1, sh.y2));
     const box = flagBox(sh, f, own, own.length ? own.reduce((a, b) => (far(b) < far(a) ? b : a)) : undefined);
     return { ...box, ...(home === undefined ? {} : { pin: flagPin(doc, box, home) }) };
   };
@@ -234,7 +235,7 @@ export function drawScheme(starting: DrawBox[], steps: DrawStep[], lay: SchemeLa
         const at = (p: { x: number; y: number }) => ({ x: p.x * f, y: p.y * f });
         const line = lineOf(rest as Shape);
         shapes.push(doc.addShape(f === 1 ? rest : {
-          ...rest, ...scaleShape(rest as Shape, f, doc.style.captionSize), x1: sh.x1 * f, y1: sh.y1 * f, x2: sh.x2 * f, y2: sh.y2 * f,
+          ...rest, ...scaleShape(rest as Shape, f, doc.style.captionSize), ...(rest.table ? { table: scaleTable(rest.table, f, doc.style.captionSize) } : {}), x1: sh.x1 * f, y1: sh.y1 * f, x2: sh.x2 * f, y2: sh.y2 * f,
           ...(rest.pin ? { pin: mapPin(rest.pin, at) } : {}), ...(rest.poly ? { poly: rest.poly.map(at) } : {}),
           ...(rest.repeat ? { repeatLook: { ...rest.repeatLook, size: repeatSize(rest as Shape) * f } } : {}),
           ...(isFlag(rest as Shape) ? scaledFlag(rest as Shape, f, atoms) : {}),

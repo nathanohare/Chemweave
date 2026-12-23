@@ -175,9 +175,9 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     if (text === null) continue;
     let root: Element | null = null;
     try { root = pkg.xml(path)?.documentElement ?? null; } catch { damaged(); }
-    if (root && declaresEntities(text)) { damaged(); continue; }
     // (ink's parts hang by the same relationship as custom XML: kept with it, a line of ink erased here would stay in the file)
     if (!root || root.namespaceURI === NS.inkml || opts.ours?.(root)) continue;
+    if (declaresEntities(text)) { damaged(); continue; }
     const propsPath = pkg.relOfType(path, KEPT_REL.customXmlProps);
     const whole = !propsPath || pkg.bytes(propsPath) === null || readableXml(pkg, propsPath);
     if (!whole) damaged();
@@ -201,17 +201,18 @@ export function readKeptParts(pkg: PackageReader, opts: KeptReadOptions): KeptPa
     }
   }
   if (trees.length) out.trees = trees;
-  if (hurt) opts.damaged?.(DAMAGED_KEPT);
   const docProps = readDocProps(pkg);
   if (docProps) out.docProps = docProps;
   if (opts.theme) {
     // (a theme with pictures of its own, which would need their parts too, is made afresh)
     const path = pkg.relOfType(opts.main, REL.theme);
     let ok = false;
-    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { ok = false; }
+    try { ok = !!path && !!pkg.xml(path) && !pkg.rels(path).size; } catch { damaged(); }
     const text = ok && path ? pkg.text(path) : null;
-    if (text) out.theme = { xml: text };
+    if (text && declaresEntities(text)) damaged();
+    else if (text) out.theme = { xml: text };
   }
+  if (hurt) opts.damaged?.(DAMAGED_KEPT);
   return Object.keys(out).length ? out : undefined;
 }
 

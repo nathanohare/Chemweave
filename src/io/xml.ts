@@ -100,7 +100,7 @@ export function withoutDoctype(text: string, subsets?: string[]): string {
 export function declaresEntities(text: string): boolean {
   const subsets: string[] = [];
   try { withoutDoctype(text, subsets); } catch { return true; }
-  return subsets.some((x) => x.includes('<!ENTITY'));
+  return subsets.some((x) => /<!entity/i.test(x));
 }
 
 // (one of the reader's own refusals: a file that declares entities is refused, never read in part)

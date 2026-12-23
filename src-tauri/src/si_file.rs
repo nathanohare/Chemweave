@@ -93,7 +93,7 @@ fn has_device_name(rel: &Path) -> bool {
 }
 
 /// A name for a new working folder: when, and which run of the app, so two never meet.
-fn fresh_id() -> String {
+pub(crate) fn fresh_id() -> String {
     let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     format!("{}-{}-{}", t.as_secs(), t.subsec_nanos(), std::process::id())
 }
@@ -768,6 +768,9 @@ const KEPT_HIDDEN: &str = ".~hidden-kept";
 /// The file in a working folder that says its project is still being unpacked (`unpack_working`).
 const UNPACKING: &str = ".~unpacking";
 
+/// The file in a working folder that says it is being deleted (`remove_working`).
+const DELETING: &str = ".~deleting";
+
 /// Every hidden file, for `files_of`: what `unpack` reads to list them.
 static ALL_HIDDEN: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| std::collections::HashSet::from(["*".to_string()]));
 
@@ -820,9 +823,9 @@ fn project_in(into: &Path) -> Option<PathBuf> {
 
 /// The project's folder in a working folder (si-working/<id>/): the folder a project file was
 /// unpacked into is the one folder in it, and the project is there or one folder further in, as
-/// `unpack` finds it. None when there is none, or its files are not all there (an unpack cut short).
+/// `unpack` finds it. None when there is none, or its files are not all there (an unpack or a delete cut short).
 fn project_of_working(working: &Path) -> Option<PathBuf> {
-    if working.join(UNPACKING).exists() {
+    if working.join(UNPACKING).exists() || working.join(DELETING).exists() {
         return None;
     }
     std::fs::read_dir(working).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).find_map(|p| project_in(&p))
@@ -1283,8 +1286,8 @@ fn unpack_working(file: &Path, working: &Path, into: &Path, rename_devices: bool
     Ok(got)
 }
 
-/// Delete a working folder, its mark (UNPACKING) last: a delete cut short, or stopped by a file another
-/// program has open, then leaves nothing that recovery takes for a project, as one with files missing would be.
+/// Delete a working folder, marked first (DELETING): a delete cut short, or stopped by a file another
+/// program has open, then leaves no project with files missing to be offered back, and is finished at the next start.
 fn remove_working(dir: &Path) -> std::io::Result<()> {
     remove_working_by(dir, |x| std::fs::remove_dir_all(x))
 }
@@ -1294,7 +1297,8 @@ fn remove_working_by(dir: &Path, remove: impl Fn(&Path) -> std::io::Result<()>) 
     // (a link in its place is taken away itself, never what it leads to)
     if dir.symlink_metadata()?.is_dir() {
         // (a mark that can't be written, on a full disk say, doesn't stop the delete)
-        let _ = std::fs::write(dir.join(UNPACKING), b"");
+        let _ = std::fs::write(dir.join(DELETING), b"");
+        // (the project's folder first, so the mark goes after it)
         for e in std::fs::read_dir(dir)? {
             let e = e?;
             if e.file_type()?.is_dir() {
@@ -1469,7 +1473,8 @@ fn made_by_me(name: &str) -> bool {
 
 /// The working folders there are (for recovery): each folder's path, when it last changed (ms
 /// since 1970), whether this run of the app made it (never offered back: it may be opening
-/// now), and the project folder in it (the one with a project.json; "" when there is none).
+/// now), the project folder in it (the one with a project.json; "" when there is none), and
+/// whether its delete was cut short.
 #[tauri::command(async)]
 pub fn si_list_working(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let mut out = Vec::new();
@@ -1482,7 +1487,8 @@ pub fn si_list_working(app: tauri::AppHandle) -> Result<serde_json::Value, Strin
             let modified = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
             let project = project_of_working(&e.path()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             let mine = made_by_me(&e.file_name().to_string_lossy());
-            out.push(serde_json::json!({ "working": e.path().to_string_lossy(), "modified": modified, "mine": mine, "root": project }));
+            let deleting = e.path().join(DELETING).exists();
+            out.push(serde_json::json!({ "working": e.path().to_string_lossy(), "modified": modified, "mine": mine, "root": project, "deleting": deleting }));
         }
     }
     Ok(serde_json::Value::Array(out))
@@ -1651,6 +1657,22 @@ mod tests {
         }
         assert_eq!(tries.get(), 2);
         assert_eq!(names_in(&file), vec!["project.json", "trash/s-1/.keep/note", "trash/s-1/text.md"]);
+        // and when the Trash is emptied meanwhile, which leaves nothing of it in the project's folder
+        let (root, times) = (p.clone(), std::rc::Rc::new(std::cell::Cell::new(0)));
+        let count = times.clone();
+        {
+            let _on = OnListed::run(move || {
+                count.set(count.get() + 1);
+                if count.get() == 1 {
+                    crate::folders::si_remove_trash(root.join("trash").to_string_lossy().into_owned()).unwrap();
+                }
+            });
+            pack_working(&p, &file, &[]).unwrap();
+        }
+        assert_eq!(times.get(), 2);
+        assert_eq!(names_in(&file), vec!["project.json"]);
+        assert!(!p.join("trash").exists());
+        assert_eq!(std::fs::read_dir(p.join("build/chemweave-undo")).unwrap().count(), 0);
         // files that keep going: given up after a few tries, the file left as it was and nothing left beside it
         let was = std::fs::read(&file).unwrap();
         for i in 0..20 {
@@ -1767,7 +1789,7 @@ mod tests {
         std::fs::create_dir_all(away.join("SI")).unwrap();
         std::os::unix::fs::symlink(&away, &w).unwrap();
         remove_working(&w).unwrap();
-        assert!(w.symlink_metadata().is_err() && away.join("SI").is_dir() && !away.join(UNPACKING).exists());
+        assert!(w.symlink_metadata().is_err() && away.join("SI").is_dir() && !away.join(DELETING).exists());
         std::fs::remove_dir_all(&base).unwrap();
     }
 

@@ -17200,7 +17200,7 @@ const restartHooks: RestartHooks = {
     // and only one of the app's own, in its working folder: the list is only trusted so far)
     const files = si.working ? await siFiles() : null;
     const ours = files ? await files.leftOver().catch(() => []) : [];
-    const working = si.working && ours.some((l) => samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
+    const working = si.working && ours.some((l) => !l.deleting && samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
     const src = working && files ? await files.source(working.working) : null;
     const withRenamed = working && src?.renamed?.length ? { ...working, renamed: src.renamed } : working;
     // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
