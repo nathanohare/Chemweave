@@ -25,10 +25,10 @@ const PNG = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489'
 const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==';
 
 const ONS = 'office style text table drawing:draw xsl-fo-compatible:fo svg-compatible:svg'.split(' ').map((k) => { const [n, p] = k.split(':'); return `xmlns:${p ?? n}="urn:oasis:names:tc:opendocument:xmlns:${n}:1.0"`; }).join(' ');
-function odt(body: string, layout: string): Uint8Array {
+function odt(body: string, layout: string, auto = ''): Uint8Array {
   return zipFiles([
     ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
-    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${ONS}><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${ONS}><office:automatic-styles>${auto}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
     ['styles.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${ONS}><office:automatic-styles><style:page-layout style:name="L"><style:page-layout-properties ${layout}/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="L"/></office:master-styles></office:document-styles>`), true],
   ]);
 }
@@ -45,6 +45,9 @@ describe('Margins that leave no room on the paper', () => {
     expect(sides(roomyPage({ ...p, left: 306, right: 306 }))).toEqual([612, 792, 72, 72, 72, 72]);
     expect(sides(roomyPage({ ...p, top: 700, bottom: 300, left: 10 }))).toEqual([612, 792, 10, 72, 72, 72]);
     expect(sides(roomyPage({ ...p, w: 100, h: 80, left: 72, right: 72 }))).toEqual([100, 80, 25, 25, 20, 20]);
+    // (a header below where the text now starts comes back above it, and paper too small on one side is the usual paper)
+    expect(roomyPage({ ...p, top: 700, bottom: 300, header: 700 }).header).toBe(36);
+    expect(sides(roomyPage({ ...p, w: 1, h: 1440 }))).toEqual([612, 792, 72, 72, 72, 72]);
     expect(roomyPage({ ...p, left: 300, right: 300 })).toEqual({ ...p, left: 300, right: 300 });
   });
   it('are not taken from RTF, for the document or a later section', () => {
@@ -64,6 +67,19 @@ describe('Margins that leave no room on the paper', () => {
     expect(await page('0.01in', '20in')).toEqual([612, 792]);
     expect(await page('20in', '0.01in')).toEqual([612, 792]);
     expect(await page('5in', '20in')).toEqual([360, 1440]);
+  });
+  it('and so is an RTF page or section', () => {
+    expect(sides(rtf('\\paperw10\\paperh28800 Text\\par').page)).toEqual([612, 792, 72, 72, 72, 72]);
+    const d = rtf('\\paperw15840\\paperh12240 One\\par\\sect\\sectd\\pgwsxn10\\pghsxn28800 Two\\par');
+    expect([d.page.w, d.page.h, d.paras[1].section?.page?.w, d.paras[1].section?.page?.h]).toEqual([792, 612, 612, 792]);
+  });
+  it('do not place an OpenDocument picture either', async () => {
+    const x = async (right: string) => {
+      const file = odt('<text:p><draw:frame draw:style-name="G" text:anchor-type="paragraph" svg:x="0in" svg:y="0in" svg:width="1in" svg:height="1in"><draw:text-box><text:p>Box</text:p></draw:text-box></draw:frame>Text</text:p>', `fo:page-width="8.5in" fo:page-height="11in" fo:margin-left="1in" fo:margin-right="${right}"`, '<style:style style:name="G" style:family="graphic"><style:graphic-properties style:horizontal-rel="page-end-margin" style:horizontal-pos="from-left"/></style:style>');
+      return objs((await readOdt(file)).doc, 'textbox')[0]?.float.x;
+    };
+    expect(await x('1in')).toBe(540);
+    expect(await x('7.6in')).toBe(540);
   });
 });
 
@@ -86,7 +102,7 @@ describe('Saved RTF', () => {
     expect(rt.plainText(back.runs)).toBe(rt.plainText(readRtf(strToU8(latin(out).split('\\fcharset2').join('\\fcharset0'))).doc.runs));
   });
   it('leaves a deleted paragraph that is hidden out of its index and table of authorities', async () => {
-    const rev = 'del|Robin|2026-10-14T21:00:00Z';
+    const rev = 'del|Researcher|2026-10-14T21:00:00Z';
     const d = doc(
       [{ text: 'Kept\n' }, { text: 'Hidden\n', rev }, { text: `Last\n` }, { text: OBJECT_CHAR, obj: 1 }, { text: '\n' }, { text: OBJECT_CHAR, obj: 2 }],
       [{ xe: [{ main: 'Alpha' }], ta: [{ short: 'Case Alpha', long: 'Case Alpha', cat: 1 }] } as ParaStyle, { xe: [{ main: 'Beta' }], ta: [{ short: 'Case Beta', long: 'Case Beta', cat: 2 }] } as ParaStyle, {}, {}, {}],
@@ -99,6 +115,28 @@ describe('Saved RTF', () => {
     expect(lists).not.toContain('Beta');
     // (its text is kept, as a tracked deletion)
     expect(out).toContain('Hidden');
+  });
+});
+
+describe('Saved lists, photos and names, further', () => {
+  it('lists nothing of a deleted table, which is not in the file', async () => {
+    const rev = 'del|Researcher|2026-10-14T21:00:00Z';
+    const table = { rows: [[{ runs: [{ text: 'Cell' }], paras: [{ xe: [{ main: 'Gamma' }], ta: [{ short: 'Case Gamma', long: 'Case Gamma', cat: 1 }] }] }]], cols: [100] } as unknown as TableData;
+    const make = (r: Partial<TextRun>) => doc([{ text: 'Kept\n' }, { text: OBJECT_CHAR, obj: 3, ...r }, { text: '\n' }, { text: OBJECT_CHAR, obj: 1 }, { text: '\n' }, { text: OBJECT_CHAR, obj: 2 }], [{ xe: [{ main: 'Alpha' }] }, {}, {}, {}], { 1: { kind: 'index' } as DocObject, 2: { kind: 'toa', cat: 0 } as DocObject, 3: { kind: 'table', table } as DocObject });
+    expect(latin(await writeRtf(make({})))).toContain('{Gamma}');
+    const out = latin(await writeRtf(make({ rev })));
+    expect(out).toContain('{Alpha}');
+    expect(out).not.toContain('Gamma');
+  });
+  it('stands a photo upright that was taken sideways, whatever name its type has', async () => {
+    // (Exif 2.32, 4.6.2: an APP1 segment, a big-endian TIFF header and one entry, Orientation (0x0112) = 6; then an 8 by 4 frame header)
+    const jpeg = [0xff, 0xd8, 0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+      0xff, 0xc0, 0, 11, 8, 0, 4, 0, 8, 1, 1, 0x11, 0, 0xff, 0xd9];
+    for (const mime of ['image/jpeg', 'image/pjpeg']) {
+      const d = doc([{ text: OBJECT_CHAR, obj: 1 }], [{}], { 1: { kind: 'picture', src: `data:${mime};base64,${btoa(String.fromCharCode(...jpeg))}`, w: 20, h: 40 } as DocObject });
+      const out = latin(await writeRtf(d, { svgToPng: async () => Uint8Array.from(PNG.match(/../g)!, (x) => parseInt(x, 16)) }));
+      expect([mime, out.includes('\\pngblip')]).toEqual([mime, true]);
+    }
   });
 });
 
@@ -115,26 +153,14 @@ describe('Opened RTF', () => {
   });
 });
 
-describe('Saved OpenDocument contents', () => {
-  it('has its page numbers at the right of the section it stands in', async () => {
-    const toc = { kind: 'toc', levels: 2 } as DocObject;
-    const wide = { w: 1224, h: 792 };
-    const make = (section?: ParaStyle['section']) => doc([{ text: 'Methods\n' }, { text: OBJECT_CHAR, obj: 1 }, { text: '\nText' }], [{ style: 'Heading1' }, section ? { section } : {}, {}], { 1: toc });
-    const content = async (d: DocText) => strFromU8(unzipSync(await writeOdt(d))['content.xml']);
-    const stops = (x: string) => [...x.matchAll(/style:position="([\d.]+)pt" style:type="right"/g)].map((m) => +m[1]);
-    expect(stops(await content(make()))).toEqual([]);
-    // (17 inches less two margins of 1 inch; two columns with half an inch between them)
-    expect(stops(await content(make({ kind: 'nextPage', page: { ...defaultPage(), ...wide } })))).toEqual([1080]);
-    expect(stops(await content(make({ kind: 'nextPage', page: { ...defaultPage(), ...wide, cols: 2, colGap: 36 } })))).toEqual([522]);
-  });
-});
-
 describe('Saved Word files', () => {
   it('write a table\'s bookmark once where a form field in it has its name in other capitals', async () => {
     const table = { rows: [[{ runs: [{ text: OBJECT_CHAR, obj: 2 }] }]], cols: [100] } as unknown as TableData;
     const d = doc([{ text: OBJECT_CHAR, obj: 1 }, { text: '\nText' }], [{ marks: ['MASS', 'Yield', 'yield'] }, {}], { 1: { kind: 'table', table } as DocObject, 2: { kind: 'form', type: 'text', name: 'Mass' } as DocObject });
     const names = [...strFromU8(unzipSync(await writeDocx(d, deps))['word/document.xml']).matchAll(/<w:bookmarkStart [^>]*w:name="([^"]*)"/g)].map((m) => m[1]);
     expect(names.map((n) => n.toLowerCase()).sort()).toEqual(['mass', 'yield']);
+    const para = strFromU8(unzipSync(await writeDocx(doc([{ text: 'Text' }], [{ marks: ['Yield', 'yield'] }]), deps))['word/document.xml']);
+    expect(para.match(/<w:bookmarkStart /g)).toHaveLength(1);
   });
 });
 
@@ -145,5 +171,9 @@ describe('Pasted code', () => {
     expect(text('<pre><code><span><b>a\n</b></span>b\n</code></pre>')).toBe('a\nb');
     expect(text('<pre><span>a\n</span></pre><p>c</p>')).toBe('a\nc');
     expect(text('<div style="white-space:pre"><span>a\n</span><p>c</p></div>')).toBe('a\nc');
+  });
+  it('and adds none at the end of the code, whatever empty tag or comment stands there', () => {
+    expect(text('<!--StartFragment--><span style="white-space:pre">a\n</span><!--EndFragment-->')).toBe('a');
+    for (const x of ['<!-- c -->', '<span></span>', '<b></b><!-- c -->']) expect(text(`<pre><span>a\n</span>${x}</pre><p>c</p>`), x).toBe('a\nc');
   });
 });

@@ -608,10 +608,15 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
 
   /** Does the block this node is in end right after it, or another block start there? */
   const blockEnds = (n: Node): boolean => {
-    let at: Node | null = n;
-    while (at && !at.nextSibling && at.parentNode?.nodeType === 1 && !BLOCKS.has(at.parentNode.nodeName.toUpperCase()) && !/^(TD|TH|BODY)$/i.test(at.parentNode.nodeName)) at = at.parentNode;
-    const next = at?.nextSibling;
-    return !next || (next.nodeType === 1 && BLOCKS.has(next.nodeName.toUpperCase()));
+    const block = (x: Node | null) => x?.nodeType === 1 && (BLOCKS.has(x.nodeName.toUpperCase()) || /^(TD|TH|BODY)$/i.test(x.nodeName));
+    for (let at: Node | null = n; at; at = at.parentNode) {
+      if (at !== n && block(at)) return true;
+      let s = at.nextSibling;
+      // (past a comment, as the clipboard's EndFragment, and an empty tag)
+      while (s && (s.nodeType === 8 || (!s.firstChild && /^(SPAN|CODE|FONT|A|B|I|U|EM|STRONG)$/i.test(s.nodeName)))) s = s.nextSibling;
+      if (s) return block(s);
+    }
+    return true;
   };
 
   /** Is a block (a paragraph, a list) the next thing with something in it after this node, or does the block it is in end there? */
@@ -678,7 +683,7 @@ export function htmlToRich(html: string, opts: { keepFonts?: boolean } = {}): Cl
           const beside = block(ch.previousSibling) || block(ch.nextSibling);
           if (beside && !raw.trim() && raw.includes('\n')) continue;
           // (the end of the text's own tag is not: <pre><span>a\n</span><span>b</span></pre>, as colored code is)
-          if (blockEnds(ch)) raw = raw.replace(/\n$/, '');
+          if (raw.endsWith('\n') && blockEnds(ch)) raw = raw.replace(/\n$/, '');
           if (block(ch.previousSibling)) raw = raw.replace(/^\n/, '');
           if (c.font && rt.isSymbolFont(c.font)) raw = rt.fromSymbolFont(raw);
           raw.split('\n').forEach((line, i) => { if (i > 0) lineBreak(); addText(line, c); });
