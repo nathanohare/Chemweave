@@ -915,10 +915,10 @@ export function stereoText(d: string): string {
 /** The size a stereo label with none of its own is drawn at, for an atom label of `labelSize`. */
 export const stereoSize = (labelSize: number): number => (stereoLook.size / 100) * labelSize;
 
-/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (written to the hundredth). */
+/** An atom's or bond's label that has a place and size of its own: one Chemweave placed (`auto`) has them only while Settings gives the size it was saved at (to 1%: a file has it, and a scaled bond's line width, to the hundredth). A typed one stays as it is. */
 export function ownStereoLabel(x: Pick<Atom | Bond, 'stereoLabel' | 's'>, labelSize: number): StereoLabel | undefined {
   const l = x.stereoLabel;
-  return l?.auto && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > 0.02 ? undefined : l;
+  return l?.auto && !l.manual && Math.abs(l.size - stereoSize(labelSize) * (x.s ?? 1)) > Math.max(0.02, l.size * 0.01) ? undefined : l;
 }
 
 /** The descriptor a label's text gives and nothing more, (R) or R; null for a text that says more, (R*) or rel-(S). */
@@ -1498,7 +1498,7 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
       return;
     }
     const p = atomStereoPlace(doc, a, t, measure);
-    doc.updateAtom(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - a.x, dy: p.y - a.y, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(a.stereoLabel) } });
+    doc.updateAtom(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - a.x, dy: p.y - a.y, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(a.stereoLabel), ...placedFor(a.stereoLabel) } });
   } else {
     const b = doc.bonds.get(id);
     if (!b) return;
@@ -1510,7 +1510,7 @@ export function setStereoText(doc: Doc, kind: 'a' | 'b', id: number, text: strin
     }
     const p = bondStereoPlace(doc, b, t, measure);
     const m = doc.atoms.get(b.a1)!, n = doc.atoms.get(b.a2)!;
-    doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel) } });
+    doc.updateBond(id, { showStereo: true, stereoLabel: { text: t, dx: p.x - (m.x + n.x) / 2, dy: p.y - (m.y + n.y) / 2, size: p.size, italic: p.italic || undefined, manual: true, ...typedOverOf(b.stereoLabel), ...placedFor(b.stereoLabel) } });
   }
 }
 
@@ -1554,6 +1554,9 @@ function typedOverOf(l: StereoLabel | undefined): Pick<StereoLabel, 'typedOver'>
   if (l?.manual) return l.typedOver ? { typedOver: l.typedOver } : {};
   return l?.text ? { typedOver: { text: l.text, ...(l.fromFile ? { fromFile: true } : {}) } } : {};
 }
+
+/** Whether a label typed over this one has a place and size Chemweave gave it (`auto`): when the typing is taken away it follows Settings again. */
+const placedFor = (l: StereoLabel | undefined): Pick<StereoLabel, 'auto'> => (!l || l.auto ? { auto: true } : {});
 
 /** A typed label with its typing taken away: the text it was typed over, or none (review F057). */
 function untyped(l: StereoLabel): StereoLabel {

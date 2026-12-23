@@ -3,7 +3,7 @@
 // Stereo labels Chemweave placed, saved and opened again (coordinators #2081): they follow Settings, as before they were saved.
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { atomStereoPlace, atomStereoText, setStereoSize } from '../src/chem/stereo';
+import { atomStereoPlace, atomStereoText, ownStereoLabel, setStereoSize, setStereoText } from '../src/chem/stereo';
 import { stereoLook } from '../src/chem/stereo-look';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -50,6 +50,34 @@ describe('a stereo label Chemweave placed, saved and opened again', () => {
   it('is written the same again while nothing changed', () => {
     const file = writeCdxml(drawn());
     expect(writeCdxml(reopened(file))).toBe(file);
+  });
+  it('follows Settings again when a text typed over it is cleared, saved in between or not', () => {
+    for (const start of [drawn(), reopened(writeCdxml(drawn()))]) for (const saved of [false, true]) {
+      stereoLook.size = 75;
+      let doc = start;
+      doc.edit('Type', () => setStereoText(doc, 'a', labeled(doc).id, '(R*)', arialWidth));
+      if (saved) doc = reopened(writeCdxml(doc));
+      stereoLook.size = 120;
+      expect(shown(doc)).toMatchObject({ text: '(R*)', size: 7.5 });
+      doc.edit('Clear', () => setStereoText(doc, 'a', labeled(doc).id, '', arialWidth));
+      const like = drawn();
+      near(shown(doc), shown(like));
+      near(shown(reopened(writeCdxml(doc))), shown(like));
+    }
+  });
+  it('stays where another program put it', () => {
+    const file = writeCdxml(drawn()), was = shown(reopened(file));
+    const moved = file.replace(/(<objecttag[^>]*Name="stereo"[^>]*>\s*<t[^>]* p=")([\d.]+)/, (_, head: string, x: string) => `${head}${(Number(x) + 20).toFixed(2)}`);
+    expect(moved).not.toBe(file);
+    const doc = reopened(moved);
+    stereoLook.size = 120;
+    expect(shown(doc).size).toBe(was.size);
+    expect(shown(doc).dx).toBeCloseTo(was.dx + 20, 1);
+  });
+  it('keeps its place on a scaled bond, whose line width the file has to the hundredth', () => {
+    // (4.72 points as placed, 4.75 as the scale read back gives it)
+    expect(ownStereoLabel({ s: 0.6333, stereoLabel: { text: '(E)', dx: 1, dy: 2, size: 4.72, auto: true } }, 10)).toBeDefined();
+    expect(ownStereoLabel({ s: 0.6333, stereoLabel: { text: '(E)', dx: 1, dy: 2, size: 4.5, auto: true } }, 10)).toBeUndefined();
   });
   it('keeps a size given by hand', () => {
     const doc = reopened(writeCdxml(drawn()));

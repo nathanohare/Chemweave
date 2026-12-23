@@ -248,21 +248,24 @@ export function fragMoreIn(v: Record<string, unknown>, f: Element, atomOf: (n: E
   }
 }
 
-/** A stereo label's text and size as an element has them. */
-export interface StereoSeen { text: string; size: number }
+/** A stereo label's text, size and place (as StereoLabel's dx and dy) as an element has them. */
+export interface StereoSeen { text: string; size: number; dx: number; dy: number }
 
-/** What a stereo label's tag says: that it was typed by hand, or that Chemweave placed it (`auto`, the size it was given). */
+/** What a stereo label's tag says: that it was typed by hand, that Chemweave placed it (`auto`, the size and place it was given), or both. */
 function stereoOut(v: Record<string, unknown>, l: StereoLabel | undefined, seen: StereoSeen): void {
-  if (l?.manual) v.stereo = { manual: true, ...(l.fromFile ? { fromFile: true } : {}), ...typedOverOut(l), seen: seen.text };
-  else if (!l || l.auto) v.stereo = { auto: seen.size, seen: seen.text };
+  const auto = (!l || l.auto) && [seen.size, seen.dx, seen.dy].every(num) ? { auto: [seen.size, seen.dx, seen.dy].map((n) => Math.round(n * 100) / 100) } : {};
+  if (l?.manual) v.stereo = { manual: true, ...auto, ...(l.fromFile ? { fromFile: true } : {}), ...typedOverOut(l), seen: seen.text };
+  else if (auto.auto) v.stereo = { ...auto, seen: seen.text };
 }
 
-/** A stereo label typed by hand stays typed by hand while ChemDraw shows the text it was given; one Chemweave placed stays so while its text and size are the ones it was given. */
+/** A stereo label typed by hand stays typed by hand while ChemDraw shows the text it was given; one Chemweave placed stays so while its text, size and place are the ones it was given. */
 function stereoIn(o: Atom | Bond, s: unknown): void {
   const st = s as { manual?: unknown; auto?: unknown; fromFile?: unknown; seen?: unknown; typedOver?: unknown } | undefined;
-  if (st && num(st.auto) && o.stereoLabel?.text === st.seen && Math.abs(o.stereoLabel!.size - st.auto) < 0.01) { o.stereoLabel!.auto = true; return; }
-  if (!st || st.manual !== true || !o.stereoLabel || o.stereoLabel.text !== st.seen) return;
-  const { fromFile: _f, typedOver: _t, ...rest } = o.stereoLabel;
+  const l = o.stereoLabel;
+  if (!st || !l || l.text !== st.seen) return;
+  if (Array.isArray(st.auto) && [l.size, l.dx, l.dy].every((n, i) => Math.abs(n - Number((st.auto as unknown[])[i])) < 0.03)) l.auto = true;
+  if (st.manual !== true) return;
+  const { fromFile: _f, typedOver: _t, ...rest } = l;
   // (the text it was typed over, which comes back when the typed text is cleared: review F057)
   const t = st.typedOver as { text?: unknown; fromFile?: unknown } | undefined;
   const typedOver = t && typeof t === 'object' && typeof t.text === 'string' ? { typedOver: { text: t.text, ...(t.fromFile === true ? { fromFile: true } : {}) } } : {};
