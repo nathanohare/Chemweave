@@ -1406,9 +1406,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
           if (!hasImplicitH(ga.z)) return;
         }
         // (and the C of a carbene written in a metal's label, Pd(IMes)Cl2, its pair given to the metal)
-        if (!abbreviation && !(ga.z === 6 && ga.hCount === 0 && !ga.charge && used[k] === 2)) return;
-        const missing = implicitHydrogens(ga.z, used[k], ga.charge + (k === qAt ? q : 0)) - ga.hCount;
-        if (missing > 0) fixed.set(k, { val: Math.round(used[k]) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
+        if (!abbreviation && !(ga.z === 6 && ga.hCount === 0 && !ga.charge && used[k] - coordAt[k] === 2)) return;
+        const v = used[k] - coordAt[k], missing = implicitHydrogens(ga.z, v, ga.charge + (k === qAt ? q : 0)) - ga.hCount;
+        if (missing > 0) fixed.set(k, { val: Math.round(v) + ga.hCount, rad: files ? 0 : missing === 1 ? 2 : missing === 2 ? 1 : 0 });
       });
     }
     // (the + of an ate complex's donor on the later atom of this label that its bond meets, N⁺ of CH2NH2 on AlCl3)

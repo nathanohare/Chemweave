@@ -206,7 +206,7 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
   // (a neutral complex in square brackets, [Pd(OAc)2]; not a phosphine whose letters spell platinum, [PtBu2Me])
-  else if (!startsAsGroup(label) && !/^\[PtBu/.test(label)) label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
+  else if (!startsAsGroup(label) && !/^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)\]$/.test(label)) label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
   const salt = saltLabel(label), counter = salt?.counter ?? [];
   if (salt) label = salt.ion;
