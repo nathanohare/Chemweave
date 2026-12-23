@@ -5,9 +5,9 @@
 
 import { Package, PackageReader, partKey, kids, rAttr, NS, REL, bareFormula } from './ooxml';
 import { applyColorMods, themeColorHex, themeSlotHex } from './dml-color';
-import { chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { cappedLabels, chartXml, readChartXml, levelBlock, exLevels, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
-import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type SharedChart, type SharedLook } from '../sheet/chart-box';
+import { ChartBox, boxBook, boxBookKey, chartRefs, boxData, boxFromCaches, MAX_BOX_PADDING, PX_PER_PT, sameBoxData, sizedBox, noteShared, sharedLook, type SharedChart, type SharedLook } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
 import { chartPrint, chartPrintXml, legacyChartPrint } from './native-print';
 
@@ -367,15 +367,14 @@ const copyLook = ({ chart: { id: _i, w: _w, h: _h, ...chart }, ...box }: ChartBo
  * the copy itself, null when it isn't one), made by `make` (null: the copy says another chart) once for all the places that
  * show the same part with the same copy, and shown in the file's theme as it is now (Office may have changed it). A part
  * has one such chart, as a place whose chart was changed here is saved with a part of its own: places with any other copy
- * are read from the part, and past MAX_COPIES_TRIED no more are compared with it. A place with no copy (`copy` null: past the
- * most written, pptx-write.ts CHART_COPIES) is shown as one that has the copy the part was found to be.
+ * are read from the part, and past MAX_COPIES_TRIED no more are compared with it.
  */
-export function ownChart(pkg: PackageReader, path: string, copy: string | null, kept: () => ChartBox | null, theme: Record<string, string> | null | undefined, clrMap: Record<string, string> | undefined, w: number, h: number, make: (kept: ChartBox) => ChartBox | null): ChartBox | null {
+export function ownChart(pkg: PackageReader, path: string, copy: string, kept: () => ChartBox | null, theme: Record<string, string> | null | undefined, clrMap: Record<string, string> | undefined, w: number, h: number, make: (kept: ChartBox) => ChartBox | null): ChartBox | null {
   const file = readOf(pkg), key = partKey(path);
   let of = file.own.get(key);
   if (!of) file.own.set(key, (of = { byCopy: new Map(), tried: [] }));
-  let was = copy === null ? of.tried.find((t) => t.got)?.got ?? null : of.byCopy.get(copy);
-  if (was === undefined && copy !== null) {
+  let was = of.byCopy.get(copy);
+  if (was === undefined) {
     was = null;
     const mine = kept();
     if (mine) {
@@ -389,7 +388,7 @@ export function ownChart(pkg: PackageReader, path: string, copy: string | null, 
     }
     of.byCopy.set(copy, was);
   }
-  return !was ? null : sizedBox(inTheme(file, was, theme, clrMap, (c) => rethemed(c, theme, clrMap)), w, h);
+  return was && sizedBox(inTheme(file, was, theme, clrMap, (c) => rethemed(c, theme, clrMap)), w, h);
 }
 
 /**
@@ -403,12 +402,15 @@ function sameWhole(pkg: PackageReader, path: string, kept: ChartBox): boolean {
   try { doc = pkg.xml(path); } catch { return false; }
   const got = doc && readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, 0, 0, 0);
   if (!doc || !got) return false;
-  const lists = boxData(kept).flatMap((s): number[] => [s.ys.length, s.xs.length, s.cats.length, s.sizes?.length ?? 0, s.plus?.length ?? 0, s.minus?.length ?? 0, ...(s.levels ?? []).map((l) => l.length), 1]);
+  // (its labels as they are saved: past a number of letters, empty)
+  const data = cappedLabels(boxData(kept));
+  const lists = data.flatMap((s): number[] => [s.ys.length, s.xs.length, s.cats.length, s.sizes?.length ?? 0, s.plus?.length ?? 0, s.minus?.length ?? 0, ...(s.levels ?? []).map((l) => l.length), 1]);
   const all = Math.max(CACHE_TOTAL, lists.reduce((n, x) => n + x, 0)), cut = { values: 0 };
   const caches = cachesOf(doc, cut, undefined, { points: lists.reduce((m, x) => Math.max(m, x), MAX_POINTS), all });
   if (cut.values) return false;
-  const whole = boxFromCaches(got.chart, caches, cut, all);
-  return !cut.values && sameBoxData(kept, whole, true);
+  // (and as many empty cells as the copy has, so that far apart numbers stay in their rows)
+  const whole = boxFromCaches(got.chart, caches, cut, { values: all, padding: kept.cells.reduce((n, r) => n + r.length + 1, MAX_BOX_PADDING) });
+  return !cut.values && sameBoxData(kept, whole, true, data);
 }
 
 /** Does a chart part (`got`, readChart) still hold the numbers of our own copy of it? */

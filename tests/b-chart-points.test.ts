@@ -45,7 +45,7 @@ const CHART = /\/charts\/chart\d+\.xml$/;
 const inDeck = (bytes: Uint8Array) => { const r = readPptx(bytes); return { charts: r.slides[0].contents.shapes.flatMap((s: Shape) => (s.chart ? [s.chart] : [])), cut: r.warnings.some((w) => LEFT_OUT.test(w)) }; };
 const inDocument = async (bytes: Uint8Array) => { const r = await readDocx(bytes); return { charts: Object.values(r.doc.objects).flatMap((o) => ('chart' in o && o.chart ? [o.chart as ChartBox] : [])), cut: r.warnings.some((w) => LEFT_OUT.test(w)) }; };
 /** The last point's number, changed as it would be in Office. */
-const lastChanged = (x: string): string => x.replace(new RegExp(`(<c:pt idx="${N - 1}"><c:v>)\\d+(</c:v></c:pt></c:numCache>)`), '$199$2');
+const lastChanged = (x: string): string => { const at = x.lastIndexOf('</c:numCache>'), v = x.lastIndexOf('<c:v>', at) + 5; return x.slice(0, v) + '99' + x.slice(x.indexOf('</c:v>', v)); };
 
 describe('a chart made here with more than 100,000 points in a series', () => {
   it('keeps them all in a PowerPoint file, saved and opened twice', async () => {
@@ -66,7 +66,7 @@ describe('a chart made here with more than 100,000 points in a series', () => {
   it('is the file\'s own once a number past them was changed there, and says what was left out', async () => {
     const file = await deckOf([long()]);
     const edited = changed(file, CHART, lastChanged);
-      expect(inDeck(edited)).toMatchObject({ cut: true });
+    expect(inDeck(edited)).toMatchObject({ cut: true });
     expect(boxData(inDeck(edited).charts[0])[0].ys).toHaveLength(100_000);
     expect((await inDocument(changed(await documentOf(long()), CHART, lastChanged))).cut).toBe(true);
   }, 120_000);
@@ -77,11 +77,10 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     expect(got.cut).toBe(true);
   });
 
-  it('keeps them in a place whose own copy was not written', async () => {
+  it.each([['the first', true], ['the last', false]])('keeps them in %s of two places, whose own copy was not written', async (_which, first) => {
     // (as in a deck with so many copies that no more are written: pptx-write.ts CHART_COPIES)
-    const [chart] = inDeck(await deckOf([long()])).charts, two = await deckOf([chart, { ...chart }]);
-    const bare = changed(two, /slides\/slide1\.xml$/, (x) => { const at = x.lastIndexOf('<p:custDataLst>'); return x.slice(0, at) + x.slice(x.indexOf('</p:custDataLst>', at) + 16); });
-    expect(bare).not.toEqual(two);
+    const frame = /<p:graphicFrame>.*<\/p:graphicFrame>/s, tags = /<p:custDataLst>.*?<\/p:custDataLst>/s;
+    const bare = changed(await deckOf([long()]), /slides\/slide1\.xml$/, (x) => x.replace(frame, (f) => (first ? f.replace(tags, '') + f : f + f.replace(tags, ''))));
     const got = inDeck(bare);
     expect(got.charts.map((c) => c.cells.length)).toEqual([N + 1, N + 1]);
   }, 120_000);
@@ -97,4 +96,22 @@ describe('a chart made here with more than 100,000 points in a series', () => {
     const [data] = chartData(book, book.sheet, book.sheet.charts[0]);
     expect([data.ys.length, data.ys[N - 1], data.cats[N - 1], warnings]).toEqual([N, (N - 1) % 7, `t${N}`, []]);
   }, 120_000);
+
+  it('keeps them in a scatter chart with text among its x values and a very long gap', async () => {
+    const cells = [['x', 'y'], ...Array.from({ length: N }, (_, i) => (there(i) ? [i % 500 ? String(i) : 'none', String(i % 7)] : ['', '']))];
+    while (cells.length < 1_048_575) cells.push([]);
+    cells.push(['5', '6']);
+    const made = newChartBox('scatter', 360, 216, cells), got = inDeck(await deckOf([made]));
+    expect(got.cut).toBe(false);
+    expect(got.charts[0].cells).toEqual(made.cells);
+  }, 120_000);
+});
+
+describe('a chart made here whose series was renamed in Office', () => {
+  it('has its new name', async () => {
+    const box = newChartBox('column'), name = boxData(box)[0].name, rename = (x: string) => x.replace(`<c:v>${name}</c:v>`, '<c:v>Renamed</c:v>');
+    expect(boxData(inDeck(changed(await deckOf([box]), CHART, rename)).charts[0])[0].name).toBe('Renamed');
+    expect(boxData((await inDocument(changed(await documentOf(box), CHART, rename))).charts[0])[0].name).toBe('Renamed');
+    expect(boxData(inDeck(await deckOf([box])).charts[0])[0].name).toBe(name);
+  });
 });

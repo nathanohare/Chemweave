@@ -2966,6 +2966,28 @@ class Reader {
   }
 
   /**
+   * Our own copy of a chart from another place in the slides that shows the same part, for a place that has none (past the most
+   * written, pptx-write.ts CHART_COPIES) of a chart with more data than is read of a file's.
+   */
+  private copyElsewhere(path: string): string | undefined {
+    const key = partKey(path);
+    if (!this.copiesFound.has(key)) {
+      let found: string | undefined;
+      for (const p of this.slidePaths) {
+        const rels = this.r.rels(p);
+        if (found !== undefined || ![...rels.values()].some((r) => partKey(r.target) === key)) continue;
+        for (const el of Array.from(this.part(p)?.doc.getElementsByTagNameNS(NS.p, 'graphicFrame') ?? [])) {
+          const ref = kid(el, 'graphic', 'graphicData', 'chart'), at = ref && rels.get(rAttr(ref, 'id') ?? '')?.target;
+          if (at && partKey(at) === key) found ??= this.tagsOf(p, kid(el, 'nvGraphicFramePr', 'nvPr'), key)[TAG.chart];
+        }
+      }
+      this.copiesFound.set(key, found);
+    }
+    return this.copiesFound.get(key);
+  }
+  private copiesFound = new Map<string, string | undefined>();
+
+  /**
    * A chart: PowerPoint's own (its numbers from what PowerPoint cached), or ours when it charts the
    * same numbers and (in files with its print) is still the same type, with the same look.
    */
@@ -2983,10 +3005,10 @@ class Reader {
     if (!got) { this.warnings.add('Some charts could not be read and were left out.'); return; }
     // (one with more points than are read of a chart is compared with our copy whole: sameAsPart)
     // (our copy is read once for all the places that show the same part with it, so they count as one)
-    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart];
-    const mine = tag || got.cut ? ownChart(this.r, path, tag || null, () => {
+    const tag = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'), partKey(path))[TAG.chart] ?? (got.cut ? this.copyElsewhere(path) : undefined);
+    const mine = tag ? ownChart(this.r, path, tag, () => {
       let kept: (ChartBox & { pr?: unknown }) | null;
-      try { kept = JSON.parse(tag!) as ChartBox; } catch { return null; }
+      try { kept = JSON.parse(tag) as ChartBox; } catch { return null; }
       if (!kept) return null;
       const { pr, ...box } = kept;
       // (checked as a pasted chart is: with anything in it that isn't sound, the chart is read as PowerPoint has it)
