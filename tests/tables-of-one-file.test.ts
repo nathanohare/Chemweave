@@ -131,7 +131,7 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     return zipSync(files);
   };
   const drawn = (d: DocText): TableData[] => Object.values(d.objects).flatMap((o) => (o.kind === 'drawing' ? o.contents.shapes.flatMap((s) => (s.table ? [s.table] : [])) : []));
-  const TOO_LARGE = 'Some drawings or tables saved in this file are too large to open as they were made, so they came in as Word shows them.';
+  const TOO_LARGE = 'Some drawings or tables saved in this file are too large or damaged to open as they were made, so they came in as Word shows them.';
   const cross = { id: 2, kind: 'rect', x1: 0, y1: 60, x2: 20, y2: 80 };
 
   it('Word: a drawn table saved here opens as made, its title with it', async () => {
@@ -167,6 +167,47 @@ describe('the tables of one file', { timeout: 30_000 }, () => {
     // (the first, and as many 3 MB copies as 50 MB holds)
     expect(drawn(got.doc)).toHaveLength(17);
     expect(got.warnings).toEqual([TOO_LARGE]);
+  });
+
+  it('Word: the picture a stored drawing was made from is copied only while there is room, and the drawing without it', async () => {
+    const shown = (n: number) => (xml: string) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(n));
+    const withOriginal = (more: object) => (m: Parameters<Parameters<typeof savedWith>[1]>[0]) => { for (const e of Object.values(m.drawings)) Object.assign(e, { fromPicture: { picture: { kind: 'picture', src: '', w: 1, h: 1 }, at: { x: 0, y: 0, w: 1, h: 1 }, style: 'match', ...more } }); };
+    const originals = (d: DocText) => Object.values(d.objects).filter((o) => o.kind === 'drawing' && o.fromPicture).length;
+    // (the first, and as many copies as there is room for: 16 of 3 MB of text, 9 of 100,000 short entries)
+    for (const [more, most] of [[{ picture: { kind: 'picture', src: 'x'.repeat(3_000_000), w: 1, h: 1 } }, 17], [{ parts: new Array(100_000).fill({}) }, 10]] as const) {
+      const got = await readDocx(await savedWith(emptyTable(2, 3, 10), withOriginal(more), shown(40), [cross]));
+      expect(drawn(got.doc)).toHaveLength(40);
+      expect(originals(got.doc)).toBe(most);
+      expect(got.warnings).toEqual(['Some drawings made from a picture are shown many times in this file. Their last copies came in without the picture they were made from.']);
+    }
+    // (one of an ordinary size keeps it everywhere)
+    const small = await readDocx(await savedWith(emptyTable(2, 3, 10), withOriginal({ picture: { kind: 'picture', src: 'x'.repeat(200_000), w: 1, h: 1 } }), shown(200), [cross]));
+    expect(originals(small.doc)).toBe(200);
+    expect(small.warnings).toEqual([]);
+  });
+
+  it('Word: a stored drawing of many short entries, or with a long frame, is copied only while there is room', async () => {
+    const many = new Array(100_000).fill({});
+    for (const add of [(e: object) => Object.assign((e as { contents: object }).contents, { list: many }), (e: object) => Object.assign(e, { frame: { x: 0, y: 0, w: 10, h: 10, list: many } })]) {
+      const got = await readDocx(await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.drawings)) add(e); }, (xml) => xml.replace(/<w:drawing>.*?<\/w:drawing>/s, (d) => d.repeat(30)), [cross]));
+      expect(drawn(got.doc)).toHaveLength(10);
+      expect(got.warnings).toEqual([TOO_LARGE]);
+    }
+  });
+
+  it('Word: a stored table with a damaged cell, or a list longer than any table, opens as Word has it', async () => {
+    const wrong: ((t: TableData) => void)[] = [
+      (t) => { t.rows[0][0] = null as never; }, (t) => { t.rows[1][1] = {} as never; }, (t) => { t.rows[0][1].runs = [null] as never; },
+      (t) => { t.align = new Array(20_000).fill('left'); }, (t) => { t.rowH = new Array(1_000_001).fill(null); }, (t) => { t.edges = new Array(1_000_001).fill([]); }, (t) => { t.edges = [new Array(1_000_001).fill(0)]; },
+    ];
+    for (const spoil of wrong) {
+      const got = await readDocx(await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.tables)) spoil(e.table); }));
+      expect(drawn(got.doc).map((t) => [t.rows.length, t.cols.length])).toEqual([[2, 3]]);
+      expect(got.warnings).toEqual([TOO_LARGE]);
+    }
+    // (lists left longer by columns and rows deleted since are not damaged)
+    const old = await readDocx(await savedWith(emptyTable(2, 3, 10), (m) => { for (const e of Object.values(m.tables)) { e.table.align = new Array(9).fill('left'); e.table.rowH = new Array(9).fill(null); } }));
+    expect(old.warnings).toEqual([]);
   });
 
   it('Word: a table inside a row left out takes no room from the tables after it', async () => {

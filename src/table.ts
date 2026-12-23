@@ -99,8 +99,15 @@ export class CellRoom {
   takes(t: TableData): boolean {
     const { cols, rows } = t ?? {};
     if (!Array.isArray(cols) || !Array.isArray(rows) || cols.length > OWN_MAX_COLS || rows.length > MAX_TABLE_CELLS || !rows.every(Array.isArray)) return false;
+    // (its lists for each column, row and cell can be longer than the table, from before some were deleted, but not than any table's)
+    const edges = Array.isArray(t.edges) ? t.edges : [];
+    if ((t.align?.length ?? 0) > OWN_MAX_COLS || (t.rowH?.length ?? 0) > MAX_TABLE_CELLS || edges.length > MAX_TABLE_CELLS || edges.reduce((n, r) => n + (r?.length ?? 0), 0) > MAX_TABLE_CELLS) return false;
     let real = 0, cells = 0;
-    for (const row of rows) { real += row.length; cells += Math.max(cols.length, row.length); }
+    for (const row of rows) {
+      // (a damaged file's: a cell without text that can be read)
+      if (!row.every((c) => Array.isArray(c?.runs) && c.runs.every((r) => typeof r?.text === 'string'))) return false;
+      real += row.length; cells += Math.max(cols.length, row.length);
+    }
     const filled = Math.max(0, cells - (this.taken.has(t) ? 0 : FREE_CELLS * real));
     if (cells > MAX_TABLE_CELLS || filled > this.left) return false;
     this.left -= filled;
