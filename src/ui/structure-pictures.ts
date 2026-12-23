@@ -106,9 +106,10 @@ export class StructurePictures {
     const now = Date.now();
     this.bitmaps.set(key, { canvas, used: now });
     this.pixels += weight(canvas);
-    while (this.bitmaps.size > KEEP) {
+    // (one still in use goes only past both limits, so a very large screen of pictures isn't made over and over)
+    while (this.bitmaps.size > KEEP || (this.pixels > MAX_PIXELS && this.bitmaps.size > 1)) {
       const [oldest, v] = this.bitmaps.entries().next().value as [string, { canvas: HTMLCanvasElement; used: number }];
-      if (now - v.used < RECENT && this.pixels <= MAX_PIXELS) break;
+      if (now - v.used < RECENT && !(this.bitmaps.size > KEEP && this.pixels > MAX_PIXELS)) break;
       this.bitmaps.delete(oldest);
       this.pixels -= weight(v.canvas);
     }

@@ -390,7 +390,7 @@ function portOut(g: Glue | undefined, turnOf?: TurnOf): Vec | null {
 
 /**
  * An elbow connector's corners, tail to head: out of each shape square to its side (a short
- * stub), then across and along, as Visio and PowerPoint route them. `turnOf` tells how far the
+ * stub), then across and along. `turnOf` tells how far the
  * shapes are turned (turnsIn); without it they count as upright.
  */
 export function elbowRoute(r: Curve, turnOf?: TurnOf): Vec[] {

@@ -222,13 +222,10 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     form.querySelector('[data-act=co]')?.addEventListener('click', () => {
       // the co-spot of the last two lanes: every spot of both, once
       read();
-      // (read as the plate reads them, so a decimal comma, "0,45", stays one spot)
+      const a = lanes[lanes.length - 2]?.marks ?? '', b = lanes[lanes.length - 1]?.marks ?? '';
       const seen = new Set<string>();
-      const spots = lanes.slice(-2).flatMap((l) => spotRows(l.marks)).filter((r) => {
-        const at = Number.isFinite(Number(r.rf)) ? String(Number(r.rf)) : r.rf;
-        return !seen.has(at) && seen.add(at);
-      });
-      lanes.splice(Math.max(0, lanes.length - 1), 0, { label: 'co', marks: spotText(spots) });
+      const marks = [...a.split(','), ...b.split(',')].map((x) => x.trim()).filter((x) => x && !seen.has(x.split(/\s+/)[0]) && seen.add(x.split(/\s+/)[0]));
+      lanes.splice(Math.max(0, lanes.length - 1), 0, { label: 'co', marks: marks.join(', ') });
       tl = toRows(lanes);
       draw();
     });

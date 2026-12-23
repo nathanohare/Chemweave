@@ -1024,6 +1024,7 @@ export class Toolboxes {
     const work = this.hooks.work();
     // the window hears the pointer (moving the toolbox out of its dock would lose a capture)
     const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
       if (!moved && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
       if (!moved) {
         moved = true;
@@ -1042,6 +1043,8 @@ export class Toolboxes {
       for (const [d, el] of Object.entries(this.docks)) el.classList.toggle('drop', d === target);
     };
     const up = (ev?: Event) => {
+      // (one drag, by the pointer that started it)
+      if (ev && (ev as PointerEvent).pointerId !== e.pointerId) return;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);

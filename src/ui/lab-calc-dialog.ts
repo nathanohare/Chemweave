@@ -654,11 +654,11 @@ export class LabCalculatorPane {
       if (this.look === 'guided' && guidedKnown === 'equiv') {
         const lim0 = read(limiting), eq0 = read(equiv);
         given = 'mmol';
-        write(mmol, lim0 !== undefined && lim0 > 0 && eq0 !== undefined && eq0 >= 0 ? lim0 * eq0 : undefined);
+        write(mmol, lim0 !== undefined && eq0 !== undefined ? lim0 * eq0 : undefined);
       }
-      // (equivalents calculated from a limiting amount that is now cleared or non-positive are no longer true, whatever
+      // (equivalents calculated from a limiting amount that is now cleared are no longer true, whatever
       // the amounts are; equivalents typed stay)
-      if (!((read(limiting) ?? 0) > 0) && document.activeElement !== equiv.input) dropCalculatedEquiv();
+      if (read(limiting) === undefined && document.activeElement !== equiv.input) dropCalculatedEquiv();
       updatePlaceholders();
       syncScaleFold();
       const src = sources.find(([, g]) => g === given)![0];
@@ -683,7 +683,7 @@ export class LabCalculatorPane {
         setReadout(gReadNeat, null, (read(density) ?? 0) > 0 ? '—' : 'set Density');
         setReadout(gReadSoln, null, (read(molarity) ?? 0) > 0 ? '—' : 'set Solution M');
         setReadout(gReadEq, null, '—');
-        gReadEq.row.hidden = !((read(limiting) ?? 0) > 0);
+        gReadEq.row.hidden = read(limiting) === undefined;
         syncGuidedControl();
         this.refreshSaveState();
         return;
@@ -723,9 +723,8 @@ export class LabCalculatorPane {
       if (src !== neat) write(neat, r.neatMl);
       if (src !== soln) write(soln, r.solutionMl);
       const lim = read(limiting);
-      const limOk = lim !== undefined && lim > 0;
       // (equivalents typed are kept as typed, not marked as calculated: clearing the limiting reagent leaves them)
-      if (limOk && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
+      if (lim && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
       } else if (!lim) dropCalculatedEquiv();
@@ -750,8 +749,8 @@ export class LabCalculatorPane {
         r.solutionMl !== undefined ? (r.solutionMl < 1 ? `${show(r.solutionMl * 1000)} µL (${show(r.solutionMl)} mL)` : `${show(r.solutionMl)} mL`) : null,
         'set Solution M',
       );
-      gReadEq.row.hidden = !limOk;
-      if (limOk) setReadout(gReadEq, `${show(r.mmol / lim)} equiv`, '—');
+      gReadEq.row.hidden = !lim;
+      if (lim) setReadout(gReadEq, `${show(r.mmol / lim)} equiv`, '—');
 
       syncGuidedControl();
       this.refreshSaveState();
@@ -787,7 +786,6 @@ export class LabCalculatorPane {
       const lim = read(limiting), e = read(equiv);
       if (lim !== undefined && (e === undefined || !equivTyped)) { solveAmounts(); return; }
       if (lim === undefined || e === undefined) { solveAmounts(); return; }
-      if (!(lim > 0) || e < 0) { given = 'mmol'; write(mmol, undefined); solveAmounts(); return; }
       given = 'mmol';
       write(mmol, lim * e);
       solveAmounts();
@@ -1103,7 +1101,7 @@ export class LabCalculatorPane {
         const purVal = read(purity);
         if (purVal && purVal < 100) details.push(`${show(purVal)}% purity`);
         const eqVal = read(equiv);
-        if (eqVal && eqVal > 0 && (!equivCalculated || (read(limiting) ?? 0) > 0)) details.push(`${show(eqVal)} equiv`);
+        if (eqVal) details.push(`${show(eqVal)} equiv`);
         return {
           kind: 'amounts',
           heading: compoundName,

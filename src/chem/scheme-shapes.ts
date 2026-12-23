@@ -8,7 +8,8 @@ import { inPolygon, rectContains, turnedCorners } from '../geom';
 import { isHidden } from '../live/visible';
 import { arrowMid, boxOf, shapeMid, shapeTurn } from '../objects';
 import { bracketRegions } from './polymer';
-import { moveItemShape, type Item } from './reaction';
+import { moveItemShape, schemeItems, type Item } from './reaction';
+import type { Measure } from '../editor/arrange';
 import { captionSpecies } from './species';
 
 /** A closed shape drawn round things: a box, an oval or a design shape, not a picture, a table, a line, a ring's fill, an orbital or a frame. */
@@ -42,7 +43,7 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   for (const it of items) if (it.plus || it.shape !== undefined) others.push(middle(it));
   const texts = items.filter((it) => !it.plus && it.caption !== undefined);
   const chemical = (it: Item): boolean => { const c = doc.captions.get(it.caption!); return !!c && !c.attach && !!captionSpecies(doc, c); };
-  const goes = new Map<number, Item>(), counted = new Set<number>();
+  const goes = new Map<number, Item>(), pairOf = new Map<number, Shape[]>(), counted = new Set<number>();
   for (const g of regions) {
     if (g.shapes.some((s) => drawn.has(s.id))) continue;
     const labeled = g.shapes.some((s) => s.repeat);
@@ -62,7 +63,9 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
       if (others.some((p) => inPolygon(p, g.poly)) || texts.some((it) => inPolygon(middle(it), g.poly) && chemical(it))) continue;
     }
     if (labeled) for (const s of g.shapes) counted.add(s.id);
-    for (const s of g.shapes) if (!s.locked && !goes.has(s.id)) goes.set(s.id, owner);
+    // (a pair of brackets with one that is locked stays whole)
+    if (!labeled && g.shapes.some((s) => s.locked)) continue;
+    for (const s of g.shapes) if (!s.locked && !goes.has(s.id)) { goes.set(s.id, owner); pairOf.set(s.id, g.shapes); }
   }
   // (a group is not pulled apart: a shape of one goes only when the structures, shapes and arrows in it all go together)
   const stays = new Set<number>();
@@ -78,7 +81,8 @@ export function shapesRound(doc: Doc, items: readonly Item[]): Map<string, numbe
   for (const [id, it] of goes) member(doc.shapes.get(id)!.grp, it);
   for (const [id, it] of goes) {
     const s = doc.shapes.get(id)!;
-    if (counted.has(id) || (s.grp !== undefined && stays.has(s.grp))) continue;
+    // (either half of a pair in such a group keeps both)
+    if (counted.has(id) || [s, ...pairOf.get(id)!].some((x) => x.grp !== undefined && stays.has(x.grp))) continue;
     const list = out.get(it.ref);
     if (list) list.push(id); else out.set(it.ref, [id]);
   }
@@ -91,4 +95,13 @@ export function moveShapesRound(doc: Doc, round: ReadonlyMap<string, readonly nu
   if (!it.atoms.length || !ids) return;
   const mine = new Set(it.atoms);
   for (const id of ids) moveItemShape(doc, id, d, mine);
+}
+
+/** Move the shapes drawn round the structures whose atoms all are in `atoms` by `d` (before the atoms move), but not `skip`, which the caller moves itself. Call inside an edit. */
+export function moveShapesRoundAll(doc: Doc, m: Measure, atoms: ReadonlySet<number>, d: Vec, skip?: ReadonlySet<number>): void {
+  const items = schemeItems(doc, m), round = shapesRound(doc, items);
+  for (const it of items) {
+    const ids = it.atoms.length && it.atoms.every((id) => atoms.has(id)) ? round.get(it.ref)?.filter((id) => !skip?.has(id)) : undefined;
+    if (ids?.length) moveShapesRound(doc, new Map([[it.ref, ids]]), it, d);
+  }
 }

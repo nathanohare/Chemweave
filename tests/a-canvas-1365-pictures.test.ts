@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // A sheet dense with structures (coordinators #1365): more small pictures on screen than were kept at most, made a few
-// a frame, never settled, the sheet drawing itself again for good.
+// a frame, never settled, the sheet drawing itself again without end.
 
 import { describe, it, expect, vi } from 'vitest';
 import { StructurePictures } from '../src/ui/structure-pictures';
@@ -47,6 +47,21 @@ describe('Pictures of a sheet dense with structures', () => {
     const held = [...(pics as unknown as { bitmaps: Map<string, { canvas: HTMLCanvasElement }> }).bitmaps.values()];
     // (at most 400 kept for later, or 36 million pixels when more were just used)
     expect(held.length).toBeLessThanOrEqual(400);
+  });
+
+  it('large pictures no longer shown go once their pixels pass the limit, however few they are', () => {
+    vi.useFakeTimers();
+    try {
+      Object.assign(made, { canvases: 0, w: 1000, h: 1000 });
+      const pics = new StructurePictures(() => style);
+      const list = cells(100, 20001);
+      for (const s of list) pics.bitmap(s, 1, true);
+      vi.advanceTimersByTime(5000);
+      pics.bitmap(cells(1, 30001)[0], 1, true);
+      const held = (pics as unknown as { bitmaps: Map<string, unknown> }).bitmaps;
+      // (36 million pixels are 36 pictures of 1,000 × 1,000)
+      expect(held.size).toBe(36);
+    } finally { vi.useRealTimers(); }
   });
 
   it('drawings of more structures than are kept are not recorded again on every frame', () => {

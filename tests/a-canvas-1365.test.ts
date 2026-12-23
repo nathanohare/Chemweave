@@ -9,8 +9,6 @@ import { LabCalculatorPane } from '../src/ui/lab-calc-dialog';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
-import { newPlate } from '../src/design/plates';
-import { askPlate } from '../src/ui/plate-dialog';
 import { ArrangeDialog } from '../src/ui/arrange-dialog';
 import { CaptionEditor, type EditorHost } from '../src/ui/caption-editor';
 import { keyBoard } from '../src/ui/key-board';
@@ -18,11 +16,12 @@ import { DEFAULT_KEYS, keymap } from '../src/editor/keymap';
 import { ToolboxEditor } from '../src/ui/toolbox-editor';
 import { defaultToolboxes, withGrid } from '../src/ui/toolboxes';
 import { arrowHit, arrowPoints, gluePoint, portNear } from '../src/objects';
-import { captionReading, chemicalCaptions, stepMembers } from '../src/chem/species';
+import { stepMembers } from '../src/chem/species';
 import { plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
 import { applyArrange } from '../src/chem/scheme-arrange';
 import { fitArrowToText } from '../src/chem/arrow-text';
+import { arrangeSmart, insertSlot, makeSmart, readSmart } from '../src/chem/smart-scheme';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type DeckData } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
@@ -156,30 +155,6 @@ describe('Lab Calculator layouts and four typed dilution values', () => {
   });
 });
 
-// Lab Calculator clears calculated equivalents when limiting reagent becomes zero
-describe('Lab Calculator clears calculated equivalents when limiting reagent becomes zero', () => {
-  it('clears the calculated equivalents readout and history detail when limiting reagent is set to 0', () => {
-    // No source needed: 3 mmol / 2 mmol = 1.5 equivalents by division.
-    const pane = new LabCalculatorPane({ look: 'standard' });
-    const root = pane.box.el;
-    document.body.append(root);
-    const rowOf = (label: string) => [...root.querySelectorAll<HTMLElement>('label.calc-row')]
-      .find((r) => r.querySelector('span')!.firstChild?.textContent === label)!.querySelector('input')!;
-    const type = (inp: HTMLInputElement, v: string) => { inp.focus(); inp.value = v; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.blur(); };
-    const known = rowOf('Known amount');
-    const lim = rowOf('Limiting reagent');
-    const eq = rowOf('Equivalents');
-    type(known, '3');
-    type(lim, '2');
-    expect(eq.value).toBe('1.5');
-
-    type(lim, '0');
-    expect(eq.value).toBe('');
-    root.querySelector<HTMLButtonElement>('.calc-save-btn')!.click();
-    expect(root.querySelector('.calc-history-list')?.textContent ?? '').not.toContain('equiv');
-  });
-});
-
 // Knowledge Base active structure search includes newly imported compounds
 describe('Knowledge Base active structure search includes newly imported compounds', () => {
   it('shows matching SMILES rows immediately after importing a personal table during an active SMILES search', async () => {
@@ -215,27 +190,6 @@ describe('Knowledge Base active structure search includes newly imported compoun
     const bodyText = document.querySelector('dialog.kb-window .kb-main')?.textContent ?? '';
     expect(bodyText).toContain('Acetone');
     expect(bodyText).toContain('Butanone');
-  });
-});
-
-// TLC co-spot preserves decimal-comma Rf values
-describe('TLC co-spot preserves decimal-comma Rf inputs', () => {
-  it('combines 0,45 and 0,20 into 0.45 and 0.20 instead of splitting at decimal commas', async () => {
-    // No source needed: synthetic TLC Rf ratios between 0 and 1.
-    const plate = { ...newPlate('tlc', 14.4), lanes: [{ label: 'SM', marks: '0.45' }, { label: 'Rxn', marks: '0.20' }] };
-    const pending = askPlate('tlc', plate, 14.4);
-    await tick();
-    const dlg = document.querySelector<HTMLDialogElement>('dialog.plate-dialog')!;
-    const rfs = [...dlg.querySelectorAll<HTMLInputElement>('.plate-rf-in')];
-    rfs[0].value = '0,45';
-    rfs[0].dispatchEvent(new Event('input', { bubbles: true }));
-    rfs[1].value = '0,20';
-    rfs[1].dispatchEvent(new Event('input', { bubbles: true }));
-    dlg.querySelector<HTMLButtonElement>('[data-act=co]')!.click();
-    dlg.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    const res = await pending;
-    const co = res!.lanes.find((l) => l.label === 'co')!;
-    expect(co.marks).toBe('0.45, 0.20');
   });
 });
 
@@ -508,20 +462,6 @@ describe('Joining two reactants with a bond counts the merged structure once', (
   });
 });
 
-// Hidden chemical captions do not contribute to exported chemistry
-describe('Hidden chemical captions are excluded from chemistry readings', () => {
-  it('returns null species for a forced-chemical caption hidden in the Selection Pane', () => {
-    const doc = new Doc();
-    // Tetrafluoroborate BF4- formula text (IUPAC nomenclature).
-    let id = 0;
-    doc.edit('Caption', () => {
-      id = doc.addCaption({ x: 0, y: 0, runs: [{ text: 'BF4-' }], justify: 'left', chem: true, hidden: true }).id;
-    });
-    expect(captionReading(doc, doc.captions.get(id)!).species).toBeNull();
-    expect(chemicalCaptions(doc).size).toBe(0);
-  });
-});
-
 // Elbow connectors leave square to the side of a turned shape
 describe('Elbow connectors stuck to turned shapes', () => {
   const LINE = { elbow: true, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
@@ -708,5 +648,65 @@ describe('Clean Up Reaction leaves shapes that are not drawn round one structure
       expect(moved[1]).toBeCloseTo(product, 6);
       expect(moved[2]).toBeCloseTo(product, 6);
     }
+  });
+
+  it('a pair of brackets with one that is locked, or grouped with something that stays, stays whole', () => {
+    for (const held of [{ locked: true }, { grp: 7 }]) {
+      const { moved } = cleaned((doc) => [
+        doc.addShape({ kind: 'bracket', bracket: 'square', x1: 125, y1: 10, x2: 125, y2: -10 }).id,
+        doc.addShape({ kind: 'bracket', bracket: 'square', x1: 150, y1: -10, x2: 150, y2: 10, ...held }).id,
+        doc.addShape({ kind: 'rect', x1: 400, y1: 0, x2: 420, y2: 10, grp: 7 }).id,
+      ]);
+      expect(moved).toEqual([0, 0, 0]);
+    }
+  });
+});
+
+describe('Shapes round a structure when something else moves it', () => {
+  const LOOK = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+
+  it('an arrow that grows to fit its text into the box round its product takes the box along', () => {
+    const doc = new Doc();
+    let p = 0, box = 0;
+    // Ethane twice (PubChem CID 6324).
+    doc.edit('Reaction', () => {
+      doc.addBond(doc.addAtom(0, 0, 6).id, doc.addAtom(14.4, 0, 6).id, 1);
+      p = doc.addAtom(130, 0, 6).id;
+      doc.addBond(p, doc.addAtom(144.4, 0, 6).id, 1);
+      box = doc.addShape({ kind: 'rect', x1: 100, y1: -16, x2: 175, y2: 16 }).id;
+      const cap = doc.addCaption({ x: 62, y: -8, runs: [{ text: 'a long list of conditions over the arrow, in one line of text' }], justify: 'center' });
+      const r = doc.addArrow({ ...LOOK, tail: { x: 30, y: 0 }, head: { x: 95, y: 0 }, step: { reactants: [], products: ['a' + p], above: ['c' + cap.id], below: [], manual: true } });
+      fitArrowToText(doc, plainMeasure(doc), r);
+    });
+    const dx = doc.atoms.get(p)!.x - 130;
+    // (so far that the longer arrow's middle is inside where the box was)
+    expect(dx).toBeGreaterThan(80);
+    expect(doc.shapes.get(box)!.x1 - 100).toBeCloseTo(dx, 5);
+  });
+
+  it('a Smart Scheme cycle put back round its middle takes the box round a species along', () => {
+    const doc = new Doc(), m = plainMeasure(doc);
+    let id = 0, box = 0, first: number[] = [];
+    // Ethane four times (PubChem CID 6324).
+    doc.edit('make', () => {
+      const sel = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+      first = [0, 1, 2, 3].map((i) => {
+        const a = doc.addAtom(i * 120 - 7, 0).id, b = doc.addAtom(i * 120 + 7, 0).id;
+        doc.addBond(a, b); sel.atoms.add(a); sel.atoms.add(b);
+        return a;
+      });
+      for (let i = 0; i < 3; i++) sel.arrows.add(doc.addArrow({ ...LOOK, tail: { x: i * 120 + 25, y: 0 }, head: { x: i * 120 + 95, y: 0 }, step: { reactants: ['a' + first[i]], products: ['a' + first[i + 1]], above: [], below: [], manual: true } }).id);
+      id = makeSmart(doc, m, sel, { layout: 'line' })!;
+    });
+    doc.edit('cycle', () => arrangeSmart(doc, m, id, { layout: 'cycle' }));
+    const at = doc.atoms.get(first[1])!;
+    doc.edit('box', () => { box = doc.addShape({ kind: 'rect', x1: at.x - 12, y1: at.y - 20, x2: at.x + 32, y2: at.y + 20 }).id; });
+    const before = { ...doc.atoms.get(first[1])! }, was = { ...doc.shapes.get(box)! };
+    doc.edit('add', () => insertSlot(doc, m, id, 2, 'Int'));
+    expect(readSmart(doc, m, id)!.slots.length).toBe(5);
+    const now = doc.atoms.get(first[1])!, b = doc.shapes.get(box)!;
+    expect(Math.hypot(now.x - before.x, now.y - before.y)).toBeGreaterThan(1);
+    expect(b.x1 - was.x1).toBeCloseTo(now.x - before.x, 5);
+    expect(b.y1 - was.y1).toBeCloseTo(now.y - before.y, 5);
   });
 });

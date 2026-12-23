@@ -1451,7 +1451,7 @@ export class StylePanel {
     }
     else if (r.why === 'arrow') this.help('Text above or below a reaction arrow stays text. Choose Chemical to count it.');
     else if (r.why === 'unread' && r.forced) this.note('Set to Chemical, but this text can\'t be read as chemistry.');
-    else if (r.why === 'tied') this.help(caps[0].hidden ? 'Hidden text is not counted as chemistry.' : 'Text attached to a structure stays text.');
+    else if (r.why === 'tied') this.help('Text attached to a structure stays text.');
   }
 
   /** Where a caption tied to a structure sits, what descriptors it shows; tie or untie it. */
