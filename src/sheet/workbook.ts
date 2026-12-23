@@ -4095,7 +4095,7 @@ export class Workbook {
     add(namesUsed(text));
     for (let i = 0; i < used.length; i++) add(this.partsOf(used[i]).used);
     const out = formulaRefs(text);
-    const sums = (tree: Node | CellError) => { if (!isError(tree)) out.push(...sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
+    const sums = (tree: Node | CellError) => { if (!isError(tree)) pushAll(out, sumRangesIn(tree, (name) => this.nameReference(name, home, { row, col }))); };
     if (SUMS_IF.test(text)) sums(this.parse(text));
     for (const n of used) {
       const relative = isRelativeName(n);
