@@ -627,7 +627,11 @@ function inDetails(before: string): boolean {
 export function couplings(text: string): Coupling[] {
   // (nor a literature peak's, "; lit. δ 7.30 (d, J = 8.1 Hz)", as `peaks` leaves it out)
   // (read through the same steps where the literature is named, so its couplings go with an italic 𝛿, a decimal comma or square brackets too)
-  if (/lit/i.test(text)) text = withoutLaterLiterature(withoutLiteratureShifts(decimalCommas(withoutLiteratureBrackets(withoutLiteratureShifts(plainHeading(plainDelta(text)))))));
+  if (/lit/i.test(text)) {
+    const read = withoutLiteratureShifts(decimalCommas(withoutLiteratureBrackets(withoutLiteratureShifts(plainHeading(plainDelta(text))))));
+    // (each list from its own δ on, so "in agreement with lit.: δ 7.26 (d, J = 8.0 Hz)" keeps its coupling)
+    text = read.split(/(?=NMR)/).map((list) => { const at = list.indexOf('δ') + 1; return at ? list.slice(0, at) + withoutLaterLiterature(list.slice(at)) : list; }).join('');
+  }
   text = withoutUncertainties(text);
   const out: Coupling[] = [];
   // (read as Check NMR Data reads it: thin and narrow no-break spaces are spaces, and every hyphen and minus a "-")
