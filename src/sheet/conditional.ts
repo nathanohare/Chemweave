@@ -23,6 +23,11 @@ export interface CfLook {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  /**
+   * From an Excel file: what else its look sets (a number format, borders, strikethrough), as the XML of its
+   * dxf's elements by name, not shown here and written back as it was.
+   */
+  fileLook?: Partial<Record<'font' | 'numFmt' | 'alignment' | 'border' | 'protection', string>>;
 }
 
 export type CfOp = 'gt' | 'ge' | 'lt' | 'le' | 'eq' | 'ne' | 'between' | 'notBetween';
@@ -41,8 +46,8 @@ export type CfRule =
   | { kind: 'text'; op: 'contains' | 'notContains' | 'begins' | 'ends'; text: string; look: CfLook }
   /** The highest or lowest values (a number of them, or a percentage). */
   | { kind: 'top'; n: number; percent?: boolean; bottom?: boolean; look: CfLook }
-  /** Values above (or below) the average. */
-  | { kind: 'average'; below?: boolean; look: CfLook }
+  /** Values above (or below) the average, `equal` to it too, or further from it than `stdDev` standard deviations. */
+  | { kind: 'average'; below?: boolean; equal?: boolean; stdDev?: number; look: CfLook }
   /** Values that appear more than once (or only once). */
   | { kind: 'duplicates'; unique?: boolean; look: CfLook }
   /** Empty cells (or cells with something in them). */
@@ -346,7 +351,10 @@ export function workOutLooks(rules: CondFormat[], host: CfHost, lastRow: number,
       }
       case 'average': {
         const mean = sorted.reduce((s, x) => s + x, 0) / (sorted.length || 1);
-        lookFor = (i) => (nums[i] !== null && (rule.below ? nums[i]! < mean : nums[i]! > mean) ? rule.look : null);
+        // (of all the cells, so the population's: the standard, ECMA-376 Part 1, 18.3.1.10 stdDev, doesn't say which)
+        const sd = rule.stdDev ? Math.sqrt(sorted.reduce((s, x) => s + (x - mean) ** 2, 0) / (sorted.length || 1)) * rule.stdDev : 0;
+        const cut = rule.below ? mean - sd : mean + sd;
+        lookFor = (i) => (nums[i] !== null && ((rule.below ? nums[i]! < cut : nums[i]! > cut) || (!!rule.equal && nums[i] === cut)) ? rule.look : null);
         break;
       }
       case 'duplicates': {
@@ -447,7 +455,8 @@ export function describeRule(rule: CfRule): string {
     case 'cells': return `Value ${OPS[rule.op]} ${rule.value}${rule.value2 !== undefined && (rule.op === 'between' || rule.op === 'notBetween') ? ` and ${rule.value2}` : ''}`;
     case 'text': return `Text ${rule.op === 'contains' ? 'contains' : rule.op === 'notContains' ? 'does not contain' : rule.op === 'begins' ? 'begins with' : 'ends with'} "${rule.text}"`;
     case 'top': return `${rule.bottom ? 'Bottom' : 'Top'} ${rule.n}${rule.percent ? '%' : ''}`;
-    case 'average': return `${rule.below ? 'Below' : 'Above'} average`;
+    case 'average': return rule.stdDev ? `${rule.stdDev} standard deviation${rule.stdDev === 1 ? '' : 's'} ${rule.below ? 'below' : 'above'} average`
+      : rule.equal ? `Equal to or ${rule.below ? 'below' : 'above'} average` : `${rule.below ? 'Below' : 'Above'} average`;
     case 'duplicates': return rule.unique ? 'Unique values' : 'Duplicate values';
     case 'blank': return rule.not ? 'Non-blank cells' : 'Empty cells';
     case 'formula': return `Formula: ${rule.formula}`;

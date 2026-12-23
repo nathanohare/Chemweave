@@ -762,20 +762,33 @@ const MAX_TWIN = 200;
  * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
-function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
+export function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);
   for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
   // (a C=C, C=N or N=N with something besides hydrogen on each end; not cumulated, N=C=O or N3)
   const ends = (k: number) => deg[k] >= 2 && (g.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && (g.atoms[k].z === 6 || g.atoms[k].z === 7);
-  // (a ring only where the group has one: fewer bonds than atoms is a tree)
+  // (a ring only where the group has one: a tree, or each piece of a salt that is one, has one atom more than bonds)
   const adjG = g.atoms.map(() => [] as number[]);
   g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
+  let count = 0;
+  const pieces = (): number => {
+    if (count) return count;
+    const seen = new Set<number>();
+    g.atoms.forEach((_, k) => {
+      if (seen.has(k)) return;
+      count++;
+      seen.add(k);
+      const stack = [k];
+      while (stack.length) { const x = stack.pop()!; for (const i of adjG[x]) { const o = g.bonds[i], y = o.a === x ? o.b : o.a; if (!seen.has(y)) { seen.add(y); stack.push(y); } } }
+    });
+    return count;
+  };
   // (a ring: a label's ring is laid out, so its C=C keeps the cis the layout gives it. A text box's
   // atoms are given made-up places, so there only a ring of fewer than `smallRing` atoms, whose C=C
   // has no cis or trans, counts: one in COD or cyclooctene could be either)
   const inRing = (gb: { a: number; b: number }) => {
-    if (g.bonds.length < g.atoms.length) return false;
+    if (g.bonds.length === g.atoms.length - pieces()) return false;
     const dist = new Map([[gb.a, 0]]), queue = [gb.a];
     for (let q = 0; q < queue.length; q++) {
       const x = queue[q];
@@ -1028,11 +1041,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (!a.label || a.group || isMetalAtom(a)) continue;
-    const mb = metalBonds(id).filter((b) => !spokes.has(b.id));
-    if (!mb.length) continue;
-    const own = metalEnds(doc, id);
+    const own = metalEnds(doc, id), mb = metalBonds(id).filter((b) => !spokes.has(b.id));
+    if (!mb.length && ![...own.keys()].some((bid) => !spokes.has(bid))) continue;
     if (own.size) {
-      for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives) { dative.add(bid); if (files) fileDonor.add(bid); } }
+      for (const [bid, e] of own) { ends.set(bid, e); joinedLater.add(bid); if (e.gives && !outsideValence(doc.bonds.get(bid)!)) { dative.add(bid); if (files) fileDonor.add(bid); } } // (one drawn as a dative bond is written as any other is: only its end changes)
       continue;
     }
     const ext = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order));

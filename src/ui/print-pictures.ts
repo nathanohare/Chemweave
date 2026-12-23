@@ -5,7 +5,7 @@
 
 import type { ColorMode } from '../print-job';
 import { recolorMarkup } from '../print-color';
-import { fixInk } from './print-ink';
+import { fixInk, type Tone } from './print-ink';
 import { popupHost } from './popup-host';
 
 /** Pictures already made: by source, pixel size and color. */
@@ -55,14 +55,30 @@ function drawnSize(el: Element, page: Element): Drawn {
   return { w, h, fill: fit === 'contain' || fit === 'scale-down' ? 'meet' : fit === 'cover' || fit === 'none' ? 'slice' : 'stretch' };
 }
 
-/** An SVG picture's own markup in gray (pictures print gray in black and white too), still an SVG. */
-export function graySvgUrl(src: string): string {
+/** A picture inside an SVG: its attribute's name, the equals sign, the quote and the address. */
+const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])(data:image\/[\s\S]*?)\3/gi;
+const NAMED: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+/** An attribute's value as XML reads it (the line breaks of a long address are often written "&#10;"). */
+const unescapeAttr = (s: string) => s.replace(/&(?:(quot|apos|lt|gt|amp)|#(\d{1,7})|#x([\da-f]{1,6}));/gi, (all, name?: string, dec?: string, hex?: string) => {
+  if (name) return NAMED[name] ?? all;
+  const n = dec ? Number(dec) : parseInt(hex!, 16);
+  return n <= 0x10ffff ? String.fromCodePoint(n) : all;
+});
+const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** An SVG picture's own markup in gray (pictures print gray in black and white too), still an SVG; `raster` makes the pictures inside it gray. */
+export async function graySvgUrl(src: string, raster: (src: string) => Promise<string> = async (s) => s): Promise<string> {
   const m = /^data:image\/svg\+xml([^,]*),/i.exec(src);
   if (!m) return src;
   try {
     const body = src.slice(m[0].length);
     const text = /;base64$/i.test(m[1]) ? new TextDecoder().decode(Uint8Array.from(atob(body), (c) => c.charCodeAt(0))) : decodeURIComponent(body);
-    return `data:image/svg+xml,${encodeURIComponent(recolorMarkup(text, 'gray'))}`;
+    let gray = recolorMarkup(text, 'gray');
+    // (a photo or a bitmap inside it, as a Windows metafile's copy often is, has its colors in its pixels)
+    const inside = new Map<string, string>();
+    for (const [, , , , url] of gray.matchAll(PICTURE_INSIDE)) if (!inside.has(url)) inside.set(url, /^data:image\/svg/i.test(url) ? await graySvgUrl(unescapeAttr(url), raster) : await raster(unescapeAttr(url)));
+    if (inside.size) gray = gray.replace(PICTURE_INSIDE, (_all, name: string, eq: string, _quote: string, url: string) => `${name}${eq}"${escapeAttr(inside.get(url)!)}"`);
+    return `data:image/svg+xml,${encodeURIComponent(gray)}`;
   } catch { return src; }
 }
 
@@ -107,11 +123,86 @@ function remakeOnce(src: string, d: Drawn, dpi: number, gray: boolean): Promise<
   return p;
 }
 
+/** A picture inside an SVG one, in gray with the pixels it has, up to 4096 a side (more than a canvas may hold would leave it in color). */
+const grayWhole = (src: string) => remakeOnce(src, { w: 4096, h: 4096, fill: 'meet' }, 96, true);
+
 const hrefOf = (el: Element) => (el instanceof HTMLImageElement ? el.getAttribute('src') : el.getAttribute('href') ?? el.getAttribute('xlink:href'));
+
+/**
+ * How dark a picture's pixels (red, green, blue, alpha) are, place by place, for the bonds over it. Dark is where white shows better
+ * than black: a relative luminance under 0.179, where both contrast alike with it by the WCAG 2.2 contrast ratio ((1.05) / (L + 0.05) =
+ * (L + 0.05) / 0.05), which is a gray of 117 by its sRGB curve.
+ */
+export function toneCells(rgba: ArrayLike<number>): Uint8Array {
+  const out = new Uint8Array(rgba.length >> 2);
+  for (let i = 0; i < out.length; i++) {
+    const p = i * 4;
+    // (gray by the time it is printed, by the same weights: remake, above)
+    if (rgba[p + 3] >= 128) out[i] = 0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2] < 117 ? 2 : 1;
+  }
+  return out;
+}
+
+/** A place of a picture is about this many CSS pixels a side, wide enough that a bond over a grainy photo isn't broken up into dots. */
+const PLACE = 8;
+const tones = new Map<string, Promise<Tone | null>>();
+
+/** How dark a picture is where it is drawn, place by place. */
+function toneOf(src: string, d: Drawn): Promise<Tone | null> {
+  const cols = Math.min(120, Math.max(1, Math.round(d.w / PLACE))), rows = Math.min(120, Math.max(1, Math.round(d.h / PLACE)));
+  const key = `${cols}x${rows}${d.fill}|${src}`;
+  let p = tones.get(key);
+  if (!p) {
+    if (tones.size >= MADE_MAX) tones.delete(tones.keys().next().value!);
+    p = load(src).then((img) => {
+      if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+      const kx = d.w / img.naturalWidth, ky = d.h / img.naturalHeight, k = d.fill === 'meet' ? Math.min(kx, ky) : Math.max(kx, ky);
+      const w = d.fill === 'stretch' ? cols : (img.naturalWidth * k * cols) / d.w, h = d.fill === 'stretch' ? rows : (img.naturalHeight * k * rows) / d.h;
+      // (four times as large and then halved twice, so each place is the mean of its pixels and not a few of them)
+      let from: CanvasImageSource = img, g: CanvasRenderingContext2D | null = null;
+      for (const n of [4, 2, 1]) {
+        const c = document.createElement('canvas');
+        c.width = cols * n;
+        c.height = rows * n;
+        g = c.getContext('2d');
+        if (!g) return null;
+        g.imageSmoothingQuality = 'high';
+        if (from === img) g.drawImage(img, ((cols - w) / 2) * n, ((rows - h) / 2) * n, w * n, h * n); else g.drawImage(from, 0, 0, cols * n, rows * n);
+        from = c;
+      }
+      return { cols, rows, cells: toneCells(g!.getImageData(0, 0, cols, rows).data) };
+    }).catch(() => null);
+    tones.set(key, p);
+  }
+  return p;
+}
+
+/** How dark each picture on the page is, once they are made gray: those a bond, an arrow or a symbol may be over. */
+async function pageTones(page: HTMLElement): Promise<Map<Element, Tone>> {
+  const out = new Map<Element, Tone>();
+  if (!page.querySelector('[data-ink]')) return out;
+  await Promise.all([...page.querySelectorAll<HTMLElement | SVGElement>('img, image, [style*="url("]')].map(async (el) => {
+    const behind = el.matches('img, image') ? null : /url\("(data:image\/svg[^"]*)"\)/i.exec(el.style.backgroundImage)?.[1];
+    const src = behind === null ? hrefOf(el) : behind;
+    if (!src || !/^(data:image\/|blob:)/i.test(src)) return;
+    let d: Drawn, part: { w: number; h: number } | null = null;
+    if (behind) {
+      // (a data bar, an icon or a sparkline: at its own size, from the cell's corner)
+      const img = await load(src), { w, h } = drawnSize(el, page);
+      part = { w: (img?.naturalWidth ?? 0) / (el as HTMLElement).offsetWidth, h: (img?.naturalHeight ?? 0) / (el as HTMLElement).offsetHeight };
+      d = { w: w * part.w, h: h * part.h, fill: 'stretch' };
+    } else d = drawnSize(el, page);
+    if (!(d.w >= 0.5) || !(d.h >= 0.5)) return;
+    const tone = await toneOf(src, d);
+    if (tone) out.set(el, part ? { ...tone, ...part } : tone);
+  }));
+  return out;
+}
 
 /** Lets go of the pictures made (the Print screen closed): they can be large. */
 export function forgetPictures(): void {
   made.clear();
+  tones.clear();
 }
 
 /**
@@ -147,7 +238,7 @@ export async function picturesForPrint(pages: readonly string[], w: number, h: n
         if (vector && !gray) continue;
         const d = drawnSize(el, page);
         if (!(d.w >= 0.5) || !(d.h >= 0.5)) continue;
-        jobs.push((vector ? Promise.resolve(graySvgUrl(src)) : remakeOnce(src, d, dpi, gray)).then((got) => {
+        jobs.push((vector ? graySvgUrl(src, grayWhole) : remakeOnce(src, d, dpi, gray)).then((got) => {
           if (got === src) return;
           changed = true;
           if (el instanceof HTMLImageElement) el.setAttribute('src', got);
@@ -159,12 +250,16 @@ export async function picturesForPrint(pages: readonly string[], w: number, h: n
       if (gray) {
         for (const el of page.querySelectorAll<HTMLElement>('[style*="url("]')) {
           const was = el.style.backgroundImage;
-          const now = was.replace(/url\("(data:image\/svg[^"]*)"\)/gi, (_a, u: string) => `url("${graySvgUrl(u)}")`);
-          if (now !== was) { el.style.backgroundImage = now; changed = true; }
+          const urls = [...was.matchAll(/url\("(data:image\/svg[^"]*)"\)/gi)].map((m) => m[1]);
+          if (urls.length) jobs.push(Promise.all(urls.map((u) => graySvgUrl(u, grayWhole))).then((got) => {
+            let i = 0;
+            const now = was.replace(/url\("(data:image\/svg[^"]*)"\)/gi, () => `url("${got[i++]}")`);
+            if (now !== was) { el.style.backgroundImage = now; changed = true; }
+          }));
         }
       }
-      if (bw && fixInk(page)) changed = true;
       await Promise.all(jobs);
+      if (bw && fixInk(page, await pageTones(page))) changed = true;
       out.push(changed ? page.innerHTML : html);
     }
     return out;
