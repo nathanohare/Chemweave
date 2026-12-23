@@ -8,6 +8,7 @@
 
 import type { SiFolder } from './folder';
 import { safeFilename } from './ids';
+import { maxOf } from '../io/min-max';
 import { parsePyJson } from './pyjson';
 import type { Json } from './project';
 import type { Paragraph, Run } from './markup';
@@ -118,7 +119,7 @@ export function rowsOf(t: Json): unknown[][] {
 }
 
 export function colCount(t: Json): number {
-  return Math.max(0, ...rowsOf(t).map((r) => r.length), Array.isArray(t.columns) ? t.columns.length : 0);
+  return Math.max(0, maxOf(rowsOf(t).map((r) => r.length)), Array.isArray(t.columns) ? t.columns.length : 0);
 }
 
 /** Every row as long as the widest (empty cells added), and a column alignment for each column. */
@@ -128,6 +129,22 @@ export function squareUp(t: Json): void {
   const cols = Array.isArray(t.columns) ? (t.columns as unknown[]) : (t.columns = []);
   while (cols.length < n) cols.push('center');
   if (cols.length > n) cols.length = n;
+}
+
+/** The most empty cells the short rows of a table, or of an SI's tables together, are filled out with. */
+export const MAX_ADDED_CELLS = 20_000;
+/** How many cells a table may have for each one its file holds before they count toward MAX_ADDED_CELLS, so ordinary short rows never do. */
+const FREE_CELLS = 5;
+/** Said of a table that is not opened because of MAX_ADDED_CELLS. */
+export const TOO_WIDE_TABLE = 'would need more than 20,000 empty cells to fill out its short rows';
+
+/** The most cells a table opened for editing may have: each is a text box of its own. (A larger one still prints.) */
+export const MAX_EDITED_CELLS = 100_000;
+
+/** How many empty cells filling out a table's short rows adds, past the few its own cells make room for. */
+export function addedCells(t: Json): number {
+  const rows = rowsOf(t);
+  return Math.max(0, rows.length * colCount(t) - FREE_CELLS * rows.reduce((n, r) => n + r.length, 0));
 }
 
 /** A cell as an object (a plain string becomes {text}); null for a covered cell. */

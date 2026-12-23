@@ -48,13 +48,13 @@ import { TITLE_SRC, captionSrc, frontSrc, gpSrc, sectionSrc, tag, type SourceBlo
 import { CUSTOM_TEXT_FILE, placeCustomText, readCustomTextForCompile, type PlacedCustom } from './custom-text';
 import { addFlagComments } from './flag-comments';
 import { applyPreviewFormats, PREVIEW_FORMAT_FILE, readPreviewFormatsForCompile, rekeyPreviewFormats, type PreviewFormat } from './preview-format';
-import { ownValue, tableFile, tableFileName } from './tables';
+import { MAX_ADDED_CELLS, addedCells, ownValue, tableFile, tableFileName } from './tables';
 import { columnWidthsCm, fitColumnWidths, PT_PER_CM, siTableData, tableFormat, type CellWidthRange } from './table-format';
 import { editSvg, shownEdit, svgText, type PictureEdit } from './picture-edit';
 import { applyStyleLooks, readStyleLooks, SI_COMPOUND_LOOK, SI_TOC_HEADING_LOOK, type StyleLooks } from './si-styles';
 import { figureFrame, figureKey, floatOf as placedFloat, placementOf, structureKey, type Placement } from './placement';
 import { checkedSvgText } from '../io/xml';
-import { pushAll } from '../io/min-max';
+import { maxOf, pushAll } from '../io/min-max';
 
 /** What compiling needs from the app: drawings made from molfiles, their sizes, and the structures' facts. */
 export interface CompileHost {
@@ -295,6 +295,10 @@ class Compiler {
   readonly ownCaptions = new Set<string>();
   readonly blocks: SourceBlock[] = [];
   readonly notes: string[] = [];
+  /** The empty cells its tables' short rows may still be filled out with. */
+  private cellsLeft = MAX_ADDED_CELLS;
+  /** The table files set so far: the cells of one set again are all added ones. */
+  private readonly tablesSet = new Set<string>();
   readonly targets: SiTarget[] = [];
   private readonly styles: Record<string, NamedStyle>;
   private readonly report: IdReport;
@@ -838,8 +842,13 @@ class Compiler {
   private async table(owner: Owner | null, id: string, label: string, caption: Run[], where: string, align?: Justify): Promise<void> {
     const data = owner ? dict(await this.readJson(await tableFile(this.p.folder, owner.folder, id))) : {};
     const rows = list(data.rows).filter(Array.isArray) as unknown[][];
-    const nCols = Math.max(0, ...rows.map((r) => r.length));
+    const nCols = Math.max(0, maxOf(rows.map((r) => r.length)));
     if (!rows.length || !nCols) { this.notes.push(`${where}: a table could not be found or is empty (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}); omitted.`); return; }
+    // (the columns past its cells are left out below, so they are not counted here)
+    const file = `${owner?.folder ?? ''}/${id}`, added = this.tablesSet.has(file) ? rows.length * nCols : addedCells({ rows });
+    if (added > this.cellsLeft) { this.notes.push(`${where}: a table was left out (${owner ? await tableFileName(this.p.folder, owner.folder, id) : `tables/${id}.json`}): the short rows of the SI’s tables would need more than 20,000 empty cells in all.`); return; }
+    this.cellsLeft -= added;
+    this.tablesSet.add(file);
     const look: RunStyle = { ...this.b.styleLook({}), size: 10 };
     // the table as the SI tab's commands see it: its cells' spans, alignment and own look, its
     // header rows, the ACS rules, the columns' widths and the cell margins (table-format.ts)

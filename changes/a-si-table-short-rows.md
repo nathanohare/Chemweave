@@ -1,0 +1,1 @@
+Fixed: SI Project: a table with a row far longer than its many other rows no longer fills the memory. Past 20,000 empty cells to fill out short rows, the table is left out of the SI and not opened on its section's page, with a message, and its file stays as it is. A table of more than 100,000 cells is printed, but not opened for editing.

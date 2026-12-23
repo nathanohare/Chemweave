@@ -8,7 +8,7 @@
 
 import type { Json } from '../si/project';
 import { cloneJson } from '../si/pyjson';
-import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
+import { MAX_ADDED_CELLS, MAX_EDITED_CELLS, TOO_WIDE_TABLE, addedCells, blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, insertColumn, insertRow, merge, ownerOf, pasteCells, pastedCells, rowsOf, setPicture, spans, split, squareUp, tableFileName, type Align, type Span } from '../si/tables';
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
@@ -101,6 +101,9 @@ export class SiTableEditor {
   async load(): Promise<void> {
     const t = await this.host.project.readTable(this.host.section, this.id);
     if (!t) { this.el.append(el('p', 'muted si-note', `This table’s file (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) is missing or could not be read.`)); return; }
+    // (its file stays as it is)
+    if (addedCells(t) > MAX_ADDED_CELLS) { this.el.append(el('p', 'muted si-note', `This table (${await tableFileName(this.host.project.folder, this.host.section.folder, this.id)}) ${TOO_WIDE_TABLE}, so it is not opened here. Its file was not changed.`)); return; }
+    if (rowsOf(t).length * colCount(t) > MAX_EDITED_CELLS) { this.el.append(el('p', 'muted si-note', 'This table has more than 100,000 cells, too many to edit here. It is still printed in the SI.')); return; }
     this.t = t;
     squareUp(t);
     this.base = cloneJson(t);

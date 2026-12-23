@@ -25,7 +25,7 @@ import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyj
 import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newFilename, newId, safeFilename, slugify } from './ids';
 import { parseMarkup, writeMarkup } from './markup';
-import { squareUp, tableFile } from './tables';
+import { MAX_ADDED_CELLS, TOO_WIDE_TABLE, addedCells, squareUp, tableFile } from './tables';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
 import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
@@ -1392,6 +1392,7 @@ export class SiProject {
       this.checkWritable();
       const current = await this.readTable(s, id);
       if (!current) throw new SiProjectError('This table is no longer in the project.');
+      if (addedCells(current) > MAX_ADDED_CELLS) throw new SiProjectError(`This table was changed in the project’s folder and now ${TOO_WIDE_TABLE}, so it can’t be saved over.`);
       const next = { ...table };
       copyFloats(table, next);
       if (base) {
