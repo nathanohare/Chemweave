@@ -12,7 +12,7 @@ import { plainText } from '../richtext';
 import { drawnOutMolfile } from './molfile';
 import { repeatGroups } from './polymer';
 import { flagOwners } from './chiral-flag';
-import { ionCharge } from './species';
+import { ionCharge, saltFragment } from './species';
 
 /** How compound IDs count: 1, 2, 3; 1a, 1b, 1c; a, b, c; A, B, C; i, ii, iii; I, II, III. */
 export type IdStyle = 'numbers' | 'letters' | 'lower' | 'upper' | 'roman' | 'ROMAN';
@@ -340,6 +340,12 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
   return { labels: out, last: opts.start + Math.max(0, next - 1) };
 }
 
+/** What parts the keys of a salt's ions in wholeKey. */
+const ION_JOIN = ' . ';
+
+/** Is `one` the key of an ion drawn alone and `salt` that of a grouped salt of it: the same compound, as far as a label can say? */
+const ionOf = (one: string, salt: string): boolean => one !== salt && !one.includes(ION_JOIN) && salt.split(ION_JOIN).includes(one);
+
 /**
  * Labels that clash: the same ID under structures that are not the same compound. Takes each
  * label's caption, text and the key of its structure (canonical SMILES; none when it couldn't be read), and
@@ -356,7 +362,8 @@ export function labelClashes(labels: { caption: number; text: string; key?: stri
   for (const [t, ls] of byText) {
     // (a structure that couldn't be read has no key, and is left out rather than guessed at)
     const known = ls.filter((l) => l.key);
-    const keys = new Set(known.map((l) => l.key));
+    const all = [...new Set(known.map((l) => l.key!))];
+    const keys = new Set(all.filter((k) => !all.some((x) => ionOf(k, x))));
     if (keys.size < 2) continue;
     for (const l of known) out.set(l.caption, `The label “${t}” is used for ${keys.size} different structures.`);
   }
@@ -417,7 +424,7 @@ export function wholeKey(doc: Doc, keys: ReadonlyMap<number, string>, atoms: Ite
     parts.push(k);
     for (const x of doc.fragmentOf(a)) seen.add(x);
   }
-  return parts.length ? parts.sort().join(' . ') : undefined;
+  return parts.length ? parts.sort().join(ION_JOIN) : undefined;
 }
 
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
@@ -466,13 +473,23 @@ export async function pastedLabelClashes(doc: Doc, src: Doc, m: Measure, mSrc: M
   const here = labelledStructures(doc, m);
   const shared = [...pasted.keys()].filter((t) => here.has(t));
   if (!shared.length) return [];
-  const frags = (side: Map<string, number[][]>) => shared.flatMap((t) => side.get(t)!).map((atoms) => new Set(atoms));
+  // (a salt's grouped ions as one compound, as the label check here has them: each ion keyed, then compared together)
+  const frags = (d: Doc, side: Map<string, number[][]>) => {
+    const out: Set<number>[] = [], seen = new Set<number>();
+    for (const atoms of shared.flatMap((t) => side.get(t)!)) for (const x of saltFragment(d, atoms[0])) {
+      if (seen.has(x)) continue;
+      const f = d.fragmentOf(x);
+      for (const y of f) seen.add(y);
+      out.push(f);
+    }
+    return out;
+  };
   // (one numbering of R groups for both, so R1 here and R1 pasted are the same group)
   const generic = new Map<string, number>();
-  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(here), analyze, generic), structureKeys(src, frags(pasted), analyze, generic)]);
+  const [hereKeys, pastedKeys] = await Promise.all([structureKeys(doc, frags(doc, here), analyze, generic), structureKeys(src, frags(src, pasted), analyze, generic)]);
   return shared.filter((t) => {
-    const a = new Set(here.get(t)!.map((s) => hereKeys.get(s[0])).filter(Boolean));
-    const b = pasted.get(t)!.map((s) => pastedKeys.get(s[0])).filter(Boolean);
-    return a.size > 0 && b.some((k) => !a.has(k));
+    const known = (d: Doc, keys: ReadonlyMap<number, string>, side: Map<string, number[][]>) => side.get(t)!.flatMap((s) => wholeKey(d, keys, saltFragment(d, s[0])) ?? []);
+    const a = known(doc, hereKeys, here), b = known(src, pastedKeys, pasted);
+    return a.length > 0 && b.some((k) => !a.some((x) => x === k || ionOf(x, k) || ionOf(k, x)));
   });
 }

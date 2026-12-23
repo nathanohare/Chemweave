@@ -110,7 +110,7 @@ export function lookPatch(doc: Doc, c: Caption, atoms: Iterable<number>): Partia
 }
 
 /** Small molecules whose formulas are written as an ID can be (S4, TS2). Those that are as often an ID (S8, I2, P4) are left out. */
-const SMALL_FORMULAS = new Set(['H2', 'N2', 'O2', 'O3', 'CO2', 'CS2', 'CH4', 'NH3', 'ND3', 'PH3', 'NO2', 'SO2', 'SO3', 'SF4', 'SF6', 'BH3', 'BF3', 'PF3', 'PF5']);
+const SMALL_FORMULAS = new Set(['H2', 'N2', 'O2', 'O3', 'CO2', 'CS2', 'CH4', 'NH3', 'ND3', 'PH3', 'NO2', 'SO2', 'SO3', 'SF4', 'SF6', 'BH3', 'BF3', 'PF3', 'PF5', 'NF3', 'CF4', 'CD4', 'CI4', 'PI3', 'BI3', 'UF6']);
 
 /**
  * Does this text read as a compound ID (12, 3a, S4, 12′, iv, B, (±)-7)? Linked text that does is
