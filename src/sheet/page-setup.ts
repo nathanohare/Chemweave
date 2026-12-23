@@ -204,7 +204,7 @@ const sum = (lo: number, hi: number, size: (i: number) => number) => {
  * Split the blocks to print into pages. `used` is the sheet's used range (printed when there is
  * no print area); null when the sheet is empty.
  */
-export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | null, defaultPaper: PaperName = 'letter'): Pagination {
+export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | null, defaultPaper: PaperName = 'letter', /** Refuse (throw) rather than list more pages than this: a print area can be a million rows by thousands of columns. */ most = Infinity): Pagination {
   const paper = paperSize(ps, defaultPaper);
   const m = ps?.margins ?? DEFAULT_MARGINS;
   const inner = { x: m.left * 72, y: m.top * 72, w: Math.max(36, paper.w - (m.left + m.right) * 72), h: Math.max(36, paper.h - (m.top + m.bottom) * 72) };
@@ -252,6 +252,8 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
     }
   }
 
+  const count = blocks.reduce((n, b) => n + b.rowStarts.length * b.colStarts.length, 0);
+  if (count > most) throw new Error(`the print area is ${count.toLocaleString('en-US')} pages. Set a smaller one.`);
   const pages: PrintPage[] = [];
   for (const { R, rowStarts, colStarts } of blocks) {
     const rowSpans = rowStarts.map((s, i) => [s, (rowStarts[i + 1] ?? R.r2 + 1) - 1] as [number, number]);
