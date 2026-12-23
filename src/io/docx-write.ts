@@ -52,7 +52,7 @@ import { bibliography, piecesText, type Reference } from '../document/references
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
 import { TOC_INDENT, captionSwitch, entryRuns, tocEntries, tocMark, tofEntries, type TocEntry } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, indexSep, taInstr, toaInstr, toaItems, withTableMarks, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev, revText } from '../document/revisions';
 import { mirrorCxSmiles } from '../chem/namer';
@@ -1188,6 +1188,8 @@ class DocxWriter {
   private afterJoined = '';
   /** The last paragraph with parts after a page or column break written after it (joined). */
   private brokenBefore = '';
+  /** The paragraph settings of the line last written as runs alone (paragraphXml, bodyOnly), without its page break. */
+  private joinedProps = '';
   /** joinTo, with the embedded parts of the line joined after the paragraph. */
   private joined(para: string, body: string, ps?: ParaStyle): string {
     const after = this.afterJoined;
@@ -1195,10 +1197,13 @@ class DocxWriter {
     // (nothing but the parts in the line: no line break for it, but a page or column break it starts with is written before them, as before a table)
     if (after && !body) {
       const brk = ps ? breakBefore(ps, false) : '';
-      return brk ? (this.brokenBefore = para + brk + after) : para + after;
+      // (and more parts after such a break go on after it: text joined later still goes after them all)
+      const all = para + brk + after;
+      if (brk || para === this.brokenBefore) this.brokenBefore = all;
+      return all;
     }
-    // (text joined after such a break is a paragraph of its own after the parts, not put back before them)
-    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${body}</w:p>${after}`;
+    // (text joined after such a break is a paragraph of its own after the parts, not put back before them, in the line's own style and settings)
+    if (para === this.brokenBefore) return `${para}${ps ? breakBefore(ps, false) : ''}<w:p>${this.joinedProps ? `<w:pPr>${this.joinedProps}</w:pPr>` : ''}${body}</w:p>${after}`;
     return joinTo(para, body, ps) + after;
   }
 
@@ -1423,7 +1428,7 @@ class DocxWriter {
     // (a break-only comment at the paragraph's end, after its text; with none, carried on: cmtCarry)
     if (cmtAt.at >= 0 && cmtAt.own) { if (runs.some((r) => r.text)) out.push(this.cmtBreakXml(cmtAt.at)); else this.carryBreak(cmtAt.at); }
     // a line after a line break: just its runs, to go in the paragraph before it
-    if (bodyOnly) return out.join('');
+    if (bodyOnly) { this.joinedProps = pPr.filter((x) => x !== '<w:pageBreakBefore/>').join(''); return out.join(''); }
     return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${colBreak}${note?.lead ?? ''}${out.join('')}</w:p>`;
   }
 
@@ -1567,7 +1572,7 @@ class DocxWriter {
    */
   private indexField(o: Extract<DocObject, { kind: 'index' }>, ps: ParaStyle): string {
     const items = indexItems(this.t, this.markPage, o.letters, this.gone);
-    return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'));
+    return this.listField(indexInstr(o), items, ps, !!o.right, (it) => (it.level === 0 ? 'IndexHeading' : it.level === 1 ? 'Index1' : 'Index2'), indexSep(o));
   }
 
   /** A table of authorities as Word's TOA fields: one for each category listed (Word's way), each with its heading. */
@@ -1577,8 +1582,8 @@ class DocxWriter {
     return cats.map((c) => this.listField(toaInstr(c, o.passim), toaItems(this.t, c, this.markPage, o.passim, this.gone), ps, true, (it) => (it.level === 0 ? 'TOAHeading' : 'TableofAuthorities'))).join('');
   }
 
-  /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma or a tab. */
-  private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string): string {
+  /** A field whose result is lines of paragraphs (an index, a table of authorities), each in its style, the pages after a comma (or `sep`) or a tab. */
+  private listField(instr: string, items: ListItem[], ps: ParaStyle, right: boolean, style: (it: ListItem) => string, sep = ', '): string {
     // (as wide as the text is where the list stands: its section's page, and one column of it)
     const textW = Math.max(36, this.textW);
     const dirty = this.pages ? '' : ' w:dirty="true"';
@@ -1590,7 +1595,7 @@ class DocxWriter {
       const pPr = `<w:pPr><w:pStyle w:val="${style(it)}"/>${tabs}<w:spacing w:before="0" w:after="0"${line}/></w:pPr>`;
       let body = it.level === 0 ? run('<w:b/>', it.text) : run('', it.text);
       if (it.level) {
-        it.pages.forEach((pg, k) => { body += run('', k === 0 ? (right ? '\t' : ', ') : ', ') + run(`${pg.bold ? '<w:b/>' : ''}${pg.italic ? '<w:i/>' : ''}`, pg.label); });
+        it.pages.forEach((pg, k) => { body += run('', k === 0 ? (right ? '\t' : sep) : ', ') + run(`${pg.bold ? '<w:b/>' : ''}${pg.italic ? '<w:i/>' : ''}`, pg.label); });
         if (it.see) body += run('', it.pages.length || !right ? '. ' : '\t') + run('<w:i/>', it.see.split(/\s+/)[0]) + run('', it.see.slice(it.see.split(/\s+/)[0].length));
       }
       return `<w:p>${pPr}${i === 0 ? begin : ''}${body}${i === items.length - 1 ? end : ''}</w:p>`;
@@ -2976,12 +2981,18 @@ class DocxWriter {
     for (const k of t.kept?.styles ?? []) if (k.type === 'paragraph' && !written.has(`paragraph:${k.id}`)) paraIds.add(k.id);
     // (a style id is one style's whatever its kind: Word reads a second style with the id of another as damage)
     const writtenIds = new Set([...written].map((k) => k.slice(k.indexOf(':') + 1)));
+    // (a file's default table and character styles, which Word in other languages gives ids of its own, are not kept: the default ones written above
+    // stand for them, also for the styles based on them)
+    const known = new Set([...written, ...(t.kept?.styles ?? []).map((k) => `${k.type}:${k.id}`)]);
+    const DEFAULTS: Record<string, string> = { table: 'TableNormal', character: 'DefaultParagraphFont' };
     for (const k of t.kept?.styles ?? []) {
       if (written.has(`${k.type}:${k.id}`) || writtenIds.has(k.id)) continue;
       // (and two kept styles with one id are one: the first is written)
       writtenIds.add(k.id);
       const lk = k.type === 'character' ? /<w:link w:val="([^"]*)"\/>/.exec(k.xml) : null;
-      const x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
+      let x = lk && !paraIds.has(unxml(lk[1])) ? { ...k, xml: k.xml.replace(lk[0], '') } : k;
+      const on = Object.hasOwn(DEFAULTS, k.type) ? /<w:basedOn w:val="([^"]*)"\/>/.exec(x.xml) : null;
+      if (on && !known.has(`${k.type}:${unxml(on[1])}`)) x = { ...x, xml: x.xml.replace(on[0], `<w:basedOn w:val="${DEFAULTS[k.type]}"/>`) };
       out.push(keptStyleXml(x, this.keptNumIds));
     }
     out.push('</w:styles>');
