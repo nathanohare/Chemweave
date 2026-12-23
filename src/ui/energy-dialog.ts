@@ -2299,6 +2299,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        // (the window closed meanwhile)
+        if (!d.isConnected) return;
         const out = gather();
         if (out.paths.some((p) => p.points.some((q) => q.g !== null))) {
           try { preview(out, canvas); } catch { /* partial input */ }
@@ -2341,7 +2343,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     relayoutSoon = () => {
       if (!layout) return;
       if (relayout) clearTimeout(relayout);
-      relayout = setTimeout(() => { relayout = null; void ensureFlat().then(redraw); }, 300);
+      relayout = setTimeout(() => { relayout = null; if (d.isConnected) void ensureFlat().then(redraw); }, 300);
     };
 
     form.addEventListener('change', () => { renderOverlay(); redraw(); });
