@@ -280,14 +280,15 @@ export class DocComments {
       },
       reply: async (text, runs) => {
         const f = this.file;
-        if (!reviewAuthor() && !(await this.h.askName())) return;
+        if (!reviewAuthor() && !(await this.h.askName())) return false;
         // (another document shown while the name was asked for: the reply is not put on its comment)
-        if (this.file !== f) return;
+        if (this.file !== f) return true;
         this.setThread(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
         this.active = id;
         // (built again even when the reply was refused, in a protected document: its box is done with)
         this.built = null;
         this.update();
+        return true;
       },
       removeReply: (i) => this.setThread(id, (c) => ({ ...c, replies: (c.replies ?? []).filter((_, k) => k !== i) }), 'Delete Reply'),
       resolve: (done) => this.setThread(id, (c) => ({ ...c, done: done || undefined }), done ? 'Resolve Comment' : 'Reopen Comment'),

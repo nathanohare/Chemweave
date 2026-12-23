@@ -189,7 +189,7 @@ const fortran = (m: RegExpExecArray | null): number | null => {
 function excitedState(route: string): string | null {
   const words = excitedWords(route);
   const cis = words.find((w) => /^[ru]?cis(?:$|[=(/])/i.test(w));
-  if (cis) return /^[ru]?cis\s*(?:=\s*d(?:$|\/)|=?\s*\((?:[^)]*,)?\s*d\s*(?:,[^)]*)?\))/i.test(cis) ? 'CIS(D)' : 'CIS';
+  if (cis) return /^[ru]?cis\s*(?:=\s*d(?:$|\/)|(?:=\s*)?\((?:[^)]*,)?\s*d\s*(?:,[^)]*)?\))/i.test(cis) ? 'CIS(D)' : 'CIS';
   if (!words.some((w) => /^tda?(?:$|[=(])/i.test(w))) return null;
   return words.some((w) => /^(?:r|u|ro)?hf(?:$|\/)/i.test(w)) ? 'TD-HF' : 'TD-DFT';
 }
@@ -469,6 +469,19 @@ function sameBonding(a: QmAtom[], pa: [number, number, number][], b: QmAtom[], p
   return false;
 }
 
+/** How much a distance between the same two atoms may differ in two prints of one geometry, Å: over the rounding of coordinates
+ *  copied with two or three decimals. Above OTHER_GEOMETRY it is another geometry; between the two, one close to it. */
+const SAME_GEOMETRY = 0.02, OTHER_GEOMETRY = 0.1;
+/** The most a distance between two atoms differs between two jobs with the same atoms in the same order, Å (turning or moving the
+ *  whole molecule changes none). 0 when the order differs or a job printed no atoms, as nothing can be said. */
+function geometryChange(a: QmAtom[], b: QmAtom[]): number {
+  if (!a.length || a.length !== b.length || a.some((x, i) => x.el !== b[i].el)) return 0;
+  const far = (atoms: QmAtom[], i: number, j: number) => Math.hypot(atoms[i].x - atoms[j].x, atoms[i].y - atoms[j].y, atoms[i].z - atoms[j].z);
+  let most = 0;
+  for (let i = 0; i < a.length; i++) for (let j = 0; j < i; j++) most = Math.max(most, Math.abs(far(a, i, j) - far(b, i, j)));
+  return most;
+}
+
 /**
  * The jobs of one output (Gaussian --Link1--, ORCA $new_job) made into one result. With several
  * jobs (an optimization and frequencies, then a single point at a higher level), the energy is the
@@ -515,10 +528,11 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   // (and on the same charge and spin state: a neutral molecule's never go with its radical cation's
   // energy; and, when the energy is not a composite job's own, the last one that isn't a composite
   // job, whose own (0 K) based values give no thermal correction, if there is one)
-  // (and at the energy's geometry: not frequencies run before a job that moves the atoms, up to the energy's own)
+  // (and at the energy's geometry: not frequencies run before a job that moves the atoms, up to the energy's own,
+  // nor at coordinates of their own before an energy at others)
   const moveBetween = (i: number): number => parts.findIndex((p, k) => k > i && k <= eIdx && !!p.movesGeometry);
   const onState = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && sameRoot(p, e) && sameState(p, e));
-  const fits = onState.map((f, i) => f && moveBetween(i) < 0);
+  const fits = onState.map((f, i) => f && moveBetween(i) < 0 && !(i < eIdx && geometryChange(parts[i].atoms, e.atoms) > OTHER_GEOMETRY));
   const lastFit = fits.lastIndexOf(true);
   const plainFit = fits.map((f, i) => f && !isComposite(parts[i])).lastIndexOf(true);
   const tAt = lastFit >= 0 && lastFit !== eAt && isComposite(parts[lastFit]) && plainFit >= 0 ? plainFit : lastFit;
@@ -598,9 +612,11 @@ function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinis
   const stateNote = stateLeft >= 0 ? [`The enthalpy and free energy of job ${no(stateLeft)} are on another charge or spin state (${stateText(parts[stateLeft])}) than the energy of job ${no(eIdx)} (${stateText(e)}), so they are not used.`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
   const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${stateName(parts[rootLeft])}, so they are not used with the energy of excited state ${stateName(e)} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
-  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (job ${no(moveBetween(movedLeft))} moved the atoms), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
+  const movedNote = movedLeft >= 0 ? [`The enthalpy and free energy of job ${no(movedLeft)} are at another geometry than the energy of job ${no(eIdx)} (${moveBetween(movedLeft) >= 0 ? `job ${no(moveBetween(movedLeft))} moved the atoms` : 'their coordinates differ'}), so they are not used with it: the free energy needs a frequency job at the energy's geometry.`] : [];
+  const near = tAt >= 0 && tAt < eIdx ? geometryChange(parts[tAt].atoms, e.atoms) : 0;
+  const nearNote = near > SAME_GEOMETRY && (out.free !== null || out.enthalpy !== null) ? [`The coordinates of job ${no(tAt)} (frequencies) and job ${no(eIdx)} (energy) differ by up to ${near.toFixed(2)} Å, so the enthalpy and free energy are approximate.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
-  const notes = [out.note, ...later, ...unused, ...movedNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
+  const notes = [out.note, ...later, ...unused, ...movedNote, ...nearNote, ...stateNote, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
   return out;
 }
@@ -703,7 +719,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   // the last frequency job: the negative frequencies it lists
   let imaginary: number | null = null;
   const freqAt = text.lastIndexOf('Harmonic frequencies');
-  if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+([^\n]+)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
+  if (freqAt >= 0) imaginary = [...text.slice(freqAt).matchAll(/Frequencies --\s+(\S[^\n]*)/g)].flatMap((m) => m[1].trim().split(/\s+/).map(Number)).filter((f) => f < 0).length;
   const atoms = gaussianGeometry(text);
   // (the first such line: ONIOM prints one for each layer after the whole system's)
   const cm = /Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)/.exec(text);
@@ -895,7 +911,7 @@ function orcaWords(line: string): string[] {
 function readOrca(text: string, name: string): QmResult {
   // (spaces only, not \s: an empty echoed line "| 5>" must not reach over its line break and take the
   // next line, "| 6> $new_job", as its text, which would hide that job's start)
-  const input = [...text.matchAll(/^\|[ \t]*\d+>[ \t]*(.*)$/gm)].map((m) => m[1]);
+  const input = [...text.matchAll(/^\|[ \t]*\d+>[ \t]*(.*)/gm)].map((m) => m[1]);
   const inputs: string[][] = [[]];
   for (const l of input) if (/^\s*\$new_job\b/i.test(l)) inputs.push([]); else inputs[inputs.length - 1].push(l);
   const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+(\d+)[ \t$]*\r?$/gm)].map((m) => ({ at: m.index, n: Number(m[1]) }));

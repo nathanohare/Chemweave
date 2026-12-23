@@ -465,6 +465,35 @@ function idOfLine(L: Line, ids: string[]): string {
   return /[\p{L}\p{N}]/u.test(beside) ? '' : cid;
 }
 
+/**
+ * The numbers of a vertical axis among a page's lines: three or more, each alone on its line, one under another (their
+ * right ends, left ends or middles at one place) and as far apart as their values are, which labels are not.
+ */
+function verticalAxis(lines: Line[]): Set<Line> {
+  const out = new Set<Line>();
+  const alone = lines.filter((L) => /^[-−]?\d+(?:\.\d+)?$/.test(linePlain(L))).slice(0, 1000).map((L) => {
+    const x0 = Math.min(...L.spans.map((s) => s.x0)), x1 = Math.max(...L.spans.map((s) => s.x1));
+    return { L, v: Number(linePlain(L).replace('−', '-')), y: L.base, x0, x1, mid: (x0 + x1) / 2 };
+  });
+  for (const side of ['x0', 'x1', 'mid'] as const) {
+    const sorted = [...alone].sort((a, b) => a[side] - b[side]);
+    for (let from = 0, i = 1; i <= sorted.length; i++) {
+      if (i < sorted.length && sorted[i][side] - sorted[i - 1][side] <= 2) continue;
+      const column = sorted.slice(from, i).sort((a, b) => a.y - b.y);
+      from = i;
+      // (the scale two neighbors make, or two with one other number between them, and the others on it)
+      column.forEach((a, k) => {
+        for (const b of column.slice(k + 1, k + 3)) {
+          if (a.v === b.v || b.y - a.y < 4) continue;
+          const on = column.filter((c) => Math.abs(a.y + ((c.v - a.v) * (b.y - a.y)) / (b.v - a.v) - c.y) <= 1.5);
+          if (on.length >= 3) for (const { L } of on) out.add(L);
+        }
+      });
+    }
+  }
+  return out;
+}
+
 interface PageLines { lines: Line[]; height: number }
 
 /**
@@ -514,7 +543,9 @@ export async function pdfSpectra(pdf: PdfPages, plan: ImportPlan, pages: number[
     const after = await read(n + 1);
     last = [n, { lines, height }];
     const numbers = pageNumbers({ lines, height }, before, after);
-    const pageIds = new Set(lines.filter((L) => !numbers.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
+    // (nor is a number of a vertical axis a compound's)
+    const ticks = verticalAxis(lines);
+    const pageIds = new Set(lines.filter((L) => !numbers.has(L) && !ticks.has(L)).map((L) => idOfLine(L, ids)).filter(Boolean));
     const left = spans.length ? Math.min(...spans.map((s) => s.x0)) : 36;
     const right = spans.length ? Math.max(...spans.map((s) => s.x1)) : 576;
     // (page numbers and footers, not the spectrum's own axis, which on a full-page spectrum is as low)

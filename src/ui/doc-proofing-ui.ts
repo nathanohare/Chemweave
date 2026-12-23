@@ -51,6 +51,14 @@ function readsAs(f: DocFile, start: number, end: number): string {
   return readRuns(flatText(f.t).runs, start, end, f.ed.isAnchor);
 }
 
+/** Where a place in the full text is in the text as it reads (`at` from proofedRuns): how many characters kept are before it. */
+function readPlace(at: number[] | null, place: number): number {
+  if (!at) return place;
+  let lo = 0, hi = at.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < place) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+
 /**
  * Every problem in the document's text, in order: spelling, grammar and chemistry formatting. `word` gives the
  * text between two places as it reads (without letters tracked as deleted): what suggestions are made for.
@@ -295,10 +303,14 @@ export class DocProofingUI {
     pane.body.append(el('div', `pp-kind pp-${p.kind}`, kindName), el('div', 'pp-message', p.message));
     // the words round it, the problem marked
     const ctx = el('div', 'pp-context');
-    const ps = text.lastIndexOf('\n', p.start - 1) + 1, pe = text.indexOf('\n', p.end);
-    const from = Math.max(ps, p.start - 60), to = Math.min(pe < 0 ? text.length : pe, p.end + 60);
-    const mark = el('mark', '', text.slice(p.start, p.end) || '·');
-    ctx.append(`${from > ps ? '…' : ''}${text.slice(from, p.start)}`, mark, `${text.slice(p.end, to)}${to < (pe < 0 ? text.length : pe) ? '…' : ''}`);
+    // (as they read, without text tracked as deleted, as the word itself is shown)
+    const read = proofedRuns(flatText(f.t).runs, f.ed.isAnchor);
+    const reads = read.at ? rt.plainText(read.runs) : text;
+    const start = readPlace(read.at, p.start), end = readPlace(read.at, p.end);
+    const ps = start ? reads.lastIndexOf('\n', start - 1) + 1 : 0, next = reads.indexOf('\n', end), pe = next < 0 ? reads.length : next;
+    const from = Math.max(ps, start - 60), to = Math.min(pe, end + 60);
+    const mark = el('mark', '', reads.slice(start, end) || '·');
+    ctx.append(`${from > ps ? '…' : ''}${reads.slice(from, start)}`, mark, `${reads.slice(end, to)}${to < pe ? '…' : ''}`);
     pane.body.append(ctx);
     const list = el('div', 'pp-choices');
     list.setAttribute('role', 'listbox');
@@ -455,16 +467,10 @@ export class DocProofingUI {
     if (!f) return;
     // the text being typed in (a table cell, a text box or a note too), not the document's own
     const ed = f.textEd;
-    // (as it reads: letters tracked as deleted are no part of the word, nor what is looked up)
-    const read = proofedRuns(ed.t.runs);
+    // (as it reads: letters tracked as deleted are no part of the word, nor what is looked up, nor are ink's anchors)
+    const read = proofedRuns(ed.t.runs, ed.isAnchor);
     const text = read.at ? rt.plainText(read.runs) : ed.text;
-    const within = (at: number): number => {
-      if (!read.at) return at;
-      let lo = 0, hi = text.length;
-      while (lo < hi) { const mid = (lo + hi) >> 1; if (read.at[mid] < at) lo = mid + 1; else hi = mid; }
-      return lo;
-    };
-    let a = within(ed.start), b = within(ed.end);
+    let a = readPlace(read.at, ed.start), b = readPlace(read.at, ed.end);
     if (ed.start === ed.end) {
       while (a > 0 && /[\p{L}'’-]/u.test(text[a - 1])) a--;
       while (b < text.length && /[\p{L}'’-]/u.test(text[b])) b++;

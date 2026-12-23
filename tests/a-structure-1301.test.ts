@@ -435,6 +435,8 @@ describe('commands on the chosen structures', () => {
   const body = (start: string) => { const at = main.indexOf(start); expect(at, start).toBeGreaterThan(-1); return main.slice(at, main.indexOf('\n}\n', at) + 2); };
   const runnable = <T>(src: string, name: string, deps: Record<string, unknown>): T =>
     new Function(...Object.keys(deps), `${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText}; return ${name};`)(...Object.values(deps)) as T;
+  // (no yields in these drawings, so nothing stands under a structure for the number to be placed by)
+  const noYield = { schemeItems: () => [], textsUnder: () => () => null, placeNumber: () => false, moveBelow: () => {}, schemePrefs: { numberAbove: false } };
   it('Add Caption gives a grouped salt one caption, whichever of its ions were picked', async () => {
     const doc = new Doc();
     let na = 0, cl = 0;
@@ -443,7 +445,7 @@ describe('commands on the chosen structures', () => {
     const made: number[][] = [];
     const add = runnable<(role: string) => Promise<void>>(body('async function addTiedText('), 'addTiedText', {
       doc, chosenStructures: () => [new Set([na]), new Set([cl])], oneBySalt, saltFragment: () => salt, WHY: {}, flash: () => {}, numbering: { style: 'numbers' },
-      sameDrawing: () => ({ left: () => false }), structureKeys: async () => new Map(), plainText: () => '', newIds: () => ["1"], placeAttached: () => {},
+      sameDrawing: () => ({ left: () => false }), structureKeys: async () => new Map(), plainText: () => '', newIds: () => ["1"], placeAttached: () => {}, ...noYield,
       lookCaption: (_d: Doc, _r: string, f: Set<number>) => { made.push([...f]); return { x: 0, y: 0, runs: [{ text: 'x' }], justify: 'left' }; },
       editor: { measure: () => null, nextCompoundNumber: () => 1, changed: () => {}, typeInto: () => {}, clearSelection: () => {}, sel: { captions: new Set() } },
     });
@@ -465,7 +467,7 @@ describe('commands on the chosen structures', () => {
     const texts: string[] = [];
     const add = (picked: Set<number>[]) => runnable<(role: string) => Promise<void>>(body('async function addTiedText('), 'addTiedText', {
       doc, chosenStructures: () => picked, oneBySalt, saltFragment: (_d: Doc, id: number) => salts.find((s) => s.has(id)), wholeKey, WHY: {}, flash: () => {}, numbering: { style: 'numbers', same: true, prefix: '', suffix: '' },
-      sameDrawing: () => ({ left: () => false }), structureKeys: async () => keys, plainText, newIds, placeAttached: () => {},
+      sameDrawing: () => ({ left: () => false }), structureKeys: async () => keys, plainText, newIds, placeAttached: () => {}, ...noYield,
       lookCaption: (_d: Doc, role: string, f: Set<number>, runs: { text: string }[]) => { texts.push(runs[0].text); return { x: 0, y: 0, runs, justify: 'left', attach: { role, atoms: [...f] } }; },
       editor: { measure: () => null, nextCompoundNumber: () => Math.max(0, ...texts.map(Number)) + 1, changed: () => {}, typeInto: () => {}, clearSelection: () => {}, sel: { captions: new Set() } },
     })('label');

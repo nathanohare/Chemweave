@@ -76,9 +76,10 @@ describe('a number turned in a cell too short for it', () => {
     expect(shown('Yield', { rotate: 90 }, 18)).toEqual(['Yield']);
   });
   it('gives up decimals first, on the sheet as in its picture', () => {
-    const cell = { w: 64, h: 40, line: 20 }, widthOf = (t: string) => 8 * t.length;
+    // (room for 5 characters of 8 pixels, and the 2 the text is placed in from the cell's end)
+    const cell = { w: 64, h: 42, line: 20 }, widthOf = (t: string) => 8 * t.length;
     expect(turnedNumber(-1.23456, '-1.23456', undefined, 90, cell, widthOf)).toBe('-1.23');
     expect(turnedNumber(-1.23456, '-1.23456', '0.00000', 90, cell, widthOf)).toBe('#####');
-    expect(turnedNumber(-1.23456, '-1.23456', undefined, 0, cell, widthOf)).toBe('-1.23456');
+    expect(turnedNumber(-1.23456, '-1.23456', undefined, 0, { ...cell, w: 70 }, widthOf)).toBe('-1.23456');
   });
 });

@@ -108,8 +108,8 @@ export function indexEntry(f: { size: number; modified: number }, found: Found[]
   };
 }
 
-/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on. */
-export type EngineSmiles = string | null | undefined | false;
+/** The engine's SMILES for a structure: null for one it read and refused, undefined for one it gave no answer for (worth asking again), false for one it stopped on, 0 for one not asked again since it stopped on it before. */
+export type EngineSmiles = string | null | undefined | false | 0;
 
 /**
  * The chemistry engine's SMILES for molfiles (EngineSmiles). Rejects when it answered none of them.
@@ -120,10 +120,14 @@ export async function engineSmiles(molblocks: string[], analyze: (mols: { molblo
   const { results } = await analyze(molblocks.map((molblock) => ({ molblock, map: [] })));
   return molblocks.map((_, i) => {
     const r = results[i];
-    if (r?.engineFailed && (r.error === ENGINE_BROKE || r.error === ENGINE_SKIPPED)) return false;
+    if (r?.engineFailed && r.error === ENGINE_BROKE) return false;
+    if (r?.engineFailed && r.error === ENGINE_SKIPPED) return 0;
     return !r || r.engineFailed ? undefined : r.error ? null : r.smiles || null;
   });
 }
+
+/** How many of a file's structures, in words: "its only structure", "both of its structures", "3 of its 12 structures". */
+const ofIts = (n: number, all: number): string => (all === 1 ? 'its only structure' : n < all ? `${n} of its ${all} structures` : n === 2 ? 'both of its structures' : `all ${n} of its structures`);
 
 /** A structure found by a search. */
 export interface Hit {
@@ -146,6 +150,8 @@ export interface SearchDeps {
   contains(query: string, smiles: string[]): Promise<(boolean | null)[]>;
   /** After each file: how many done, of how many, and the file. */
   progress?(done: number, total: number, path: string): void;
+  /** When the program (and with it the chemistry engine) was started, in ms: what the engine stopped on before that counts apart. */
+  since?: number;
   /** Stop when this says so (Stop pressed, the window closed). */
   stopped?(): boolean;
   /** Each hit as it is found. */
@@ -207,9 +213,13 @@ export async function searchFiles(files: { path: string; size: number; modified:
         const missed = found.filter((_, i) => smiles[i] === undefined).length;
         // (one it stopped on may be read another time, but one it stops on twice in a row does so each
         // time: asked at every search, it would restart the engine at every search)
-        const structures = smiles.filter((s) => s === false).length, was = ix.files[f.path];
-        if (structures) entry.broke = { structures, times: was && was.size === f.size && was.modified === f.modified ? (was.broke?.times ?? 0) + 1 : 1 };
-        if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${missed + structures} of its ${found.length} structures.`;
+        // (one kept back was counted already when this file was read since the program started: one stop counts once)
+        const structures = smiles.filter((s) => s === false || s === 0).length;
+        const was = ix.files[f.path], known = was && was.size === f.size && was.modified === f.modified ? was.broke : undefined;
+        const again = smiles.includes(false) || !known || was.read < (deps.since ?? 0);
+        if (structures) entry.broke = { structures, times: (known?.times ?? 0) + (again ? 1 : 0) };
+        else if (missed && known) entry.broke = known;
+        if (missed || entry.broke?.times === 1) entry.error = `The chemistry engine gave no answer for ${ofIts(missed + structures, found.length)}.`;
       } catch (e) {
         entry = { size: f.size, modified: f.modified, read: Date.now(), structures: [], error: e instanceof Error ? e.message : String(e) };
       }
@@ -217,7 +227,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
       out.read++;
     }
     if (entry.error) out.failed.push({ path: f.path, why: entry.error });
-    else if (entry.broke) out.failed.push({ path: f.path, why: `The chemistry engine stops on ${entry.broke.structures} of its ${entry.structures.length} structures.` });
+    else if (entry.broke) out.failed.push({ path: f.path, why: `The chemistry engine stops on ${ofIts(entry.broke.structures, entry.structures.length)}.` });
     if (entry.query) addQueryCounts(out.query ??= {}, entry.query);
     const withSmiles = entry.structures.filter((s) => s.smiles);
     if (mode === 'contains') {
