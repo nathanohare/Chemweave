@@ -401,6 +401,29 @@ export function acceptUnkept<T extends WithObjects>(t: T, kept: (r: TextRun, ch:
   return { t: out, accepted };
 }
 
+/**
+ * For each paragraph once the deleted text (each deleted character that `kept` doesn't say stays) is taken away, which one it was
+ * before: the one its first character left was in, so what is known by the old paragraphs (the page each starts on) can still be
+ * found. Undefined when no paragraph goes.
+ */
+export function parasAfterCuts(runs: readonly TextRun[], kept: (r: TextRun, ch: string) => boolean = () => false): number[] | undefined {
+  const from: number[] = [];
+  let p = 0, start = -1, cut = false;
+  for (const r of runs) {
+    const del = !!r.rev && parseRev(r.rev)?.kind === 'del';
+    for (const ch of r.text) {
+      const goes = del && !kept(r, ch);
+      if (!goes && start < 0) start = p;
+      if (ch !== '\n') continue;
+      if (goes) cut = true;
+      else { from.push(start); start = -1; }
+      p++;
+    }
+  }
+  from.push(start < 0 ? p : start);
+  return cut ? from : undefined;
+}
+
 /** The document with `f` made of each of its texts that has changes (its text boxes', notes', table cells', headers' and footers'), and of its own text. */
 function everywhere<T extends WithObjects>(t: T, f: (x: Revisable) => Revisable): T {
   const inner = <X extends InnerText>(x: X): X => {
