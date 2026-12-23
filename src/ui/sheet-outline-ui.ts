@@ -59,9 +59,13 @@ export class SheetOutline {
       const sheet = this.view.sheet;
       if (!sheet) return;
       const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
-      const a = this.span(R, axis)[0], n = groupCount(R, axis, used), b = a + n - 1;
+      const a = this.span(R, axis)[0], n = groupCount(R, axis, used);
       let ok = true;
-      if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); }) === false) return;
+      // (every block selected with Ctrl, each a group of its own)
+      const areas = this.view.areas();
+      if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => {
+        for (const A of areas) { const from = this.span(A, axis)[0]; ok = group(s, axis, from, from + groupCount(A, axis, used) - 1) && ok; }
+      }) === false) return;
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
       else if (n < (a > used ? this.span(R, axis)[1] - a + 1 : deleteCount(R, axis, used))) this.host.flash(`Only the first ${n.toLocaleString('en-US')} ${axis === 'row' ? 'rows' : 'columns'} selected are grouped. Select the rest again to group those too.`, 6000);
     };
@@ -72,9 +76,9 @@ export class SheetOutline {
   ungroup(x?: number, y?: number): void {
     const R = this.view.sel.range;
     const run = (axis: Axis) => {
-      const [a, b] = this.span(R, axis);
-      let any = true;
-      if (this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { any = ungroup(s, axis, a, b); }) === false) return;
+      const areas = this.view.areas();
+      let any = false;
+      if (this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { for (const A of areas) any = ungroup(s, axis, ...this.span(A, axis)) || any; }) === false) return;
       if (!any) this.host.flash(`The selected ${axis === 'row' ? 'rows aren\'t' : 'columns aren\'t'} in a group.`);
     };
     this.pickAxis(R, 'Ungroup', run, x, y);

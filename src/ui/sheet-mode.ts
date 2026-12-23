@@ -28,7 +28,7 @@ import { shiftFormula } from '../sheet/formula';
 import { calculatedIn, cellHoldsContent, mergedAcross } from '../sheet/cell-holds';
 import { openShownGroups } from '../sheet/outline';
 import { inTheWay } from '../sheet/placement';
-import { MAX_CELLS, cutShort, deleteCount, lastLine, sizeLines, usedPart } from './sheet-lines';
+import { MAX_CELLS, cutShort, lastLine, selectedLines, sizeLines, usedPart } from './sheet-lines';
 import { PROPERTIES, MolProps, propertyValue } from '../sheet/properties';
 import { FORMATS, changeDecimals, describeFormat, formatValue } from '../sheet/numfmt';
 import { filterText, filterValue } from '../sheet/filter-value';
@@ -1663,32 +1663,38 @@ export class SheetMode {
   private wholeRows(R: Range): boolean { return R.c1 === 0 && R.c2 >= MAX_COLS - 1; }
   private wholeCols(R: Range): boolean { return R.r1 === 0 && R.r2 >= MAX_ROWS - 1; }
 
+  /** What Insert and Delete take: rows or columns, when every block selected is whole ones. */
+  private linesPicked(): 'row' | 'col' | undefined {
+    const areas = this.view.areas();
+    return areas.every((a) => this.wholeRows(a)) ? 'row' : areas.every((a) => this.wholeCols(a)) ? 'col' : undefined;
+  }
+
   private insertCells(kind?: 'row' | 'col'): void {
     const v = this.view;
-    const R = v.sel.range;
-    kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
+    kind ??= this.linesPicked();
     if (!kind) { const b = under('insert', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.insertMenu(b.left, b.bottom); return; }
-    const n = kind === 'row' ? R.r2 - R.r1 + 1 : R.c2 - R.c1 + 1;
+    // (above or left of each block selected, as many as it has)
+    const lines = selectedLines(v.areas(), kind, kind === 'row' ? MAX_ROWS - 1 : MAX_COLS - 1);
     // as Excel does, nothing is inserted (and nothing is undone) when it would push something off the sheet
-    if (v.sheet?.insertLosesData(kind, kind === 'row' ? R.r1 : R.c1, n)) {
+    if (v.sheet?.insertLosesData(kind, lines[lines.length - 1].at, lines.reduce((a, x) => a + x.n, 0))) {
       this.host.flash(SHIFT_OFF_SHEET, 8000);
       return;
     }
-    this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => (kind === 'row' ? s.insertRows(R.r1, n) : s.insertCols(R.c1, n)));
+    this.edit(kind === 'row' ? 'Insert Sheet Rows' : 'Insert Sheet Columns', (s) => { for (const { at, n } of lines) if (kind === 'row') s.insertRows(at, n); else s.insertCols(at, n); });
   }
 
   private deleteCells(kind?: 'row' | 'col'): void {
     const v = this.view;
     const R = v.sel.range;
-    kind ??= this.wholeRows(R) ? 'row' : this.wholeCols(R) ? 'col' : undefined;
+    kind ??= this.linesPicked();
     if (!kind) { const b = under('delete', this.ribbon.getBoundingClientRect(), { kind: 'sh', gap: 2 }); this.deleteMenu(b.left, b.bottom); return; }
     const s = v.sheet!;
-    const n = deleteCount(R, kind, kind === 'row' ? s.lastRow : s.lastCol);
-    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => (kind === 'row' ? sh.deleteRows(R.r1, n) : sh.deleteCols(R.c1, n)));
+    const lines = selectedLines(v.areas(), kind, kind === 'row' ? s.lastRow : s.lastCol), blocks = JSON.stringify(v.areas());
+    const run = () => this.edit(kind === 'row' ? 'Delete Sheet Rows' : 'Delete Sheet Columns', (sh) => { for (const { at, n } of lines) if (kind === 'row') sh.deleteRows(at, n); else sh.deleteCols(at, n); });
     // a filtered column going shows the rows the other conditions let through: when a condition's
     // column is among those deleted, the matches of the substructure conditions left are found
     // first, so a row that fails one is not shown as unknown
-    const inR = (c: number) => c >= R.c1 && c < R.c1 + n;
+    const inR = (c: number) => lines.some(({ at, n }) => c >= at && c < at + n);
     const conds = kind === 'col' && s.filter ? Object.entries(s.filter.conditions) : [];
     const subs = conds.some(([c]) => inR(Number(c))) ? conds.filter(([c, cond]) => cond.kind === 'substructure' && !inR(Number(c))) : [];
     if (!subs.length) { run(); return; }
@@ -1707,7 +1713,7 @@ export class SheetMode {
       // anything changed meanwhile (an edit, Undo, another sheet or selection): the delete is not made
       const sel = this.view.sel.range;
       if (this.book !== wb || this.view.sheet !== s || !sameMark(mark, wb.historyMark)
-        || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2) return;
+        || sel.r1 !== R.r1 || sel.c1 !== R.c1 || sel.r2 !== R.r2 || sel.c2 !== R.c2 || JSON.stringify(this.view.areas()) !== blocks) return;
       wb.recalc();
       run();
     })();

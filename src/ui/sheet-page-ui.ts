@@ -119,13 +119,14 @@ export class SheetPage {
 
   /** The selected cells become the print area (or another block of it, printed on pages of its own). */
   setPrintArea(add: boolean): void {
-    const R = this.view.sel.range;
     // whole rows or columns: only as far as the sheet is in use
     const s = this.sheet;
-    const block: Range = { r1: R.r1, c1: R.c1, r2: R.r2 >= MAX_ROWS - 1 ? Math.max(R.r1, s.lastRow) : R.r2, c2: R.c2 >= MAX_COLS - 1 ? Math.max(R.c1, s.lastCol) : R.c2 };
+    const printed = (R: Range): Range => ({ r1: R.r1, c1: R.c1, r2: R.r2 >= MAX_ROWS - 1 ? Math.max(R.r1, s.lastRow) : R.r2, c2: R.c2 >= MAX_COLS - 1 ? Math.max(R.c1, s.lastCol) : R.c2 });
     const now = this.setup?.printArea ?? [];
-    const list = add ? withPrintBlock(now, block) : [block];
-    if (add && list === now) { this.host.flash(`${rangeName(block)} is in the print area already.`); return; }
+    // (every block selected with Ctrl prints on pages of its own, in the order selected, as in Excel)
+    const v = this.view, blocks = [...(v.sel.more ?? []), v.sel.range].map(printed);
+    const list = (add ? blocks : blocks.slice(1)).reduce(withPrintBlock, add ? now : [blocks[0]]);
+    if (add && list === now) { this.host.flash(`${blocks.map(rangeName).join(', ')} is in the print area already.`); return; }
     this.set(add ? 'Add to Print Area' : 'Set Print Area', { printArea: list });
     this.view.showPageBreaks = true;
     this.host.flash(`Print area: ${list.map(rangeName).join(', ')}. ${list.length > 1 ? 'Each range prints on its own pages.' : 'Only these cells will print.'}`, 5000);

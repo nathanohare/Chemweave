@@ -38,6 +38,19 @@ export function deleteCount(r: Range, kind: 'row' | 'col', used: number): number
 }
 
 /**
+ * The rows (columns) of every block selected with Ctrl, for Insert and Delete: where each run begins and how many it has, last
+ * first, so that changing one doesn't move those still to do. Blocks over the same rows (columns) count once.
+ */
+export function selectedLines(areas: readonly Range[], kind: 'row' | 'col', used: number): { at: number; n: number }[] {
+  const out: { at: number; n: number }[] = [];
+  for (const { at, n } of areas.map((r) => ({ at: kind === 'row' ? r.r1 : r.c1, n: deleteCount(r, kind, used) })).sort((a, b) => a.at - b.at)) {
+    const last = out[out.length - 1];
+    if (last && at < last.at + last.n) last.n = Math.max(last.n, at + n - last.at); else out.push({ at, n });
+  }
+  return out.reverse();
+}
+
+/**
  * How many rows (columns) Group groups: as deleteCount, but at most MAX_LINES past the cells in use,
  * as each keeps an outline level of its own (a million of them would take minutes to draw and save).
  */
