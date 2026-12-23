@@ -109,6 +109,12 @@ describe('ROWS, COLUMNS and COUNTBLANK', () => {
       for (const x of none)
         for (const a of [x, `IF(TRUE,${x})`, `CHOOSE(1,${x})`, `LET(y,${x},y)`, `LET(y,1,${x})`, `IFNA(${x},1)`]) expect(of(`=${fn}(${a})`), `${fn}(${a})`).toBe('#REF!');
   });
+  it("give it for a name whose formula makes one", () => {
+    const b = book();
+    b.wb.edit('Names', () => b.wb.setNames([{ name: 'Away', formula: 'INDIRECT("Gone!A1")' }, { name: 'Held', formula: 'INDIRECT("Sheet1!D1")' }]));
+    b.wb.edit('Type', () => b.s.setInput(0, 3, '=INDIRECT("Gone!A1")'));
+    for (const fn of ['ROWS', 'COLUMNS', 'COUNTBLANK']) expect([of(`=${fn}(Away)`, b), of(`=${fn}(LET(y,Away,y))`, b), of(`=${fn}(Held)`, b)], fn).toEqual(['#REF!', '#REF!', fn === 'COUNTBLANK' ? 0 : 1]);
+  });
   it('still count a cell that holds such an error', () => {
     const b = book();
     b.wb.edit('Type', () => b.s.setInput(0, 3, '=INDIRECT("Gone!A1")'));

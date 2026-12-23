@@ -112,8 +112,10 @@ export function evaluate(n: Node, host: EvalHost): Value {
 const ownError = (v: Value): Value => (isError(v) && badRefs.has(v) ? new CellError(v.code, v.detail) : v);
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
-export function evaluateArg(n: Node, host: EvalHost): Arg {
+/** `forName`: the answer of a defined name, whose error of a reference stays one for the formula that uses the name. */
+export function evaluateArg(n: Node, host: EvalHost, forName = false): Arg {
   const before = badRefsMade, a = evalNode(n, host);
+  if (forName) return isBlock(a) ? a : tidyValue(a);
   if (!isBlock(a)) return ownError(tidyValue(a));
   // (an array's cells hold its errors as any cell does; looked through only when this formula made one)
   return badRefsMade === before ? a : { ...a, block: a.block.map((row) => row.map(ownError)) };

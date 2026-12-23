@@ -5524,7 +5524,7 @@ export class Workbook {
         this.namesBusy.add(d);
         const loops = this.nameLoops;
         try {
-          const v = evaluateArg(tree, h!);
+          const v = evaluateArg(tree, h!, true);
           if (memo && this.nameLoops === loops) memo.set(d, v);
           return v;
         } finally {

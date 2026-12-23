@@ -4,7 +4,7 @@ Fixed: Spreadsheet: `SUMIF`, `AVERAGEIF` and `COUNTIF` give `#REF!` when `INDEX`
 Fixed: Spreadsheet: A Data Table that reads a `SUMIF` is no longer left with old results when the sum comes to include the results of another Data Table.
 Fixed: Spreadsheet: Go To Special selects every cell a `SUMIF` adds as its precedents when only the first cell of the sum range is written, such as `=SUMIF(A1:A3,1,B1)`.
 Fixed: Spreadsheet: Excel files: the value kept for a formula Chemweave can't calculate is dropped when any cell its `SUMIF` adds changes.
-Fixed: Spreadsheet: `ROWS`, `COLUMNS` and `COUNTBLANK` give `#REF!` for a sheet that is missing, a place off the sheet or outside an `INDEX` block, or text that is no reference, also inside `IF`, `CHOOSE`, `LET` or `IFNA`.
+Fixed: Spreadsheet: `ROWS`, `COLUMNS` and `COUNTBLANK` give `#REF!` for a sheet that is missing, a place off the sheet or outside an `INDEX` block, or text that is no reference, also inside `IF`, `CHOOSE`, `LET` or `IFNA` and in a defined name.
 Fixed: Spreadsheet: Whole rows and columns, such as `3:5` and `B:D`, can be typed in the Name Box and in the windows that ask for a range.
 Fixed: Spreadsheet: Merge & Center says that the upper left link is kept when the cells hold links and no values.
 Fixed: Spreadsheet: Old .xls files: whole rows and columns in formulas stay whole (`5:7`, `A:A`), instead of ending at column IV or row 65,536.
