@@ -25,24 +25,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # the unit tests, split in four parts that run side by side (about 3 to 5 min each, where the two
-  # halves they replace took 5 to 11). The parts are split by each file's time on a Checks machine
-  # (tests/setup/timed-sequencer.ts, times in tests/setup/test-times.json, refreshed with
-  # `node scripts/test-times.mjs --run <run id>`), not by count, so no part draws all the slow files.
+  # the unit tests, split in six parts that run side by side. On 2026-12-23 four parts took 7 to 15
+  # min each: the suite had almost doubled in three weeks, and Checks machines differ up to twofold,
+  # so on a slow one a part whose tests had all passed was canceled at the 15 min limit of the time.
+  # Six should take about 5 to 10, and the limit is well above that: it is there to stop a hang.
+  # The parts are split by each file's time on a Checks machine (tests/setup/timed-sequencer.ts,
+  # times in tests/setup/test-times.json, refreshed with `node scripts/test-times.mjs --run
+  # <run id>...`), not by count, so no part draws all the slow files.
   # They include the UI text check (tests/ui-text-lint.test.ts, scripts/lint-ui-text.mjs), the
   # field round trip through every format (tests/field-round-trip.test.ts), open-save-compare
   # (tests/open-save-compare.test.ts), the places that must stay in step (tests/parity.test.ts)
   # and the undo audit's lists (tests/undo-every-command.test.ts; the audit itself runs as a quick
   # sweep in the build job on the pull request into main, and in full by hand: docs/developers.md).
   tests:
-    name: tests (${{ matrix.part }}/4)
+    name: tests (${{ matrix.part }}/6)
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -78,7 +81,7 @@ jobs:
           OOXML_SCHEMAS_REQUIRED: '1'
 
   # The rulesets of staging and main require checks named "tests (1/2)" and "tests (2/2)" (from when
-  # the tests ran in two halves). These two pass only when all four parts above passed, so the
+  # the tests ran in two halves). These two pass only when all six parts above passed, so the
   # rulesets keep working unchanged. They run even when a part failed or was cancelled (always()),
   # because a required check that is skipped counts as passed.
   tests-required:
@@ -99,7 +102,7 @@ jobs:
           RESULT: ${{ needs.tests.result }}
         run: |
           if [ "$RESULT" != success ]; then
-            echo "::error::A part of the tests did not pass ($RESULT): see the tests (k/4) checks."
+            echo "::error::A part of the tests did not pass ($RESULT): see the checks of its parts, tests (1/6) and on."
             exit 1
           fi
 

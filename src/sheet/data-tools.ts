@@ -287,6 +287,18 @@ function sameSheetRefs(s: Sheet, r: number, c: number): Range[] {
   return formulaRefs(f).filter((x) => !x.broken && (!x.sheet || x.sheet.toLowerCase() === s.name.toLowerCase())).map((x) => refRange(x, s));
 }
 
+/** The runs of rows (or columns) from lo to hi that show, between the hidden ones. */
+function shownRuns(lo: number, hi: number, hidden: Map<number, true>): [number, number][] {
+  const out: [number, number][] = [];
+  let from = lo;
+  for (const i of [...hidden.keys()].filter((x) => x >= lo && x <= hi).sort((a, b) => a - b)) {
+    if (i > from) out.push([from, i - 1]);
+    from = i + 1;
+  }
+  if (from <= hi) out.push([from, hi]);
+  return out;
+}
+
 /**
  * Go To Special: the cells of a kind, as blocks. It looks within the selection, or the whole
  * sheet when one cell is selected. Null when there are none.
@@ -327,7 +339,9 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
         const v = s.values.get(keyOf(r, c));
         const m = s.mergeAt(r, c);
         if (m && (m.r1 !== r || m.c1 !== c)) continue;
-        if ((v === undefined || v === null || v === '') && !s.cell(r, c)?.structure && !s.cell(r, c)?.input) keys.push(keyOf(r, c));
+        const cell = s.cell(r, c);
+        // (a picture placed in a cell, or a link on one, is something in it)
+        if ((v === undefined || v === null || v === '') && !cell?.structure && !cell?.input && !cell?.rich && !cell?.link && !cell?.compound) keys.push(keyOf(r, c));
       }
       break;
     }
@@ -342,24 +356,8 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
       if (!R) return null;
       const out: Range[] = [];
       // runs of shown rows, each split at hidden columns
-      const colRuns: [number, number][] = [];
-      for (let c = R.c1; c <= Math.min(R.c2, Math.max(s.lastCol + 1, R.c1 + 200)); c++) {
-        if (s.hiddenCols.has(c)) continue;
-        const last = colRuns[colRuns.length - 1];
-        if (last && last[1] === c - 1) last[1] = c; else colRuns.push([c, c]);
-      }
-      if (R.c2 > s.lastCol + 1 && R.c2 - R.c1 > 200 && colRuns.length) colRuns[colRuns.length - 1][1] = R.c2;
-      let r = R.r1;
-      const rEnd = Math.min(R.r2, Math.max(s.lastRow, s.lastDataRow) + 1, MAX_ROWS - 1);
-      while (r <= rEnd) {
-        while (r <= rEnd && s.hiddenRows.has(r)) r++;
-        if (r > rEnd) break;
-        const start = r;
-        while (r + 1 <= rEnd && !s.hiddenRows.has(r + 1)) r++;
-        const end = r === rEnd && R.r2 > rEnd ? R.r2 : r;
-        for (const [c1, c2] of colRuns) out.push({ r1: start, c1, r2: end, c2 });
-        r++;
-      }
+      const colRuns = shownRuns(R.c1, R.c2, s.hiddenCols);
+      for (const [r1, r2] of shownRuns(R.r1, R.r2, s.hiddenRows)) for (const [c1, c2] of colRuns) out.push({ r1, c1, r2, c2 });
       return out.length ? out : null;
     }
     case 'rowdiff': case 'coldiff': {
@@ -721,6 +719,7 @@ function* pastePlaces(s: Sheet, block: CellBlock, transpose: boolean | undefined
   block.shown?.forEach((line, si) => line?.forEach((v, sj) => { if (v != null) put(transpose ? sj : si, transpose ? si : sj); }));
   block.notes?.forEach((line, si) => line?.forEach((n, sj) => { if (n) put(transpose ? sj : si, transpose ? si : sj); }));
   for (const k of s.keysIn(target)) put(rowOf(k) - target.r1, colOf(k) - target.c1);
+  for (const k of s.notes.keys()) if (inRange(target, rowOf(k), colOf(k))) put(rowOf(k) - target.r1, colOf(k) - target.c1);
   for (const x of [...seen].sort((a, b) => a - b)) yield [Math.floor(x / cols), x % cols];
 }
 
@@ -899,7 +898,8 @@ export function pasteSpecial(s: Sheet, at: { row: number; col: number }, block: 
       s.setCell(r, c, { input: keepStructure ? undefined : input || undefined, structure: keepStructure, style, link, ...kept });
       if (!op && !valuesOnly && s.pastesColumn(r, c, from, input)) again.push(keyOf(r, c));
       const n = block.notes?.[si]?.[sj];
-      if ((o.what === 'all' || o.what === 'no-borders') && n) s.setNote(r, c, copyNote(n));
+      // (a cell copied without a note takes the note there away, as Paste does; not text from another program, or with an operation, which keeps the cell)
+      if ((o.what === 'all' || o.what === 'no-borders') && (n || (!op && !block.foreign && (block.origin || block.moved)))) s.setNote(r, c, n && copyNote(n));
     }
   }
   s.takeColumns(again);

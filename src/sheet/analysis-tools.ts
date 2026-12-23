@@ -9,7 +9,8 @@
 
 import type { CellStyle } from './workbook';
 import { ERR, Value, isError, maxOf, minOf } from './values';
-import { leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
+import { stepped } from './chart-stats';
+import { centerOf, leastSquares, tTail, tInv, normTail, normInv, fTail, fCdf, fInvTail } from './stats';
 
 /** A cell of a tool's results: a value, or a formula (moving averages and smoothing). */
 export type OutCell = Value | { f: string };
@@ -203,10 +204,11 @@ export function autoBins(xs: number[]): number[] {
   const lo = minOf(xs), hi = maxOf(xs);
   const k = Math.max(1, Math.round(Math.sqrt(xs.length)));
   if (hi === lo) return [lo];
-  const w = (hi - lo) / k;
+  // (each end divided first only where it must be: from -1E308 to 1E308 is more than a number holds)
+  const w = Number.isFinite(hi - lo) ? (hi - lo) / k : hi / k - lo / k;
   // the last edge is the largest number itself (lo + k·w can round to just below it, which would
   // put the largest number in More)
-  return Array.from({ length: k + 1 }, (_, i) => (i === k ? hi : lo + i * w));
+  return Array.from({ length: k + 1 }, (_, i) => (i === k ? hi : stepped(lo, i, w)));
 }
 
 export function histogram(data: number[], o: HistogramOptions): ToolOutput | string {
@@ -297,7 +299,7 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   out.row(10, 0, ['', 'df', 'SS', 'MS', 'F', 'Significance F']);
   const msReg = fit.ssreg / dfReg, msRes = dfRes > 0 ? fit.ssresid / dfRes : NaN;
   const F = msReg / msRes;
-  out.row(11, 0, ['Regression', dfReg, fit.ssreg, msReg, orNA(F), Number.isFinite(F) ? fTail(F, dfReg, dfRes) : ERR.na()]);
+  out.row(11, 0, ['Regression', dfReg, fit.ssreg, orDiv0(msReg), orNA(F), Number.isFinite(F) ? fTail(F, dfReg, dfRes) : ERR.na()]);
   out.row(12, 0, ['Residual', dfRes, fit.ssresid, orDiv0(msRes)]);
   out.row(13, 0, ['Total', dfReg + dfRes, fit.ssreg + fit.ssresid]);
   out.table(10, 13, 0, 5);
@@ -318,7 +320,9 @@ export function regression(y: (number | null)[], xCols: (number | null)[][], o: 
   // residuals, and the normal probability plot's table beside them
   let r = 16 + k + 4;
   if (o.residuals || o.standardResiduals) {
-    const predicted = X.map((xs) => fit.intercept + xs.reduce((s, x, j) => s + x * fit.coef[j], 0));
+    // (from the means where there is a constant: far from zero the intercept and slope · x cancel and leave their rounding)
+    const my = constant ? centerOf(n, (i) => Y[i]) : 0, mx = fit.coef.map((_, j) => (constant ? centerOf(n, (i) => X[i][j]) : 0));
+    const predicted = X.map((xs) => my + xs.reduce((s, x, j) => s + (x - mx[j]) * fit.coef[j], 0));
     const res = Y.map((v, i) => v - predicted[i]);
     const mr = mean(res);
     // standard residuals: each residual over the standard deviation of the residuals

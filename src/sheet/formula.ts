@@ -277,14 +277,23 @@ export function parseFormula(text: string): Node {
       return t.v === '-' ? { t: 'neg', x } : x;
     }
     if (t && t.t === 'op' && t.v === '@') {
-      p++;
-      return { t: 'at', x: unary() };
+      return percents(single());
     }
-    return postfix(primary());
+    return percents(called(primary()));
   };
-  const postfix = (n: Node): Node => {
-    // a LAMBDA (or a bracketed one) called straight away: LAMBDA(x, x+1)(2)
+  /** @ and what it takes one value of: it binds tighter than %, so @A1:A3% is the percent of one cell (as in Excel, whose file has SINGLE(A1:A3)%). */
+  const single = (): Node => {
+    p++;
+    const t = peek();
+    const v = t?.t === 'op' ? t.v : '';
+    return { t: 'at', x: v === '@' ? single() : v === '-' || v === '+' ? unary() : called(primary()) };
+  };
+  /** A LAMBDA (or a bracketed one) called straight away: LAMBDA(x, x+1)(2). */
+  const called = (n: Node): Node => {
     while (peek()?.t === '(' && (n.t === 'fn' || n.t === 'call')) { p++; n = { t: 'call', f: n, args: argList('the LAMBDA') }; }
+    return n;
+  };
+  const percents = (n: Node): Node => {
     while (peek()?.t === 'op' && (peek() as { v: string }).v === '%') { p++; n = { t: 'pct', x: n }; }
     return n;
   };
@@ -397,8 +406,8 @@ export function shiftFormula(text: string, dr: number, dc: number): string {
 }
 
 /** A reference copied dr rows down and dc columns across (its $ parts stay); broken when it would leave the sheet. */
-function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
-  if (r.broken) return r;
+export function shiftRef(r: RefToken, dr: number, dc: number): RefToken {
+  if (r.broken || (!dr && !dc)) return r;
   const move = (c: CellRef, wholeCol: boolean): CellRef | null => {
     const row = c.absRow || wholeCol ? c.row : c.row + dr;
     const col = c.absCol ? c.col : c.col + dc;

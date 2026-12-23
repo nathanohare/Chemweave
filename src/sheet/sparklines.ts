@@ -140,7 +140,7 @@ export function sparklineAt(groups: SparklineGroup[], row: number, col: number):
   return map.get(keyOf(row, col)) ?? null;
 }
 
-/** Sparklines after rows or columns go in or out: each moves with its cell (and its data's block with its cells); one whose cell goes is gone. */
+/** Sparklines after rows or columns go in or out: each moves with its cell (and its data's block with its cells); one whose cell goes, or is pushed off the end of the sheet, is gone. */
 export function moveSparklines(groups: SparklineGroup[], axis: 'row' | 'col', at: number, count: number): SparklineGroup[] {
   const out: SparklineGroup[] = [];
   for (const g of groups) {
@@ -149,6 +149,7 @@ export function moveSparklines(groups: SparklineGroup[], axis: 'row' | 'col', at
       const i = axis === 'row' ? it.row : it.col;
       if (count < 0 && i >= at && i < at - count) continue;
       const n = i >= at ? i + count : i;
+      if (n >= (axis === 'row' ? MAX_ROWS : MAX_COLS)) continue;
       items.push(n === i ? it : axis === 'row' ? { ...it, row: n } : { ...it, col: n });
     }
     if (items.length) out.push(items.some((x, k) => x !== g.items[k]) || items.length !== g.items.length ? { ...g, items } : g);
@@ -277,8 +278,11 @@ export function sparkShape(g: SparklineGroup, values: (number | null)[], w: numb
   // columns stand on zero unless the axis is set otherwise (all below zero, they hang from it)
   let min = lim?.min ?? (g.kind === 'column' ? Math.min(0, lo) : lo);
   let max = lim?.max ?? (g.kind === 'column' ? Math.max(0, hi) : hi);
-  if (max === min) { max += 1; min -= g.kind === 'column' ? 0 : 1; }
-  const yOf = (v: number) => pad + innerH - ((Math.min(max, Math.max(min, v)) - min) / (max - min)) * innerH;
+  // (by 1, or enough to tell apart: 1 more than 1E16 is 1E16)
+  if (max === min) { const step = Math.max(1, Math.abs(max) * 1e-9); max = Math.min(Number.MAX_VALUE, max + step); if (g.kind !== 'column') min = Math.max(-Number.MAX_VALUE, min - step); }
+  // (in halves where the span is more than a number holds: from -1E308 to 1E308)
+  const half = Number.isFinite(max - min) ? 1 : 2;
+  const yOf = (v: number) => pad + innerH - ((Math.min(max, Math.max(min, v)) / half - min / half) / (max / half - min / half)) * innerH;
   const zero = min <= 0 && max >= 0 ? yOf(0) : undefined;
   if (g.kind === 'column') {
     const slot = innerW / n, bw = Math.max(1, slot * 0.75);

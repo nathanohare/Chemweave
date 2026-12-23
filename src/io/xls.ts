@@ -227,24 +227,30 @@ interface FormulaWorld {
   /** EXTERNSHEET's entries: the first and last sheet of each (-1 for another workbook). */
   xti: { first: number; last: number }[];
   names: string[];
+  /** Filled in with the numbers of the names a formula uses, when given. */
+  used?: Set<number>;
 }
 
 class Unreadable extends Error {}
+/** A name's formula with a relative reference (Sheet1!A1 with no $): another cell for each formula that uses the name. */
+class RelativeName extends Unreadable {}
 
 /**
  * A formula's parsed tokens (Rgce, BIFF8) as text without its =, for the cell at row, col
- * (shared formulas' relative references are counted from it). Throws Unreadable for parts
+ * (shared formulas' relative references are counted from it; null for a defined name's formula, which has no cell of its own:
+ * one with a relative reference throws RelativeName, as names here always mean the same cells). Throws Unreadable for parts
  * this program doesn't read (array constants, data tables, add-in functions).
  */
-export function formulaText(d: Uint8Array, at: number, end: number, row: number, col: number, world: FormulaWorld, breaks: number[] = []): string {
+export function formulaText(d: Uint8Array, at: number, end: number, row: number | null, col: number, world: FormulaWorld, breaks: number[] = []): string {
   const st: string[] = [];
   const pop = () => { const v = st.pop(); if (v === undefined) throw new Unreadable('stack'); return v; };
   const ref = (rw: number, cl: number, rel: boolean) => {
     const rowRel = (cl & 0x8000) !== 0, colRel = (cl & 0x4000) !== 0;
+    if (row === null && (rowRel || colRel)) throw new RelativeName('relative reference in a name');
     let r = rw, c = cl & 0x3fff;
     if (rel) {
       // shared formulas: relative parts are offsets from the cell (rows 16-bit, columns 8-bit)
-      if (rowRel) r = (row + ((rw << 16) >> 16) + 65536) % 65536;
+      if (rowRel) r = (row! + ((rw << 16) >> 16) + 65536) % 65536;
       if (colRel) c = (col + ((c & 0xff) << 24 >> 24) + 256) % 256;
     }
     return `${colRel ? '' : '$'}${colName(c)}${rowRel ? '' : '$'}${r + 1}`;
@@ -315,6 +321,7 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
       }
       case 0x23: {
         const name = world.names[u16(d, i) - 1];
+        world.used?.add(u16(d, i) - 1);
         if (!name) throw new Unreadable('name');
         st.push(name);
         i += 4;
@@ -340,6 +347,25 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
   }
   if (st.length !== 1 || st[0].length > MAX_FORMULA_LENGTH) throw new Unreadable('stack');
   return st[0];
+}
+
+/**
+ * Take the names with relative references, and those that use them, out of `world` ('': a formula that uses one is
+ * unreadable, and shows the value last calculated). Gives how many.
+ */
+function blankRelativeNames(recs: { builtin: boolean; d: Uint8Array; at: number; cce: number; breaks: number[] }[], world: FormulaWorld): number {
+  let out = 0;
+  const uses = new Map<number, number[]>();
+  const blank = (i: number) => { if (world.names[i]) { world.names[i] = ''; out++; return true; } return false; };
+  const gone: number[] = [];
+  recs.forEach((n, i) => {
+    if (n.builtin || !n.cce || n.at >= n.d.length) return;
+    const used = new Set<number>();
+    try { formulaText(n.d, n.at, n.at + n.cce, null, 0, { ...world, used }, n.breaks); } catch (e) { if (e instanceof RelativeName) gone.push(i); }
+    for (const u of used) { const l = uses.get(u); if (l) l.push(i); else uses.set(u, [i]); }
+  });
+  while (gone.length) { const i = gone.pop()!; if (blank(i)) for (const u of uses.get(i) ?? []) gone.push(u); }
+  return out;
 }
 
 /**
@@ -482,6 +508,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
     return a === undefined || b === undefined ? { first: -1, last: -1 } : { first: a, last: b };
   });
   const world: FormulaWorld = { sheetNames: names, xti, names: nameRecs.map((n) => n.name) };
+  const relativeNames = biff8 ? blankRelativeNames(nameRecs, world) : 0;
   const book = new Workbook(names);
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
@@ -497,7 +524,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const filteredSheets: string[] = [], filterOnly: string[] = [];
   let formulaRoom = MAX_FORMULA_TEXT + FORMULA_TEXT_PER_BYTE * stream.length, longLeft = 0, longCells = 0;
   /** A formula's text, while there is room for it. */
-  const formulaOf = (d: Uint8Array, at: number, end: number, r: number, c: number, breaks: number[]): string => {
+  const formulaOf = (d: Uint8Array, at: number, end: number, r: number | null, c: number, breaks: number[]): string => {
     if (formulaRoom <= 0 && end - at > FORMULA_FREE / 8) { longLeft++; throw new Unreadable('no more room'); }
     let input = '';
     try { return (input = normalizeFormula('=' + formulaText(d, at, end, r, c, world, breaks))); } finally { formulaRoom -= Math.max(0, (end - at) / 4 + input.length - FORMULA_FREE); }
@@ -702,13 +729,13 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     longCells = longLeft;
-    for (const n of nameRecs) {
-      if (n.builtin || !n.cce || n.at >= n.d.length) continue;
+    for (const [i, n] of nameRecs.entries()) {
+      if (n.builtin || !n.cce || n.at >= n.d.length || !world.names[i]) continue;
       try {
         // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
         const local = n.itab ? tabs[n.itab - 1] : undefined;
         if (n.itab && local === undefined) throw new Unreadable('name on a chart sheet');
-        defined.push({ name: n.name, formula: formulaOf(n.d, n.at, n.at + n.cce, 0, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
+        defined.push({ name: n.name, formula: formulaOf(n.d, n.at, n.at + n.cce, null, 0, n.breaks), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
       } catch {
         // a name this program can't read is left out
       }
@@ -719,6 +746,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   const unread = unreadFormulas - longCells;
   if (!biff8) warnings.push('This is an Excel 5 or 95 workbook: its formulas open as their last calculated values.');
   else if (unread) warnings.push(`${unread} formula${unread > 1 ? 's' : ''} could not be read and ${unread > 1 ? 'show' : 'shows'} the value Excel last calculated.`);
+  if (relativeNames) warnings.push(`${relativeNames} defined name${relativeNames > 1 ? 's' : ''} with relative references ${relativeNames > 1 ? 'were' : 'was'} left out.`);
   if (blanksLeft) warnings.push(`The formatting of ${blanksLeft.toLocaleString('en-US')} empty cell${blanksLeft > 1 ? 's' : ''} was left out (more than ${MAX_BLANK_CELLS.toLocaleString('en-US')} formatted empty cells outside large blocks).`);
   if (longCells) warnings.push(`${longCells.toLocaleString('en-US')} long formula${longCells > 1 ? 's show their last calculated values' : ' shows its last calculated value'}: the workbook has more of them than can be read here.`);
   if (sheetsPast) warnings.push(`${sheetsPast.toLocaleString('en-US')} sheet${sheetsPast > 1 ? 's were' : ' was'} left out (more than ${MAX_XLS_SHEETS.toLocaleString('en-US')} in the workbook).`);
