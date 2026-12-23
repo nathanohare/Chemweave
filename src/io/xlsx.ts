@@ -40,8 +40,8 @@ import { chemPieces, showsChem } from '../sheet/cell-text';
 import { type TextRun, looksOf, lookOver, runsFrom, runsOf } from '../sheet/rich-text';
 import { DEFAULT_COL_W, DEFAULT_ROW_H, MAX_AUTO_ROW, structureHeight } from '../sheet/layout';
 import { structurePrint } from '../sheet/structure-doc';
-import { isMetalAtom, isWedge, PARTIAL, type Contents } from '../model';
-import { SYMBOLS } from '../chem/elements';
+import type { Contents } from '../model';
+import { sameMolecule } from './same-molecule';
 import type { ExcelStyles, ExcelLook, NamedCellStyle, Cell } from '../sheet/workbook';
 import { BlankBlocks, planBlocks } from './xlsx-blocks';
 import type { DocStyle } from '../style';
@@ -1984,144 +1984,8 @@ export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
  */
 const worksheetExt = (...exts: string[]): string => (exts.some(Boolean) ? `<extLst>${exts.join('')}</extLst>` : '');
 
-/** Is each of these double bonds in a small ring, where its ends can only be cis? (`next`: each atom's neighbors.) */
-function inSmallRings(doubles: readonly (readonly [number, number])[], next: readonly number[][]): boolean[] {
-  // (a structure too large to look all through: the rest are taken as ones that aren't)
-  let left = 20_000;
-  return doubles.map(([a, b]) => {
-    const seen = new Set([a]);
-    let edge = [a];
-    for (let n = 0; n < 7 && edge.length; n++) {
-      const on: number[] = [];
-      for (const i of edge) for (const j of next[i]) {
-        if (--left < 0) return false;
-        if (seen.has(j) || (i === a && j === b)) continue;
-        if (j === b) return true;
-        seen.add(j);
-        on.push(j);
-      }
-      edge = on;
-    }
-    return false;
-  });
-}
-
-const labelPrints = new WeakMap<ModelCell, string>();
-/**
- * What a saved structure's SMILES may leave out, the labels on its atoms and its captions, as text that is the same for the
- * same molecule however it was drawn: each atom's label with those round it, out as far as the molecule goes (R1 beside
- * the carbon of CH2-O and R2 beside the oxygen is not the other way round). A label the SMILES gives as * is told by the
- * bonds and charges near it too (R1 on the double bond's end or on the other), and by the sides of double bonds and the
- * wedges it is on, which the SMILES leaves out where * is on both sides of them. Where those can't be told from the
- * drawing, only the same drawing is the same, as it is where the SMILES never tells: cis and trans at a metal (cisplatin and
- * transplatin), the wedges of an allene or a hindered biaryl, and which atoms a repeat unit's brackets are round.
- */
-function labelsIn(c: ModelCell): string {
-  const had = labelPrints.get(c);
-  if (had !== undefined) return had;
-  const atoms = c.structure?.atoms ?? [], at = new Map(atoms.map((a, i) => [a.id, i]));
-  const next: number[][] = atoms.map(() => []);
-  const bonds = (c.structure?.bonds ?? []).flatMap((b) => { const i = at.get(b.a1), j = at.get(b.a2); return i === undefined || j === undefined ? [] : [{ b, i, j }]; });
-  // (the orders of each atom's bonds together, not each bond's own: a benzene ring's double bonds may be drawn either way round)
-  const orders = atoms.map(() => 0);
-  for (const { b, i, j } of bonds) {
-    next[i].push(j);
-    next[j].push(i);
-    orders[i] += b.order;
-    orders[j] += b.order;
-  }
-  // which atom gives a dative bond, and the bonds a SMILES has no sign for (a hydrogen bond, an ionic one, a partial one)
-  const drawnBonds = atoms.map((): string[] => []);
-  for (const { b, i, j } of bonds) {
-    const kind = b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic' ? b.display : b.order === PARTIAL ? 'partial' : '';
-    if (!kind) continue;
-    drawnBonds[i].push(`${kind}${kind === 'dative' ? '>' : ''}`);
-    drawnBonds[j].push(kind);
-  }
-  const brackets = (c.structure?.shapes ?? []).filter((x) => x.bracket);
-  // (a metal's neighbors, or five or six of any atom, may be placed in more than one way; an allene's or a biaryl's wedge starts at an atom
-  // with a double bond, where a SMILES has no stereocenter)
-  const onDouble = new Set(bonds.flatMap(({ b, i, j }) => (b.order === 2 || b.order === 1.5 ? [i, j] : [])));
-  const untold = brackets.length > 0 || atoms.some((a, i) => next[i].length > (isMetalAtom(a) ? 3 : 4))
-    || bonds.some(({ b, i }) => isWedge(b.display) && onDouble.has(i) && !['S', 'P', 'Se', 'Te', 'As', 'Sb'].includes(SYMBOLS[atoms[i].z]));
-  const starred = typeof c.wrote === 'string' && c.wrote.includes('*');
-  let marks = atoms.map((a, i) => `${a.label ?? ''}/${a.z}${starred ? `/${Math.floor(orders[i])}/${a.charge || 0}/${a.isotope || 0}/${a.radical ?? ''}/${a.enhStereo?.type ?? ''}/${a.multi ? (a.variable ? 'any' : 'all') : ''}` : ''}${a.attach || a.attachNum || a.mapNo ? `/${a.attach ?? ''}/${a.attachNum ?? ''}/${a.mapNo ?? ''}` : ''}${drawnBonds[i].length ? `/${drawnBonds[i].sort().join()}` : ''}`);
-  const kinds = (list: string[]) => new Set(list).size;
-  // (until a round tells no more atoms apart than the last)
-  const spread = () => {
-    // bounded: each round but the last has more kinds of atom than the one before it, and there are no more than atoms
-    for (let n = kinds(marks); ;) {
-      const seen = marks;
-      marks = seen.map((m, i) => bytesHash(new TextEncoder().encode(`${m}(${next[i].map((j) => seen[j]).sort().join(',')})`)));
-      const now = kinds(marks);
-      if (now <= n) break;
-      n = now;
-    }
-  };
-  // (only a structure with something the SMILES may leave out needs telling apart)
-  if (starred || untold || atoms.some((a, i) => a.label || a.attach || a.attachNum || a.mapNo || drawnBonds[i].length)) spread();
-  let drawing = '';
-  /** The print of the drawing itself. */
-  const sameDrawing = () => {
-    // (where its atoms are from their middle, so the same drawing elsewhere on its page is the same; off the halves, which rounding may take either way)
-    const mid = (v: number[]) => v.reduce((sum, x) => sum + x, 0) / (v.length || 1), x = mid(atoms.map((a) => a.x)), y = mid(atoms.map((a) => a.y));
-    const spot = (px: number, py: number) => `${Math.floor((px - x) * 5 + 0.37)},${Math.floor((py - y) * 5 + 0.37)}`;
-    const place = atoms.map((a) => spot(a.x, a.y));
-    drawing = bytesHash(new TextEncoder().encode([
-      ...atoms.map((a, i) => `${place[i]} ${marks[i]} ${[a.multi, a.ringOf].map((ids) => (ids ?? []).map((id) => place[at.get(id) ?? -1] ?? '').sort().join(' ')).join('/')}`),
-      ...bonds.map(({ b, i, j }) => `${isWedge(b.display) || b.display === 'dative' ? `${place[i]}>${place[j]}` : [place[i], place[j]].sort().join(' ')} ${b.order} ${b.display}`),
-      ...brackets.map((k) => `${k.bracket} ${k.repeat ?? ''} ${[spot(k.x1, k.y1), spot(k.x2, k.y2)].sort().join(' ')}`),
-    ].sort().join('|')));
-  };
-  if (starred) {
-    // (told by the neighbors' marks, so the same however it is turned or sized; '?' where the drawing doesn't say)
-    const more = atoms.map((): string[] => []);
-    const way = (i: number, j: number) => { const x = atoms[j].x - atoms[i].x, y = atoms[j].y - atoms[i].y, l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
-    const sign = (v: number) => (Math.abs(v) < 0.05 ? '?' : v > 0 ? '+' : '-');
-    const doubles = bonds.filter(({ b, i, j }) => b.order === 2 && next[i].length > 1 && next[j].length > 1);
-    const ringed = inSmallRings(doubles.map(({ i, j }) => [i, j] as const), next);
-    doubles.forEach(({ i, j }, n) => {
-      if (ringed[n]) return;
-      // (the first by its mark of the others on each end; two alike there have no sides to tell)
-      const [p, q] = [[i, j], [j, i]].map(([from, to]) => { const l = next[from].filter((x) => x !== to).sort((x, y) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0)); return l.length > 1 && marks[l[0]] === marks[l[1]] ? undefined : l[0]; });
-      if (p === undefined || q === undefined) return;
-      const [x, y] = way(i, j), [px, py] = way(i, p), [qx, qy] = way(j, q), a = sign(x * py - y * px), b = sign(x * qy - y * qx);
-      const side = a === '?' || b === '?' ? '?' : a === b ? 'cis' : 'trans';
-      more[i].push(side);
-      more[j].push(side);
-    });
-    const up = atoms.map((): Map<number, number> => new Map());
-    for (const { b, i, j } of bonds) {
-      if (b.display === 'wedge' || b.display === 'hollowWedge') up[i].set(j, 1);
-      else if (b.display === 'hashWedge') up[i].set(j, -1);
-      else if (b.display !== 'solid') { more[i].push(b.display); more[j].push(b.display); }
-    }
-    up.forEach((z, i) => {
-      if (!z.size) return;
-      const l = [...next[i]].sort((x, y) => (marks[x] < marks[y] ? -1 : marks[x] > marks[y] ? 1 : 0));
-      if (l.length < 3 || l.length > 4 || l.some((x, n) => n && marks[x] === marks[l[n - 1]])) { more[i].push('?'); return; }
-      const v = l.map((j) => [...way(i, j), z.get(j) ?? 0]);
-      const [p, q, r] = v[3] ? v.slice(0, 3).map((x) => x.map((c, n) => c - v[3][n])) : v;
-      more[i].push(sign(p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])));
-    });
-    // (and/or groups by the atoms in each: their numbers are only names)
-    const groups = new Map<string, number[]>();
-    atoms.forEach((a, i) => { if (a.enhStereo && a.enhStereo.type !== 'abs') { const k = `${a.enhStereo.type}${a.enhStereo.group ?? 1}`; const l = groups.get(k); if (l) l.push(i); else groups.set(k, [i]); } });
-    for (const [k, l] of groups) { const all = bytesHash(new TextEncoder().encode(l.map((i) => marks[i]).sort().join())); for (const i of l) more[i].push(`${k.slice(0, 2)}${l.length} ${all}`); }
-    // (where the drawing doesn't say a side, or an attachment is to any of several atoms, only the same drawing is the same)
-    if (more.some((x) => x.includes('?')) || atoms.some((a) => a.multi || a.variable || a.ringOf)) {
-      sameDrawing();
-    }
-    if (more.some((x) => x.length)) {
-      marks = marks.map((m, i) => `${m} ${more[i].sort().join()}`);
-      spread();
-    }
-  }
-  if (untold && !drawing) sameDrawing();
-  const out = `${[...marks].sort().join(' ')}|${(c.structure?.captions ?? []).map((x) => JSON.stringify((x.runs ?? []).map((r) => r.text).join(''))).sort().join(' ')}|${drawing}`;
-  labelPrints.set(c, out);
-  return out;
-}
+/** Whether two saved cells with one SMILES hold the same molecule. */
+const sameStructure = (a: ModelCell, b: ModelCell): boolean => !!a.structure && !!b.structure && sameMolecule(a.structure, b.structure, String(a.wrote ?? ''));
 
 /** What Excel tests for "does not equal" to keep the cells that aren't blank ((Blanks) unticked): one space. */
 const NOT_BLANK = ' ';
@@ -2837,15 +2701,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     if (!c.structure || typeof c.wrote !== 'string' || !c.wrote || c.wrote.startsWith('#')) continue;
     const had = savedStructures.get(c.wrote), place = `${cellName(c.r, c.c)} ${c.wrote}`, there = savedAt.get(place);
     if (there === undefined) savedAt.set(place, c);
-    else if (there && labelsIn(there) !== labelsIn(c)) savedAt.set(place, null);
+    else if (there && !sameStructure(there, c)) savedAt.set(place, null);
     for (const print of [c.pic, c.cdx]) {
       if (typeof print !== 'string') continue;
       const shows = `${print} ${c.wrote}`, one = savedAs.get(shows);
       if (one === undefined) savedAs.set(shows, c);
-      else if (one && labelsIn(one) !== labelsIn(c)) savedAs.set(shows, null);
+      else if (one && !sameStructure(one, c)) savedAs.set(shows, null);
     }
     if (had === undefined) savedStructures.set(c.wrote, c);
-    else if (had && labelsIn(had) !== labelsIn(c)) savedStructures.set(c.wrote, null);
+    else if (had && !sameStructure(had, c)) savedStructures.set(c.wrote, null);
   }
   /**
    * The saved structure a picture named for the cell `name` shows, by the image it shares with the others of that name: a
@@ -2883,14 +2747,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!own || all.size !== 1 || !all.has(image)) continue;
       const c = structuresOn(savedSheets[si]).get(name);
       if (c?.wrote !== wrote) continue;
-      if (found && labelsIn(found) !== labelsIn(c)) return null;
+      if (found && !sameStructure(found, c)) return null;
       found ??= c;
     }
     // (one whose own picture is gone from its sheet, or its sheet from the file, may be the one moved here)
     const one = found;
     if (one && model?.sheets.some((ms) => {
       const c = structuresOn(ms).get(name);
-      return c?.wrote === wrote && labelsIn(c) !== labelsIn(one) && !images!.get(name)?.get(savedSheets.indexOf(ms))?.own;
+      return c?.wrote === wrote && !sameStructure(c, one) && !images!.get(name)?.get(savedSheets.indexOf(ms))?.own;
     })) return null;
     return one;
   };
