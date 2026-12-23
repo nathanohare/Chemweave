@@ -265,13 +265,14 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
       return p;
     });
     // a picture whose place is gone leaves with its relationship
-    const rels = tree.rels.filter((r) => !(tree === relTree && relDoc && r.from === tree.path && r.id && !keptIds.has(r.id)));
-    const reach = new Set<string>([tree.path]);
+    const rels = tree.rels.filter((r) => !(tree === relTree && relDoc && partKey(r.from) === partKey(tree.path) && r.id && !keptIds.has(r.id)));
+    // (a part's name is the same in any case, as the parts were found)
+    const reach = new Set<string>([partKey(tree.path)]);
     for (let grew = true; grew;) {
       grew = false;
-      for (const r of rels) if (!r.external && reach.has(r.from) && !reach.has(r.target)) { reach.add(r.target); grew = true; }
+      for (const r of rels) if (!r.external && reach.has(partKey(r.from)) && !reach.has(partKey(r.target))) { reach.add(partKey(r.target)); grew = true; }
     }
-    return { ...tree, parts: parts.filter((p) => reach.has(p.path)), rels: rels.filter((r) => reach.has(r.from)) };
+    return { ...tree, parts: parts.filter((p) => reach.has(partKey(p.path))), rels: rels.filter((r) => reach.has(partKey(r.from))) };
   });
   const types = rich.metadata.types.filter((t) => futures.has(t.name)).map((t) => ({ ...t, future: elementXml(futures.get(t.name)!.documentElement) }));
   const remapped = blocks.map((b) => b.map(([name, v]): [string, number] => [name, keptV.get(name)!.get(v)!]));

@@ -224,7 +224,12 @@ export class SheetAnalysis {
       if (typeof gs === 'string') return gs;
       const lv = conf.checked ? this.numberOf(level, 'Confidence level', (x) => x > 0 && x < 100) : undefined;
       if (typeof lv === 'string') return lv;
-      const r = descriptive(gs, { summary: summary.checked, confidence: lv, kLargest: large.checked ? Number(kl.value) : undefined, kSmallest: small.checked ? Number(ks.value) : undefined });
+      const whole = (x: number) => Number.isInteger(x) && x >= 1;
+      const nl = large.checked ? this.numberOf(kl, 'Kth Largest', whole) : undefined;
+      if (typeof nl === 'string') return nl;
+      const ns = small.checked ? this.numberOf(ks, 'Kth Smallest', whole) : undefined;
+      if (typeof ns === 'string') return ns;
+      const r = descriptive(gs, { summary: summary.checked, confidence: lv, kLargest: nl, kSmallest: ns });
       return this.write(r, out(), 'Descriptive Statistics');
     });
     w.show();
