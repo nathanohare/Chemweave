@@ -119,6 +119,7 @@ export const READERS: Reader[] = [
   { entry: 'src/chem/nmr/check.ts', fn: 'parsePeakLists', sample: PEAKS },
   { entry: 'src/document/references.ts', fn: 'parseBibtex', sample: BIBTEX, nest: (n) => `@article{k, title = ${'{'.repeat(n)}x${'}'.repeat(n)}}`, grow: bibOf, growTo: 5_000 },
   { entry: 'src/document/references.ts', fn: 'parseRis', sample: RIS },
+  { entry: 'src/library/online.ts', fn: 'parseZoteroLink', sample: '{"library":"users/1","key":"example","version":4}', nest: jsonNest },
   { entry: 'src/sheet/csv.ts', fn: 'parseDelimited', sample: CSV, grow: rowsOf(',') },
   { entry: 'src/sheet/csv.ts', fn: 'parsePasted', sample: TSV, grow: rowsOf('\t') },
   { entry: 'src/io/table-clip.ts', fn: 'parseTextTable', sample: TSV, grow: rowsOf('\t') },

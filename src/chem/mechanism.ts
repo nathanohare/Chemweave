@@ -372,7 +372,7 @@ export function lonePairDir(doc: Doc, id: number, toward: Vec): Vec {
   return best;
 }
 
-/** The middle of the atoms near a point (the structure an arrow should bend away from). */
+/** The middle of the drawn atoms near a point (the structure an arrow should bend away from). */
 function localCentre(doc: Doc, around: Vec, reach: number, skip: Set<number>): Vec | null {
   let x = 0, y = 0, n = 0;
   for (const a of doc.atoms.values()) {

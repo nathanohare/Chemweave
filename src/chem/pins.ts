@@ -273,6 +273,15 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
   };
 }
 
+/** The atom whose charge this sign, stuck to it, is needed to show (it has no more signs than its charge): let go of it, the charge would be on the atom with nothing to show it. */
+function chargeShownBy(doc: Doc, s: Shape): number | undefined {
+  const signOf = (x: Shape) => (x.kind !== 'symbol' || ![...CHARGE_SIGNS, ...RADICAL_IONS].includes(x.symbol ?? '') ? 0 : /Plus|Cation/.test(x.symbol ?? '') ? 1 : -1);
+  const sign = signOf(s), a = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
+  if (!sign || !a?.hideCharge || Math.sign(a.charge) !== sign) return undefined;
+  const signs = [...doc.shapes.values()].filter((x) => x.pin?.on === 'atom' && x.pin.ref[0] === a.id && signOf(x) === sign);
+  return signs.length <= Math.abs(a.charge) ? a.id : undefined;
+}
+
 /** Symbols that sit on an atom and go with it. */
 const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 
@@ -393,6 +402,8 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
       }
     }
     const o = settle(doc, s.pin, c, flag ? FLAG_REACH : CHARGES.has(s.symbol ?? '') ? CHARGE_REACH : REACH, flag ? null : shapeAxis(s), before);
+    // a charge sign moved by hand further off than that stays its atom's, beside it without turning round it
+    if (!o.pin) { const home = chargeShownBy(doc, s); if (home !== undefined) o.pin = atomPin(doc, home, o.at ?? c); }
     // (a chiral flag moved by hand is stuck again to its one atom, so it never turns round it)
     if (flag && o.pin && o.pin !== s.pin && o.pin.ref.length > 1) {
       const a = doc.atoms.get(o.pin.ref[0])!;

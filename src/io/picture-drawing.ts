@@ -8,7 +8,7 @@
 // The drawing is our own CDXML, the same text File ▸ Save writes, so a picture opened again keeps
 // what a saved .cdxml keeps.
 
-import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
+import { startsAsCdxml, startsAsSvg, svgStartTag } from './cdxml-sniff';
 import { zlibSync } from 'fflate';
 import { MOST_UNPACKED, inflateCapped, inflateHead } from './inflate-capped';
 import { crc32 } from '../render/emf-read';
@@ -155,26 +155,6 @@ export function svgWithDrawing(svg: string, cdxml: string): string {
   // an empty root written <svg …/>: opened and closed around the metadata
   if (svg[at - 2] === '/') return `${svg.slice(0, at - 2)}>${meta}</svg>${svg.slice(at)}`;
   return svg.slice(0, at) + meta + svg.slice(at);
-}
-
-/** How many "<svg" with no end are passed over in looking for the root's start tag (one in a comment before it, say). */
-const MOST_STARTS = 16;
-
-/** Where the root's start tag starts and ends (past its ">"), any ">" inside quoted attribute values skipped; null when there is none. */
-export function svgStartTag(svg: string): { start: number; end: number } | null {
-  const start = /<svg\b/g;
-  for (let n = 0; n < MOST_STARTS; n++) {
-    const m = start.exec(svg);
-    if (!m) return null;
-    for (let i = start.lastIndex; i < svg.length; i++) {
-      const c = svg[i];
-      if (c === '>') return { start: m.index, end: i + 1 };
-      if (c !== '"' && c !== "'") continue;
-      i = svg.indexOf(c, i + 1);
-      if (i < 0) break;
-    }
-  }
-  return null;
 }
 
 /** A metadata element's text without the drawing elements of ours in it. Reads it once, whatever it holds. */

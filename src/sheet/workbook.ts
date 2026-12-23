@@ -9,6 +9,7 @@
 
 import type { KeptParts, KeptTree } from '../io/kept-parts';
 import type { ExcelSheetKept, ExcelBookKept } from '../io/xlsx-view';
+import { moveSheetKept, moveSortKept } from './excel-kept';
 import type { KeptSheetOle } from '../io/xlsx-ole';
 import { shiftOle } from './ole-anchor';
 import type { RowMoves } from './row-moves';
@@ -18,13 +19,13 @@ import { ACS_1996 } from '../style';
 import { Chart, mapChartRefs } from './chart';
 import { Dashboard, mapDashboardRefs, renameTableInDashboard } from './dashboard';
 import { type RefToken, Node, parseFormula, shiftFormula, shiftTree, adjustFormula, breakSheetInFormula, renameSheetInFormula, formulaRefs, SheetChange, normalizeFormula, FormulaSyntaxError, moveRefs, qualifyRefs, tokenize, type Token } from './formula';
-import { evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
+import { SeveralSheets, evaluate, evaluateArg, tidyValue, EvalHost, VOLATILE_FUNCTIONS, sumRangeSized, refRange } from './evaluate';
 import { Arg, isBlock, isMulti, rowsOf } from './args';
 import { BlockCache } from './block-cache';
 import { anyWithin } from '../sorted';
 import { DefinedName, resolveName } from './names';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
-import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry } from './values';
+import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
 import { unitEntry, formatUnit, numberWithUnit } from './units';
 import { headingUnit } from './template-units';
 
@@ -417,8 +418,8 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
 
 type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'rowStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels' | 'rowFolded' | 'colFolded';
 type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
-  | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'rangeStyles';
-const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'rangeStyles']);
+  | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'excel' | 'rangeStyles';
+const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles']);
 
 interface Change {
   sheet: Sheet | null; // null: the workbook's list of sheets, its names, theme or custom views
@@ -667,12 +668,15 @@ export class Sheet {
 
   /**
    * What a cell is edited as (the formula bar, the box in the cell, Find and Replace): its own
-   * input, but a number shown as a date, as an Excel file holds one, is the date, as in Excel.
+   * input, but a number shown as a date, as an Excel file holds one, is the date, and one shown as a
+   * percentage is the percentage, as in Excel.
    */
   editInput(row: number, col: number): string | undefined {
     const input = this.effectiveInput(row, col);
-    if (!input || !/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim())) return input;
-    return dateToEdit(Number(input), this.styleAt(row, col)?.numFmt) ?? input;
+    if (!input) return input;
+    const fmt = this.styleAt(row, col)?.numFmt;
+    const date = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input.trim()) ? dateToEdit(Number(input), fmt) : null;
+    return date ?? percentToEdit(input, fmt) ?? input;
   }
 
   /** True when a value has been typed over a property column's own formula. */
@@ -1195,7 +1199,8 @@ export class Sheet {
       for (const c of this.colDefs.keys()) if (c >= used.c1 && c <= used.c2) cols.add(c);
       const at: number[] = [];
       for (const k of this.cells.keys()) { const r = rowOf(k), c = colOf(k); if (r >= used.r1 && r <= used.r2 && c >= used.c1 && c <= used.c2) at.push(k); }
-      for (let row = used.r1; row <= used.r2; row++) for (const c of cols) at.push(keyOf(row, c));
+      // (a property column shows something only down to the last row of data)
+      for (let row = used.r1, last = Math.min(used.r2, this.lastDataRow); row <= last; row++) for (const c of cols) at.push(keyOf(row, c));
       for (const k of [...new Set(at)].sort((a, b) => a - b)) apply(rowOf(k), colOf(k));
       return;
     }
@@ -2517,7 +2522,11 @@ export class Sheet {
     change(this.merges, (r) => { const n = block(r); return n && n.r1 === n.r2 && n.c1 === n.c2 ? null : n; }, (l) => this.setMerges(l));
     change(this.extracts, block, (l) => this.setExtracts(l));
     change(this.rangeStyles, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setRangeStyles(l));
-    change(this.tables, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setTables(l));
+    change(this.tables, (x) => {
+      const range = block(x.range), sort = x.sortState && moveSortKept(x.sortState, block);
+      return range === x.range && sort === x.sortState ? x : range ? { ...x, range, sortState: sort } : null;
+    }, (l) => this.setTables(l));
+    if (this.excel) this.assign('excel', moveSheetKept(this.excel, block));
     change(this.charts, cornerOf, (l) => this.setCharts(l));
     change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
     change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? { ...x, ref } : null; }, (l) => this.setDataTables(l));
@@ -2653,9 +2662,11 @@ export class Sheet {
     if (this.tables.length) {
       // (the Total Row deleted: the table has none from then on, rather than its last record being taken for it)
       const totalsGone = (t: TableDef) => axis === 'row' && count < 0 && !!t.totals && t.range.r2 >= at && t.range.r2 < at - count;
-      const ts = this.tables.map((t) => ({ ...t, ...(totalsGone(t) ? { totals: false } : {}), range: moveRange(t.range)! })).filter((t) => t.range);
+      const ts = this.tables.map((t) => ({ ...t, ...(totalsGone(t) ? { totals: false } : {}), range: moveRange(t.range)!, ...(t.sortState ? { sortState: moveSortKept(t.sortState, moveRange) } : {}) })).filter((t) => t.range);
       if (JSON.stringify(ts) !== JSON.stringify(this.tables)) this.setTables(ts);
     }
+    // the addresses in what is kept for Excel alone (Allow Edit Ranges, the last sort, ignored errors)
+    if (this.excel) this.assign('excel', moveSheetKept(this.excel, moveRange));
     if (this.validations.length) {
       const vs = this.validations.flatMap((v) => adjustRule(VALIDATION, v, this.name, ch, moveRange) ?? []);
       if (JSON.stringify(vs) !== JSON.stringify(this.validations)) this.setValidations(vs);
@@ -3076,7 +3087,7 @@ function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): Re
 }
 
 /** Changes that leave every value as it was. */
-const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots',
+const NO_VALUES = new Set<string>(['colWidths', 'rowHeights', 'fittedRows', 'colStyles', 'rowStyles', 'hiddenRows', 'hiddenCols', 'merges', 'extracts', 'filter', 'frozen', 'split', 'condFormats', 'tables', 'charts', 'dashboard', 'notes', 'validations', 'objects', 'pageSetup', 'pivots', 'excel',
   'rangeStyles', 'rowLevels', 'colLevels', 'rowFolded', 'colFolded', 'sparklines', 'viewOpts', 'outline', 'theme', 'customViews', 'queries', 'drawingStyle']);
 
 const isFormulaText = (t: string | undefined): boolean => !!t && t.startsWith('=') && t.length > 1;
@@ -3212,6 +3223,9 @@ interface Graph {
   bounds: { lastRow: number; lastCol: number; lastData: number }[];
 }
 
+/** The error of a formula that failed outright (in the evaluator, not by its own rules). */
+const formulaFailed = (e: unknown): CellError => (e instanceof SeveralSheets ? ERR.ref(e.message) : ERR.value(`This formula could not be calculated (${(e as Error).message})`));
+
 export class Workbook {
   sheets: Sheet[] = [];
   /** The sheet showing. */
@@ -3304,6 +3318,14 @@ export class Workbook {
   sheetNamed(name: string): Sheet | undefined {
     const low = name.toLowerCase();
     return this.sheets.find((s) => s.name.toLowerCase() === low);
+  }
+
+  /** The sheets a 3-D reference's sheet part (Jan:Mar) names, from first to last; none when it names a sheet of its own, or either end is no sheet. */
+  sheetsSpanned(name: string): Sheet[] {
+    const at = name.indexOf(':');
+    if (at < 0 || this.sheetNamed(name)) return [];
+    const i = this.sheets.indexOf(this.sheetNamed(name.slice(0, at)) as Sheet), j = this.sheets.indexOf(this.sheetNamed(name.slice(at + 1)) as Sheet);
+    return i < 0 || j < 0 ? [] : this.sheets.slice(Math.min(i, j), Math.max(i, j) + 1);
   }
 
   /** "Sheet2", "Sheet3"… not yet used. */
@@ -3600,10 +3622,11 @@ export class Workbook {
   /** Delete a sheet. Formulas that used it show #REF!. The last sheet can't go. */
   removeSheet(s: Sheet): boolean {
     if (this.sheets.length < 2) return false;
+    const order = this.sheets.map((x) => x.name);
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
-    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name));
+    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order));
     // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
     const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
@@ -3715,7 +3738,8 @@ export class Workbook {
       if (s.sparklines.length) {
         const sl = s.sparklines.map((g) => {
           const items = g.items.map((it) => { const d = fn('=' + it.data, s.name).slice(1); return d === it.data ? it : { ...it, data: d }; });
-          return items.some((it, i) => it !== g.items[i]) ? { ...g, items } : g;
+          const dates = g.dates && fn('=' + g.dates, s.name).slice(1);
+          return items.some((it, i) => it !== g.items[i]) || dates !== g.dates ? { ...g, items, ...(dates ? { dates } : {}) } : g;
         });
         if (sl.some((g, i) => g !== s.sparklines[i])) s.setSparklines(sl);
       }
@@ -4850,7 +4874,7 @@ export class Workbook {
       host.home = { row, col };
       return tree instanceof CellError ? tree : this.withNames(() => evaluate(shiftTree(tree, row - home.row, col - home.col), host));
     } catch (e) {
-      return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+      return formulaFailed(e);
     }
   }
 
@@ -4868,7 +4892,7 @@ export class Workbook {
       host.home = { row, col };
       return this.withNames(() => evaluateArg(row === home.row && col === home.col ? tree : shiftTree(tree, row - home.row, col - home.col), host));
     } catch (e) {
-      return ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+      return formulaFailed(e);
     }
   }
 
@@ -4933,7 +4957,7 @@ export class Workbook {
       }
     } catch (e) {
       // one formula that fails outright shows an error in its cell rather than stopping every other
-      v = ERR.value(`This formula could not be calculated (${(e as Error).message})`);
+      v = formulaFailed(e);
     }
     this.watching = wasWatching;
     const failure = this.chemistryRead;
@@ -5142,6 +5166,7 @@ export class Workbook {
         return out.length ? out : [[null]];
       },
       hasSheet: (name) => !!this.sheetNamed(name),
+      spansSheets: (name) => this.sheetsSpanned(name).length > 0,
       madeRef: (r) => { const s = this.madeRefs && sheetOf(r.sheet); if (s) this.madeRefs!.push({ s, r: refRange(r) }); },
       sameSheet: (a, b) => { const x = sheetOf(a); return !!x && x === sheetOf(b); },
       sumColumn: (sheet, col, r1, r2) => {

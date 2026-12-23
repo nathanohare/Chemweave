@@ -7,7 +7,7 @@ import type { Sheet, Cell, CellBlock, CellStyle } from './workbook';
 import { valueInput } from './workbook';
 import { Range, keyOf, rangeName, rowOf, colOf, inRange, rangesOverlap, MAX_ROWS, MAX_COLS } from './refs';
 import { shiftFormula, transposeFormula, formulaRefs, mapRefs, type RefToken } from './formula';
-import { Value, isError, readTyped, compareValues, sigFigs15, CellError } from './values';
+import { Value, isError, isPercent, readTyped, compareValues, sigFigs15, CellError } from './values';
 import { serialParts, dateSerial, daysInMonth } from './dates';
 import { copyNote } from './notes';
 import { structurePrint } from './structure-doc';
@@ -230,7 +230,13 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   // (text marked with a leading ' is matched without it, and stays text)
   const was = s.editInput(r, c)!, typed = typedPart(was);
   if (!m.test(typed)) return false;
-  const next = m.replace(typed, by);
+  let next = m.replace(typed, by);
+  // (a percentage stays one without its %: 95% with 95% replaced by 90 is 90%, and with the % taken out still 95%, not 9500%)
+  // (text marked with a ' is no percentage; 1,200 is read without its commas, and a date or 1e-2 goes in as it is)
+  if (typed === was && /[\d.]\s*%$/.test(typed) && isPercent(s.styleAt(r, c)?.numFmt) && typeof readTyped(next).value === 'number') {
+    const pct = `${next.trim().replace(/,/g, '')}%`;
+    if (typeof readTyped(pct).value === 'number') next = pct;
+  }
   if (next === typed) return false;
   s.setInput(r, c, next && typed !== was ? `'${next}` : next);
   return true;

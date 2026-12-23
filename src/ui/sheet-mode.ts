@@ -9,7 +9,7 @@ import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
-import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
+import { SheetView, colShut, rowShut, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
@@ -332,6 +332,8 @@ export class SheetMode {
       table: () => (this.view.sheet ? this.tableAt() : null),
       goTo: (text) => this.goTo(text),
       pasteSpecial: (o) => void this.pasteWith(o),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
     });
     this.objects = new SheetObjects({
       view: this.view,
@@ -427,9 +429,9 @@ export class SheetMode {
     for (const { box } of things) {
       const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col);
       let c = m?.c1 ?? col;
-      while (c < MAX_COLS - 1 && s0.hiddenCols.has(c)) c++; // bounded: MAX_COLS
+      while (c < MAX_COLS - 1 && colShut(s0, c)) c++; // bounded: MAX_COLS
       let r = m?.r1 ?? row;
-      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || s0.hiddenCols.has(c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
+      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(rowShut(s0, r) || colShut(s0, c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
       while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
       if (taken()) return false;
       cells.push({ row: r, col: c });
@@ -528,6 +530,7 @@ export class SheetMode {
     const t = this.tab;
     if (!t?.book) return;
     this.finishBoxes();
+    this.chartGallery.close();
     this.view.commitEdit();
     t.sheetState = this.view.state();
     t.book.onChange = () => {};
@@ -621,7 +624,8 @@ export class SheetMode {
   /** Typing in the cell changed (null: it ended). */
   private typing(text: string | null): void {
     if (text === null) { this.showActive(); return; }
-    if (document.activeElement !== this.bar) {
+    // (also while the bar has the focus, when a cell clicked put its address in: what was typed in the bar is the same text)
+    if (this.bar.value !== text) {
       this.bar.value = text;
       this.fitBar();
     }
@@ -2555,8 +2559,8 @@ export class SheetMode {
       for (let r = region.r1; r <= Math.min(region.r2, region.r1 + 500); r++) { const st = s.cell(r, col)?.structure; if (st) out.push(st); }
       return out;
     };
-    const ORDER = ['wavy', 'star', 'numbered'];
-    const rank = (ref: string) => (ORDER.includes(ref) ? ORDER.indexOf(ref) : 2 + Number(ref) / 100);
+    const ORDER = ['wavy', 'star', 'bead', 'numbered'];
+    const rank = (ref: string) => (ORDER.includes(ref) ? ORDER.indexOf(ref) : 3 + Number(ref) / 100);
     return {
       refs: (col) => {
         const used = new Map<string, number>();
@@ -2959,20 +2963,22 @@ export class SheetMode {
 
   /** How many pages a sheet of the workbook prints on (Print Entire Workbook's page numbers). */
   printedCount(i: number): number {
+    this.view.commitEdit();
     const s = this.book?.sheets[i];
     return s ? this.view.asSheet(i, () => pagesPrinted(s, this.printDeps(), { file: '' })) : 0;
   }
 
   /** The cells printed as the grid shows them. */
   private printDeps(): SheetPrintDeps {
-    const v = this.view;
+    // (the sizes of the sheet showing now: its pages are made later, when another may be)
+    const at = this.view.sizesNow(), wb = this.book, sheet = this.view.sheet;
     return {
-      rowHeight: (r) => v.rowHeight(r),
-      textWidth: (r, c) => v.runningWidth(r, c),
+      rowHeight: at.row,
+      textWidth: (r, c) => this.view.asSheet(sheet ? wb!.sheets.indexOf(sheet) : -1, () => this.view.runningWidth(r, c)),
       cellHtml: (sh, r, c, part) => {
         const m = sh.mergeAt(r, c);
-        const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => v.colWidth(m.c1 + i)).reduce((a, b) => a + b, 0) : v.colWidth(c);
-        const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => v.rowHeight(m.r1 + i)).reduce((a, b) => a + b, 0) : v.rowHeight(r);
+        const w = m ? Array.from({ length: m.c2 - m.c1 + 1 }, (_, i) => at.col(m.c1 + i)).reduce((a, b) => a + b, 0) : at.col(c);
+        const h = m ? Array.from({ length: m.r2 - m.r1 + 1 }, (_, i) => at.row(m.r1 + i)).reduce((a, b) => a + b, 0) : at.row(r);
         return this.cellHtml(sh, r, c, true, { w, h, ...(part === undefined ? {} : { part }) });
       },
     };

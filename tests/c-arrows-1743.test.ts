@@ -203,8 +203,9 @@ describe('a hydride reagent typed as one label', () => {
     return next(doc);
   };
   it('is said to give the pair of its B–H or Al–H bond, not one to its metal', () => {
+    // (Expand Label draws NaCNBH3 and Na(AcO)3BH with their − on carbon, so they are to be drawn by hand)
     for (const [label, z, charge, bond] of [['NaBH3CN', 11, 0, 'a B–H'], ['NaBH(OAc)3', 11, 0, 'a B–H'], ['LiBHEt3', 3, 0, 'a B–H'], ['NaBH4', 11, 0, 'a B–H'], ['LiAlH4', 3, 0, 'an Al–H'], ['NaCNBH3', 11, 0, 'a B–H'], ['Na(AcO)3BH', 11, 0, 'a B–H'], ['Zn(BH4)2', 30, 0, 'a B–H'], ['LiAlD4', 3, 0, 'an Al–D'], ['BH3CN', 5, -1, 'a B–H']] as const) {
-      expect(attack(label, z, charge).errors.map((i) => i.text), label).toEqual([`The electrons ${label} gives are in ${bond} bond. Use Expand Label on it, then start the arrow at that bond.`]);
+      expect(attack(label, z, charge).errors.map((i) => i.text), label).toEqual([`The electrons ${label} gives are in ${bond} bond. ${/^Na(?:CN|\(AcO)/.test(label) ? 'Draw the reagent with that bond' : 'Use Expand Label on it'}, then start the arrow at that bond.`]);
     }
     // (an alkoxide typed with its metal is no hydride, nor a borate with no B–H)
     for (const label of ['NaOMe', 'NaBPh4']) expect(attack(label, 11).errors.map((i) => i.text).join(), label).not.toMatch(/Expand Label/);

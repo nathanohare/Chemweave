@@ -195,7 +195,7 @@ The web version keeps a recent list too in Chrome and Edge, which let a page ope
 **File ▸ Print…** (Ctrl+P) opens the Print screen: the settings are on the left, and the pages on the right are shown exactly as they will print.
 
 - **Pages** prints all of them, the current one, what is selected, or the ones you type (**Custom Print**: `1-3, 5, 8-`). **Odd/Even** then prints only the odd or the even ones of those.
-- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline).
+- **Color** prints in Color, Grayscale, or Pure Black and White (text and lines black, light fills white; a fill with words on it prints white with an outline). Bonds and arrows print black, and white where they cross something dark, such as a dark shape or the dark part of a picture.
 - **Picture Quality** is the most dots per inch pictures print at: 300, 600 or 1200. Drawings, text and lines always print sharp.
 - **Paper**, **Orientation**, **Margins**, **Scaling** and **Pages per Sheet** set how the pages go on the paper. Check **Show Margins** and drag a line to change a margin.
 
@@ -205,7 +205,7 @@ The choices are remembered for each mode. In the Windows app you also pick the p
 |---|---|
 | Canvas | Each page of the page grid (blank ones skipped) or the whole drawing on one page; the selected structures and objects by themselves |
 | Presentation | Full page slides, notes pages, the outline, or handouts; frames; hidden slides; comments; the slides selected in the slide list |
-| Design | The page at its own size |
+| Design | Every page, or the ones you pick, at its own size or fitted to the paper |
 | Document | **Print Markup** on (every tracked change marked) or off (as it would be with every change accepted); the selected text by itself |
 | Spreadsheet | The active sheet, the selected cells or the entire workbook; gridlines, headings and **Print Titles…**; the sheet's own page setup |
 

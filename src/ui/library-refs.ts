@@ -9,7 +9,7 @@ import {
   applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, formatTags, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
 import type { Library } from '../library/library-store';
-import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
+import { DamagedZoteroLinkError, applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
 import type { HolderPanelContext, RefHolder } from './references-dialog';
 import { ask } from './ask';
 import { notSavedYet } from './message-wait';
@@ -277,7 +277,12 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const zotero = async () => {
-    const had = await host.zotero.read();
+    // (a link that is there but can't be read is never taken for none: said, and nothing is changed; one that is damaged can only be made again)
+    let had: ZoteroLink | null = null;
+    try { had = await host.zotero.read(); } catch (e) {
+      if (!(e instanceof DamagedZoteroLinkError)) { ctx.flash(`The Zotero connection kept on this computer could not be read (${(e instanceof Error ? e.message : String(e)).replace(/\.$/, '')}). Try again in a moment.`, 8000); return; }
+      ctx.flash('The Zotero connection kept on this computer is damaged, so enter your library and API key again.', 12000);
+    }
     const got = await ask('Sync with Zotero', [
       { name: 'library', label: 'Library', value: had?.library.replace(/^users\//, '') ?? '', placeholder: 'your user ID, or groups/12345', help: 'Your user ID is on zotero.org/settings/keys ("Your userID for use in API calls").' },
       { name: 'key', label: 'API key', value: had?.key ?? '', type: 'password', help: 'Make one at zotero.org/settings/keys, with "Allow library access" (read-only is enough). It is kept on this computer only.' },

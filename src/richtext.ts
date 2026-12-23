@@ -140,7 +140,7 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
   const length = plainText(runs).length;
   const unit = (i: number) => {
     const s = i >= 0 && i < length ? charStyle(runs, i) : null;
-    return s?.cite !== undefined ? `cite ${s.cite}` : s?.field !== undefined ? `field ${s.field}` : null;
+    return s && fieldOf(s);
   };
   /** Is the place before character i inside a citation or field, not at an end of one? */
   const inside = (i: number) => { const u = unit(i); return u !== null && u === unit(i - 1); };
@@ -150,6 +150,23 @@ export function typedRange(runs: TextRun[], start: number, end: number): [number
   while (inside(from)) from--;
   return [from, to];
 }
+
+/**
+ * Text typed inside a citation or field that retextRuns puts after it: `count` characters typed at
+ * `from` that go to `to` (where they start in the new text). Null when all of it stays where it was typed.
+ * `head`: where it was typed, when known: the text alone can't tell a 2 typed before a 2 from one typed after it.
+ */
+export function movedText(runs: TextRun[], text: string, head?: number): { from: number; to: number; count: number } | null {
+  const was = plainText(runs), count = text.length - was.length;
+  const { start, end } = changedRange(was, text);
+  if (start !== end || count <= 0) return null;
+  const from = head !== undefined && head >= 0 && head < start && text.slice(0, head) + text.slice(head + count) === was ? head : start;
+  const [to] = typedRange(runs, from, from);
+  return to > from ? { from, to, count } : null;
+}
+
+/** The citation or field a run is, as text to compare; null for ordinary text. */
+export const fieldOf = (r: RunStyle): string | null => (r.cite !== undefined ? `cite ${r.cite}` : r.field !== undefined ? `field ${r.field}` : null);
 
 /** Style of the character at an offset, or null past the end. */
 function charStyle(runs: TextRun[], i: number): RunStyle | null {
@@ -396,7 +413,7 @@ export function formulaParts(text: string, before = '', after = ''): Part[] {
     } else raised = false;
   }
   // R groups' numbers go up by Settings ▸ Drawing (CO₂R¹), not down as counts
-  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole)) pos[i] = 'sup';
+  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole, true)) pos[i] = 'sup';
   const out: Part[] = [];
   for (let i = before.length; i < before.length + text.length; i++) {
     const last = out[out.length - 1];
@@ -468,6 +485,9 @@ for (const [k, v] of Object.entries(SYMBOL_HIGH)) FROM_SYMBOL.set(String.fromCha
 for (const [k, v] of FROM_SYMBOL) if (!TO_SYMBOL.has(v)) TO_SYMBOL.set(v, k);
 
 export const isSymbolFont = (font: string | undefined): boolean => !!font && /^symbol$/i.test(font.trim());
+
+/** Whether the Symbol font has a sign, or a letter, for this character's code (some, ° and ±, are the character itself). */
+export const hasSymbolSign = (ch: string): boolean => FROM_SYMBOL.has(ch);
 
 /** Text written in the Symbol font, as the characters it shows. */
 export function fromSymbolFont(text: string): string {
