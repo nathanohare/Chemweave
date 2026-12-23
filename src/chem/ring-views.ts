@@ -1223,8 +1223,7 @@ export function needsHydrogen(doc: Doc, c: number, h: number): boolean {
  * of the centre's groups isn't among them, or its bond is in `leftOut`.
  */
 export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: ReadonlySet<number>): number[] {
-  // (once each: a hydride between two metals is on both)
-  const out = new Set<number>();
+  const out: number[] = [];
   for (const c of atoms) {
     const adj = doc.adj.get(c) ?? [];
     let hs: number[] | null = [];
@@ -1239,9 +1238,10 @@ export function hydrogensReadBy(doc: Doc, atoms: ReadonlySet<number>, leftOut?: 
     if (!hs?.length) continue;
     // (an H and a D are two of its groups: with neither copied, both say what it is)
     const needed = hs.length === 1 ? needsHydrogen(doc, c, hs[0]) : centreRank(doc, c) === 2 && adj.some((bid) => wedgeFrom(doc, doc.bonds.get(bid)!, c) !== 0);
-    if (needed) for (const h of hs) out.add(h);
+    // (one between two centers that both read it, a bridging hydride, once)
+    if (needed) for (const h of hs) if (!out.includes(h)) out.push(h);
   }
-  return [...out];
+  return out;
 }
 
 /** A copy of the structures these atoms are in, with a layout applied. */
@@ -2223,6 +2223,36 @@ export function dropChairDepths(doc: Doc, chairs: readonly ShapedChairs[]): void
     const same = rings.every(({ ring, depth }) => !ring.every((x) => doc.atoms.has(x)) || shapeRead(doc, ring)?.depth.every((d, i) => d * depth[i] >= 0));
     if (!same) for (const id of ids) doc.updateAtom(id, { depth: depths.get(id)! });
   }
+}
+
+/**
+ * The handedness (drawnHand's sign) each stereocentre of these atoms has as the chemistry engine is shown it: by the
+ * shape of its chair (flatStandIn's wedges), or by a wedge in the drawing. Centres nothing shows are left out.
+ */
+function handsShown(doc: Doc, atoms: Set<number>): Map<number, number> {
+  const st = flatStandIn(doc, atoms), d = st ? laidOut(doc, atoms, st) : doc, out = new Map<number, number>();
+  for (const c of possibleStereocentres(d, atoms)) for (const bid of d.adj.get(c) ?? []) {
+    const b = d.bonds.get(bid)!, s = stereoSense(b);
+    if ((s !== 'up' && s !== 'down') || stereoAnchor(d, b) !== c) continue;
+    const hand = drawnHand(d, c, bid, s === 'up');
+    if (hand) { out.set(c, hand); break; }
+  }
+  return out;
+}
+
+/**
+ * Take a structure's depths away (`flat`), unless a stereocentre would read as its mirror image, or as none, without
+ * them: a chair rotated by more than about a quarter turn looks as its mirror image does (coordinators #1815). False:
+ * it keeps them. Call inside an edit.
+ */
+export function flatUnlessMirrored(doc: Doc, atoms: Iterable<number>, flat: () => void): boolean {
+  const ids = new Set(atoms), was = handsShown(doc, ids);
+  const depths = [...ids].map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
+  flat();
+  const now = handsShown(doc, ids);
+  if (![...was].some(([c, hand]) => now.get(c) !== hand)) return true;
+  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
+  return false;
 }
 
 /** Turn atoms on the page (`turn`), their chairs staying the molecules they are read as (coordinators #1763). Call inside an edit. */

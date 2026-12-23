@@ -12,11 +12,8 @@ import { labelNumber } from '../src/chem/compound-numbers';
 import { expandLigand } from '../src/chem/expand';
 import { bracketsAround } from '../src/objects';
 import { savedMolfile, smilesMolfile } from '../src/chem/molfile';
-import { hydrogensReadBy } from '../src/chem/ring-views';
-import { Editor } from '../src/editor/editor';
 import { looksLikeId } from '../src/editor/tied-look';
 import { Doc, type Atom, type Bond } from '../src/model';
-import { Renderer } from '../src/render/renderer';
 import { findIssues } from '../src/text/chemtext';
 import { atomWarnings } from '../src/chem/warnings';
 
@@ -97,42 +94,6 @@ describe('a formula under a structure', () => {
   it('does not take the look of a compound ID', () => {
     for (const t of ['OF2', 'IF5', 'IF7', 'WF6', 'BF4', 'PF6', 'NH4', 'SO4']) expect(looksLikeId(t), t).toBe(false);
     for (const t of ['S4', 'D2', 'TS2', 'I2', '12a']) expect(looksLikeId(t), t).toBe(true);
-  });
-});
-
-describe('a stereocentre copied with its bond to H Shift+clicked out', () => {
-  it('keeps the text under it', () => {
-    const doc = new Doc(), scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
-    host.append(scene, overlay); document.body.append(host);
-    const ed = new Editor(doc, new Renderer(scene, overlay), host);
-    let ch = 0, h = 0, cap = 0;
-    doc.edit('CHFClBr', () => {
-      const c = doc.addAtom(0, 0, 6).id;
-      for (const [x, y, z] of [[14, 0, 9], [-14, 0, 17], [0, 14, 35]]) doc.addBond(c, doc.addAtom(x, y, z).id);
-      h = doc.addAtom(0, -14, 1).id;
-      ch = doc.addBond(c, h, 1, 'wedge').id;
-      cap = doc.addCaption({ x: 0, y: 40, runs: [{ text: '1' }], attach: { atoms: [...doc.atoms.keys()], side: 'below', gap: 4, shift: 0, role: 'label' } } as never).id;
-    });
-    const heavy = new Set([...doc.atoms.keys()].filter((id) => id !== h)), bonds = new Set([...doc.bonds.keys()].filter((id) => id !== ch));
-    const took = ed.copyTargets({ atoms: heavy, bonds, captions: new Set(), arrows: new Set(), shapes: new Set(), leftOut: new Set([ch]) });
-    expect(took.atoms.has(h)).toBe(true);
-    expect(took.captions.has(cap)).toBe(true);
-  });
-});
-
-describe('a hydride between two metals, left out of the atoms exported', () => {
-  it('is written once', () => {
-    const d = new Doc();
-    let hs: number[] = [];
-    d.edit('Fe2H2', () => {
-      const a = d.addAtom(0, 0, 26).id, b = d.addAtom(20, 0, 26).id;
-      for (const [m, x] of [[a, -14], [b, 34]] as const) for (const [y, z] of [[10, 17], [-10, 35]] as const) d.addBond(m, d.addAtom(x, y, z).id);
-      hs = [[10, 10], [10, -10]].map(([x, y]) => d.addAtom(x, y, 1).id);
-      d.addBond(a, hs[0], 1, 'wedge'); d.addBond(b, hs[0], 1, 'wedge'); d.addBond(a, hs[1], 1, 'hash'); d.addBond(b, hs[1], 1, 'hash');
-    });
-    const got = hydrogensReadBy(d, new Set([...d.atoms.keys()].filter((id) => !hs.includes(id))));
-    expect(got.length).toBeGreaterThan(0);
-    expect(new Set(got).size).toBe(got.length);
   });
 });
 

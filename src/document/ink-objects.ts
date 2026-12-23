@@ -5,7 +5,7 @@
 import type { Rect, Vec } from '../geom';
 import type { Contents, Shape } from '../model';
 import * as rt from '../richtext';
-import { inkColor, inkLine, inkShape, inkTag, inkWidthPatch, type InkLook, type InkPen, type Stroke } from '../design/ink';
+import { inkColor, inkLine, inkShape, inkTag, inkWidthPatch, pageInkClear, pagePenField, pagePenOf, type InkLook, type InkPen, type Stroke } from '../design/ink';
 import { isInkId } from '../design/geo';
 import { lastStart } from '../text/paragraphs';
 import { floatOf, nextObjectId, objectOffsets, objectRun, type DocObject, type DocText, type Float } from './document';
@@ -42,7 +42,7 @@ export function inkOnPages(t: DocText, lay: DocLayout): { id: number; pts: Vec[]
 /** How a line of ink looks, and the pen it was drawn with. */
 export function inkObjectLook(o: InkObject): { pen: InkPen; look: InkLook } {
   const transparency = o.clear ?? 0;
-  return { pen: transparency ? 'highlighter' : 'pen', look: { color: inkColor(o.fill), width: inkObjectLine(o, { x: 0, y: 0, w: o.w, h: o.h ?? 0 }).width, transparency } };
+  return { pen: pagePenOf(o), look: { color: inkColor(o.fill), width: inkObjectLine(o, { x: 0, y: 0, w: o.w, h: o.h ?? 0 }).width, transparency } };
 }
 
 /** A document with its caret, as a change to it takes it along. */
@@ -170,16 +170,31 @@ export function addInk(d: WithCaret, lay: DocLayout, ...strokes: Stroke[]): With
   const items = strokes.flatMap((s) => {
     const sh = inkShape(s);
     if (!sh) return [];
-    const o: InkObject = { kind: 'textbox', geo: sh.geo!, runs: [], w: 0, h: 0, fill: s.color, ...(sh.transparency ? { clear: sh.transparency } : {}), float: { wrap: 'front', x: 0, y: 0 } };
+    const o: InkObject = { kind: 'textbox', geo: sh.geo!, runs: [], w: 0, h: 0, fill: s.color, ...(sh.transparency ? { clear: sh.transparency } : {}), ...pagePenField(s.tool, sh.transparency), float: { wrap: 'front', x: 0, y: 0 } };
     return [{ id: id++, o, box: sh, float: {} }];
   });
   return items.length ? put(d, lay, items) : null;
 }
 
-/** A drawing in place of lines of ink (Convert Ink with AI), in front of the text with its corner at `box`'s, as ink is. */
-export function drawingForInk(d: WithCaret, lay: DocLayout, ink: number[], contents: Contents, box: Rect): WithCaret {
+/** Drawings in place of lines of ink (Convert Ink with AI), in front of the text, each with its corner at its box's, as ink is. */
+export function drawingsForInk(d: WithCaret, lay: DocLayout, ink: number[], drawings: { contents: Contents; box: Rect }[]): WithCaret {
   // (placed first: the pages are laid out as they were with the ink)
-  return removeInk(put(d, lay, [{ id: nextObjectId(d.t), o: { kind: 'drawing', contents }, box, float: {} }]), ink);
+  const id = nextObjectId(d.t);
+  return removeInk(put(d, lay, drawings.map(({ contents, box }, i) => ({ id: id + i, o: { kind: 'drawing', contents }, box, float: {} }))), ink);
+}
+
+/** Things on the pages (by their boxes) by the page the middle of each is on. */
+export function byPage<T extends { box: Rect }>(lay: DocLayout, things: T[]): { page: PageBox; things: T[] }[] {
+  const out = new Map<PageBox, T[]>();
+  for (const t of things) { const page = pageAt(lay, (t.box.y1 + t.box.y2) / 2), had = out.get(page); if (had) had.push(t); else out.set(page, [t]); }
+  return [...out].map(([page, its]) => ({ page, things: its }));
+}
+
+/** A box moved, as little as it takes, so that it lies on a page; one larger than the page starts at its top left. */
+export function ontoPage(box: Rect, page: PageBox): Rect {
+  const by = (a: number, b: number, lo: number, hi: number) => (a < lo || b - a > hi - lo ? lo - a : b > hi ? hi - b : 0);
+  const dx = by(box.x1, box.x2, page.x, page.x + page.w), dy = by(box.y1, box.y2, page.top, page.top + page.h);
+  return { x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy };
 }
 
 /** Lines of ink moved over the pages, each kept on the page it is now on. */
@@ -200,9 +215,8 @@ export function recolorInk(t: DocText, ids: number[], patch: Partial<InkLook>): 
   for (const id of ids) {
     const o = objects[id];
     if (!isInkObject(o)) continue;
-    const next: InkObject = { ...o };
+    const next: InkObject = patch.transparency === undefined ? { ...o } : pageInkClear(o, patch.transparency);
     if (patch.color) next.fill = patch.color;
-    if (patch.transparency !== undefined) { if (patch.transparency) next.clear = patch.transparency; else delete next.clear; }
     if (patch.width) {
       const p = inkWidthPatch(asShape(o, { x: 0, y: 0, w: o.w, h: o.h ?? 0 }), patch.width);
       if (p.geo) Object.assign(next, { geo: p.geo, w: rd(p.x2! - p.x1!), h: rd(p.y2! - p.y1!), float: { ...o.float, x: rd(o.float.x + p.x1!), y: rd(o.float.y + p.y1!) } });

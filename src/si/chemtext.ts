@@ -58,12 +58,12 @@ const FORMULA = notAfter(new RegExp(
   + `(?![A-Za-z0-9${MARKS}])`, 'g'), /[A-Za-z0-9\uFDD0-\uFDD4]/);
 
 const DEUTERATED_NAMES = anyCase('DMSO|DMF|acetone|THF|toluene|benzene|methanol|MeOH|MeOD|MeCN|'
-  + 'acetonitrile|pyridine|DCM|dichloromethane|chloroform|dioxane|cyclohexane|nitromethane');
-/** "DMSO-d6", "chloroform-d": group 1 the name, group 2 the digits ('' for chloroform-d). (With a hyphen, U+2010 or a non-breaking hyphen, U+2011, as src/text/chemtext.ts reads them.) */
-export const DEUTERATED = guarded(new RegExp(`\\b(${DEUTERATED_NAMES})[-‐‑]d(\\d+|)(?![A-Za-z0-9])`, 'g'),
-  (m) => m[2] !== '' || /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-‐‑]d$/.test(m[0]));
+  + 'acetonitrile|pyridine|DCM|dichloromethane|chloroform|dioxane|cyclohexane|nitromethane|EtOH|ethanol|AcOH|acetic acid');
+/** "DMSO-d6", "chloroform-d": group 1 the name, group 2 the digits ('' for chloroform-d). (With a hyphen, U+2010, a non-breaking hyphen, U+2011, or an en dash, as src/text/chemtext.ts reads them.) */
+export const DEUTERATED = guarded(new RegExp(`\\b(${DEUTERATED_NAMES})[-‐‑–]d(\\d+|)(?![A-Za-z0-9])`, 'g'),
+  (m) => m[2] !== '' || /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-‐‑–]d$/.test(m[0]));
 /** "d6-DMSO": group 1 the digits. */
-export const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-‐‑](?=(?:${DEUTERATED_NAMES})\\b)`, 'g'), /[A-Za-z0-9]/);
+export const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-‐‑–](?=(?:${DEUTERATED_NAMES})\\b)`, 'g'), /[A-Za-z0-9]/);
 export { NUCLEUS };
 
 /** A match: where it is in the text, and its groups (0 the whole). */

@@ -11,7 +11,7 @@ import { layerByDepth } from '../chem/crossing';
 import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
-import { depthCentres, drawnHand, flatCentre, haworthToTurn, sheetOf } from '../chem/ring-views';
+import { depthCentres, drawnHand, flatCentre, flatUnlessMirrored, haworthToTurn, sheetOf } from '../chem/ring-views';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, cisTrans3d, clearOfEdge, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, mirrored, modelScale, neighbours, offPlane, sheetSide, sheetWidth, turnAbout,
@@ -522,6 +522,20 @@ export function flatten(doc: Doc, atomIds: Iterable<number>): number {
     n++;
   }
   return n;
+}
+
+/**
+ * Flatten each structure that stays the same molecule without its depths (`flattened`, atoms). `kept`: the structures
+ * left as they are, chairs that would turn into their mirror images or lose a configuration. Call inside an edit.
+ */
+export function flattenSafely(doc: Doc, structures: readonly number[][]): { flattened: number; kept: number } {
+  let flattened = 0, kept = 0;
+  for (const ids of structures) {
+    let n = 0;
+    if (flatUnlessMirrored(doc, ids, () => { n = flatten(doc, ids); })) flattened += n;
+    else kept++;
+  }
+  return { flattened, kept };
 }
 
 /**

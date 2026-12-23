@@ -11,6 +11,7 @@ import { withStack, layoutText, type Glyphs, type LaidLine, type Measure } from 
 import { continuesLine, fitParas, lineGroups, listInfo, paraCount, splitParagraphs } from '../text/paragraphs';
 import { COMPOUND, fieldTexts, styleOf, type DocObject, type DocText, type NamedStyle, type TocLook } from './document';
 import { SEQ_HIDDEN_TEXT } from './seq-hidden';
+import { outsideQuotes } from './index-toa';
 import { parseRev } from './revisions';
 import { pushAll } from '../io/min-max';
 
@@ -232,6 +233,9 @@ export function captionLabelOf(switches: string): string | null {
   return null;
 }
 
+/** A TOC field code without the style names its \t lists, which can hold any letters (another switch's too). */
+export const tocSwitches = (instr: string): string => instr.replace(/\\t\s*"(?:[^"\\]|\\.)*"|"(?:[^"\\]|\\.)*"/gis, (m) => (m[0] === '"' ? m : '\\t ""'));
+
 /**
  * Word's TOC field code as this program's object: a table of figures (the captions of one label, \\c "Figure", or those in
  * the Caption style), else a table of contents of its heading levels (\\o "1-3"; without \\h its lines are no links). Null for any other field.
@@ -239,11 +243,11 @@ export function captionLabelOf(switches: string): string | null {
 export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?: boolean } | { kind: 'tof'; name: string } | null {
   const toc = /^\s*TOC\b(.*)$/is.exec(instr)?.[1];
   if (toc === undefined) return null;
-  const fig = captionLabelOf(toc);
+  const plain = tocSwitches(toc), fig = captionLabelOf(plain);
   // (the Caption style on its own, as this program and Word write it: "Caption Title,1" is another style's)
   if (fig !== null || /\\t\s+"?caption(?:\s*[,;]\s*1)?\s*(?:"|\\|$)/i.test(toc)) return { kind: 'tof', name: fig ?? '' };
-  const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(toc);
-  return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(toc) ? {} : { noLinks: true }) };
+  const depth = /\\o[\s"]*\d+\s*-\s*(\d+)/i.exec(plain);
+  return { kind: 'toc', levels: Math.max(1, Math.min(3, depth ? Number(depth[1]) : 3)), ...(/\\h\b/i.test(outsideQuotes(toc)) ? {} : { noLinks: true }) };
 }
 
 /**
@@ -252,9 +256,11 @@ export function parseToc(instr: string): { kind: 'toc'; levels: number; noLinks?
  * numbers (\a), lines without page numbers (\n). Its lines are kept as they are: live, the list would grow.
  */
 export function tocIsPart(instr: string): boolean {
-  if (/\\[abn]\b/i.test(instr)) return true;
-  const from = /\\o[\s"]*(\d+)\s*-/i.exec(instr);
-  return from ? Number(from[1]) > 1 : /\\t\b/i.test(instr) && !/\\u\b/i.test(instr) && parseToc(instr)?.kind === 'toc';
+  // (a switch, not such letters in a quoted argument, as in a style's name)
+  const outside = outsideQuotes(instr);
+  if (/\\[abn]\b/i.test(outside)) return true;
+  const from = /\\o\b/i.test(outside) ? /\\o[\s"]*(\d+)\s*-/i.exec(tocSwitches(instr)) : null;
+  return from ? Number(from[1]) > 1 : /\\t\b/i.test(outside) && !/\\u\b/i.test(outside) && parseToc(instr)?.kind === 'toc';
 }
 
 /** A page number as a list's line ends with one (12, iv, S3, 4-2, passim). */

@@ -14,7 +14,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits, formulaMatches } from '../text/chemtext';
-import { dimerUnit } from './dimer-unit';
+import { dimerUnit } from '../text/charge-digits';
 import { atomsOf, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { moveShapesRound, moveTextBeside, shapesRound, textBeside } from './scheme-shapes';
 import { isNumberedList, STEP_MARK } from './step-list';

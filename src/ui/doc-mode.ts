@@ -68,7 +68,7 @@ import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInVi
 import { highlightUnder } from '../document/ink-highlight';
 import { PageInk, type InkPens } from './page-ink';
 import { drawThings, type InkThing } from '../ai/ink-draw';
-import { addInk, drawingForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
+import { addInk, byPage, drawingsForInk, inkObjectLine, inkObjectLook, inkOnPages, isInkObject, moveInk, ontoPage, recolorInk, removeInk, type WithCaret } from '../document/ink-objects';
 import { lineNear } from '../design/ink';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
@@ -3428,19 +3428,23 @@ export class DocumentMode {
     }, pens);
   }
 
-  /** Convert Ink with AI: what was read from ink as one drawing in its place, in front of the text. */
+  /** Convert Ink with AI: what was read from ink as a drawing in its place, one for each page it is on, in front of the text. */
   convertInk(things: InkThing[], ink: number[]): boolean {
     const f = this.file;
     if (!f || !this.canInk()) return false;
-    const doc = new Doc();
-    doc.style = { ...f.t.drawingStyle };
-    doc.edit('Convert Ink', () => { drawThings(doc, things); });
-    const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box, ed = f.ed, lay = f.layout(), was = f.t;
-    if (!box) return false;
-    // (one wider than the text is shown as wide as that: its middle stays where the ink's was)
-    const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
-    const at = { x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k };
-    const d = drawingForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, contents, at);
+    const ed = f.ed, lay = f.layout(), was = f.t;
+    const drawings = byPage(lay, things).flatMap(({ page, things: its }) => {
+      const doc = new Doc();
+      doc.style = { ...f.t.drawingStyle };
+      doc.edit('Convert Ink', () => { drawThings(doc, its); });
+      const contents = doc.contents(), box = figures.record(contents, f.t.drawingStyle).pic?.box;
+      if (!box) return [];
+      // (one wider than the text is shown as wide as that: its middle stays where the ink's was, unless it would pass the edge of the page there)
+      const k = Math.min(1, lay.textW / (box.x2 - box.x1)), x = (box.x1 + box.x2) / 2, y = (box.y1 + box.y2) / 2;
+      return [{ contents, box: ontoPage({ x1: x + (box.x1 - x) * k, y1: y + (box.y1 - y) * k, x2: x + (box.x2 - x) * k, y2: y + (box.y2 - y) * k }, page) }];
+    });
+    if (!drawings.length) return false;
+    const d = drawingsForInk({ t: was, anchor: ed.anchor, focus: ed.focus }, lay, ink, drawings);
     this.stayPut(() => ed.update(d.t, 'Convert Ink', d.anchor, d.focus));
     // (a protected document turned it away, and said so)
     if (f.t === was) return false;

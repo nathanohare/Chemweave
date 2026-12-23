@@ -242,8 +242,8 @@ export function wholeLabel(label: string, ext: 0 | 1): MiniGraph | null {
 /** A label joined by a bond at each end, read as its text says: its atoms and the one the bond at the end of its text meets. */
 export interface LinkRead { graph: MiniGraph; /** The atom the text's left end is. */ left: number; /** The atom the text's right end is. */ right: number }
 
-/** The elements whose hydrogens the valence rule gives in a saved structure: B, C, N, O, Si, P, S. */
-const LINKED = new Set([5, 6, 7, 8, 14, 15, 16]);
+/** The elements whose hydrogens the valence rule gives in a saved structure: B, C, N, O, Si, P, S, Se. */
+const LINKED = new Set([5, 6, 7, 8, 14, 15, 16, 34]);
 
 /**
  * A label with a bond at its left end and one at its right, read as a group with two free valences on
@@ -256,13 +256,38 @@ export function linkRead(label: string, a = 1, b = 1): LinkRead | null {
   if (a < 1 || b < 1) return null;
   const key = `${a}|${b}|${label}`, known = linkReads.get(key);
   if (known !== undefined) return known;
-  const read = readLink(label, a, b);
+  let read = readLink(label, a, b);
+  const forwards = read ? null : eachForwards(label);
+  if (forwards) read = readLink(forwards, a, b);
   if (linkReads.size > 2000) linkReads.clear();
   linkReads.set(key, read);
   return read;
 }
 
 const linkReads = new Map<string, LinkRead | null>();
+
+/**
+ * A label typed as one is shown on the left of a structure, its groups in their order but each back to front, with each
+ * the right way round: NHCO for HNOC, OCO for OOC, OCH2 for OH2C, COCH2 for OCH2C. Null unless the whole label is such
+ * groups, and for O2SCH2 and O2SO, whose oxygens may be the next atom's (linkRetyped).
+ */
+function eachForwards(label: string): string | null {
+  const text = label.trim();
+  if (text.length > 60) return null;
+  const groups = text.match(/H2C|HN|NH|OC|O2S|O|S/g) ?? [];
+  if (groups.join('') !== text || !groups.some((g) => g === 'H2C' || g === 'OC' || g === 'O2S') || (groups[0] === 'O2S' && !groups.some((g) => g === 'H2C' || g === 'HN'))) return null;
+  return groups.map((g) => (g === 'H2C' ? 'CH2' : g === 'HN' ? 'NH' : g === 'OC' ? 'CO' : g === 'O2S' ? 'SO2' : g)).join('');
+}
+
+/**
+ * How to type a label whose oxygens come first, O2SCH2 or (O)CCH2, to have a bond at each of its ends: SO2CH2, COCH2.
+ * (linkRead gives nothing for it as typed.) Null for any other label, and where that is no such group either (O2SMe).
+ */
+export function linkRetyped(label: string, a = 1, b = 1): string | null {
+  const m = /^(?:O2Se?|\(O\)C)(?=.)/.exec(label.trim()), text = m && (m[0] === 'O2S' ? 'SO2' : m[0] === 'O2Se' ? 'SeO2' : 'CO') + label.trim().slice(m[0].length);
+  // (whichever end each bond is at)
+  return text && (linkRead(text, a, b) || linkRead(text, b, a)) ? text : null;
+}
 
 function readLink(label: string, a: number, b: number): LinkRead | null {
   const text = label.trim();

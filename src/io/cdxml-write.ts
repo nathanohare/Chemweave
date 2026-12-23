@@ -3179,6 +3179,7 @@ class CdxmlWriter {
     if (noFills.length) tag.noFills = noFills;
     if (t.style) tag.style = t.style;
     if (s.color) tag.color = s.color;
+    if (s.alt) tag.alt = s.alt;
     if (t.styleColor) tag.styleColor = t.styleColor;
     if (t.look) tag.look = t.look;
     const marks = tableMarks(t);
@@ -3370,6 +3371,8 @@ class CdxmlWriter {
     }
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === FRAME_TAG) g.removeChild(c);
     if (s.frame) g.appendChild(this.el('objecttag', { TagType: 'String', Name: FRAME_TAG, Value: frameTag(s.frame), Visible: 'no' }));
+    for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === ALT_TAG) g.removeChild(c);
+    if (s.alt) g.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: s.alt, Visible: 'no' }));
     // a part of an orbital drawn here (an s orbital, a dz²'s ring): how it was asked for, to change it again
     for (const c of kids(g)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === ORBITAL_TAG) g.removeChild(c);
     if (s.orb) g.appendChild(this.el('objecttag', { TagType: 'String', Name: ORBITAL_TAG, Value: JSON.stringify(s.orb), Visible: 'no' }));
