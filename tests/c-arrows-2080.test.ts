@@ -1,10 +1,8 @@
-// @vitest-environment jsdom
-
 // Counts and charges over an arrow, charges of ligand labels, N2 on a metal, and copies of part of a drawing
 // (coordinators #2080 and #2071), read by the real chemistry engine.
 // One describe for each line of changes/c-arrows-2080.md, in its order.
 
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 import { structures } from '../src/cli/ops';
 import { textRuns } from '../src/chem/arrow-text';
@@ -21,14 +19,6 @@ type Read = { smiles: string; formula: string };
 const read = async (d: Doc) => { const got = (await structures(d)) as unknown as Read[]; return { formula: got.map((s) => s.formula).join(' '), smiles: got.map((s) => s.smiles).join('.') }; };
 /** A label on its own, or with a bond to a metal. */
 const labelled = (label: string, z: number, more: Partial<Atom> = {}, metal = 0) => { const d = new Doc(); d.edit('label', () => { const a = d.addAtom(0, 0, z, { label, ...more }).id; if (metal) d.addBond(d.addAtom(-14, 0, metal).id, a); }); return d; };
-
-beforeAll(() => {
-  const noop = () => undefined;
-  const ctx: unknown = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }) : k === 'getTransform' ? () => new DOMMatrix() : noop), set: () => true });
-  (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
-  window.requestAnimationFrame = () => 0;
-});
 
 describe('the number after a bracket, before a minus', () => {
   const shown = (text: string) => textRuns(text).map((r) => (r.sub ? `_${r.text}` : r.sup ? `^${r.text}` : r.text)).join('|');
