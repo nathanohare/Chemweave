@@ -69,6 +69,8 @@ export interface EvalHost {
   hasStructure?(sheet: string | undefined, row: number, col: number): boolean;
   /** Told each block of cells INDIRECT or OFFSET points at whose values are read while a formula is worked out (not one only its place is used of, as in ROW(INDIRECT(…)) or OFFSET(INDIRECT(…),…)). */
   madeRef?(r: RefToken): void;
+  /** Parts of an argument whose answers are kept as it is calculated, for cellPicked to read instead of calculating them again (keptParts). */
+  parts?: Map<Node, Arg | undefined>;
   /** Told the sum range SUMIF or AVERAGEIF reads when it is another size than the one given (oneCondition, fn-criteria.ts), so it may be nowhere in the formula's text. */
   sizedRef?(sheet: string | undefined, r: Range): void;
   /** SUM of one column, rows r1 to r2, from a running total down it; undefined when there is none to use. */
@@ -85,10 +87,12 @@ export class SeveralSheets extends Error {
  * IFERROR or IF would take an error for an answer and give a wrong one, in place of the value Excel worked out.
  */
 const badRefs = new WeakSet<CellError>();
+let badRefsMade = 0;
 /** An error of a reference itself (no such sheet, off the sheet, text that is none), told from one a cell holds. */
-function badRef(detail: string): CellError {
+function badRef(detail?: string): CellError {
   const e = ERR.ref(detail);
   badRefs.add(e);
+  badRefsMade++;
   return e;
 }
 function noSheet(name: string, host: EvalHost): CellError {
@@ -109,8 +113,10 @@ const ownError = (v: Value): Value => (isError(v) && badRefs.has(v) ? new CellEr
 
 /** Work out a formula's tree, keeping an array (or block of cells) whole, to spill. */
 export function evaluateArg(n: Node, host: EvalHost): Arg {
-  const a = evalNode(n, host);
-  return isBlock(a) ? a : ownError(tidyValue(a));
+  const before = badRefsMade, a = evalNode(n, host);
+  if (!isBlock(a)) return ownError(tidyValue(a));
+  // (an array's cells hold its errors as any cell does; looked through only when this formula made one)
+  return badRefsMade === before ? a : { ...a, block: a.block.map((row) => row.map(ownError)) };
 }
 
 export function refRange(r: RefToken): Range {
@@ -127,16 +133,24 @@ function resolvedRange(r: RefToken, host: EvalHost): Range | CellError {
 }
 
 function evalNode(n: Node, host: EvalHost): Arg {
+  const parts = host.parts;
+  if (!parts?.has(n)) return workNode(n, host);
+  let a = parts.get(n);
+  if (a === undefined) parts.set(n, (a = workNode(n, host)));
+  return a;
+}
+
+function workNode(n: Node, host: EvalHost): Arg {
   switch (n.t) {
     // (a number written too large, 1E500, is #NUM!)
     case 'num': return tidyValue(n.v);
     case 'str': return n.v;
     case 'bool': return n.v;
-    case 'err': return new CellError(n.v);
+    case 'err': return n.v === '#REF!' ? badRef() : new CellError(n.v);
     case 'name': return nameValue(n.v, host);
     case 'ref': {
       const r = n.v;
-      if (r.broken) return ERR.ref();
+      if (r.broken) return badRef();
       if (r.sheet !== undefined && !host.hasSheet(r.sheet)) return noSheet(r.sheet, host);
       if (r.spill) {
         const sp = host.spill ? host.spill(r.sheet, r.a.row, r.a.col) : ERR.ref();
@@ -1078,9 +1092,19 @@ function pickedRef(args: Arg[], r: RefToken): RefToken {
   return isError(one) ? r : one;
 }
 
-/** The one cell an argument reads: written, named, or picked by OFFSET, INDIRECT, INDEX, IF or CHOOSE (SUMIF starts its sum range there). */
+/** The functions cellPicked looks into. */
+const PICKS = new Set(['OFFSET', 'INDIRECT', 'INDEX', 'IF', 'CHOOSE', 'IFERROR', 'IFNA']);
+/** The parts of an argument cellPicked needs the answers of, to be kept as the argument is calculated: calculated again for each function inside another, a deep formula would take twice as long with every level. */
+function keptParts(a: Node, parts = new Map<Node, Arg | undefined>()): Map<Node, Arg | undefined> {
+  if (a.t === 'at') { parts.set(a.x, undefined); keptParts(a.x, parts); }
+  else if (a.t === 'fn' && PICKS.has(a.name)) for (const x of a.args) { parts.set(x, undefined); keptParts(x, parts); }
+  return parts;
+}
+
+/** The one cell an argument reads: written, named, or picked by one of PICKS (SUMIF starts its sum range there). */
 function cellPicked(a: Node, host: EvalHost): RefToken | undefined {
-  if (a.t === 'at') return cellNamed(a.x, host);
+  // (@ of several cells gives the one in the formula's own row or column)
+  if (a.t === 'at') return isMulti(evalNode(a.x, host)) ? undefined : cellPicked(a.x, host);
   if (a.t !== 'fn') return refNamed(a, host);
   // (looked at again only for its place: the cells it reads were told when it was calculated)
   const quiet = Object.create(host, { madeRef: { value: undefined } }) as EvalHost;
@@ -1092,14 +1116,21 @@ function cellPicked(a: Node, host: EvalHost): RefToken | undefined {
     if (isMulti(test)) return undefined;
     const i = a.name === 'CHOOSE' ? chooseIndex(scalar(test), a.args.length - 1) : toBool(scalar(test));
     const pick = isError(i) ? undefined : a.args[i === true ? 1 : i === false ? 2 : i];
-    return pick && cell(cellPicked(pick, host));
+    return pick && cell(cellPicked(pick, quiet));
   }
-  if (a.name !== 'INDEX' || a.args.length < 2) return undefined;
+  if ((a.name === 'IFERROR' || a.name === 'IFNA') && a.args.length === 2) {
+    const first = evalNode(a.args[0], quiet);
+    if (isMulti(first)) return undefined;
+    const v = scalar(first), other = isError(v) && (a.name === 'IFNA' ? v.code === '#N/A' : v.code !== '#BUSY!');
+    return cell(cellPicked(a.args[other ? 1 : 0], quiet));
+  }
+  // (more arguments than INDEX has are its error)
+  if (a.name !== 'INDEX' || a.args.length < 2 || a.args.length > 3) return undefined;
   let from = evalNode(a.args[0], quiet);
   if (!isBlock(from)) {
     // (one cell is a block of one: INDEX(B1,1,1))
-    const one = cellNamed(a.args[0], quiet);
-    if (!one) return undefined;
+    const one = cell(cellPicked(a.args[0], quiet));
+    if (!one || one.broken || one.spill) return undefined;
     from = { block: [[from]], h: 1, w: 1, at: { r: one.a.row, c: one.a.col }, ...(one.sheet !== undefined ? { sheet: one.sheet } : {}) };
   }
   if (!from.at) return undefined;
@@ -1154,13 +1185,18 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
   const made: RefToken[] | null = name === 'INDEX' && host.madeRef && argNodes[0].t === 'fn' && (argNodes[0].name === 'INDIRECT' || argNodes[0].name === 'OFFSET') ? [] : null;
   const quiet = made ? Object.create(host, { madeRef: { value: (r: RefToken) => { made.push(r); } } }) as EvalHost : host;
   const args = argNodes.map((a, i) => {
-    const v = evalNode(a, i === 0 ? quiet : host);
+    // (the parts are read again below, for the cell a criteria function's range is)
+    const picks = RANGE_FIRST.has(name) && i !== 1 && (a.t === 'at' || a.t === 'fn');
+    const given = picks ? Object.create(host, { parts: { value: keptParts(a) } }) as EvalHost : i === 0 ? quiet : host;
+    let v = evalNode(a, given);
+    const ref = RANGE_FIRST.has(name) && (!isBlock(v) || (picks && v.h === 1 && v.w === 1 && !v.at)) ? cellPicked(a, given) : a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
+    // (one cell INDEX gives as a row or column of one: INDEX(B1,,1))
+    if (picks && ref && isBlock(v)) v = v.block[0][0];
     // text in a single cell that is pointed at is left out of a sum, as in a range (only typed text is read as a number)
     if (BY_REFERENCE.has(name) && !isBlock(v) && !isError(v) && pointsAtCell(a, host)) return { block: [[v]], h: 1, w: 1 } as Block;
     // the range (and SUMIF's sum range) of the criteria functions, as the cell it is
     // (also when that cell holds an error: SUMIF(A1:A3,">0",B1) still adds B1:B3, an error counting only where it is added)
     // and SUBTOTAL's cell references, so hidden-row/nested-subtotal skipping and text-skipping apply to one cell too
-    const ref = RANGE_FIRST.has(name) && !isBlock(v) ? cellPicked(a, host) : a.t === 'ref' || rangeSlot(name, i) ? refNamed(a, host) : undefined;
     if ((rangeSlot(name, i) || (i >= 1 && name === 'SUBTOTAL')) && ref?.kind === 'cell' && !ref.broken && !ref.spill && (ref.sheet === undefined || host.hasSheet(ref.sheet)) && !isBlock(v)) {
       return { block: [[v]], h: 1, w: 1, at: { r: ref.a.row, c: ref.a.col }, ...(ref.sheet !== undefined ? { sheet: ref.sheet } : {}) } as Block;
     }
@@ -1190,7 +1226,10 @@ function call(name: string, argNodes: Node[], host: EvalHost): Arg {
     });
   }
   const res = worked(def, args, host);
-  return isBlock(res) ? res : tidyValue(res);
+  if (isBlock(res)) return res;
+  // (a place outside its block is INDEX's own error, not a cell's)
+  if (name === 'INDEX' && isError(res) && isError(indexPlace(args))) { badRefs.add(res); badRefsMade++; }
+  return tidyValue(res);
 }
 
 /** MW(B2), FORMULA("CCO"), HRMS(B2,"[M+Na]+")…: the first argument is a structure cell or SMILES. */

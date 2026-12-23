@@ -32,7 +32,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('SUMIF and its sum range', () => {
   it('starts at the one cell INDEX, IF, CHOOSE or @ gives', () => {
-    for (const a of ['INDEX(B1,1,1)', 'INDEX(B1,1)', 'IF(TRUE,B1)', 'IF(FALSE,A1,B1)', 'CHOOSE(2,A1,B1)', 'IF(TRUE,OFFSET(B1,0,0))', '@B1']) {
+    for (const a of ['INDEX(B1,1,1)', 'INDEX(B1,1)', 'IF(TRUE,B1)', 'IF(FALSE,A1,B1)', 'CHOOSE(2,A1,B1)', 'IF(TRUE,OFFSET(B1,0,0))', '@B1', '@INDEX(B1,1,1)', '@OFFSET(B1,0,0)', 'INDEX(B1,,1)', 'INDEX(IF(TRUE,B1),1,1)', 'IFERROR(B1,C1)', 'IFNA(INDEX(B1,1),C1)', 'IFERROR(1/0,B1)']) {
       expect(of(`=SUMIF(A1:A3,1,${a})`), a).toBe(70);
       expect(of(`=AVERAGEIF(A1:A3,1,${a})`), a).toBeCloseTo(70 / 3);
     }
@@ -45,8 +45,19 @@ describe('SUMIF and its sum range', () => {
   it("gives INDEX's own error for a place outside its block", () => {
     expect(of('=SUMIF(A1:A3,1,INDEX(B1:B1,99,1))')).toBe('#REF!');
     expect(of('=SUMIF(A1:A3,1,INDEX(B1,99,1))')).toBe('#REF!');
+    for (const x of ['INDEX(B1,1,1,2)', 'INDEX(B1:B3,1,1,2)', 'INDEX(B1,"x")']) expect(of(`=SUMIF(A1:A3,1,${x})`), x).toBe('#VALUE!');
     expect(of('=COUNTIF(INDEX(B1,99,1),10)')).toBe('#REF!');
     expect(of('=AVERAGEIF(A1:A3,1,INDEX(B1,1,2))')).toBe('#REF!');
+  });
+  it('a sum inside a sum inside a sum is calculated once', () => {
+    for (const wrap of [(x: string) => `IF(${x}>0,B1)`, (x: string) => `INDEX(B1:B3,IF(${x}>0,1))`, (x: string) => `OFFSET(B1,IF(${x}>0,0),0)`, (x: string) => `IFERROR(IF(${x}>0,B1),B1)`]) {
+      let f = 'SUMIF(A1:A3,1,B1)';
+      for (let i = 0; i < 30; i++) f = `SUMIF(A1:A3,1,${wrap(f)})`;
+      const t0 = performance.now();
+      expect(of(`=${f}`)).toBe(70);
+      // (calculated twice at each level, it would take years)
+      expect(performance.now() - t0).toBeLessThan(5000);
+    }
   });
   it('a data table that reads one waits for the data tables it comes to add', () => {
     const wb = new Workbook(['Sheet1']), s = wb.sheet;
@@ -76,11 +87,24 @@ describe('SUMIF and its sum range', () => {
     b.wb.edit('Type', () => b.s.setInput(2, 1, '50'));
     expect(now()).toBeUndefined();
   });
+  it('such a value goes for a sum range that is picked too, and stays when another cell changes', () => {
+    for (const f of ['SUMIF(A1:A3,1,B1)', 'SUMIF(A1:A3,1,INDEX(B1,1,1))', 'SUMIF(A1:A3,1,IF(TRUE,B1,0))', 'AVERAGEIF(A1:A3,1,@B1)', 'SUMIF((A1,A2),1)+B3']) {
+      const b = book();
+      of(`=NOSUCHFUNCTION(${f})`, b);
+      b.wb.edit('Type', () => b.s.setInput(8, 8, '1'));
+      keepFileValues(b.wb, new Map([[b.s, new Map([[keyOf(0, 4), { v: 70 }]])]]));
+      const now = () => fileValues(b.wb)(b.s, keyOf(0, 4));
+      b.wb.edit('Type', () => b.s.setInput(8, 8, '2'));
+      expect(now(), f).toBe(70);
+      b.wb.edit('Type', () => b.s.setInput(2, 1, '50'));
+      expect(now(), f).toBeUndefined();
+    }
+  });
 });
 
 describe('ROWS, COLUMNS and COUNTBLANK', () => {
   it("give a reference's own error inside other functions too", () => {
-    const none = ['INDIRECT("Gone!A1")', 'INDIRECT("Gone!R1C1",FALSE)', 'INDIRECT("no cell")', 'INDIRECT("")', 'OFFSET(A1,-1,0)', 'OFFSET(A1,0,0,0,1)'];
+    const none = ['INDIRECT("Gone!A1")', 'INDIRECT("Gone!R1C1",FALSE)', 'INDIRECT("no cell")', 'INDIRECT("")', 'OFFSET(A1,-1,0)', 'OFFSET(A1,0,0,0,1)', 'INDEX(A1:A3,9)', '#REF!'];
     for (const fn of ['ROWS', 'COLUMNS', 'COUNTBLANK'])
       for (const x of none)
         for (const a of [x, `IF(TRUE,${x})`, `CHOOSE(1,${x})`, `LET(y,${x},y)`, `LET(y,1,${x})`, `IFNA(${x},1)`]) expect(of(`=${fn}(${a})`), `${fn}(${a})`).toBe('#REF!');
@@ -89,6 +113,9 @@ describe('ROWS, COLUMNS and COUNTBLANK', () => {
     const b = book();
     b.wb.edit('Type', () => b.s.setInput(0, 3, '=INDIRECT("Gone!A1")'));
     for (const a of ['D1', 'IF(TRUE,D1)', 'LET(y,D1,y)', 'INDIRECT("D1")']) expect([of(`=ROWS(${a})`, b), of(`=COUNTBLANK(${a})`, b)], a).toEqual([1, 0]);
+    // (and one an array puts there)
+    b.wb.edit('Type', () => b.s.setInput(0, 7, '=IF({1;1},INDIRECT("no"),1)'));
+    for (const a of ['H2', 'LET(y,H2,y)', 'IF(TRUE,H1)']) expect([said(b.s.value(1, 7)), of(`=ROWS(${a})`, b)], a).toEqual(['#REF!', 1]);
   });
 });
 
@@ -127,6 +154,7 @@ describe('Excel files', () => {
     expect(text(0x3b, 0, 65535, 0x4001, 0x4002)).toBe('Data!B:C');
     expect(text(0x25, 0, 65534, 0x4001, 0x4002)).toBe('B$1:C$65535');
     expect(text(0x25, 4, 4, 0, 0xfe)).toBe('$A$5:$IU$5');
+    expect(text(0x25, 0, 65535, 0, 0xff)).toBe(`$1:$${MAX_ROWS}`);
   });
 
   const saved = async (wb: Workbook) => unzipSync(await writeXlsx(wb, { box: () => ({ w: 60, h: 40 }), picture: async () => null }));
@@ -167,6 +195,9 @@ describe('Excel files', () => {
     const f = await withDashboards();
     replaced(f, 0);
     edit(f, WB, (t) => t.replace('name="First"', 'name="Notes"').replace('</definedNames>', '<definedName name="_ChemIllustrator_Grid" hidden="1">Data!$A$1</definedName></definedNames>'));
+    const g = { ...f };
     expect(await sheets(f)).toEqual([['Notes', false], ['Data', false], ['Last', true]]);
+    edit(g, WB, (t) => t.replace('Grid" hidden="1">Data', 'Grid" localSheetId="" hidden="1">Data'));
+    expect(await sheets(g)).toEqual([['Notes', false], ['Data', false], ['Last', true]]);
   });
 });

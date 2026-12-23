@@ -3189,8 +3189,11 @@ function allowedSet(cond: { allowed: string[] }): Set<string> {
   return set;
 }
 
-/** The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized). */
-export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined): RefToken[] {
+/**
+ * The sum ranges SUMIF and AVERAGEIF read, sized to the range tested (see sumRangeSized).
+ * `other`: told of each one whose size or place isn't written, with the range tested when that is.
+ */
+export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefined, other?: (criteria: RefToken | Node, sum: Node) => void): RefToken[] {
   const out: RefToken[] = [];
   let locals = new Map<string, RefToken | undefined>();
   const ref = (a: Node): RefToken | undefined => {
@@ -3229,6 +3232,7 @@ export function sumRangesIn(n: Node, named: (name: string) => RefToken | undefin
           const criteria = ref(x.args[0]), target = ref(x.args[2]);
           const sized = criteria && target && sumRangeSized(criteria, target);
           if (sized) out.push(sized);
+          else if (!criteria || !target) other?.(criteria ?? x.args[0], x.args[2]);
         }
         x.args.forEach((a) => walk(a));
         break;

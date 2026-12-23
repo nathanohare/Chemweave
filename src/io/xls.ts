@@ -291,7 +291,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number 
   const area = (r1: number, r2: number, c1: number, c2: number, rel: boolean) => {
     const a = ref(r1, c1, rel), b = ref(r2, c2, rel), p = row === null ? null : /^(\$?[A-Z]+)(\$?\d+):(\$?[A-Z]+)(\$?\d+)$/.exec(`${a}:${b}`);
     const bare = (t: string) => t.replace('$', '');
-    if (p && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${p[4]}`;
+    const last = (t: string) => t.replace('65536', String(MAX_ROWS));
+    if (p && bare(p[1]) === 'A' && bare(p[3]) === colName(XLS_COLS - 1)) return `${p[2]}:${last(p[4])}`;
     if (p && bare(p[2]) === '1' && bare(p[4]) === '65536') return `${p[1]}:${p[3]}`;
     return `${a}:${b}`;
   };

@@ -2818,7 +2818,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
     // (Excel gives a new sheet the id of a deleted last sheet. The hidden name of the sheet's columns and rows goes with a deleted
     // sheet and stays with a renamed one: a sheet of another name without it is new, in a file whose program keeps such names; and
     // so is one of the same name, where another sheet still has its hidden name, as Excel's Document Inspector takes all of them out)
-    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && d.hasAttribute('localSheetId')).map((d) => Number(d.getAttribute('localSheetId'))));
+    const gridded = new Set(definedNames.filter((d) => d.getAttribute('name') === GRID_NAME && /^\s*\d+\s*$/.test(d.getAttribute('localSheetId') ?? '')).map((d) => Number(d.getAttribute('localSheetId'))));
     let app: Element | null = null;
     try { app = pkg.xml('docProps/app.xml')?.documentElement ?? null; } catch { /* damaged: its note is readKeptParts' */ }
     const application = kid(app, 'Application')?.textContent?.trim() ?? '';
@@ -2912,7 +2912,7 @@ async function readBook(bytes: Uint8Array, own: { read: boolean; had: boolean },
   /** Where Excel moved a sheet's columns and rows, from its hidden grid name. */
   const moverOf = (el: Element, ms: ModelSheet): Mover => {
     const fileIndex = allSheetEls.indexOf(el);
-    const gridName = definedNames.find((d) => d.getAttribute('name') === GRID_NAME && Number(d.getAttribute('localSheetId')) === fileIndex);
+    const gridName = definedNames.find((d) => d.getAttribute('name') === GRID_NAME && Number(d.getAttribute('localSheetId') || NaN) === fileIndex);
     return ms.grid ? readGridName(gridName?.textContent, ms.grid) : STILL;
   };
   // every sheet's, first (by its name now and as saved): a formula on one sheet may point at another
