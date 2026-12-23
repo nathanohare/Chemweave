@@ -232,7 +232,9 @@ function bendSide(a: Arrow): string {
   const off = pts.map((v) => ((q.x - p.x) * (v.y - p.y) - (q.y - p.y) * (v.x - p.x)) / (long * long));
   // (down the page is positive, so off to the right of the way it points)
   const right = off.some((v) => v > 0.02), left = off.some((v) => v < -0.02);
-  return right && left ? 'curved both ways' : right ? 'curved right' : left ? 'curved left' : '';
+  // (an S-shaped one by the side it bends to first, so its mirror image differs)
+  if (right && left) return `curved both ways, ${off.find((v) => Math.abs(v) > 0.02)! > 0 ? 'right' : 'left'} first`;
+  return right ? 'curved right' : left ? 'curved left' : '';
 }
 
 /** An arrow's look in a few words, without where its line runs: what tells a frame's arrows apart besides their directions. */
