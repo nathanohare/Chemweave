@@ -21,7 +21,8 @@ export interface SiFolder {
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
   exists(rel: string): Promise<boolean>;
   /** Every file under `rel` (and the folders inside it) with one of these extensions, as paths from the project folder. */
-  list(rel: string, extensions: readonly string[]): Promise<string[]>;
+  /** (`leftOut` is called with why, when a folder inside couldn't be listed or there are too many files, so the list isn't whole.) */
+  list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]>;
   /** Move a file or folder (to the Trash); `to` must not be there yet. */
   move(from: string, to: string): Promise<void>;
   /** Delete one file (the lock), if it is there. */
@@ -313,9 +314,10 @@ export class DiskFolder implements SiFolder {
     await this.invoke('write_binary_file', bytes as unknown as Record<string, unknown>, { headers: { path: encodeURIComponent(this.abs(rel)), root: encodeURIComponent(this.where) } });
   }
   async exists(rel: string): Promise<boolean> { return inside(rel) !== null && this.invoke<boolean>('path_exists', { path: this.abs(rel) }); }
-  async list(rel: string, extensions: readonly string[]): Promise<string[]> {
+  async list(rel: string, extensions: readonly string[], leftOut?: (why: readonly string[]) => void): Promise<string[]> {
     if (!(await this.exists(rel))) return [];
-    const got = await this.invoke<{ files: { path: string }[] }>('list_folder', { path: this.abs(rel), extensions: [...extensions], sub: true });
+    const got = await this.invoke<{ files: { path: string }[]; leftOut?: string[] }>('list_folder', { path: this.abs(rel), extensions: [...extensions], sub: true });
+    if (got.leftOut?.length) leftOut?.(got.leftOut);
     return got.files.map((f) => this.relOf(f.path)).sort();
   }
   async move(from: string, to: string): Promise<void> {

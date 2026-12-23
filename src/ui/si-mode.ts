@@ -49,6 +49,7 @@ import { pageOf, pageSettings, storeHyphenation, storeWatermark } from '../si/pa
 import { DocTablesUI, penControlsIn, showPen, wirePen, type PenControls } from './doc-tables-ui';
 import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textWidthOf } from '../si/table-format';
 import { parseLength } from './doc-panel';
+import { cmRead, cmShown, lengthUnit, onLengthUnit, showLengthUnits } from './length-unit';
 import { siPreviewPrefs } from './mode-prefs';
 import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
@@ -444,7 +445,7 @@ const RIBBON = `
     </div><div class="rb-label">Alignment</div></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
-        <label class="rb-field" title="Width of the selected cells' columns, in cm (or type in, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
+        <label class="rb-field" data-length-unit="tip" title="Width of the selected cells' columns, in inches (or type cm, mm or pt); empty: the column fits its text">Width <input class="rb-text rb-num" data-si-field="col-width" spellcheck="false" /></label>
         <button data-si-tbl="distribute" title="Distribute Columns: every column the same width">Distribute Columns</button>
       </div>
       <div class="rb-col">
@@ -461,7 +462,7 @@ const RIBBON = `
         <button data-si-tbl="remove-picture" title="Remove the picture from the selected cell (the file remains in images/)">Remove Picture</button>
       </div>
       <div class="rb-col">
-        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.1" /> cm</label>
+        <label class="rb-field" title="The picture's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Cell Picture</div></div>
   </div>
@@ -498,7 +499,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si-fig="crop" data-ic="crop" title="Crop: cut the picture's sides (its file is not changed)"><span class="rb-icon"></span>Crop</button>
       <div class="rb-col">
-        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.1" /> cm</label>
+        <label class="rb-field" title="The figure's printed width (empty: its own size, never wider than the text)">Custom width <input type="number" class="rb-num" data-si-field="fig-width" min="0" step="0.05" /> <span data-length-unit></span></label>
       </div>
     </div><div class="rb-label">Size</div></div>
     <div class="rb-group"><div class="rb-row">
@@ -978,6 +979,8 @@ export class SiMode {
     this.ribbon.setAttribute('aria-label', 'SI Project');
     this.ribbon.hidden = true;
     this.ribbon.innerHTML = RIBBON;
+    showLengthUnits(this.ribbon);
+    onLengthUnit(() => { if (this.activeTable) this.tableState(this.activeTable); if (this.activeFigure) this.figureChosen(this.activeFigure); });
     // what SI Project mode is, behind an "i" at the right of the tab row (where Canvas mode's warnings are)
     this.ribbon.querySelector('.rb-tabs')!.append(infoIcon('SI Project mode builds a Supporting Information from its sections, compounds and references; the Live Preview shows it as it compiles. An SI project is one file (.chemsi, a zip of the project’s folder): Save (Ctrl+S) or AutoSave keeps it up to date. Select a section or a compound on the left, or the project’s name for its cover page, table of contents and text block.', 'si-mode-info'));
     // (Bullets ▾ and Numbering ▾ offer Document mode's bullet library and number formats)
@@ -1075,19 +1078,19 @@ export class SiMode {
       const ds = (e.target as HTMLElement).closest<HTMLSelectElement>('select[data-si-dash]');
       if (ds) { void this.dashCommand(ds.dataset.siDash!, ds.value); return; }
       const f = (e.target as HTMLElement).closest<HTMLInputElement>('[data-si-field]');
-      if (f?.dataset.siField === 'fig-width') { void this.activeFigure?.setWidth(Number(f.value)); return; }
+      if (f?.dataset.siField === 'fig-width') { { const fig = this.activeFigure; if (fig) void fig.setWidth(cmRead(f.value, fig.state.width) ?? 0); }; return; }
       const t = this.activeTable;
       if (!f || !t) return;
       if (f.dataset.siField === 'shade') { void t.shade(f.value.toLowerCase() === '#ffffff' ? undefined : f.value.toLowerCase()); return; }
       if (f.dataset.siField === 'col-width') {
         const v = f.value.trim();
-        const pt = v ? parseLength(v, 'cm') : null;
-        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 (cm), 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
+        const pt = v ? parseLength(v, lengthUnit()) : null;
+        if (v && (pt === null || pt <= 0)) { this.host.flash('Type a width, such as 2.5 cm, 1 in or 30 mm; leave it empty for the column to fit its text.'); this.tableState(t); return; }
         void t.setColumnWidth(pt === null ? null : pt / PT_PER_CM);
         return;
       }
       if (f.dataset.siField === 'head') void t.setHeaderRows(Number(f.value));
-      else void t.setPictureWidth(Number(f.value));
+      else void t.setPictureWidth(cmRead(f.value, t.state.width ?? 0) ?? 0);
     });
     // the Table Layout tab shows while a table's cell is being typed in; the last box typed in takes symbols and formatting
     this.pane.addEventListener('focusin', (e) => {
@@ -1575,7 +1578,7 @@ export class SiMode {
       case 'borders': this.tableUI.bordersMenu(r.left, r.bottom + 2, 'ACS Rules Only'); return;
       case 'painter': this.tableUI.setPainting(!this.tableUI.painting); return;
       // (in cm, as the Width box)
-      case 'cell-margins': void this.tableUI.cellMarginsDialog('cm'); return;
+      case 'cell-margins': void this.tableUI.cellMarginsDialog(); return;
       case 'gridlines':
         this.gridlines = !this.gridlines;
         if (this.preview) { this.preview.view.gridlines = this.gridlines; this.preview.view.redraw(); }
@@ -1877,7 +1880,7 @@ export class SiMode {
     if (!f) return;
     const w = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="fig-width"]')!;
     const st = f.state;
-    w.value = st.width ? String(st.width) : '';
+    w.value = st.width ? cmShown(st.width) : '';
     // (Reset Picture only does something to a cropped or rotated picture)
     for (const reset of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-fig="reset-picture"]')) reset.disabled = !st.edited;
     this.figurePlaceState();
@@ -1898,12 +1901,12 @@ export class SiMode {
     head.value = String(st.headRows);
     head.max = String(st.rows);
     const w = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="width"]')!;
-    w.value = st.width ? String(st.width) : '';
+    w.value = st.width ? cmShown(st.width) : '';
     w.disabled = st.width === null;
     for (const b of this.ribbon.querySelectorAll<HTMLButtonElement>('[data-si-tbl="remove-picture"]')) b.disabled = st.width === null;
     const active = document.activeElement;
     const cw = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="col-width"]')!;
-    if (cw !== active) cw.value = st.colWidth === null ? '' : String(st.colWidth);
+    if (cw !== active) cw.value = st.colWidth === null ? '' : cmShown(st.colWidth);
     cw.placeholder = st.colWidth === null ? 'Auto' : '';
     const shade = this.ribbon.querySelector<HTMLInputElement>('[data-si-field="shade"]')!;
     if (shade !== active) shade.value = st.fill ?? '#ffffff';
