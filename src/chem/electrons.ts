@@ -20,9 +20,9 @@
 
 import { chargeDigitAt } from './typed-charge';
 import { Doc, isMetalAtom, joinValence, type ElectronCountSettings, outsideValence, PARTIAL, radicalElectrons, ringCarbonCharge, type Atom, type Bond } from '../model';
-import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
+import { GROUP_LIKE, SYMBOLS, elementNumber, implicitHydrogens, isMetal, isMetalLabel, leadingMetal, startsAsGroup, lowestValence, metalBondRoom, metalFormula, groupNumber, valenceOfBonds } from './elements';
 import { labelBridge } from './diatomic-bridge';
-import { isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
+import { DIOXO, isCarbonylLabel, NICKNAMES, atomLabelGraph, labelDonates, labelGraph, labelHeadGraph, labelJoinAt, nameStandsForGroup, tokenize } from './labels';
 import { sameDonorAtoms } from './ligand-bonding';
 import { hapticAllene, metalCarbonyl } from './hapto';
 import { lineLigands, neutralHeteroring } from './hapto-kekule';
@@ -206,6 +206,8 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
     // (an ion in brackets of its own, [PtCl4]2−; not [Pd]+, a metal whose ligands aren't said)
     label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   }
+  // (a neutral complex in square brackets, [Pd(OAc)2]; not a phosphine whose letters spell platinum, [PtBu2Me])
+  else if (!startsAsGroup(label) && !/^\[Pt-?Bu(?:\d?|2(?:Me|Et|Ph|Cy|H)|(?:Me|Et|Ph|Cy|H)2)\]$/.test(label)) label = /^\[([A-Z][a-z]?[^a-z[\]][^[\]]*)\]$/.exec(label)?.[1] ?? label;
   // (a complex ion in its square brackets, [Cu(MeCN)4]BF4, with its counterions after it)
   const salt = saltLabel(label), counter = salt?.counter ?? [];
   if (salt) label = salt.ion;
@@ -218,7 +220,7 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
   const ligands: string[] = [];
   /** How many bonds to the metal each ligand makes (2 for a methylidene, CH₂; otherwise 1). */
   const orders: number[] = [];
-  const re = /\(([^()]+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
+  const re = /\(((?:[^()]|\([^()]{1,40}\))+)\)(\d*)|([A-Z][a-z]?)(\d*)/y;
   let rest = m[2];
   while (rest.length) {
     re.lastIndex = 0;
@@ -472,6 +474,8 @@ function labelClass(label: string, order: number, others: number): { l: number; 
   if (SPELLED_ANIONS[label] !== undefined) return { l: 0, x: SPELLED_ANIONS[label] };
   // a ligand from the Ligand Library: its L and X count (dtbbpy L₂, salen L₂X₂, Cp′ η⁵ L₂X)
   const lig = ligandByAbbr(label);
+  // (one written with its two acid hydrogens, H2salen, is the neutral molecule)
+  if (lig && lig.x === 2 && /^H2/.test(label)) return { l: lig.l, x: 0 };
   if (lig) return { l: lig.l, x: lig.x, ...(lig.hapto ? { hapto: lig.hapto } : {}) };
   if (labelDonates(label, others)) return { l: 1, x: 0 };
   return { l: 0, x: order };
@@ -506,13 +510,15 @@ function bareLabelElement(a: Atom): number | null {
  * Whether a chain of three held by its middle is a carbonate's, O–C(=O)–O, with two bare O ends: plain, or both
  * drawn as O⁻. Not a carbonate ester's or a hydrogencarbonate's, with a group or an H on an end.
  */
-function carbonateChain(doc: Doc, chain: readonly number[]): boolean {
+function carbonateChain(doc: Doc, chain: readonly number[], chargeAt: (id: number) => number): boolean {
   const mid = chain.find((id) => doc.atoms.get(id)?.z === 6);
   if (chain.length !== 3 || mid === undefined) return false;
-  const bonds = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
-  const ends = chain.filter((id) => id !== mid), charge = doc.atoms.get(ends[0])!.charge;
+  // (without the metal's own lines, of one drawn with a line to each atom)
+  const bonds = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)));
+  // (an end's charge its own or typed, O−)
+  const ends = chain.filter((id) => id !== mid), charge = chargeAt(ends[0]);
   const oxygen = (x: Atom | undefined) => !!x && x.z === 8 && (!x.label || bareLabelElement(x) === 8) && !x.radical;
-  if (!(charge === 0 || charge === -1) || !ends.every((id) => { const x = doc.atoms.get(id); return oxygen(x) && x!.charge === charge && bonds(id).length === 1 && bonds(id)[0].order < 2 && !!doc.bondBetween(id, mid); })) return false;
+  if (!(charge === 0 || charge === -1) || !ends.every((id) => { const x = doc.atoms.get(id); return oxygen(x) && chargeAt(id) === charge && bonds(id).length === 1 && bonds(id)[0].order < 2 && !!doc.bondBetween(id, mid); })) return false;
   const away = bonds(mid).filter((b) => !ends.includes(b.a1) && !ends.includes(b.a2));
   return away.length === 1 && away[0].order === 2 && oxygen(doc.atoms.get(away[0].a1 === mid ? away[0].a2 : away[0].a1));
 }
@@ -539,12 +545,15 @@ function labelOxo(z: number, ligands: string[], charge = 0): boolean {
   const bare = ligands.filter((l) => { const lz = elementNumber(l); return lz !== undefined && !!BARE_ION[lz]; });
   if (!bare.length || new Set(bare).size > 1) return false;
   // (the X of the ligands beside them: one for each halide or alkyl, and an anion's own, the two of a sulfate)
-  const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : SPELLED_ANIONS[l] ?? 1), 0);
+  // (on a metal whose oxo complexes hold any ligand, MoO2(acac)2 or VO(cat)2, each by its class: a catecholate two, a THF none)
+  const oxoMetal = elementNumber(bare[0]) === 8 && (DIOXO.has(SYMBOLS[z]) || z === 22 || z === 41 || z === 73);
+  const xOf = (l: string) => SPELLED_ANIONS[l] ?? (oxoMetal && !HALOGENS.has(elementNumber(l) ?? 0) ? labelClass(l, 1, 0).x : 1);
+  const besides = ligands.reduce((t, l) => t + (l === bare[0] ? 0 : xOf(l)), 0);
   // (every bare one is the same element, so each other ligand is checked against the first; an
   // alkyl or aryl, one X joined by its carbon, may be beside them as a halide may: ReO3Me,
   // methyltrioxorhenium, is Re(VII); and an anion written out, SPELLED_ANIONS: VOSO4, vanadyl
   // sulfate, is V(IV) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 22))
-  if (ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
+  if (!oxoMetal && ligands.some((l) => l !== bare[0] && SPELLED_ANIONS[l] === undefined && !HALOGENS.has(elementNumber(l) ?? 0) && !carbonX(l))) return false;
   const e = elementNumber(bare[0])!;
   if (e !== 8 && e !== 7 && e !== 15 && bare.length === 2 && !besides && g >= 7 && g <= 10 && z !== 43 && z !== 75 && z !== 78) return false;
   const highest = g <= 10 ? g : g === 11 ? 3 : g === 12 ? 2 : g - 10; // Cu(III)/Au(III); Zn, Cd, Hg(II)
@@ -700,8 +709,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     return [m, unclearCharge(a) ? 0 : ionCharge(a.label ? { ...a, label: a.label.trim() } : a)];
   }));
   const keptAnions = new Map([...frag].flatMap((id) => { const a = doc.atoms.get(id)!; return a.group && !isMetalId.has(id) ? [[id, keptAnion(a)] as const] : []; }));
-  // (and one typed on a labeled carbon of a ring held by its middle, the CH− or CMe− of a Cp)
-  const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : doc.centresOf.get(id)?.length ? ringCarbonCharge(a) : 0);
+  // (and one typed on a labeled carbon of a ring held by its middle, or by a line to each atom, the CH− or CMe− of a Cp)
+  const inRingOn = (id: number) => { const spokes = doc.haptoWritten(id)?.spokes; return !!doc.centresOf.get(id)?.length || (!!spokes?.size && (doc.adj.get(id) ?? []).some((bid) => spokes.has(bid))); };
+  const typedCharge = (id: number, a: Atom) => (!a.label ? 0 : bareLabelElement(a) !== null ? ionCharge(a) : inRingOn(id) ? ringCarbonCharge(a) : 0);
   const chargeAt = (id: number) => { const a = doc.atoms.get(id); return metalCharge.get(id) ?? (!a ? 0 : (a.charge || typedCharge(id, a)) + (keptAnions.get(id) ?? 0)); };
   /** The metals an atom is bonded to by a bond that counts (not an ionic or partial contact). */
   const boundMetals = (id: number) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) || b.display === 'dative').map((b) => (b.a1 === id ? b.a2 : b.a1)).filter((n) => isMetalId.has(n));
@@ -770,9 +780,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         notes.get(m)!.push(`${[...new Set(parts.counter.map((c) => c.name))].join(' and ')} is counted as a counterion, not as a ligand.`);
       }
       const oxo = parts ? labelOxo(z, parts.ligands, chargeAt(m)) : false;
+      const beside = (parts?.ligands ?? []).map((l) => (l === 'O2' || elementNumber(l) === 8 ? 2 : labelClass(l, 1, 0).x)).reduce((t, x) => t + x, 0);
+      const peroxo = oxo && !!parts?.ligands.includes('O') && beside + chargeAt(m) <= (groupNumber(z) ?? 0) && (groupNumber(z) ?? 0) <= 7;
       for (const [k, lig] of (parts?.ligands ?? []).entries()) {
         const lz = elementNumber(lig);
-        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
+        const c = oxo && lz !== undefined && BARE_ION[lz] ? { l: 0, x: lowestValence(lz)!, hapto: undefined }
+          // (an O2 beside an oxide is a peroxide, X₂: CrO(O2)2 is Cr(VI) (Greenwood & Earnshaw, 2nd ed., 1997, ch. 23))
+          : peroxo && lig === 'O2' ? { l: 0, x: 2, hapto: undefined } : labelClass(lig, parts!.orders[k], 0);
         add(m, { name: lig, l: c.l, x: c.x, z: 0, hapto: c.hapto });
         xSoFar.set(m, xSoFar.get(m)! + c.x);
       }
@@ -787,7 +801,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     const n = atoms.length;
     // (an η³ carbonate, CO₃²⁻, is an anion at each end, X₂, not an allyl's LX; ends drawn as O⁻ pair
     // with those X already)
-    if (carbonateChain(doc, atoms)) {
+    if (carbonateChain(doc, atoms, chargeAt)) {
       for (const m of to) add(m, { name: 'η³-carbonate', l: 0, x: 2, z: 0, hapto: n });
       for (const r of atoms) { if (chargeAt(r) < 0) credit(r, to.length); ownCounted.add(r); }
       return;
