@@ -9,7 +9,7 @@ import { buttonFor, under } from './command-button';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { closeOutside, dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
-import { SheetView, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
+import { SheetView, colShut, rowShut, popupMenu, selectionName, CELL_SIZE, MAX_BLOCK_CELLS, textPad } from './sheet-view';
 import { ACTUAL_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { soundContents } from '../io/clip-check';
@@ -429,9 +429,9 @@ export class SheetMode {
     for (const { box } of things) {
       const { row, col } = v.anchorAt(((box.x1 + box.x2) / 2) * z, ((box.y1 + box.y2) / 2) * z), m = s0.mergeAt(row, col);
       let c = m?.c1 ?? col;
-      while (c < MAX_COLS - 1 && s0.hiddenCols.has(c)) c++; // bounded: MAX_COLS
+      while (c < MAX_COLS - 1 && colShut(s0, c)) c++; // bounded: MAX_COLS
       let r = m?.r1 ?? row;
-      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(s0.hiddenRows.has(r) || s0.hiddenCols.has(c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
+      const taken = () => { const at = s0.cell(r, c), over = s0.mergeAt(r, c); return !!(rowShut(s0, r) || colShut(s0, c) || s0.dataTableAt(r, c) || pivotAt(s0, r, c) || at?.input || at?.structure || s0.defAt(r, c) || (s0.spillAt(r, c) && !s0.spillAt(r, c)!.blocked) || (over && (over.r1 !== r || over.c1 !== c)) || cells.some((q) => q.row === r && q.col === c)); };
       while (r < MAX_ROWS - 1 && taken()) r++; // bounded: MAX_ROWS
       if (taken()) return false;
       cells.push({ row: r, col: c });

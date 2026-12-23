@@ -95,7 +95,7 @@ import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type A
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { repeatGroups, expandNumbered, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
+import { repeatGroups, expandNumbered, speciesDrawnOut, hasNumbered, movedCuts, labelBrackets, pairsOf, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, REPEAT_LEFT_SMILES, type RepeatGroup } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, rGroupCells, rowsForLabels, rowMasses, type RowMass } from './chem/rgroup';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
@@ -308,7 +308,7 @@ import { LiveStereo } from './chem/live-stereo';
 import { STEREO_LEFT_OUT, askStereo, onStereoWorkedOut, retryStereo, setStereoEngine, stereoReady, tellStereo } from './chem/off-screen-stereo';
 import { possibleStereocentres, setStereoShown, shownDescriptor, axialStyle } from './chem/stereo';
 import { keymap, COMMAND_NAMES, registerToolNames, displayChord, actionName, chordOf, watchLayout, parseAction, CONTEXTS as KEY_CONTEXTS, KeyContext, KeyOverrides } from './editor/keymap';
-import { fieldKeepsUndo, fieldKeyHandler, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
+import { fieldKeepsUndo, fieldKeyHandler, fieldsSaved, fileKeyAction, historyKeyHandler, historyKeys, isTypingField, leaveTypedBox, watchFieldTyping, type FieldKeyMode } from './editor/field-keys';
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, flushSettings, settingsLocation, exportText, importSettings, Settings, SLIDE_PANE_MIN, SLIDE_PANE_MAX, NOTES_MIN, NOTES_MAX, structuresAsOptions, toolboxScaleOf, TOOLBOX_SCALE_MIN, TOOLBOX_SCALE_MAX, WEB_LOOK } from './settings';
 import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mechanism';
 import { HotkeysDialog } from './ui/hotkeys-dialog';
@@ -432,7 +432,7 @@ import { tableWithStructures } from './ui/pasted-cell-drawings';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
-import { notSavedYet, sayWhenClear } from './ui/message-wait';
+import { notSavedYet, sayIfNotSaved, sayWhenClear } from './ui/message-wait';
 import { runZoteroOn, type ZoteroCommand } from './document/zotero-live';
 import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
@@ -466,8 +466,8 @@ import { gate, startAfterReopen } from './keep/startup';
 import { Library, storePlace, folderPlace, placeOnceChosen, readPlaceChoice, moveLibrary, moveLibraryHome, forgetDamagedPlace, DamagedPlaceError, LIBRARY_FILE } from './library/library-store';
 import { finishForUpdate, LIBRARY_CLOSE_MS, libraryMayClose } from './library/closing';
 import { measuredReports } from './library/saved-reports';
-import { compoundBySmiles, newId, noteMentions, type LibCompound, type LibSpectrum } from './library/library';
-import { fetchPubmed, type ZoteroLink } from './library/online';
+import { compoundBySmiles, newId, noteMentions, unreadNote, type LibCompound, type LibSpectrum } from './library/library';
+import { fetchPubmed, parseZoteroLink } from './library/online';
 import { libraryForms, libraryPart, numberedLeft, saltMolfile, slideDrawings, structuresIn, withSalts, foundIn, foundInDocument, foundInSlides, foundInWorkbook, foundInFile, type Found, type LibraryForms, type Spot, type FileReaders } from './library/structures';
 import { FileScans } from './library/file-scan';
 import { engineSmiles, parseIndex, indexText } from './library/file-index';
@@ -4208,6 +4208,7 @@ async function saveSpectraToLibrary(mol: LibraryForms, entries: Omit<LibSpectrum
   const extra = (told.length ? ` ${told.join(' ')}` : '') + unsaved;
   flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([id]) });
+  void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
 let namesReady = false;
 
@@ -9230,6 +9231,8 @@ function useLibrary(): Promise<Library> {
     await library.load();
     // (said here too: the places that only offer its references or compounds have no line for it, and would seem to say it is empty)
     if (library.problem) sayWhenClear($('#flash'), library.problem, () => { if (library.problem) flash(library.problem, 9000); });
+    const unread = unreadNote(library.now);
+    if (unread) sayWhenClear($('#flash'), unread, () => flash(unread, 9000));
     return library;
   })());
 }
@@ -9302,7 +9305,7 @@ async function libraryLocation(): Promise<void> {
   }
   const where = await lib.place.where().catch(() => '');
   const got = await ask('Library Location', [{
-    name: 'place', label: 'Keep it', value: lib.place.folder ?? choice.folder ? 'folder' : 'here',
+    name: 'place', label: 'Keep it', value: lib.place.folder || (lib.place.unsure && choice.folder) ? 'folder' : 'here',
     options: [{ value: 'here', label: 'On this computer (the app\'s own folder)' }, { value: 'folder', label: 'In a folder I choose (OneDrive, a lab drive)…' }],
   }], { ok: 'Continue', note: `Now: ${where}. In a folder, the library is one file (${LIBRARY_FILE}) with its PDFs in a folder beside it; every computer that keeps it there shares it, and changes made on two at once are merged. What is in the library now goes with it.` });
   if (!got) return;
@@ -9314,7 +9317,7 @@ async function libraryLocation(): Promise<void> {
     flash(note ? `Your library is kept on this computer now. ${note}` : 'Your library is kept on this computer now (what was in the folder came with it).', note ? 15000 : 6000);
     return;
   }
-  const folder = await pickFolder(choice.folder ?? '');
+  const folder = await pickFolder(lib.place.folder ?? choice.folder ?? '');
   if (!folder) return;
   let note: string;
   try { note = await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
@@ -9332,7 +9335,7 @@ const libraryRefs = libraryHolder(library, {
   openFile: (name, bytes, path) => openLibraryFile(name, bytes, path),
   get: webText,
   zotero: {
-    read: async () => { try { return JSON.parse((await getText(keepStore(), ZOTERO_KEY)) ?? 'null') as ZoteroLink | null; } catch { return null; } },
+    read: async () => { const b = await getChecked(keepStore(), ZOTERO_KEY); return parseZoteroLink(b && new TextDecoder().decode(b)); },
     write: (link) => (link ? putText(keepStore(), ZOTERO_KEY, JSON.stringify(link)) : keepStore().remove(ZOTERO_KEY)),
   },
   styleChanged: () => storeSettings(),
@@ -9374,7 +9377,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (a generic structure, R groups or an element list, stands for several compounds: no formula or
   // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
   // (nor for one with a numbered repeat group that can't be drawn out: its molfile has one unit of it)
-  const left = parts.map((p) => numberedLeft(d, p.atoms, groups));
+  const left = parts.map((p) => numberedLeft(d, p.atoms, groups, p.ions));
   const named = parts.map((p, i) => genericNamesOf(d, p.atoms).length > 0 || left[i]);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
@@ -9642,6 +9645,7 @@ async function addToCompoundLibrary(): Promise<void> {
   const extra = (molNotes.length ? ` ${molNotes.join(' ')}` : '') + unsaved;
   flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length || unsaved ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
+  void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000));
 }
 
 async function openCompoundLibrary(select: string[] = []): Promise<void> {
@@ -12651,7 +12655,7 @@ function loadSiMode(): Promise<SiMode> {
       copyRefused: copyWasRefused,
       library: async () => {
         const lib = await useLibrary();
-        return { now: lib.now, change: (f) => lib.change(f), problem: lib.problem, unsavedWhy: () => lib.unsavedWhy };
+        return { now: lib.now, change: (f) => lib.change(f), problem: lib.problem, unsavedWhy: () => lib.unsavedWhy, sayIfNotSaved: () => void sayIfNotSaved(lib, $('#flash'), (text) => flash(text, 9000)) };
       },
       pickFiles: (label, exts) => openManyBytesDialog(label, exts).catch(async (e) => { await showError(String(e)); return []; }),
       newSiProject: () => openSiProject(true),
@@ -12853,6 +12857,8 @@ function siCardEl(c: SiCard): HTMLElement {
 /** An SI project's folder with the history Undo and Redo use (Edit ▸ Undo names the step). */
 function siJournal(folder: SiFolderT): JournalFolder {
   const j = new JournalFolder(folder);
+  // (what was typed in a box and saved is then the project's to undo, not the box's own)
+  j.onRecord = fieldsSaved;
   j.onChange = () => {
     refreshHistory();
     siMode?.folderChanged(j);
@@ -13355,9 +13361,8 @@ async function saveSiFileAs(tab: Tab): Promise<boolean> {
   const was = p.file;
   if (p.readOnly) {
     // (a project open read-only stays as it is: the copy is the person's own, to open and edit)
-    const counter = { changes: st.counter.changes, saved: st.counter.saved };
+    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
     const ok = await saveSiFile(tab, 'saved', true, file);
-    Object.assign(st.counter, counter);
     if (ok) { rememberFile(file); flash(`Saved a copy as ${baseName(file)}. Open it to edit it (this tab stays read-only).`, 8000); }
     return ok;
   }
@@ -13700,7 +13705,16 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     }
     st.autoPaused = st.untilSaved = false;
     // (a read-only project's copy is the person's own: this tab stays as it is)
-    if (p.readOnly) { flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000); return true; }
+    // (what was changed before it was made read-only is in the copy: closing the tab no longer asks to save it)
+    if (p.readOnly) {
+      st.counter.saved = changes;
+      if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
+      ws.noteChange(tab);
+      renderTabs();
+      updateTitle();
+      flash(`Saved a copy as ${name}. Open it to edit it (this tab stays read-only).`, 8000);
+      return true;
+    }
     st.counter.saved = changes;
     if (!st.counter.dirty) void siWebKept().then((k) => k.remove(`si-recovery/${st.recoveryId}`)).catch(() => {});
     st.copied = -1;
@@ -13994,6 +14008,20 @@ function siSignature(p: SiProjectT): Promise<string> {
   }
   return sig;
 }
+/**
+ * A project read again (`p`): what a folder of it that can't be listed just now holds counts as it was
+ * when it was read before (`old`), now and at the next check, so that alone is not a change (knownMarks).
+ */
+async function keepKnownFiles(p: SiProjectT, old: SiProjectT): Promise<void> {
+  const [was, is] = await Promise.all([siSignature(old), siSignature(p)]);
+  if (is === was) return;
+  // (the files' marks come first in the last part, before the structures; a signature that is no list is one that couldn't be made)
+  const [a, b] = [JSON.parse(was), JSON.parse(is)] as [string[], ...string[]][][];
+  if (!Array.isArray(a) || !Array.isArray(b)) return;
+  const before = a.at(-1)![0], now = b.at(-1)!;
+  now[0] = (await import('./si/folder-marks')).knownMarks(before, now[0]);
+  siSignatures.set(p, Promise.resolve(JSON.stringify(b)));
+}
 
 /**
  * A linked SI project that isn't open in a tab, read again from its folder (it may have been
@@ -14022,6 +14050,7 @@ function rereadLinkedSi(path: string, always: boolean): Promise<boolean> {
     if (!fresh) { siLinked.set(path, old); if (copy) siLinkedCopies.set(path, copy); return false; }
     // (the copy read before goes; what was read now is kept)
     discard(copy);
+    await keepKnownFiles(fresh, old);
     if (!always && (await siSignature(fresh)) === (await siSignature(old))) return false;
     siBump(path);
     return true;
@@ -14190,7 +14219,8 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
 
 /** An SI project closed with changes that never reached its file (Don't Save, Reload Project): the documents linked to it follow the file again, not what was thrown away. */
 function siClosed(si: SiProjectT, st: { discarded: boolean; counter: { dirty: boolean } } | undefined): void {
-  if (st && (st.discarded || st.counter.dirty)) siChanged(si.key);
+  // (one that stopped saving may have been saved as a copy: its changes aren't in its own file either)
+  if (st && (st.discarded || st.counter.dirty || si.stoppedSaving)) siChanged(si.key);
 }
 
 /** Every open SI project's changes are in its folder (what is being typed in the one showing too). */
@@ -19302,11 +19332,11 @@ type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [nu
 function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]): AnalysisExport {
   const species = { species: placeSpecies(doc, ions, editor.measure()) };
   const names = genericNames(f);
-  const x = expandNumbered(doc, f, groups);
+  const x = expandNumbered(doc, f, groups, undefined, species.species);
   // (with what holds each hapto complex together, from the drawing the molfile was written from, so
   // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
   if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
-  const ex = toMolfile(x.doc, x.ids, '', species);
+  const ex = toMolfile(x.doc, x.ids, '', { species: speciesDrawnOut(species.species, x) });
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const moved = movedCuts(x, ex);

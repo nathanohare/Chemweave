@@ -101,7 +101,7 @@ it('invalidates the linked SI for the project whose journal changed', () => {
   const siChanged = vi.fn();
   const ws = { tabs: [] as { si: { folder: unknown; key: string } }[] };
   const make = run<() => { onChange(): void }>(fn('function siJournal('), 'siJournal', {
-    JournalFolder: class {}, ws, refreshHistory: () => {}, siMode: null, siSnapshots: null, siChanged,
+    JournalFolder: class {}, ws, refreshHistory: () => {}, siMode: null, siSnapshots: null, siChanged, fieldsSaved: () => {},
   });
   const folder = make();
   ws.tabs.push({ si: { folder: {}, key: 'Other.chemsi' } }, { si: { folder, key: 'Example.chemsi' } });

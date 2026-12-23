@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { savingField } from '../editor/field-keys';
 import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { lastPageBeforeSpectra, pagesTo, siPageCount, withPageCount, writesPageCount, type Laid, type LaidDoc } from '../si/spectra-pages';
@@ -167,7 +168,7 @@ export interface SiModeHost {
   /** Whether Paste gives a drawing copied here that the browser would not put on the clipboard (copyWasRefused). */
   copyRefused?(): boolean;
   /** The library (loaded): what it holds now, and a change to it. */
-  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string }>;
+  library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void; /** Why it couldn't be read or saved, or ''. */ problem?: string; /** Why changes to it aren't saved now, or ''. */ unsavedWhy?(): string; /** Say it when the save of what was just added fails. */ sayIfNotSaved?(): void }>;
   /** Files chosen to add (spectra, other files). */
   pickFiles(label: string, exts: string[]): Promise<{ name: string; bytes: Uint8Array }[]>;
   /** File ▸ New ▸ SI Project: a new project, opened in its tab (null: none made; absent: can't be made here). */
@@ -6743,6 +6744,7 @@ export class SiMode {
       timer = 0;
       if (input.value === last) return;
       last = input.value;
+      savingField(input);
       this.boxSaving = { input, value: input.value };
       try { save(); } finally { this.boxSaving = null; }
     };
@@ -8227,6 +8229,7 @@ export class SiMode {
     const { notSavedYet } = await import('./message-wait');
     const unsaved = notSavedYet(lib.unsavedWhy?.() ?? '');
     this.host.flash(`Compound Library: ${added} added${known ? `, ${known} already there` : ''}. Each lists this SI project as where it appears.${unsaved}`, unsaved ? 9000 : 6000);
+    lib.sayIfNotSaved?.();
   }
 
   /** A new compound page with a compound from the Compound Library. */

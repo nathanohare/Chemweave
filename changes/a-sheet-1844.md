@@ -1,0 +1,4 @@
+Fixed: Spreadsheet: SIGMA gives a group the same Hammett constants whether it is written NMe2 or N(CH3)2: the ones of the 1991 survey by Hansch, Leo and Taft. NMe2, NEt2, NHAc, OEt, Et, iPr, tBu, OPh and PO(OEt)2 gave σp in place of σp⁻, or the constants of a like group.
+Fixed: Spreadsheet: SIGMA knows more ways of writing a group: C(CH3)3, CH(CH3)2, SO3-, CO2-, NHPh, OCH2CH3 and SO2NMe2, for example.
+Changed: Spreadsheet: SIGMA gives #N/A, and says why, for a constant the survey doesn't have, such as σp⁻ of NHMe or σm of CONMe2 (CONR2 and SO2NR2 are the dimethyl amides), instead of another constant or another group's.
+Fixed: Spreadsheet: A formula with a chemistry function, such as =MW(A2)-MW($A$1), keeps the value Excel shows when a cell it reads by a fixed address or on another sheet was cut and pasted elsewhere in Excel, and opening the file says so. It read the empty cell.

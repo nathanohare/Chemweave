@@ -635,7 +635,9 @@ describe('Library ▸ a file there that this version can’t read whole', () => 
   it('is saved over when it is a library of this version', async () => {
     const text = libraryText({ ...emptyLibrary(), references: [ref('theirs')] });
     expect(isLibraryText(text)).toBe(true);
-    expect(isLibraryText('{}')).toBe(true);
+    // (an empty library has its lists: {} is some other file, or one that lost them)
+    expect(isLibraryText(libraryText(emptyLibrary()))).toBe(true);
+    expect(isLibraryText('{}')).toBe(false);
     const place = memPlace(text);
     const lib = new Library(place, 60_000);
     lib.change((l) => ({ ...l, references: [ref('mine')] }));
