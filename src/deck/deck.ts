@@ -50,9 +50,17 @@ export interface DeckSettings {
   print?: DeckPrint;
   /** The drawing guides and grid (View > Guides, Grid and Guides). */
   view?: SlideView;
+  /** The number the first slide has, when it isn't 1 (PowerPoint's Slide Size ▸ Number slides from; p:presentation firstSlideNum). */
+  firstNumber?: number;
   /** The presentation's references, their citation style and how the slide lines look (see slide-refs.ts). */
   refs?: DeckRefs;
 }
+
+/** The number the first slide has: DeckSettings.firstNumber, 1 for none or one PowerPoint doesn't take (it takes 0 to 9999). */
+export const firstSlideNumber = (s: DeckSettings | undefined): number => {
+  const n = s?.firstNumber;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 9999 ? n : 1;
+};
 
 export const copySettings = (s: DeckSettings): DeckSettings => structuredClone(s);
 
@@ -1655,14 +1663,15 @@ export class Deck {
    * canvas slide, `view` is the part of the canvas keyframe `key` shows (the first by default),
    * with the canvas (for its background) and the keyframe's title.
    */
-  page(i = this.index, key = 0): { size: SlideSize; master: Master; layout: LayoutId; index: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; refs?: RefBlock; ownItems?: boolean } {
+  page(i = this.index, key = 0): { size: SlideSize; master: Master; layout: LayoutId; index: number; firstNumber?: number; own?: Background; hideGraphics?: boolean; hf?: SlideHF; view?: Rect; canvas?: CanvasData; title?: string; refs?: RefBlock; ownItems?: boolean } {
     const s = this.slides[i];
     // Slide Master view: the master's or a layout's page, without its own items (they are on the page to edit)
     if (this.view) return { size: this.size, master: s?.layout === MASTER_PAGE ? this.view.shown.master : this.view.shown.layout, layout: s?.layout ?? MASTER_PAGE, index: i };
     const k = s?.canvas?.keys[Math.max(0, Math.min(s.canvas.keys.length - 1, key))];
     const refs = slideRefBlock(this.settings.refs, this.slides, i);
+    const first = firstSlideNumber(this.settings);
     return {
-      size: this.size, master: this.master, layout: s?.layout ?? 'blank', index: i, own: s?.background, hideGraphics: s?.hideGraphics, hf: s?.hf, ...(refs ? { refs } : {}), ...(s?.ownItems ? { ownItems: true } : {}),
+      size: this.size, master: this.master, layout: s?.layout ?? 'blank', index: i, ...(first !== 1 ? { firstNumber: first } : {}), own: s?.background, hideGraphics: s?.hideGraphics, hf: s?.hf, ...(refs ? { refs } : {}), ...(s?.ownItems ? { ownItems: true } : {}),
       ...(k ? { view: keyRect(k, this.size), canvas: s.canvas, ...(k.title ? { title: k.title } : {}) } : {}),
     };
   }

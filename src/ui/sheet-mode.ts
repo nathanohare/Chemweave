@@ -2563,8 +2563,8 @@ export class SheetMode {
       for (let r = region.r1; r <= Math.min(region.r2, region.r1 + 500); r++) { const st = s.cell(r, col)?.structure; if (st) out.push(st); }
       return out;
     };
-    const ORDER = ['wavy', 'star', 'numbered'];
-    const rank = (ref: string) => (ORDER.includes(ref) ? ORDER.indexOf(ref) : 2 + Number(ref) / 100);
+    const ORDER = ['wavy', 'star', 'bead', 'numbered'];
+    const rank = (ref: string) => (ORDER.includes(ref) ? ORDER.indexOf(ref) : 3 + Number(ref) / 100);
     return {
       refs: (col) => {
         const used = new Map<string, number>();
