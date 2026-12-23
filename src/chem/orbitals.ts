@@ -5,10 +5,13 @@
 // on an atom, its lobes are stuck to the atom (chem/pins.ts) and go and turn where it goes. Each
 // part remembers how its orbital was asked for (Shape.orb), so the orbital can be changed later.
 
-import type { Doc, OrbitalTag, Shape } from '../model';
+import type { Doc, OrbitalTag, Pin, Shape } from '../model';
 import type { Vec } from '../geom';
-import { ORBITAL_LOBE } from '../design/geo';
+import { isPathId, ORBITAL_LOBE } from '../design/geo';
+import { lobeAlong, lobeLength, LOBE_WIDTH } from './lobe-3d';
+import type { V3 } from './perspective';
 import { makePin, shapeAxis } from './pins';
+import { atomNormal, awayFromBonds, inPerspective, intoFrame } from './atom-frame';
 import { MAX_OBJECT_ID } from '../io/xml';
 import { maxOf } from '../io/min-max';
 import { newGroupNumber } from '../group-numbers';
@@ -44,12 +47,22 @@ export interface OrbitalSpec {
   colours?: [string, string];
   /** Swap the phases (the shaded lobe at the other end). */
   flip?: boolean;
+  /**
+   * On a structure turned in perspective: which way it points, as a unit vector (x right, y down the
+   * page, z toward the reader), in place of `angle`; and a cloverleaf d's other axis.
+   */
+  up?: V3;
+  right?: V3;
+  /** Its direction was set by hand (see OrbitalTag.fixed). */
+  fixed?: boolean;
+  /** Its lobes nearer the reader aren't drawn over the structure (see OrbitalTag.behind). */
+  behind?: boolean;
 }
 
 export const PHASE_COLOURS: [string, string] = ['#3b6fb6', '#d0453b'];
 
 /** How one phase is filled and outlined in a look. */
-function phase(spec: OrbitalSpec, which: 0 | 1): Partial<Shape> {
+export function phase(spec: Pick<OrbitalSpec, 'look' | 'colours' | 'flip'>, which: 0 | 1): Partial<Shape> {
   const k = (spec.flip ? 1 - which : which) as 0 | 1;
   if (spec.look === 'outline') return { filled: true, fillColor: '#ffffff', color: '#000000' };
   if (spec.look === 'colour') {
@@ -61,7 +74,7 @@ function phase(spec: OrbitalSpec, which: 0 | 1): Partial<Shape> {
 
 /** A lobe of length `len` with its point at `at`, pointing `angle` degrees clockwise from up. */
 function lobe(at: Vec, angle: number, len: number, fill: Partial<Shape>): Omit<Shape, 'id'> {
-  const w = len * 0.62;
+  const w = len * LOBE_WIDTH;
   const r = (angle * Math.PI) / 180;
   // the box's middle is half a lobe out from the point
   const cx = at.x + Math.sin(r) * (len / 2), cy = at.y - Math.cos(r) * (len / 2);
@@ -74,8 +87,11 @@ const BACK: Record<string, number> = { sp3: 0.3, sp2: 0.36, sp: 0.42 };
 
 /** What each part of an orbital remembers. */
 function tagOf(spec: OrbitalSpec, part: number, id?: number): OrbitalTag {
-  return { kind: spec.kind, look: spec.look, ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}) };
+  return { kind: spec.kind, look: spec.look, ...(spec.flip ? { flip: true } : {}), ...(spec.colours ? { colours: spec.colours } : {}), part, ...(id !== undefined ? { id } : {}), ...(spec.up ? { up: spec.up.map(short) } : {}), ...(spec.right ? { right: spec.right.map(short) } : {}), ...(spec.fixed ? { fixed: true } : {}), ...(spec.behind ? { behind: true } : orbitalDepths(spec)[part] > NEARER ? { front: true } : {}) };
 }
+/** How far out of the page a lobe must point (the sine of the angle) to be drawn over its structure. */
+export const NEARER = 0.03;
+const short = (v: number): number => Math.round(v * 1e6) / 1e6 || 0;
 
 /** The shapes of an orbital centred on `at` (in drawing order: the back lobe first), each tagged with how it was asked for. */
 export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number): Omit<Shape, 'id'>[] {
@@ -83,6 +99,7 @@ export function orbitalShapes(spec: OrbitalSpec, at: Vec, id?: number): Omit<Sha
 }
 
 function untaggedShapes(spec: OrbitalSpec, at: Vec): Omit<Shape, 'id'>[] {
+  if (spec.up && spec.kind !== 's') return lobes3d(spec, spec.up, at);
   const a = spec.angle, L = spec.size;
   switch (spec.kind) {
     case 's': {
@@ -108,11 +125,50 @@ function untaggedShapes(spec: OrbitalSpec, at: Vec): Omit<Shape, 'id'>[] {
   }
 }
 
+/** The direction of each lobe of an orbital in space, by part, with its length as a share of the lobe length; null for a dz²'s ring. */
+function lobeDirs(kind: OrbitalKind, up: V3, right: V3): ({ dir: V3; k: number; phase: 0 | 1 } | null)[] {
+  const down = up.map((v) => -v) as V3;
+  switch (kind) {
+    case 's': return [null];
+    case 'lobe': return [{ dir: up, k: 1, phase: 0 }];
+    case 'p': return [{ dir: down, k: 1, phase: 1 }, { dir: up, k: 1, phase: 0 }];
+    case 'sp': case 'sp2': case 'sp3': return [{ dir: down, k: BACK[kind], phase: 1 }, { dir: up, k: 1, phase: 0 }];
+    case 'd': return [45, 135, 225, 315].map((t, i) => { const c = Math.cos((t * Math.PI) / 180), s = Math.sin((t * Math.PI) / 180); return { dir: up.map((v, j) => v * c + right[j] * s) as V3, k: 0.85, phase: (i % 2) as 0 | 1 }; });
+    case 'dz2': return [null, { dir: down, k: 1, phase: 0 }, { dir: up, k: 1, phase: 0 }];
+  }
+}
+
+/** A direction turned on the page (radians, clockwise). */
+export const turnedOnPage = (v: V3, r: number): V3 => { const c = Math.cos(r), s = Math.sin(r); return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]; };
+
+/** Any unit vector square to this one, as level on the page as can be. */
+export function across(v: V3): V3 {
+  const l = Math.hypot(v[0], v[1]);
+  return l > 1e-6 ? [-v[1] / l, v[0] / l, 0] : [1, 0, 0];
+}
+
+/** An orbital's shapes seen in perspective, in their usual order (see orbitalDepths for which goes over which). */
+function lobes3d(spec: OrbitalSpec, up: V3, at: Vec): Omit<Shape, 'id'>[] {
+  const L = spec.size;
+  return lobeDirs(spec.kind, up, spec.right ?? across(up)).map((l) => {
+    if (l) return { ...lobeAlong(at, l.dir, L * l.k), ...phase(spec, l.phase) };
+    // a dz²'s ring lies square to its axis: a circle seen down it, and never thinner than the ring is thick
+    const rw = L * 0.62, rh = Math.max(L * 0.2, rw * Math.abs(up[2])), rot = angleOfDir({ x: up[0], y: up[1] });
+    return { kind: 'oval' as const, x1: at.x - rw, y1: at.y - rh, x2: at.x + rw, y2: at.y + rh, ...(rot ? { rot } : {}), ...phase(spec, 1) };
+  });
+}
+
+/** How far toward the reader each part of an orbital reaches, by part: the order they are drawn in where that isn't their own. */
+export function orbitalDepths(spec: OrbitalSpec): number[] {
+  const up = spec.up ?? [0, -1, 0];
+  return lobeDirs(spec.kind, up, spec.right ?? across(up)).map((l) => (l && spec.up ? l.dir[2] * l.k : 0));
+}
+
 /**
  * A part of an orbital (a lobe drawn here, the ring of a dz², or ChemDraw's orbital): it points a
  * way from its atom, so it turns when the drawing is turned, in a drawing as on a slide.
  */
-export const isOrbitalPart = (s: Pick<Shape, 'kind' | 'geo' | 'orbital' | 'orb'>): boolean => (s.kind === 'geo' && s.geo === ORBITAL_LOBE) || (s.kind === 'oval' && (!!s.orbital || !!s.orb));
+export const isOrbitalPart = (s: Pick<Shape, 'kind' | 'geo' | 'orbital' | 'orb'>): boolean => (s.kind === 'geo' && (s.geo === ORBITAL_LOBE || (!!s.orb && isPathId(s.geo)))) || (s.kind === 'oval' && (!!s.orbital || !!s.orb));
 
 /** The middle of a shape's box (where a lobe is stuck to its atom from). */
 export const shapeCentre = (s: Pick<Shape, 'x1' | 'y1' | 'x2' | 'y2'>): Vec => ({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 });
@@ -143,7 +199,18 @@ export function readOrbital(parts: Shape[]): { spec: OrbitalSpec; at: Vec } | nu
   if (!tagged.length) return null;
   const t = tagged[0].orb!;
   const kind = t.kind as OrbitalKind;
-  const base = { kind, look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
+  const vec = (v: number[] | undefined): V3 | undefined => (v?.length === 3 ? [v[0], v[1], v[2]] : undefined);
+  const up = vec(t.up), right = vec(t.right);
+  const base = { kind, ...(t.fixed ? { fixed: true } : {}), ...(t.behind ? { behind: true } : {}), look: (LOOKS.has(t.look) ? t.look : 'shaded') as OrbitalLook, ...(t.flip ? { flip: true } : {}), ...(t.colours ? { colours: t.colours } : {}) };
+  // seen in perspective: a lobe's width tells the size, whichever way it is turned, and the angle is the way the orbital leans on the page
+  if (up && kind !== 's') {
+    const part = tagged.find((s) => s.kind === 'geo' && lobeDirs(kind, up, up)[s.orb!.part]) ?? tagged[0];
+    const l = lobeDirs(kind, up, right ?? across(up))[part.orb!.part];
+    const size = l ? lobeLength(part) / l.k : Math.abs(part.x2 - part.x1) / 2 / 0.62;
+    // (where the lobe is drawn for an atom at the origin says how far its middle is from the atom)
+    const off = l ? shapeCentre(lobeAlong({ x: 0, y: 0 }, l.dir, size * l.k)) : { x: 0, y: 0 }, mid = shapeCentre(part);
+    return { spec: { ...base, up, ...(right ? { right } : {}), angle: angleOfDir({ x: up[0], y: up[1] }), size }, at: { x: mid.x - off.x, y: mid.y - off.y } };
+  }
   // a lobe tells the angle, the size and the middle (its point)
   const lobe = tagged.find((s) => s.kind === 'geo' && lobeOf(kind, s.orb!.part));
   if (lobe) {
@@ -239,21 +306,43 @@ export function orbitalIdSource(used: Iterable<number>): () => number {
 }
 
 /** An orbital number no orbital in the drawing has yet (OrbitalTag.id). */
-function newOrbitalId(doc: Doc): number {
+export function newOrbitalId(doc: Doc): number {
   const used: number[] = [];
   for (const s of doc.shapes.values()) if (s.orb?.id !== undefined) used.push(s.orb.id);
   return orbitalIdSource(used)();
+}
+
+/** A pin that also holds an orbital's direction in space. */
+export function pinIn3d(doc: Doc, pin: Pin, spec: Pick<OrbitalSpec, 'up' | 'right'>): Pin {
+  const dir3 = spec.up && intoFrame(doc, pin, spec.up), right3 = spec.right && intoFrame(doc, pin, spec.right);
+  const { dir3: _d, right3: _r, ...rest } = pin;
+  return { ...rest, ...(dir3 ? { dir3 } : {}), ...(right3 ? { right3 } : {}) };
+}
+
+/** Which way an orbital put on an atom seen in perspective points: a p square to the plane of the atom's bonds, a hybrid away from them, the rest (and one with a rotation typed in) along the page at its angle. */
+function standing(doc: Doc, spec: OrbitalSpec, atom: number): Pick<OrbitalSpec, 'up' | 'right'> {
+  const r = (spec.angle * Math.PI) / 180, page: V3 = [Math.sin(r), -Math.cos(r), 0];
+  const hybrid = spec.kind === 'sp' || spec.kind === 'sp2' || spec.kind === 'sp3';
+  const up = (!spec.fixed && (spec.kind === 'p' ? atomNormal(doc, atom) : hybrid ? awayFromBonds(doc, atom) ?? atomNormal(doc, atom) : null)) || page;
+  // (a p's shaded lobe toward the reader, or up the page where neither end is nearer)
+  const s = spec.kind === 'p' && (Math.abs(up[2]) > 0.02 ? up[2] < 0 : up[1] > 0) ? -1 : 1;
+  const way = up.map((v) => v * s || 0) as V3;
+  return { up: way, ...(spec.kind === 'd' ? { right: across(way) } : {}) };
 }
 
 /**
  * Put an orbital in the drawing (inside an edit), centred on `at`: grouped when it has more than
  * one part, and stuck to `atom` when given. Returns the ids of its parts.
  */
-export function putOrbital(doc: Doc, spec: OrbitalSpec, at: Vec, atom?: number, grp?: number): number[] {
-  const shapes = orbitalShapes(spec, at, newOrbitalId(doc));
+export function putOrbital(doc: Doc, given: OrbitalSpec, at: Vec, atom?: number, grp?: number): number[] {
+  const spec = atom !== undefined && !given.up && given.kind !== 's' && inPerspective(doc, atom) ? { ...given, ...standing(doc, given, atom) } : given;
+  const depth = orbitalDepths(spec);
+  // (put in from the back, so the part nearest the reader is drawn last)
+  const shapes = orbitalShapes(spec, at, newOrbitalId(doc)).sort((a, b) => depth[a.orb!.part] - depth[b.orb!.part]);
   const g = grp ?? (shapes.length > 1 ? newGroupNumber(doc) : undefined);
   return shapes.map((sh) => {
-    const pin = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;
+    const flat = atom !== undefined ? makePin(doc, 'atom', [atom], shapeCentre(sh), shapeAxis(sh)) ?? undefined : undefined;
+    const pin = flat && spec.up ? pinIn3d(doc, flat, spec) : flat;
     return doc.addShape({ ...sh, ...(g !== undefined ? { grp: g } : {}), ...(pin ? { pin } : {}) }).id;
   });
 }
@@ -262,9 +351,19 @@ export function putOrbital(doc: Doc, spec: OrbitalSpec, at: Vec, atom?: number, 
  * Draw an orbital again with other settings (inside an edit): its parts give way to new ones in
  * the same place, group and drawing layer, on the same atom. Returns the new parts' ids.
  */
-export function redrawOrbital(doc: Doc, parts: Shape[], spec: OrbitalSpec): number[] {
+export function redrawOrbital(doc: Doc, parts: Shape[], want: OrbitalSpec): number[] {
   const now = readOrbital(parts);
   if (!now) return [];
+  const spec = { ...want };
+  // seen in perspective, a new angle turns it on the page, still leaning out of it as it did (one seen end-on is laid along the page)
+  if (now.spec.up && spec.up === now.spec.up && Math.abs(spec.angle - now.spec.angle) > 1e-3) {
+    const r = ((spec.angle - now.spec.angle) * Math.PI) / 180, a = (spec.angle * Math.PI) / 180;
+    if (Math.hypot(now.spec.up[0], now.spec.up[1]) < 0.05) { spec.up = [Math.sin(a), -Math.cos(a), 0]; delete spec.right; } else {
+      spec.up = turnedOnPage(now.spec.up, r);
+      if (spec.right) spec.right = turnedOnPage(spec.right, r);
+    }
+  }
+  if (spec.kind === 'd' && spec.up && !spec.right) spec.right = across(spec.up);
   const atom = orbitalAtom(doc, parts);
   const at = atom !== undefined ? doc.atoms.get(atom)! : now.at;
   const keep = parts[0];

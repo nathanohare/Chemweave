@@ -10,6 +10,7 @@ import { CHIRAL_FLAGS, type Arrow, type Atom, type Doc, type Entity, type Pin, t
 import type { Vec } from '../geom';
 import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 import { atomPickable } from '../editor/frames';
+import { followOrbitals } from './orbital-follow';
 
 /** How far (in bond lengths) from what it is stuck to a pinned point may be moved by hand and stay stuck. */
 const REACH = 0.9;
@@ -197,6 +198,12 @@ export function repinned(doc: Doc, s: Shape): Partial<Shape> {
   const patch: Partial<Shape> = { x1: s.x1 + at.x - c.x, y1: s.y1 + at.y - c.y, x2: s.x2 + at.x - c.x, y2: s.y2 + at.y - c.y, pin: { ...pin, was: { x: at.x, y: at.y }, ...(pin.dir ? { turn: { x: f.u.x, y: f.u.y } } : {}) } };
   if (pin.dir && shapeAxis(s)) Object.assign(patch, pointShape({ ...s, ...patch }, add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y))));
   return patch;
+}
+
+/** The same pin with what it holds put at `c`, pointing along `axis`, in the frame it has; null when its atoms are gone. */
+export function pinHeld(doc: Doc, pin: Pin, c: Vec, axis: Vec): Pin | null {
+  const f = frameOf(doc, pin.ref, pin.hand);
+  return f && { ...putAt(doc, pin, c), hand: f.hand, dir: inFrame(f, axis), turn: { x: f.u.x, y: f.u.y } };
 }
 
 /** The middle of what a pin is on: its atom, or the middle of its bond or gap. */
@@ -452,6 +459,8 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
     doc.updateShape(s.id, patch);
   }
   for (const id of gone) doc.removeShape(id);
+  // orbitals on a structure turned in perspective are drawn for the angle they are seen at now
+  followOrbitals(doc, before);
 }
 
 const isFlag = (s: Shape) => s.kind === 'symbol' && !!CHIRAL_FLAGS[s.symbol ?? ''];
@@ -536,6 +545,10 @@ export function mapPin<P extends Pin | undefined>(pin: P, f: (p: Vec) => Vec, mo
       // keeps its way round, and the point and its direction go to the other side of the line
       if (pin.ref.length > 2) out.hand = -pin.hand;
       else { out.at = { x: pin.at.x, y: -pin.at.y }; if (pin.dir) out.dir = { x: pin.dir.x, y: -pin.dir.y }; }
+      // (and out of the page: the axis found from the other two is the one a mirror turns round)
+      const k = pin.ref.length > 2 ? 2 : 1, turned = (v: number[]) => v.map((q, i) => (i === k ? -q || 0 : q));
+      if (pin.dir3) out.dir3 = turned(pin.dir3);
+      if (pin.right3) out.right3 = turned(pin.right3);
     }
   }
   return out as P;

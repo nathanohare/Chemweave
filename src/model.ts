@@ -1436,6 +1436,13 @@ export interface Pin {
    * middle, where it stays put) is told from a turn of the thing itself by hand.
    */
   turn?: Vec;
+  /**
+   * An orbital's part on a structure turned in perspective: which way the orbital points (and, for one
+   * that isn't round, its other axis) as a unit vector in the 3-D frame of the same atoms
+   * (chem/orbital-follow.ts), so it turns with them out of the page too.
+   */
+  dir3?: number[];
+  right3?: number[];
 }
 
 /**
@@ -1492,6 +1499,41 @@ export interface OrbitalTag {
    * was kept, where the parts' order and numbers tell (chem/orbitals.ts orbitalParts).
    */
   id?: number;
+  /**
+   * Seen in perspective: which way the orbital points, as a unit vector on the page (x right, y down,
+   * z toward the reader), and its other axis where it isn't round (a cloverleaf d). Not set for one that
+   * lies in the page.
+   */
+  up?: number[];
+  right?: number[];
+  /** Its direction was set by hand: it turns with the structure, and is not stood up again on its atom's plane. */
+  fixed?: boolean;
+  /** This part is nearer the reader than the structure, and is drawn over it. */
+  front?: boolean;
+  /** All of it is drawn behind the structure, wherever its lobes are in space. */
+  behind?: boolean;
+  /** A π system's orbital (kind 'pi'; chem/pi-orbitals.ts): the same on every part but for `c`, `e` and `h`, which are its atom's. */
+  pi?: PiTag;
+}
+
+/** What each part of a π system's orbital remembers. Its atoms are the ones its parts are pinned to: parts 2i and 2i+1 are the two lobes on atom i. */
+export interface PiTag {
+  /** Which orbital is shown, from 0 for the lowest; −1 for the p orbitals before they mix. */
+  level: number;
+  /** Its coefficient on this atom. */
+  c: number;
+  /** The lobes stand upright on the page, whatever way the structure is turned. */
+  side?: boolean;
+  /** Every lobe the same size, whatever its coefficient. */
+  equal?: boolean;
+  /** Only these atoms of a longer π system, picked by hand. */
+  part?: boolean;
+  /** Set by hand: this atom's π electrons and h, the bonds' k (by the atoms' places), the electrons in all, and the other set of published values. */
+  e?: number;
+  h?: number;
+  k?: number[][];
+  electrons?: number;
+  set?: string;
 }
 
 /** Lines or dots over a fill (Style panel > Pattern). */

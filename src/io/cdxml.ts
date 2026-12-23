@@ -18,6 +18,7 @@ import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
 import { soundEnergyZeros } from '../design/energy';
 import { soundShapeField } from './clip-check';
+import { soundOrbitalTag } from './orbital-tag';
 import { farPlacesRead, MAX_PLACE, placesOf } from './far-places';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedBy, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
@@ -2751,15 +2752,7 @@ export function orbitalTag(json: string | null | undefined): OrbitalTag | undefi
   try { return soundOrbitalTag(JSON.parse(json ?? '')); } catch { return undefined; }
 }
 
-/** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
-export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
-  const v = value as Partial<OrbitalTag> | null;
-  if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
-  const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
-  // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
-  const id = typeof v.id === 'number' && isFileId(v.id) ? { id: v.id } : {};
-  return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id };
-}
+export { soundOrbitalTag };
 /** The most arrows of one step its roles are given to when read, and looked at when written (ChemDraw's steps name one, or two). */
 export const MAX_STEP_ARROWS = 64;
 /** The tag on a reaction step listing the captions written inside a catalytic cycle (its step names). */

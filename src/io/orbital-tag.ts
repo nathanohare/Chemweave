@@ -1,0 +1,31 @@
+// An orbital's own settings as a file or the clipboard has them (Shape.orb), made sound.
+
+import { MAX_PI_ATOMS } from '../chem/huckel';
+import type { OrbitalTag, PiTag } from '../model';
+import { MAX_OBJECT_ID } from './xml';
+
+/** An orbital part's tag made sound (whatever a file or script put in it): undefined when it isn't one. */
+export function soundOrbitalTag(value: unknown): OrbitalTag | undefined {
+  const v = value as Partial<OrbitalTag> | null;
+  if (typeof v?.kind !== 'string' || typeof v.look !== 'string' || typeof v.part !== 'number' || !Number.isInteger(v.part) || v.part < 0) return undefined;
+  const colours = Array.isArray(v.colours) && v.colours.length === 2 && v.colours.every((c) => typeof c === 'string') ? { colours: v.colours as [string, string] } : {};
+  // (an orbital's number is held to the size a file's ids have: a larger or non-integer one is left off, the part read by its order)
+  const id = typeof v.id === 'number' && Number.isInteger(v.id) && v.id > 0 && v.id <= MAX_OBJECT_ID ? { id: v.id } : {};
+  const axis = (a: unknown): number[] | undefined => (Array.isArray(a) && a.length === 3 && a.every((n) => typeof n === 'number' && Math.abs(n) <= 1.001) && Math.abs(Math.hypot(a[0], a[1], a[2]) - 1) < 0.01 ? a as number[] : undefined);
+  const up = axis(v.up), right = axis(v.right), pi = soundPiTag(v.pi);
+  // (a π system's part with nothing sound about the system is no orbital any more)
+  if (v.kind === 'pi' && !pi) return undefined;
+  return { kind: v.kind, look: v.look, ...(v.flip === true ? { flip: true } : {}), ...colours, part: v.part, ...id, ...(up ? { up } : {}), ...(up && right ? { right } : {}), ...(v.fixed === true ? { fixed: true } : {}), ...(v.front === true ? { front: true } : {}), ...(v.behind === true ? { behind: true } : {}), ...(pi ? { pi } : {}) };
+}
+
+/** What a π system's part keeps, made sound: undefined without an energy level or a coefficient. */
+export function soundPiTag(value: unknown): PiTag | undefined {
+  const v = value as Partial<PiTag> | null | undefined;
+  const num = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && n >= lo && n <= hi, whole = (n: unknown, lo: number, hi: number): n is number => num(n, lo, hi) && Number.isInteger(n);
+  if (!v || typeof v !== 'object' || !whole(v.level, -1, MAX_PI_ATOMS) || !num(v.c, -1.001, 1.001)) return undefined;
+  const k = Array.isArray(v.k) ? v.k.slice(0, 4 * MAX_PI_ATOMS).filter((b) => Array.isArray(b) && b.length === 3 && whole(b[0], 0, MAX_PI_ATOMS) && whole(b[1], 0, MAX_PI_ATOMS) && num(b[2], -20, 20)) : [];
+  return {
+    level: v.level, c: v.c, ...(v.side === true ? { side: true } : {}), ...(v.equal === true ? { equal: true } : {}), ...(v.part === true ? { part: true } : {}),
+    ...(whole(v.e, 0, 2) ? { e: v.e } : {}), ...(num(v.h, -20, 20) ? { h: v.h } : {}), ...(k.length ? { k } : {}), ...(whole(v.electrons, 0, 2 * MAX_PI_ATOMS) ? { electrons: v.electrons } : {}), ...(v.set === 'streitwieser' ? { set: v.set } : {}),
+  };
+}
