@@ -16,6 +16,7 @@ import { parseNoDoctype } from './xml';
 import { turnAbout } from '../geom';
 import type { BoxText, Caption, ParaStyle, TextRun } from '../model';
 import { inBoxDy } from '../model';
+import { isSymbolFont } from '../richtext';
 
 /** What a run kept (see TextRun.pfx). */
 export interface RunKept {
@@ -110,7 +111,8 @@ export function readRunKept(rPr: Element | null): RunKept | null {
     if (FILLS.has(n)) { k.fill = xmlOf(ch); hasFill = true; } else if (n === 'solidFill' || n === 'noFill') hasFill = true;
     else if (n === 'effectLst' || n === 'effectDag') k.fx = xmlOf(ch);
     else if (n === 'uLnTx' || n === 'uLn' || n === 'uFillTx' || n === 'uFill') k.ul = (k.ul ?? '') + xmlOf(ch);
-    else if (n === 'latin' && (/^\+/.test(ch.getAttribute('typeface') ?? '') || ch.hasAttribute('pitchFamily') || ch.hasAttribute('charset') || ch.hasAttribute('panose'))) k.lat = xmlOf(ch);
+    // (not the Symbol font: its codes come in as the signs they show, pptx-read's runText, which would be others in it)
+    else if (n === 'latin' && !isSymbolFont(ch.getAttribute('typeface') ?? undefined) && (/^\+/.test(ch.getAttribute('typeface') ?? '') || ch.hasAttribute('pitchFamily') || ch.hasAttribute('charset') || ch.hasAttribute('panose'))) k.lat = xmlOf(ch);
     else if (n === 'ea') k.ea = xmlOf(ch);
     else if (n === 'sym') k.sym = xmlOf(ch);
     else if (n === 'cs') k.cs = xmlOf(ch);

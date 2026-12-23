@@ -86,7 +86,7 @@ import { chartBoxPng } from '../render/chart-box-paint';
 import { canvasTag, readCanvasTag, withCameraMoves, type CanvasData } from '../deck/canvas';
 import { slidePrint, type CanvasKeep } from '../deck/canvas-export';
 import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } from './native-print';
-import { applyStyle, sliceRuns } from '../richtext';
+import { applyStyle, fromSymbolFont, hasSymbolSign, isSymbolFont, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf, pushAll } from './min-max';
 import { GROUP_LIMIT, groupNumberSource, newGroupNumber } from '../group-numbers';
@@ -153,6 +153,11 @@ const fillClear = (spPr: Element | null): number => clearOf(clrOf(kid(spPr, 'sol
 const gradClear = (spPr: Element | null): number => {
   const stops = kids(kid(spPr, 'gradFill', 'gsLst'), 'gs');
   return stops.length ? stops.reduce((least, g) => Math.min(least, clearOf(clrOf(g))), 1) : 0;
+};
+/** Whether a gradient fill fades (its stops are not all as see-through as one another), which a fill here can't. */
+const gradFades = (spPr: Element | null): boolean => {
+  const least = gradClear(spPr);
+  return kids(kid(spPr, 'gradFill', 'gsLst'), 'gs').some((g) => clearOf(clrOf(g)) - least > 0.005);
 };
 
 /** A part's extension, in lower case: what follows the last dot of its file name, "" for a name with none (not the whole path, "media/image1"). */
@@ -237,6 +242,7 @@ function deepGroupShapes(group: Element): DeepShape[] {
   }
   return out;
 }
+const FADE_WARNING = 'Some shapes\' gradients that fade out came in without the fade.';
 const ACTION_WARNING = 'Some items\' actions on a click or on mouse over (Action Settings in PowerPoint) were left out.';
 const PROGRAM_WARNING = 'Links that run programs or macros were left out.';
 /** Whether an error is one of the reader's own refusals: the file is refused, never read in part. */
@@ -370,10 +376,28 @@ export function unwrapAlt(list: Element[], depth = 0): Element[] {
   return out;
 }
 
-/** A run's text (its a:t) as PowerPoint shows it (runTextOf). */
+/**
+ * A run's text (its a:t) as PowerPoint shows it (runTextOf), with the signs of the Symbol font as the characters they are: all
+ * its characters where it is set in Symbol (a:latin), those of the private use area where Symbol is its font for signs (a:sym,
+ * ECMA-376 Part 1, 21.1.2.3.10: Insert ▸ Symbol).
+ */
 function runText(r: Element | null): string {
-  return runTextOf(kid(r, 't')?.textContent ?? '');
+  const text = runTextOf(kid(r, 't')?.textContent ?? '');
+  const rPr = kid(r, 'rPr'), all = inSymbolFont(rPr);
+  if (!all && !isSymbolFont(kid(rPr, 'sym')?.getAttribute('typeface') ?? undefined)) return text;
+  // (a code the font has no sign for stays as it is, and so does one that another font for signs, Wingdings, draws)
+  const sym = kid(rPr, 'sym')?.getAttribute('typeface'), others = !!sym && !isSymbolFont(sym);
+  let out = '';
+  for (const ch of text) {
+    const code = ch.charCodeAt(0), coded = code >= 0xf020 && code <= 0xf0ff;
+    const letter = coded ? String.fromCharCode(code - 0xf000) : ch, sign = fromSymbolFont(letter);
+    if (coded) out += !others && (hasSymbolSign(letter) || code < 0xf07f) ? sign : ch;
+    else out += all ? sign : ch;
+  }
+  return out;
 }
+/** Whether a run is set in the Symbol font itself (its text is then read as the characters it shows, in the font around it). */
+const inSymbolFont = (rPr: Element | null): boolean => isSymbolFont(kid(rPr, 'latin')?.getAttribute('typeface') ?? undefined);
 
 /**
  * A run's size in points from its sz (hundredths of a point): 1 to 4000 points (ECMA-376 Part 1, 21.1.2.3.9 sz);
@@ -646,6 +670,7 @@ class Reader {
     const doc = this.r.xml(path);
     const cSld = doc ? kids(doc.documentElement).find((k) => k.localName === 'cSld') ?? null : null;
     const got = doc ? { path, doc, tree: kid(cSld, 'spTree') } : null;
+    if (got && /\/slide(Master|Layout)s\//.test(path)) choosePlaceholders(got.tree);
     this.parts.set(path, got);
     return got;
   }
@@ -3392,8 +3417,9 @@ class Reader {
       // (a box or oval saved here with a shaded or see-through fill, as written here, is ours, read
       // from its tag below, not a design shape; one given a picture fill or effects in PowerPoint is one)
       // (so is one with a see-through outline of its fill's own color, made in PowerPoint: a filled box draws an outline here only in
-      // another color; not a text box, which stays one)
-      const seen = !ownTags[TAG.shape] && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
+      // another color, so in one saved here too it is PowerPoint's; not a text box, which stays one)
+      // (with a plain fill: a gradient's last color is not all of it, and its outline is drawn here too)
+      const seen = !(ownTags[TAG.shape] && !kid(spPr, 'solidFill')) && !ownTags[TAG.text] && !ownTags[TAG.tablePart] && !isOn(kid(sp, 'nvSpPr', 'cNvSpPr')?.getAttribute('txBox') ?? null) && fillClear(kid(spPr, 'ln')) > 0 ? this.look(sp, spPr) : null;
       const seeLine = !!seen?.fill && seen.fill.toLowerCase() === seen.line?.toLowerCase();
       const fancy = seeLine || fancyFill(spPr) && !(ownTags[TAG.shape] && !kid(spPr, 'blipFill') && !kid(spPr, 'sp3d', 'bevelT') && kids(kid(spPr, 'effectLst')).every((k) => k.localName === 'outerShdw'));
       // (in a design, not a text box, a table's title or footnotes, or a box of ours saved here, which
@@ -3413,6 +3439,8 @@ class Reader {
     // unless it comes in as a plain box, which looks the same either way: a snipped box's corner isn't drawn)
     if ((box.flipH || box.flipV) && !FLIP_SAME.has(prst) && !PLAIN_PRST.has(prst)) this.warnings.add(FLIP_WARNING);
     const hasText = !!this.plain(sp).trim();
+    const before = doc.idMark;
+    let boxed = false;
     if (!ph && !hasText && this.ourShape(s.path, sp, spPr, { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, ...turn(box) }, doc)) return;
     // (a placeholder keeps no picture fill: said, as for a shape, also for one it has from its layout or master)
     if (ph && shownFill(spPr, from)?.localName === 'blipFill') this.warnings.add(PH_PIC_FILL_WARNING);
@@ -3427,7 +3455,7 @@ class Reader {
           color: look.fill ?? look.line ?? '#000000', ...turn(box), ppt: true,
         };
         if (look.fill) sh.filled = true;
-        if (look.fill && look.shaded) sh.fill = 'shaded';
+        if (look.fill && look.shaded) { sh.fill = 'shaded'; if (gradFades(spPr)) this.warnings.add(FADE_WARNING); }
         // a filled shape with an outline of another colour keeps both
         if (look.fill && look.line && look.line.toLowerCase() !== look.fill.toLowerCase()) { sh.color = look.line; sh.fillColor = look.fill; }
         // (a dashed outline whenever one is drawn: round no fill, or round a fill of its own color)
@@ -3444,6 +3472,7 @@ class Reader {
           sh.radius = roundRadius(spPr, box);
         }
         doc.addShape(sh);
+        boxed = true;
       }
       if (!hasText) return;
     }
@@ -3478,6 +3507,8 @@ class Reader {
       if (ph && (!tags[TAG.text] || kids(spPr).some((k) => FILL_KINDS.has(k.localName) || k.localName === 'ln'))) this.boxBehind(s, layout, sp, t, doc);
       const made = doc.addCaption(c);
       if (ph) this.animates(sp, { kind: 'caption', id: made.id });
+      // (a shape that came in as a box and its text: one group, so they move together)
+      if (boxed) groupNew(doc, before);
       const sid = (() => { try { return tags[TAG.text] ? (JSON.parse(tags[TAG.text]) as { sid?: unknown }).sid : undefined; } catch { return undefined; } })();
       if (typeof sid === 'number') this.saveId('c', sid, made.id);
     }
@@ -3739,7 +3770,16 @@ class Reader {
     }
     const sh = native();
     if (!sh) return false;
-    doc.addShape(sh);
+    // (a box saved here that PowerPoint made one of its own: its place in Format ▸ Order and its number for what points at it stay)
+    let box0: { s?: Record<string, unknown>; sid?: unknown } | null = null;
+    try { box0 = JSON.parse(this.tagsOf(from, kid(sp, 'nvSpPr', 'nvPr'))[TAG.shape] ?? 'null'); } catch { /* a damaged tag says nothing */ }
+    // (and its place in the Selection Pane, its group and its lock)
+    if (box0?.s && typeof box0.s === 'object') {
+      const { stack, z, grp, grpName, locked } = plainShapeFields(box0.s);
+      Object.assign(sh, { ...(stack !== undefined ? { stack } : {}), ...(z !== undefined ? { z } : {}), ...(grp !== undefined ? { grp } : {}), ...(grpName !== undefined ? { grpName } : {}), ...(locked ? { locked } : {}) });
+    }
+    const made = doc.addShape(sh);
+    if (typeof box0?.sid === 'number') this.saveId('s', box0.sid, made.id);
     return true;
   }
 
@@ -3811,6 +3851,7 @@ class Reader {
     const grad = kid(spPr, 'gradFill');
     const stops = grad ? kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0)) : [];
     if (!grad || stops.length < 2) return null;
+    if (gradFades(spPr)) this.warnings.add(FADE_WARNING);
     const out: Pick<Shape, 'fill' | 'fillColor' | 'fill2' | 'gradAngle' | 'gradRadial'> = { fill: 'gradient', fill2: this.color(stops[stops.length - 1]) ?? '#ffffff' };
     const first = this.color(stops[0]);
     if (first) out.fillColor = first;
@@ -4039,7 +4080,10 @@ class Reader {
       // (text bolded, coloured or resized in PowerPoint, its words the same, is PowerPoint's; the
       // print leaves links out, put on the cells below, unless it was saved with them, 'L', by
       // builds that read a table whose link was changed as PowerPoint's)
-      const same = JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === JSON.stringify(saved.plain) &&
+      // (their words as shown, or as written: letters in the Symbol font are saved here as typed)
+      const words = JSON.stringify(saved.plain);
+      const same = (JSON.stringify(rows.map((row) => row.map((c) => c.runs.map((r) => r.text).join('')))) === words ||
+        JSON.stringify(kids(tbl, 'tr').map((tr) => kids(tr, 'tc').map((tc) => this.plain(tc, true)))) === words) &&
         (typeof saved.pt !== 'string' || saved.pt === (saved.pt.startsWith('L') ? linkPrint(false) : printNow.text) || (saved.pt.startsWith('L') && saved.pt === linkPrint(true)));
       // columns PowerPoint has resized keep their new widths
       const widths = saved.table.cols.map((w, k) => (Math.abs(w - cols[k]) > 0.5 ? cols[k] : w));
@@ -4455,7 +4499,7 @@ class Reader {
     }
     const c: Omit<Caption, 'id'> & { id?: number } = { ...saved.c };
     delete c.id;
-    const high = c.boxH;
+    const high = c.boxH, wide = c.wrap;
     // (its name and Hide as PowerPoint now has them: unhidden or renamed there stays so)
     paneNow(c, sp);
     this.savedCaptions.add(c);
@@ -4471,10 +4515,10 @@ class Reader {
       if (rot) c.rot = rot; else delete c.rot;
       const nw = box.x2 - box.x1, nh = box.y2 - box.y1;
       // (a kept frame's text is narrower than the frame by its insets: widened by as much as the frame)
-      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? c.wrap + nw - w : nw;
+      if (c.wrap !== undefined && Math.abs(nw - w) > 0.5) c.wrap = c.pbox || c.inBox ? Math.max(1, c.wrap + nw - w) : nw;
       if ((c.ph || c.fit) && Math.abs(nh - h) > 0.5) c.boxH = (c.pbox || c.inBox) && c.boxH !== undefined ? c.boxH + nh - h : nh;
-      // (text in the middle or at the bottom of a box made taller or shorter there)
-      if (c.inBox && c.boxH !== high) return this.reAnchored(c, ph);
+      // (text in the middle or at the bottom of a box made taller or shorter there, or narrower or wider, whose lines are then others)
+      if (c.inBox && (c.boxH !== high || c.wrap !== wide)) return this.reAnchored(c, ph);
     } else if (saved.at?.length === 4) {
       const [x, y, w, h] = saved.at;
       c.x += box.x1 - x;
@@ -4777,7 +4821,7 @@ class Reader {
           if (kid(rPr, 'effectLst')?.querySelector('outerShdw')) r.shadow = true;
         }
         const styleFont = fontRef?.getAttribute('idx') === 'major' ? '+mj-lt' : fontRef?.getAttribute('idx') === 'minor' ? '+mn-lt' : null;
-        r.font = this.font(inheritEl(rPr, ownChain, lvl, ['latin'], true)?.getAttribute('typeface') ?? styleFont ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
+        r.font = this.font(inheritEl(mathTex === null && inSymbolFont(rPr) ? null : rPr, ownChain, lvl, ['latin'], true)?.getAttribute('typeface') ?? styleFont ?? inheritEl(null, chain.slice(ownChain.length), lvl, ['latin'], true)?.getAttribute('typeface') ?? null, title);
         const link = this.hlinkOf(kid(rPr, 'hlinkClick'));
         if (link) {
           r.link = link;
@@ -5192,6 +5236,17 @@ const sameMap = (a: Record<string, string>, b: Record<string, string>) => Object
 
 /** The kinds of shape a master or layout draws. */
 const ART_SHAPES = new Set(['sp', 'pic', 'cxnSp', 'grpSp', 'graphicFrame', 'AlternateContent']);
+
+/**
+ * A master's or layout's placeholders that PowerPoint wrote in two versions (mc:AlternateContent), put in its shape tree as the
+ * shapes it chooses, where placeholders are read from. A choice that holds anything else too stays as it is: artwork.
+ */
+function choosePlaceholders(tree: Element | null): void {
+  for (const el of kids(tree, 'AlternateContent')) {
+    const chosen = kids(shapeBranch(el));
+    if (chosen.length && chosen.every(isPlaceholder)) el.replaceWith(...chosen);
+  }
+}
 
 /** Whether a shape is a placeholder (its p:nvPr has a p:ph). */
 function isPlaceholder(el: Element): boolean {
