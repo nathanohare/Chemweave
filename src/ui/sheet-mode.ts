@@ -332,6 +332,8 @@ export class SheetMode {
       table: () => (this.view.sheet ? this.tableAt() : null),
       goTo: (text) => this.goTo(text),
       pasteSpecial: (o) => void this.pasteWith(o),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
     });
     this.objects = new SheetObjects({
       view: this.view,
@@ -528,6 +530,7 @@ export class SheetMode {
     const t = this.tab;
     if (!t?.book) return;
     this.finishBoxes();
+    this.chartGallery.close();
     this.view.commitEdit();
     t.sheetState = this.view.state();
     t.book.onChange = () => {};
