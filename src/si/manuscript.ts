@@ -229,6 +229,17 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
     const rev = parseRev(r.rev), who = rev ? `${rev.kind} ${rev.author}` : '';
     for (let k = 0; k < r.text.length; k++) { to.places.push(starts[i] + k); to.revs.push(who); }
   });
+  // digits beside each other of which one is deleted and the other was there before too: parts of one number (12 with its 2 deleted), as
+  // read without what was put in (in a view without deleted text the number is what it shows)
+  const parted = new Set<number>();
+  let was: { at: number; digit: boolean; del: boolean } | null = null;
+  runs.forEach((r, i) => {
+    if (!r.text || scope.gone?.(r) || parseRev(r.rev)?.kind === 'ins') return;
+    const del = deleted(r), reads = !!r.bold && r.obj === undefined && !r.sup && !r.sub;
+    const digit = (ch: string) => reads && ch >= '0' && ch <= '9';
+    if (was?.digit && digit(r.text[0]) && was.del !== del) { parted.add(was.at); parted.add(starts[i]); }
+    was = { at: starts[i] + r.text.length - 1, digit: digit(r.text[r.text.length - 1]), del };
+  });
   for (const { text, places, revs, del } of bold) {
     for (const m of text.matchAll(ID_TOKEN)) {
       const a = places[m.index!], b = places[m.index! + m[0].length - 1] + 1;
@@ -246,7 +257,7 @@ function typedIds(runs: readonly TextRun[], scope: TypedScope = {}): TypedId[] {
       if (!full.slice(lineStart, a).trim() && /^[.)]\s+\p{Lu}/u.test(after)) continue;
       if (scope.paras && HEADING_STYLE.test(scope.paras[paraAt(a)]?.style ?? '')) continue;
       const digits = places[m.index! + m[1].length - 1] + 1;
-      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
+      out.push({ at: a, digits, end: b, num: m[1], letters: m[2], del, split: parted.has(a) || parted.has(digits - 1) || digits - a !== m[1].length || revs.slice(m.index!, m.index! + m[1].length).some((x) => x !== revs[m.index!]) });
     }
   }
   // (in order, without a deleted number in the middle of one that stays)

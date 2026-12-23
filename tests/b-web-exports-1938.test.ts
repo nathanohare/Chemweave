@@ -8,7 +8,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const sys = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), errors: [] as string[], saveTo: null as string | null, picked: null as unknown, next: [] as unknown[], offered: [] as string[], wrote: [] as string[], fail: '' }));
+const sys = vi.hoisted(() => ({ disk: new Map<string, Uint8Array>(), errors: [] as string[], saveTo: null as string | null, picked: null as unknown, next: [] as unknown[], offered: [] as string[], wrote: [] as string[], fail: '', stamp: 1 as number | null }));
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => false,
   invoke: async (cmd: string, args: unknown) => {
@@ -26,7 +26,7 @@ vi.mock('../src/io/files', async (orig) => ({
   saveFileDialog: async (n: string) => (sys.offered.push(n), sys.next.length ? sys.next.shift() : sys.picked ? { name: 'a.cdxml', ref: { kind: 'handle', handle: sys.picked } } : sys.saveTo ? { name: sys.saveTo.split('/').pop()!, ref: { kind: 'path', path: sys.saveTo } } : null),
   showError: async (m: string) => { sys.errors.push(m); },
   writeFile: async (ref: { path?: string }, name: string) => { if (sys.fail) throw new Error(sys.fail); sys.wrote.push(ref.path ?? name); },
-  stampOf: async () => ({ modified: 1, size: 1 }),
+  stampOf: async () => (sys.stamp === null ? null : { modified: sys.stamp, size: 1 }),
 }));
 
 import { newDocument } from '../src/document/document';
@@ -80,7 +80,7 @@ const setUp = async (path = false) => {
   await made.ws.openBytes(sys.disk.get('/w/a.cdxml')!, 'a.cdxml', (path ? { kind: 'path', path: '/w/a.cdxml' } : { kind: 'handle', handle: handle() }) as never);
   const a = made.ws.active;
   await open(made.ws, 'b.cdxml');
-  sys.errors = []; sys.wrote = []; sys.offered = []; sys.next = []; sys.fail = '';
+  sys.errors = []; sys.wrote = []; sys.offered = []; sys.next = []; sys.fail = ''; sys.stamp = 1;
   return { ...made, a, b: made.ws.active };
 };
 
@@ -125,13 +125,28 @@ describe('a copy saved over a file open in a tab', () => {
     const { saveCopy, setOpenFiles } = await load();
     setOpenFiles(ws.openFiles);
     held.focus = a;
-    const write = vi.fn(async () => 1);
+    const write = vi.fn(async () => { sys.stamp! += 5; return 1; });
     sys.next = [{ name: 'b.cdxml', ref: { kind: 'path', path: '/w/b.cdxml' } }, { name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' } }];
     expect(await saveCopy('a.mol', MOLFILE, write)).toBeNull();
     expect(sys.errors).toHaveLength(1);
     expect(await saveCopy('a.mol', MOLFILE, write)).toBe(1);
     expect([a.dirty, b.dirty]).toEqual([true, false]);
     expect(a.ref).toEqual({ kind: 'path', path: '/w/a.cdxml' });
+  });
+  it('leaves the tab as it was in the desktop app when nothing was written to its own file', async () => {
+    const { ws, a, held } = await setUp(true);
+    const { saveCopy, setOpenFiles } = await load();
+    setOpenFiles(ws.openFiles);
+    held.focus = a;
+    const own = { name: 'a.cdxml', ref: { kind: 'path', path: '/w/a.cdxml' } };
+    sys.next = [own, own, own];
+    await expect(saveCopy('a.mol', MOLFILE, async () => { throw new Error('no picture'); })).rejects.toThrow('no picture');
+    expect(await saveCopy('a.mol', MOLFILE, async () => null)).toBeNull();
+    expect(a.dirty).toBe(false);
+    // (what can't be told counts as written)
+    sys.stamp = null;
+    expect(await saveCopy('a.mol', MOLFILE, async () => 1)).toBe(1);
+    expect(a.dirty).toBe(true);
   });
   it('refuses the file of another tab in the desktop app, and writes over any other', async () => {
     const { ws, a, b } = await setUp(true);
@@ -182,6 +197,37 @@ describe('Save As in a browser, when something else happens meanwhile', () => {
     expect(await Promise.all([ws.saveAs(b), ws.saveAs(c)])).toEqual([true, true]);
     expect(asked).toHaveLength(2);
     expect(ws.tabs.filter((t) => t.ref.kind === 'handle')).toEqual([c]);
+  });
+  it('leaves one tab on the file when a tab is saved onto it twice at the same time, the first asking for another place', async () => {
+    const { ws, a, b, answers } = await setUp();
+    await ws.openBytes(sys.disk.get('/w/b.cdxml')!, 'c.cdxml', { kind: 'none' });
+    const c = ws.active;
+    // (b's first save is asked for another place, and none is chosen; its second takes longer than c's, which has to wait for it)
+    let go!: () => void, asks = 0;
+    const waits = new Promise<void>((r) => { go = r; });
+    (ws as unknown as { hooks: WorkspaceHooks }).hooks.beforeWrite = async (tab: unknown) => {
+      if (tab === c) return 'go';
+      if (!asks++) { await waits; return 'save-as'; }
+      await new Promise((r) => setTimeout(r, 40));
+      return 'go';
+    };
+    sys.next = [picked(), picked(), picked(), null];
+    answers.push('discard', 'discard', 'discard');
+    const saves = [ws.saveAs(b), ws.saveAs(b), ws.saveAs(c)];
+    await new Promise((r) => setTimeout(r, 10));
+    go();
+    expect(await Promise.all(saves)).toEqual([false, true, true]);
+    expect(ws.tabs.filter((t) => t.ref.kind === 'handle')).toEqual([c]);
+    expect(ws.tabs).not.toContain(a);
+  });
+  it('asks at the next save when the file’s own date can’t be read after its window emptied it', async () => {
+    const { ws, a } = await setUp();
+    ws.activate(a);
+    sys.next = [picked()];
+    sys.fail = 'no room';
+    sys.stamp = null;
+    expect(await ws.saveAs(a)).toBe(false);
+    expect(a).toMatchObject({ dirty: true, stamp: null, stampUnknown: true });
   });
   it('leaves a tab unsaved when a save over its own file fails', async () => {
     const { ws, a, secured } = await setUp();

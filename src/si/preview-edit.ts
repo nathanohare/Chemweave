@@ -179,7 +179,7 @@ export function editKind(spans: readonly SourceSpan[], start: number, end: numbe
   // (a new paragraph right after a mention or a citation in the middle of a field that holds one: the field can't be split by the person's own text)
   // (between two mentions too, and after one a caption starts with: the words before a caption, "Figure S1. ", end in a space)
   if (typed.includes('\n') && !before) {
-    const next = after ?? spans.find((s) => s.start > at && isCaption(s.src));
+    const next = after ?? spans.find((s) => s.start > at);
     if (next && !lineOk(next.src) && writable(next.src) && !text.slice(at, next.start).includes('\n')
       && ((after && isCaption(next.src) && at > 0 && /\S/.test(text[at - 1] ?? '')) || spans.some((s) => s.src === next.src && s.end < at && !text.slice(s.end, at).includes('\n')))) return { kind: 'locked', src: next.src };
   }

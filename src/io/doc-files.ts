@@ -21,7 +21,7 @@ const extOf = (name: string) => /\.([^.\\/]+)$/.exec(name)?.[1]?.toLowerCase() ?
 export async function readDocumentFile(bytes: Uint8Array, name: string, deps: DocxReadDeps = {}): Promise<{ doc: DocText; warnings: string[] }> {
   const got = await readAnyKind(bytes, name, deps);
   // (text moved or copied with Track Changes on is known as such again)
-  return { ...got, doc: relinkMoved(got.doc) };
+  return { ...got, doc: relinkMoved(got.doc, !isRtf(bytes)) };
 }
 
 async function readAnyKind(bytes: Uint8Array, name: string, deps: DocxReadDeps): Promise<{ doc: DocText; warnings: string[] }> {

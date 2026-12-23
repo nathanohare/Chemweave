@@ -211,6 +211,8 @@ describe('a library entry takes its drawing together with its molfile', () => {
       // (no numbered repeat groups in it)
       numberedLeft: () => false,
       repeatGroups: () => [],
+      // (nor a polymer's)
+      polymerForm: () => null, placeSpecies: () => [], polymerFrom: async () => null,
     });
     const got = await structuresFor(d, [{ atoms: [1, 2] }, { atoms: [3, 4] }]);
     expect(got.map((g) => g.smiles)).toEqual(['mb1-2', 'mb3-4']);
@@ -319,6 +321,8 @@ describe('a library entry is called generic by the drawing as it was taken (outs
       genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
       numberedLeft: () => false,
       repeatGroups: () => [],
+      // (nor a polymer's)
+      polymerForm: () => null, placeSpecies: () => [], polymerFrom: async () => null,
     });
     const [got] = await structuresFor(d, [{ atoms: [1, 2] }]);
     expect(got.formula).toBe('');

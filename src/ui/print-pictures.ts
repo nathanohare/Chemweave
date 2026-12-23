@@ -60,7 +60,7 @@ const PICTURE_INSIDE = /((?:xlink:)?href)(\s*=\s*)(["'])\s*(data:image\/[\s\S]*?
 /** The quotes an address in a style can be in, also as an attribute writes them. */
 const STYLE_QUOTES = ['"', "'", '&quot;', '&apos;', '&#34;', '&#39;', '&#x22;', '&#x27;'];
 /** Characters of a style's address written as CSS escapes (\3a or \: for a colon; a line broken after a \ goes on). */
-const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|\r?\n|(.))/gisu, (_all, hex?: string, ch?: string) => {
+const unescapeCss = (s: string): string => (s.includes('\\') ? s.replace(/\\(?:([\da-f]{1,6})\s?|\r\n?|\n|\f|(.))/gisu, (_all, hex?: string, ch?: string) => {
   if (!hex) return ch ?? '';
   const n = parseInt(hex, 16);
   return n && n <= 0x10ffff ? String.fromCodePoint(n) : '\ufffd';

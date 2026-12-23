@@ -92,6 +92,15 @@ describe('text moved with Track Changes on, saved and opened again', () => {
     // (a paragraph typed before a marked one has its entry until it is rejected)
     const typed = [{ text: 'benzene\n', rev: ins }, { text: 'Aldehydes\nmore on benzene here' }];
     expect(await kept(typed, [benzene(), {}, benzene()], false)).toEqual(['Aldehydes[|benzene|]', 'more on benzene here[|benzene|]']);
+    // (a phrase deleted in one, and in a paragraph put in with the entry: the first keeps its own)
+    const phrase = [{ text: 'The reaction ', rev: del }, { text: 'Benzene stays\n' }, { text: 'The reaction of benzene\n', rev: ins }, { text: 'End' }];
+    expect(await kept(phrase, [benzene(), benzene(), {}], true)).toEqual(['Benzene stays[|benzene|]', 'The reaction of benzene[|benzene|]', 'End[||]']);
+  }, SLOW);
+  it('the bookmark of a cell cut and pasted into another table is listed once', async () => {
+    const t = doc({ runs: [objectRun(1, {}), { text: '\n' }, objectRun(2, {}), { text: '\nEnd' }], paras: [{}, {}, {}], objects: { 1: table({ runs: [{ text: 'One', rev: rev('del') }], paras: [marked('A')] }), 2: table({ runs: [{ text: 'One', rev: rev('ins') }], paras: [marked('A')] }) } });
+    const back = await reopened(t, 'a.docx');
+    expect(bookmarksOf(back).map((b) => [b.name, b.para])).toEqual([['A', 1]]);
+    expect(cellsOf(decideEverywhere(back, true)).flat()).toEqual(['[||]', `One${on('A')}`]);
   }, SLOW);
   it('cells cut and pasted leave nothing where they were cut', async () => {
     const { f, take, paste, p } = await open({ runs: [objectRun(1, {}), { text: '\nEnd\n' }], paras: [{}, {}, {}], objects: { 1: table({ runs: [{ text: 'One' }], paras: [marked('A')] }, { runs: [{ text: 'Two' }], paras: [marked('B')] }) } });
@@ -143,6 +152,14 @@ describe('text moved with Track Changes on', () => {
   }, SLOW);
 });
 
+it('a section break rejected with its header leaves the bookmarks of the header after it', () => {
+  const head = (n: string, r?: 'ins' | 'del') => ({ bodies: { header: { runs: [{ text: n, ...(r ? { rev: rev(r) } : {}) }], paras: [{ marks: [n] }] } } });
+  const section = (n: string, r?: 'ins' | 'del') => ({ section: { page: newDocument().page, hf: head(n, r) } }) as never as ParaStyle;
+  const t = doc({ runs: [{ text: 'One\n' }, { text: 'Two\n', rev: rev('ins') }, { text: 'Three\nEnd' }], paras: [{ marks: ['C'] }, section('B'), section('C'), {}] });
+  const no = decideEverywhere(t, false), left = no.paras.flatMap((p) => (p as { section?: { hf?: { bodies: { header: { paras: ParaStyle[] } } } } }).section?.hf?.bodies.header.paras[0].marks ?? []);
+  expect(left).toContain('C');
+});
+
 describe('Make Compound Numbers', () => {
   const target = (key: string, label: string) => ({ key, kind: 'compound', label, caption: '' });
   const view = { targets: [target('c-b', '1b'), target('c-prime', '1b′'), target('c-12', '12')], pages: new Map() } as unknown as SiView;
@@ -158,10 +175,15 @@ describe('Make Compound Numbers', () => {
     expect(linked([{ text: 'Ester ' }, b('1'), b('a', 'del'), b('b', 'ins'), { text: ' was made.' }]).si).toEqual([{ b: 'c-b' }]);
   });
   it('leaves a number of which some digits are a tracked change as typed', () => {
-    for (const runs of [[b('1', 'ins'), b('2')], [b('1'), b('2', 'ins')], [b('1'), { text: 'a', rev: rev('del') }, b('2')]]) {
+    for (const runs of [[b('1', 'ins'), b('2')], [b('1'), b('2', 'ins')], [b('1'), { text: 'a', rev: rev('del') }, b('2')],
+      [b('1'), b('2', 'del')], [b('1', 'del'), b('2')], [b('1'), b('2', 'del'), b('a')], [b('1'), b('2', 'del'), b('5', 'ins')], [b('1', 'del'), b('3', 'ins'), b('2')]]) {
       const all = [{ text: 'Ester ' }, ...runs, { text: ' was made.' }], { t } = linked(all);
       expect(t.runs).toEqual(all);
     }
+  });
+  it('links a number replaced whole with Track Changes on, before and after', () => {
+    const { t } = linked([{ text: 'Ester ' }, b('3', 'del'), b('12', 'ins'), { text: ' was made.' }]);
+    expect(t.runs.filter((r) => r.obj !== undefined).map((r) => r.rev)).toEqual([rev('del'), rev('ins')]);
   });
   it('links a number whose digits are in two runs as one number', () => {
     expect(linked([{ text: 'Ester ' }, b('1'), { ...b('2'), color: '#ff0000' }, { text: ' was made.' }]).si).toEqual([{ '': 'c-12' }]);
@@ -276,6 +298,6 @@ describe('small finds', () => {
     const gray = async (style: string) => decodeURIComponent((await graySvgUrl(`data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg"><style>.a{background:${style}}</style></svg>`)}`, async (s) => `${s}GRAY`)).split(',').slice(1).join(','));
     expect(await gray(`image-set(" ${png}" 1x)`)).toContain(`"${png}GRAY"`);
     // (a backslash and a line break in a text are nothing: CSS Syntax Level 3, 4.3.5)
-    for (const nl of ['\n', '\r\n']) expect(await gray(`url("data\\${nl}:image/png;base64,iVBOR\\${nl}w0KGgo=")`)).toContain(`"${png}GRAY"`);
+    for (const nl of ['\n', '\r\n', '\r', '\f']) expect(await gray(`url("data\\${nl}:image/png;base64,iVBOR\\${nl}w0KGgo=")`)).toContain(`"${png}GRAY"`);
   });
 });

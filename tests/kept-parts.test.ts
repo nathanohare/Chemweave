@@ -442,3 +442,16 @@ describe('other programs\u2019 data in PowerPoint and Excel files', () => {
     expect(out['docProps/custom.xml']).toContain('name="Client"');
   });
 });
+
+describe('a workbook saved here whose application properties are damaged', () => {
+  it('opens, with a note', async () => {
+    const pictures = { structure: async () => null, picture: async () => null } as unknown as XlsxPictures;
+    const wb = new Workbook(['Sheet1']);
+    wb.sheet.setInput(0, 0, '12');
+    const files = unzipSync(await writeXlsx(wb, pictures));
+    files['docProps/app.xml'] = u8('<Properties><Application>');
+    const { book, warnings } = await readXlsx(zipSync(files));
+    expect(book.sheet.cell(0, 0)?.input).toBe('12');
+    expect(warnings.join(' ')).toMatch(/damaged/);
+  });
+});
