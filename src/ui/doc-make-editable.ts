@@ -5,6 +5,7 @@
 // has each structure read on its own, and its arrows and text made editable too (what can't be
 // read stays as a picture behind them).
 
+import { scaleShapeData } from '../deck/deck';
 import type { DocObject, FromPicture, FromPictureRead } from '../document/document';
 import { Doc, type Contents } from '../model';
 import { snapshot, transform } from '../editor/arrange';
@@ -283,7 +284,8 @@ function scaledAbout(c: Contents, k: number, cx: number, cy: number): Contents {
     atoms: c.atoms.map((a) => ({ ...a, x: x(a.x), y: y(a.y) })),
     captions: c.captions.map((a) => ({ ...a, x: x(a.x), y: y(a.y) })),
     arrows: c.arrows.map((r) => ({ ...r, tail: { x: x(r.tail.x), y: y(r.tail.y) }, head: { x: x(r.head.x), y: y(r.head.y) }, headLength: r.headLength * k, headWidth: r.headWidth * k })),
-    shapes: c.shapes.map((s) => ({ ...s, x1: x(s.x1), y1: y(s.y1), x2: x(s.x2), y2: y(s.y2) })),
+    // (a freeform's corners, rounded corners, and a table's, equation's and figure's own sizes, with the box: text keeps its size)
+    shapes: c.shapes.map((s) => ({ ...s, x1: x(s.x1), y1: y(s.y1), x2: x(s.x2), y2: y(s.y2), ...(s.poly ? { poly: s.poly.map((q) => ({ x: x(q.x), y: y(q.y) })) } : {}), ...(s.radius !== undefined ? { radius: s.radius * k } : {}), ...scaleShapeData(s, k) })),
   };
 }
 

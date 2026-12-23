@@ -413,7 +413,7 @@ export function formulaParts(text: string, before = '', after = ''): Part[] {
     } else raised = false;
   }
   // R groups' numbers go up by Settings ▸ Drawing (CO₂R¹), not down as counts
-  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole)) pos[i] = 'sup';
+  if (rNumberPrefs.superscriptR) for (const i of rNumberDigits(whole, true)) pos[i] = 'sup';
   const out: Part[] = [];
   for (let i = before.length; i < before.length + text.length; i++) {
     const last = out[out.length - 1];
@@ -485,6 +485,9 @@ for (const [k, v] of Object.entries(SYMBOL_HIGH)) FROM_SYMBOL.set(String.fromCha
 for (const [k, v] of FROM_SYMBOL) if (!TO_SYMBOL.has(v)) TO_SYMBOL.set(v, k);
 
 export const isSymbolFont = (font: string | undefined): boolean => !!font && /^symbol$/i.test(font.trim());
+
+/** Whether the Symbol font has a sign, or a letter, for this character's code (some, ° and ±, are the character itself). */
+export const hasSymbolSign = (ch: string): boolean => FROM_SYMBOL.has(ch);
 
 /** Text written in the Symbol font, as the characters it shows. */
 export function fromSymbolFont(text: string): string {

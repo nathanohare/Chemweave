@@ -16,7 +16,7 @@
 
 import { trimEndChars } from '../text/space-runs';
 import { copiedThumbs } from './picture-thumb';
-import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
+import { startsAsCdxml, startsAsSvg, svgStartTag } from './cdxml-sniff';
 import { remapField, remapFrames, remapKept, remapStep, type IdMaps, type RefKind } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { soundContents, soundStyle } from './clip-check';
@@ -47,7 +47,7 @@ import { lookExtent, SHADOWS, type FigureLook } from '../document/document';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
-import { drawingInPng, drawingInSvg, svgStartTag, withoutDrawing } from './picture-drawing';
+import { drawingInPng, drawingInSvg, withoutDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { STEREO_LEFT_OUT, stereoReady } from '../chem/off-screen-stereo';
 import { isHidden } from '../live/visible';
@@ -108,6 +108,13 @@ export function soleTable(doc: Doc): TableData | null {
   if (doc.atoms.size || doc.captions.size || doc.arrows.size || doc.shapes.size !== 1) return null;
   const s = doc.shapes.values().next().value!;
   return s.kind === 'table' && s.table ? s.table : null;
+}
+
+/** The table in the copy `part` when a table is all that was picked (a copy keeps the ids), whatever was copied with it. */
+function pickedTable(part: Doc, picked: Selection | null): TableData | null {
+  if (!picked || picked.shapes.size !== 1 || picked.atoms.size || picked.bonds.size || picked.captions.size || picked.arrows.size) return null;
+  const s = part.shapes.get([...picked.shapes][0]);
+  return s?.kind === 'table' ? s.table ?? null : null;
 }
 
 /**
@@ -782,9 +789,13 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
  * Call it straight from the key press or menu click: browsers only let a page use the clipboard
  * right after the user does something.
+ * `picked`: what was selected, when `sel` is that with what goes with it added: a table picked on its own goes out as
+ * cells for Word and Excel, though the structures in its cells are copied with it.
  */
-export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
+export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}, picked: Selection | null = sel): Promise<string> {
   const part = copiedDrawing(doc, sel), turn = ++copyTurn;
+  // (found now: the selection can change while the pictures are waited for)
+  const table = soleTable(part) ?? pickedTable(part, picked);
   // (a browser's clipboard cannot wait: labels still being worked out are left out, and that is said)
   let labels = part.stereo?.settled !== false;
   // (what the picture may hold is taken before the wait, as `part` was: a change made meanwhile is not in it)
@@ -822,7 +833,6 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   const what = sel ? 'Copied' : 'Copied the whole drawing';
   // a table on its own also goes out as cells, so Word and Excel paste a table they can edit
   // (Paste Special still offers the picture)
-  const table = soleTable(part);
   const tsv = table ? tableTsv(table) : null;
   lastTableText = tsv;
   if (nativeClipboard && pic) {
