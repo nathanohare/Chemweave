@@ -597,6 +597,12 @@ function lstXml(sp: Element): string | undefined {
 /** Whether an a:xfrm says where its thing is and how large (one with neither, or half of it, is no place of its own). */
 const placed = (xfrm: Element | null): xfrm is Element => !!kid(xfrm, 'off') && !!kid(xfrm, 'ext');
 
+/** The place a placeholder takes from these (its layout's, then its master's): the first whole one, or else the first there is. */
+const placeFrom = (from: Element[]): Element | null => {
+  const all = from.map((e) => kid(e, 'spPr', 'xfrm'));
+  return all.find(placed) ?? all.find((x) => x) ?? null;
+};
+
 /** Our placeholder kind for PowerPoint's. */
 const phKind = (t: string): Placeholder => (isTitle(t) ? 'title' : t === 'subTitle' ? 'subtitle' : 'body');
 
@@ -1098,7 +1104,7 @@ class Reader {
    */
   private phBox(sp: Element, ph: PhInfo, onMaster = false): PlaceholderBox | null {
     const from = [sp, ...(onMaster ? [] : this.inherited(null, ph))];
-    const b = boxOf(from.map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null, IDENTITY, () => this.warnings.add(BOX_WARNING));
+    const b = boxOf(placeFrom(from), IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!b) return null;
     // (as fine as the file's EMU, so it is saved where it was)
     const r = (v: number) => +v.toFixed(8);
@@ -2475,7 +2481,7 @@ class Reader {
     // (a placeholder with no place of its own has its layout's or master's, as shape() gives it)
     const own = kid(sp, 'spPr', 'xfrm');
     const ph = phOf(sp);
-    const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
+    const xfrm = own ?? (ph ? placeFrom(this.inherited(layout, ph)) : null);
     // (a place or size that cannot be read is a default one, with a note, as for a shape: said once the equation is known to be one)
     let badBox = false;
     const frame = boxOf(xfrm, own || !xfrm ? t : IDENTITY, () => { badBox = true; });
@@ -2929,7 +2935,7 @@ class Reader {
     // place of its own: it fills its layout's (or master's) placeholder, as a placeholder's text does
     const own = kid(el, 'spPr', 'xfrm');
     const ph = own ? null : phOf(el);
-    const xfrm = own ?? (ph ? this.inherited(layout, ph).map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null : null);
+    const xfrm = own ?? (ph ? placeFrom(this.inherited(layout, ph)) : null);
     // a picture in a picture placeholder: which of its layout's it is in
     const phPic = this.picSlot(layout, phOf(el));
     // (a layout's place is on the slide; none at all is a default place in the group it is in, if it is in one)
@@ -3450,7 +3456,7 @@ class Reader {
     if (!ph && this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.refLines]) return;
     const from = ph ? this.inherited(layout, ph) : [];
     const spPr = kid(sp, 'spPr');
-    const xfrm = kid(spPr, 'xfrm') ?? from.map((e) => kid(e, 'spPr', 'xfrm')).find((x) => x) ?? null;
+    const xfrm = kid(spPr, 'xfrm') ?? placeFrom(from);
     const box = boxOf(xfrm, !xfrm || kid(spPr, 'xfrm') ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
     if (!box) return;
     const prst = kid(spPr, 'prstGeom')?.getAttribute('prst') ?? (kid(spPr, 'custGeom') ? 'cust' : 'rect');

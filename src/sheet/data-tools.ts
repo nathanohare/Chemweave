@@ -241,7 +241,8 @@ export function replaceCell(s: Sheet, r: number, c: number, o: FindOptions, by: 
   // (and with only its number replaced, by one written with commas or as 1e-2, it is that number of percent: 1200%, 0.01%)
   else if (typed === was && /[\d.]\s*%$/.test(typed) && /%\s*$/.test(next) && typeof readTyped(next).value !== 'number') {
     const number = next.replace(/%\s*$/, '').trim(), { value, format } = readTyped(number);
-    if (typeof value === 'number' && !dateKind(format)) next = /e/i.test(String(value)) ? String(value / 100) : `${value}%`;
+    // (one that is a percentage itself, 5% in 95%, is no number of percent: 5%% is text, as in Excel)
+    if (typeof value === 'number' && Number.isFinite(value) && !number.includes('%') && !dateKind(format)) next = /e/i.test(String(value)) ? String(+(value / 100).toPrecision(15)) : `${value}%`;
   }
   if (next === typed) return false;
   s.setInput(r, c, next && typed !== was ? `'${next}` : next);

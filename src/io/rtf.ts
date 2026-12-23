@@ -817,7 +817,7 @@ class RtfReader {
     if (d === 'pict' && parent !== 'pict') this.endPicture();
     if (d === 'xe' && parent !== 'xe') this.endEntry();
     if (d === 'sp' && parent !== 'sp') this.endShapeProperty();
-    if (this.note && this.stack.length === this.note.depth) this.endNote();
+    if (this.note && this.stack.length === this.note.depth) { this.endNote(); this.noSect = false; }
     if (this.field && this.stack.length === this.field.depth) {
       this.dropDown(this.field);
       if (this.openRef?.field === this.field) this.openRef = null;
@@ -3156,7 +3156,7 @@ class RtfWriter {
         text = `\\'${hex2(len)}${body}`;
       }
       // (a level above the one the list was split off at has no item in it: it starts at the number it has reached, which a number like 2.1 shows)
-      const start = kind === 'number' && seen ? seen.start : kind === 'number' ? l.above?.[i] ?? 1 : 1;
+      const start = kind === 'number' && seen ? seen.start : kind === 'number' ? Math.min(l.above?.[i] ?? 1, 32767) : 1;
       return `{\\listlevel\\levelnfc${nfc}\\levelnfcn${nfc}\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat${start}\\levelspace0\\levelindent0{\\leveltext${text};}{\\levelnumbers${nums};}\\fi-360\\li${360 * (i + 1)}}`;
     };
     const lists = this.lists.map((l) => `{\\list\\listtemplateid${l.no}${Array.from({ length: 9 }, (_, i) => level(l, i)).join('')}\\listid${l.no}}`).join('');

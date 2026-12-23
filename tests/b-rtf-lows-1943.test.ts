@@ -55,6 +55,13 @@ describe('RTF: a page or section break in a row\'s cell', () => {
   });
 });
 
+describe('RTF: a section break in a footnote', () => {
+  it('takes only the words in the note with it', () => {
+    expect(doc('First{\\footnote note\\sect\\sectd\\pgwsxn7000}\\par').page.w).toBe(612);
+    expect(doc('First{\\footnote note\\sect}\\pgwsxn9000\\par').page.w).toBe(450);
+  });
+});
+
 describe('RTF: a break read with \\intbl after text', () => {
   it('comes after that text, before the table', () => {
     const row = '\\trowd\\cellx2000\\pard\\intbl a\\cell\\row\\pard After\\par';
@@ -137,11 +144,22 @@ describe('Charts: a fitted line on a stacked line chart', () => {
   });
   it('curves as the smoothed line under it does', () => {
     // (B is level at 0, so its fit is A itself)
-    const of = series([1, 9, 2, 7], [0, 0, 0, 0]), c = chart(of, true);
-    const [fit] = drawn(c, of), a = line(c, of);
+    const of = series([1, 9, 2, 7], [0, 0, 0, 0]);
     const at = (pts: [number, number][], x: number) => { const k = Math.max(1, pts.findIndex((p) => p[0] >= x)); const [p, q] = [pts[k - 1], pts[k]]; return p[1] + ((q[1] - p[1]) * (x - p[0])) / (q[0] - p[0]); };
-    expect(a.pts.length).toBeGreaterThan(20);
-    for (const [x, y] of a.pts.slice(1, -1)) expect(Math.abs(at(fit.pts, x) - y)).toBeLessThan(0.75);
+    for (const log of [false, true]) for (const smooth of [true, false]) {
+      const c = { ...chart(of, smooth), ...(log ? { y: { ...chart(of).y, log } } : {}) } as Chart;
+      const [fit] = drawn(c, of), a = line(c, of);
+      expect(a.pts.length > 20).toBe(smooth);
+      for (const [x, y] of a.pts.slice(1, -1)) expect(Math.abs(at(fit.pts, x) - y), `log ${log}, smooth ${smooth}`).toBeLessThan(0.75);
+    }
+  });
+  it('is level on a smoothed line that ends before it, up to its end', () => {
+    // (the first line is level at 1; the second is level at 10 on it and ends at the third category)
+    const of = series([1, 1, 1, 1, 1, 1, 1], [10, 10, 10], [0, 0, 0, 0, 0, 0, 0]), c = chart(of, true);
+    const [fit] = drawn(c, of), from = fit.pts[0][0], to = fit.pts[fit.pts.length - 1][0];
+    const on = fit.pts.filter(([x]) => x <= from + (to - from) / 3 + 0.01).map(([, y]) => y);
+    expect(on.length).toBeGreaterThan(10);
+    expect(Math.max(...on) - Math.min(...on)).toBeLessThan(0.01);
   });
 });
 
@@ -175,11 +193,12 @@ function pptDeck(body: string | ((rids: string[]) => string), layoutTree = '', m
   return pkg.build();
 }
 
+const pic = (id: number, idx: number, rid: string) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"/><p:cNvPicPr/><p:nvPr><p:ph type="pic" idx="${idx}"/></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/></p:blipFill><p:spPr>${xf(10 * id, 10, 50, 40)}</p:spPr></p:pic>`;
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
+const image = [{ path: 'ppt/media/image1.png', rel: PREL.image, bytes: PNG }];
+
 describe('PowerPoint: a layout\'s picture placeholders', () => {
   const ph = (id: number, idx: number, own: string) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Picture Placeholder ${id}"/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="${idx}"/></p:nvPr></p:nvSpPr><p:spPr>${own}</p:spPr></p:sp>`;
-  const pic = (id: number, idx: number, rid: string) => `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"/><p:cNvPicPr/><p:nvPr><p:ph type="pic" idx="${idx}"/></p:nvPr></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/></p:blipFill><p:spPr>${xf(10 * id, 10, 50, 40)}</p:spPr></p:pic>`;
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
-  const image = [{ path: 'ppt/media/image1.png', rel: PREL.image, bytes: PNG }];
   const slots = (layout: string, master = '') => readPptx(pptDeck((r) => pic(8, 1, r[0]) + pic(9, 2, r[0]), layout, master, 'picTx', image)).slides[0].contents.shapes.filter((s) => s.kind === 'picture').map((s) => s.phPic);
   it('one with no place takes no other\'s picture', () => {
     expect(slots(ph(2, 1, '') + ph(3, 2, xf(500, 100, 200, 150)))).toEqual([undefined, 0]);
@@ -191,6 +210,21 @@ describe('PowerPoint: a layout\'s picture placeholders', () => {
       const got = readPptx(pptDeck((r) => pic(8, 1, r[0]), ph(2, 1, ''), ph(3, 1, half) + body, 'picTx', image));
       const p = got.master.layouts!.flatMap((l) => l.pics ?? [])[0];
       expect([p.x * 960, p.y * 540, p.w * 960, p.h * 540].map(Math.round)).toEqual([10, 20, 300, 200]);
+    }
+  });
+});
+
+describe('PowerPoint: a layout\'s placeholder with half a place', () => {
+  const body = `<p:sp><p:nvSpPr><p:cNvPr id="6" name="Text"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>${xf(100, 100, 300, 200)}</p:spPr><p:txBody><a:bodyPr/><a:p/></p:txBody></p:sp>`;
+  it('puts a picture and a text where the master says', () => {
+    for (const half of ['<a:xfrm/>', '<a:xfrm><a:off x="0" y="0"/></a:xfrm>']) {
+      const layout = body.replace(/<a:xfrm>.*<\/a:xfrm>/, half);
+      const p = readPptx(pptDeck((r) => pic(8, 1, r[0]).replace(/<a:xfrm>.*<\/a:xfrm>/, ''), layout, body, 'obj', image)).slides[0].contents.shapes.find((q) => q.kind === 'picture')!;
+      const text = body.replace(/<a:xfrm>.*<\/a:xfrm>/, '').replace('<a:p/>', '<a:p><a:r><a:t>Words</a:t></a:r></a:p>');
+      const t = readPptx(pptDeck(text, layout, body, 'obj')).slides[0].contents.captions[0];
+      expect([p.x1, p.y1, p.x2, p.y2].map(Math.round), half).toEqual([100, 100, 400, 300]);
+      // (the text within the box's usual margins)
+      expect([t.x, t.wrap!].map(Math.round), half).toEqual([107, 286]);
     }
   });
 });
@@ -226,6 +260,12 @@ describe('Spreadsheet: percent cells', () => {
       wb.edit('type', () => { s.setInput(0, 0, '0.95'); s.patchStyle(R('A1'), { numFmt: '0%' }); });
       wb.edit('Replace', () => replaceCell(s, 0, 0, { text: '95' }, by));
       expect(s.value(0, 0), by).toBeCloseTo(value, 10);
+    }
+    // (a percentage in the place of the number is not one hundredth of itself, and a number too large is kept as typed)
+    for (const by of ['5%', '5 %', '1e400']) {
+      wb.edit('type', () => { s.setInput(0, 0, '0.95'); s.patchStyle(R('A1'), { numFmt: '0%' }); });
+      wb.edit('Replace', () => replaceCell(s, 0, 0, { text: '95' }, by));
+      expect(s.value(0, 0), by).toBe(`${by}%`);
     }
   });
 });
