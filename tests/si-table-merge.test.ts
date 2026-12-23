@@ -98,7 +98,9 @@ for (const isOther of [false, true]) describe(`two versions of a table put toget
     expect(both(base, (x) => { x.rows[3][1].text = '93'; }, (x) => merge(x, { r: 1, c: 0, rows: 3, cols: 1 }), isOther).table.rows[1][0]).toEqual({ text: 'Toluene Benzene Anisole', rowspan: 3 });
   });
   it('says that a picture was there', () => {
-    expect(both(table(), (x) => deleteRow(x, 1), (x) => { x.rows[1][1] = { text: '', image: 'images/a.png' }; }, isOther).replaced).toEqual(['a picture']);
+    const got = both(table(), (x) => deleteRow(x, 1), (x) => { x.rows[1][1] = { text: '', image: 'images/a.png' }; }, isOther);
+    // (without IDs the row there is one of its own)
+    expect([got.replaced, got.table.rows.length]).toEqual(isOther ? [[], 4] : [['a picture'], 3]);
   });
   it('says so when the columns were put in another order there', () => {
     const mine = (x: Table): void => { x.rows[1][1].text = '88'; }, theirs = (x: Table): void => { for (const r of [...x.rows, x[IDS_KEY].cols]) r.reverse(); };
@@ -121,6 +123,14 @@ describe('a table that another program saved', () => {
     // (also with a row put in there beside it)
     const more = both(table(rows), (t) => { t.rows[1][2].text = 'typed'; }, (t) => { t.rows[1][1].text = '52'; t.rows.splice(1, 0, ['Furan', '55', ''].map((text) => ({ text }))); }, true);
     expect([more.replaced, more.twice, more.table.rows.length]).toEqual([[], ['“Ethanol”'], 6]);
+  });
+  it('has the row that was put there in place of one that was deleted here', () => {
+    for (const row of [['Methanol', '55', ''], ['Ethanol', '55', '']]) {
+      const got = both(table(rows), (t) => deleteRow(t, 1), (t) => { say(t, 1, ...row); }, true);
+      expect([texts(got.table), got.replaced, got.twice, got.isBoth]).toEqual([[rows[0], row, rows[2], rows[3]], [], [], false]);
+    }
+    // (and one that is there as it was stays deleted)
+    expect(texts(both(table(rows), (t) => deleteRow(t, 1), (t) => { say(t, 2, 'o-Xylene', '63'); }, true).table)).toEqual([rows[0], ['o-Xylene', '63', ''], rows[3]]);
   });
   it('is the file’s when only the number of its header rows was changed here', () => {
     const got = both(table(rows), (t) => { t.header_rows = 2; }, (t) => deleteColumn(t, 1), true);
@@ -226,13 +236,16 @@ describe('a table that another program saved', () => {
           else if (a < 0.93 && isGroup && x.rows[0][k + 1]) x.rows[0][k + 1].text = 'Product';
         }
       };
-      const typed = (x: Table): void => { x.rows[at + up][c].text = 'typed'; }, isTheirs = seed % 2 === 1, was = copy(base);
+      const typed = (x: Table): void => { x.rows[at + up][c].text = 'typed'; }, isTheirs = seed % 2 === 1, was = copy(base), sides: string[][][] = [];
+      const seen = (f: (x: Table) => void) => (x: Table): void => { f(x); squareUp(x); sides.push(says(x)); };
       typed(was);
-      const out = isTheirs ? both(base, other, typed, true) : both(base, typed, other, true), got = out.table, l = says(got), where = `seed ${seed} ${JSON.stringify([says(base), l])}`;
+      const out = isTheirs ? both(base, seen(other), seen(typed), true) : both(base, seen(typed), seen(other), true), got = out.table, l = says(got), where = `seed ${seed} ${JSON.stringify([says(base), l])}`;
       whole += out.isBoth ? 1 : 0;
+      // (every row that either side has and there wasn't is there)
+      const said = (x: string[]): string => x.filter((t) => t).join('|'), had = new Set(says(base).map(said)), now = new Set(l.map(said));
+      for (const x of sides.flat()) if (!had.has(said(x))) expect(now.has(said(x)), `${x} ${where}`).toBe(true);
       const found = l.flatMap((x, i) => (x.includes('typed') ? [i] : []));
-      // (once, for its own compound and under its own heading; with nothing of it left out silently when its row was deleted here)
-      if (isTheirs && !found.length) { expect(out.replaced.join(), where).toContain('typed'); continue; }
+      // (once, for its own compound and under its own heading, also when its row was deleted here)
       const want = readAs(was, at + up, 1 + up).filter((x) => !x.endsWith('/'));
       expect(found.map((i) => { const has = readAs(got, i, 1 + up); return want.filter((x) => !has.includes(x)); }), where).toEqual([[]]);
     }

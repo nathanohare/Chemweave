@@ -94,7 +94,8 @@ function linesBySaying(base: Json, mine: Json, theirs: Json, own: Lines): (Lines
   T.forEach((r, j) => { const i = j < h ? undefined : left.get(JSON.stringify(r))?.pop(); if (i !== undefined) { rows[j] = i; used.add(i); } });
   // (the others by their place: this only says which row there a row is beside)
   const mineAt = new Map(own.rows.flatMap((i, k) => (i === null ? [] : [[i, k] as const]))), twins = new Map<number, number>();
-  const isTouched = (i: number): boolean => { const k = mineAt.get(i); return k !== undefined && rowsOf(mine)[k].some((v, c) => (own.cols[c] === null ? !isEmpty(v) : !isSame(partsOf(v), partsOf(rowsOf(base)[i][own.cols[c]!])))); };
+  // (also taken out here: what is there in its place may be another)
+  const isTouched = (i: number): boolean => { const k = mineAt.get(i); return k === undefined || rowsOf(mine)[k].some((v, c) => (own.cols[c] === null ? !isEmpty(v) : !isSame(partsOf(v), partsOf(rowsOf(base)[i][own.cols[c]!])))); };
   for (let j = h; j < rows.length; j++) if (rows[j] === null) {
     let end = j;
     while (end < rows.length && rows[end] === null) end++;
