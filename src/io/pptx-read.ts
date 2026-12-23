@@ -209,6 +209,8 @@ const BOX_WARNING = 'Some slide items had a position or size that could not be r
  * overflowed the stack.
  */
 const MAX_GROUP_NESTING = 32;
+/** The longest tag of a slide's or a drawing's groups read (thousands of groups; a file can say any number). */
+const MAX_GROUPS_TAG = 1_000_000;
 const DEEP_GROUPS_WARNING = `Groups nested more than ${MAX_GROUP_NESTING} levels deep were read as one group: what is in them is kept, the deeper groups' own place, size, turn and flip are not.`;
 const DEEP_FLIP_CHIRAL_WARNING = `A structure in groups nested more than ${MAX_GROUP_NESTING} levels deep came in unflipped, though a group round it there is flipped: if it is chiral, the slide shows the other enantiomer.`;
 
@@ -588,6 +590,11 @@ const isTitle = (t: string) => t === 'title' || t === 'ctrTitle';
 const isBody = (t: string) => !isTitle(t) && !SKIP_PH.has(t);
 
 /** A gradient's stops in the order of their places. */
+/** The stop of a gradient whose color stands for it where there can be only one: the last of its least see-through ones (gradClear, whose amount goes with it). */
+function mainStop(grad: Element | null): Element | null {
+  const stops = gradStops(grad).map((g) => ({ g, clear: clearOf(clrOf(g)) })), least = minOf(stops.map((x) => x.clear));
+  return stops.filter((x) => x.clear <= least).at(-1)?.g ?? null;
+}
 const gradStops = (grad: Element | null): Element[] => kids(kid(grad, 'gsLst'), 'gs').sort((a, b) => dmlFraction(a.getAttribute('pos'), 0) - dmlFraction(b.getAttribute('pos'), 0));
 
 /** Whether a box's fill, outline or effects were changed in PowerPoint since it was saved here with this tag (false for a tag that has no print of them). */
@@ -1754,7 +1761,7 @@ class Reader {
       // (the tables first: one in a group has the group's number, given with the others')
       ['tables', 'tables', () => this.placeTables(doc)],
       ['groups', null, () => groupsNumbered(doc)],
-      ['ownGroups', null, () => { ownGroupsAlone(doc, this.ownGroups); apartGroupsDone(doc); }],
+      ['ownGroups', null, () => { ungrouped(doc, tags[TAG.wholeGroups], this.ownGroups); ownGroupsAlone(doc, this.ownGroups); apartGroupsDone(doc); }],
       // things stacked as PowerPoint stacks them (a white box over part of a scheme stays over it)
       ['stack', null, () => this.stackAsPlaced(doc)],
       // a scheme saved over several pictures (a Smart Scheme built step by step, each step a
@@ -2250,7 +2257,7 @@ class Reader {
           if (!(gb.y2 - gb.y1 > 0) && chh > 0) gb.y2 = gb.y1 + chh;
         }
         // one of our diagrams: its shapes come in as they are, then the frame that keeps its text goes round them
-        const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
+        const { [TAG.diagram]: diagramTag, [TAG.tableGroup]: diagramGroup } = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'));
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
         const pending = this.picPending.length, oles = this.oleCount, queued = this.tables.length;
         // (a group flipped one way mirrors what is in it; flipped again inside, it is put back: the
@@ -2273,7 +2280,7 @@ class Reader {
           this.picPending.length = pending;
           for (const id of [...this.oleKept.keys()]) if (id > oles) this.oleKept.delete(id);
         }
-        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides);
+        if (diagramTag && off && ext) this.diagramFrame(diagramTag, off, ext, t, doc, hadShapes, hadArrows, hides, diagramGroup);
         // a group stays a group (one level deep, as ours are: groups in it join it), with its name
         else {
           // (a group inside it is now part of it)
@@ -2593,7 +2600,7 @@ class Reader {
   private inlineMath: { list: { w: number; h: number; m: Element }[]; at: ({ x: number; y: number } | null)[]; /** The text was read as a design shape's (geoShape), whose text is read across whatever way the box says it runs. */ across?: boolean } | null = null;
 
   /** The invisible frame of a diagram saved here, round the shapes its group brought in, keeping its text (with any words changed in PowerPoint). */
-  private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>, hidden: boolean): void {
+  private diagramFrame(tag: string, off: Element, ext: Element, t: Xf, doc: Doc, hadShapes: Set<number>, hadArrows: Set<number>, hidden: boolean, groupTag: string | undefined): void {
     let saved: { s?: Partial<Shape> } | null;
     try { saved = JSON.parse(tag); } catch { return; }
     const diagram = cleanDiagram(saved?.s?.diagram);
@@ -2604,10 +2611,16 @@ class Reader {
     const box = { x1: o.x, y1: o.y, x2: o.x + t.sx * fromEmuOr(ext.getAttribute('cx')), y2: o.y + t.sy * fromEmuOr(ext.getAttribute('cy')) };
     const frame: Frame = { atoms: [], captions: [], arrows, shapes, padX: 0, padY: 0, fit: true };
     // (each thing in a hidden diagram is saved hidden: hidden while they all still are, else its shapes would be hidden and its frame not)
-    if (saved?.s?.hidden === true && shapes.length && shapes.every((id) => doc.shapes.get(id)?.hidden)) hidden = true;
+    if (saved?.s?.hidden === true && shapes.length && shapes.every((id) => doc.shapes.get(id)?.hidden) && arrows.every((id) => doc.arrows.get(id)?.hidden)) hidden = true;
     const made = doc.addShape({ kind: 'geo', geo: 'rect', ...box, filled: false, lineWidth: 0, color: '#000000', name: 'Diagram', ...(hidden ? { hidden: true } : {}), frame, diagram: regroupedDiagram(diagram, { w: box.x2 - box.x1, h: box.y2 - box.y1 }) });
     const now = typedInto(doc, made);
     if (now !== made.diagram) doc.updateShape(made.id, { diagram: now });
+    // (in a group PowerPoint has in more than one piece: the whole diagram is one of them, its shapes' own tags saying the same)
+    const was = groupOfTag(groupTag), piece = was?.apart ? apartPiece(doc, was.g, was.name, was.on, was.n) : undefined;
+    if (!was || piece === undefined) return;
+    const set = piece ? { grp: was.g, ...(was.name ? { grpName: was.name } : {}) } : { grp: undefined, grpPath: undefined, grpName: undefined };
+    for (const id of [made.id, ...shapes]) { doc.updateShape(id, set); if (piece) noteApart(doc, id, piece); }
+    for (const id of arrows) { doc.updateArrow(id, set); if (piece) noteApart(doc, id, piece); }
   }
 
   /** Tables, charts, and objects from other programs (ChemDraw) in PowerPoint. */
@@ -4166,7 +4179,7 @@ class Reader {
     const alignNow = (tb: TableData): TableData => ({ ...tb, rows: tb.rows.map((row, r) => row.map((cell, c) => {
       const now = said[r]?.[c];
       // (one with more than one paragraph stays as saved: `said` is its first's)
-      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now } : cell;
+      return now && cell && !cell.runs?.some((x) => x.text?.includes('\n')) && now !== (cell.paras?.[0]?.align ?? cell.align ?? (Array.isArray(tb.align) ? tb.align[c] : undefined) ?? usual(c)) ? { ...cell, align: now, ...(cell.paras?.[0]?.align ? { paras: cell.paras.map(({ align: _, ...p }) => p) } : {}) } : cell;
     })) });
     const withRows = (tb: TableData): TableData => {
       const rowH = resized(tb.rowH);
@@ -4658,11 +4671,11 @@ class Reader {
     return next;
   }
 
-  /** The color of an outline, a picture's border or a table's line: its own, or, as a line here has one color, a gradient's last (said so); null for another kind. */
+  /** The color of an outline, a picture's border or a table's line: its own, or, as a line here has one color, a gradient's (mainStop; said so); null for another kind. */
   private lineColor(ln: Element | null): string | null {
     const solid = kid(ln, 'solidFill');
     if (solid) return this.color(solid);
-    const last = this.color(gradStops(kid(ln, 'gradFill')).at(-1) ?? null);
+    const last = this.color(mainStop(kid(ln, 'gradFill')));
     if (last) this.warnings.add(LINE_GRADIENT_WARNING);
     return last;
   }
@@ -4674,9 +4687,8 @@ class Reader {
     let shaded = false;
     if (kid(spPr, 'solidFill')) fill = this.color(kid(spPr, 'solidFill'));
     else if (kid(spPr, 'gradFill')) {
-      // shaded: light to the full colour (the last stop)
-      const stops = [...(kid(spPr, 'gradFill', 'gsLst')?.children ?? [])];
-      fill = this.color(stops[stops.length - 1] ?? null);
+      // shaded: light to the full colour (the last stop, of those that show most)
+      fill = this.color(mainStop(kid(spPr, 'gradFill')));
       shaded = true;
     } else if (kid(spPr, 'pattFill')) {
       fill = this.color(kid(spPr, 'pattFill', 'fgClr'));
@@ -5675,6 +5687,13 @@ function groupOfTag(tag: string | undefined): { g: number; name?: string; apart:
   } catch { return null; }
 }
 
+/** Whether things of a drawing are one: one molecule's atoms, or a single text, arrow or shape. */
+function oneThing(doc: Doc, things: readonly { k: RefKind; x: { id: number } }[]): boolean {
+  if (things[0].k !== 'a') return things.length === 1;
+  const own = new Set(doc.fragmentOf(things[0].x.id));
+  return things.every((t) => t.k === 'a' && own.has(t.x.id));
+}
+
 /**
  * The groups of a structure's or scheme's drawing just put on the slide (`made`), which its file numbers from 1 as every
  * drawing's does, given the numbers they had on the slide (`tag`, TAG.drawingGroups; `now` finds the thing a tag's id
@@ -5687,7 +5706,7 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
   const all = kinds.flatMap((k) => [...made[k].values()].map((id) => ({ k, x: maps[k]!.get(id) }))).filter((t): t is { k: RefKind; x: Thing } => !!t.x);
   let things = all.filter((t) => t.x.grp !== undefined);
   if (!things.length && !tag) return;
-  const put = (k: RefKind, id: number, set: { grp: number; grpPath?: number[]; grpName?: string }) => {
+  const put = (k: RefKind, id: number, set: { grp: number | undefined; grpPath?: number[]; grpName?: string }) => {
     if (k === 'a') doc.updateAtom(id, set);
     else if (k === 'c') doc.updateCaption(id, set);
     else if (k === 'r') doc.updateArrow(id, set);
@@ -5695,22 +5714,29 @@ function drawingGroupsBack(doc: Doc, made: MergedIds, tag: string | undefined, n
   };
   const to = new Map<number, number>(), named = new Map<number, string>(), apart = new Set<number>(), inApart = new Set<number>();
   let saved: unknown = null;
-  try { saved = JSON.parse(tag ?? 'null'); } catch { /* not told */ }
-  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown } | null)[] : []) {
+  try { saved = tag && tag.length <= MAX_GROUPS_TAG ? JSON.parse(tag) : null; } catch { /* not told */ }
+  for (const e of Array.isArray(saved) ? saved as ({ k?: unknown; id?: unknown; p?: unknown; name?: unknown; apart?: unknown; on?: unknown; all?: unknown; lone?: unknown } | null)[] : []) {
     const k = kinds.find((q) => q === e?.k);
-    if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.every(savedGroup)) continue;
+    if (!e || !k || typeof e.id !== 'number' || !Array.isArray(e.p) || !e.p.length || e.p.length > MAX_GROUP_NESTING || !e.p.every(savedGroup)) continue;
     const at = now(k, e.id), x = at === undefined ? undefined : maps[k]!.get(at);
     const name = typeof e.name === 'string' ? e.name.trim() : '';
-    const piece = x && e.p.length && e.p.length <= MAX_GROUP_NESTING && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
-    // (a copy of it made in PowerPoint: its groups are its own)
-    if (piece === 0) continue;
+    const piece = x && e.apart === 1 ? apartPiece(doc, e.p[0], name || undefined, e.on, e.id) : undefined;
+    // (a copy of it made in PowerPoint: its groups are its own, and it is in none where it is one thing alone)
+    if (piece === 0) {
+      const mine = x?.grp === undefined ? [] : all.filter((t) => t.x.grp === x.grp);
+      if (mine.length && oneThing(doc, mine)) for (const t of mine) { put(t.k, t.x.id, { grp: undefined, grpPath: undefined, grpName: undefined }); inApart.add(t.x.id); }
+      continue;
+    }
     if (piece && e.all === 1) {
       // (a ChemDraw object kept as its file had it, in a group its own data doesn't tell of, which PowerPoint
       // has in more than one piece; one in a whole group is put in it with the rest, groupNew)
       const p: number[] = e.p;
+      // (each of its molecules, texts, arrows and shapes a piece, where the object is all there was of the group: it is one still)
+      const lone = e.lone === 1, first = new Map<number, number>();
+      if (lone) for (const t of all) if (t.k === 'a' && !first.has(t.x.id)) for (const id of doc.fragmentOf(t.x.id)) first.set(id, t.x.id);
       for (const t of all) {
         put(t.k, t.x.id, { grp: p[0], grpPath: p.length > 1 ? p : undefined, ...(name ? { grpName: name } : {}) });
-        noteApart(doc, t.x.id, piece);
+        noteApart(doc, t.x.id, lone ? -(first.get(t.x.id) ?? t.x.id) : piece);
         inApart.add(t.x.id);
       }
       break;
@@ -5814,6 +5840,27 @@ function groupNew(doc: Doc, mark: number, tables: QueuedTable[] = [], others: Qu
   for (const sh of shapes) doc.updateShape(sh.id, { grp });
   for (const tb of tables) tb.grp = grp;
   return own ? grp : null;
+}
+
+/**
+ * Things of the groups that were one group in PowerPoint when the slide was saved (`tag`, TAG.wholeGroups) that are in none there now:
+ * ungrouped in PowerPoint, or taken out of the group, though their own tags still say the group. They are in no group here either.
+ */
+function ungrouped(doc: Doc, tag: string | undefined, groups: OwnGroup[]): void {
+  if (!tag || tag.length > MAX_GROUPS_TAG) return;
+  let saved: unknown = null;
+  try { saved = JSON.parse(tag); } catch { return; }
+  const whole = new Set(Array.isArray(saved) ? saved.filter(savedGroup) : []);
+  if (!whole.size) return;
+  const still = new Map<number, OwnGroup[]>();
+  for (const g of groups) if (whole.has(g.grp)) still.set(g.grp, [...(still.get(g.grp) ?? []), g]);
+  const out = (x: { id: number; grp?: number }) => x.grp !== undefined && whole.has(x.grp) && !isApart(doc, x.id)
+    && !still.get(x.grp)?.some((g) => (x.id >= g.from && x.id < g.to) || g.tables.some((tb) => tb.made === x.id));
+  const none = { grp: undefined, grpPath: undefined, grpName: undefined };
+  for (const x of [...doc.atoms.values()]) if (out(x)) doc.updateAtom(x.id, none);
+  for (const x of [...doc.captions.values()]) if (out(x)) doc.updateCaption(x.id, none);
+  for (const x of [...doc.arrows.values()]) if (out(x)) doc.updateArrow(x.id, none);
+  for (const x of [...doc.shapes.values()]) if (out(x)) doc.updateShape(x.id, none);
 }
 
 /**

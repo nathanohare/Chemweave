@@ -98,10 +98,12 @@ const LIMITS: Record<string, [least: number, most: number]> = {
   // (values of elements: points, and percentages in thousandths)
   buSzPts: [100, 400000], buSzPct: [25000, 400000], spcPts: [0, 158400], spcPct: [0, 13200000],
 };
+/** The largest length, place, percentage or angle any of them can be (ST_Coordinate32Unqualified, ST_PercentageDecimal and ST_Angle are 32-bit whole numbers); letter spacing (spc) no more than 4,000 points either way, ST_TextPointUnqualified. */
+const MOST = 2147483647;
 /** Whether a value is a whole number in what LIMITS allows it. */
 const inLimits = (name: string, v: string): boolean => /^\s*[+-]?\d{1,12}\s*$/.test(v) && Number(v) >= LIMITS[name][0] && Number(v) <= LIMITS[name][1];
 /** Whether an attribute of DrawingML's that must be a number isn't one ("wide", "NaN", hundreds of digits), which PowerPoint calls damaged (a light's dir is a word, 20.1.5.9 lightRig, and so is an arrowhead's w, 20.1.8.38 headEnd). */
-const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && (Object.hasOwn(LIMITS, a.name) ? !inLimits(a.name, a.value) : !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value));
+const badNumber = (a: Attr): boolean => !a.prefix && NUMBER_ATTRS.has(a.name) && !(a.name === 'dir' && a.ownerElement?.localName === 'lightRig') && !(a.name === 'w' && /^(head|tail)End$/.test(a.ownerElement?.localName ?? '')) && (Object.hasOwn(LIMITS, a.name) ? !inLimits(a.name, a.value) : !/^\s*[+-]?\d{1,12}(\.\d{1,12})?(%|mm|cm|in|pt|pc|pi)?\s*$/.test(a.value) || Math.abs(parseFloat(a.value)) > (a.name === 'spc' ? 400000 : MOST));
 /** Whether an element of DrawingML's, or one inside it, holds a value it can't have: such a number, a color that is none, a size of a bullet or a space that is none. */
 function badValues(el: Element): boolean {
   return [el, ...Array.from(el.getElementsByTagName('*'))].some((e) => {
@@ -583,6 +585,8 @@ export function frameNow(c: Caption, emu: (pt: number) => number, fit?: TextFit)
   const resized = !near(c.wrap, k.wrap) || !near(c.boxH, k.boxH);
   // (a box that didn't wrap, or now doesn't: made afresh)
   if (resized && (k.wrap === null || c.wrap === undefined)) return null;
+  // (one whose text doesn't wrap there is as wide as the file says, not as the text's room here: made narrower or wider here, it is a box of that width)
+  if (/\bwrap="none"/.test(k.bp) && !near(c.wrap, k.wrap)) return null;
   // (columns changed here: the kept bodyPr says so, its other settings as read)
   if (k.cols !== undefined && ((c.cols ?? null) !== k.cols || (c.colGap ?? null) !== (k.colGap ?? null))) k = { ...k, bp: withColumns(k.bp, c, emu) };
   const autoFit = /<a:spAutoFit\/>/.test(k.bp);
