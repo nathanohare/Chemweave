@@ -453,6 +453,14 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     let shown: DocStyle = { ...o.current };
     // the bond length a proportional change scales from: whatever was last filled in or typed
     let lastBond = shown.bondLength;
+    // the style last chosen, and what the boxes read back for it: a value of its own that is the same as
+    // Settings' reads as none, and numbers are rounded, so boxes left as they were give the style itself
+    let untouched: { style: DocStyle; read: DocStyle } | null = null;
+    const choose = (st: DocStyle) => { fill(st); untouched = { style: { ...st }, read: read() }; };
+    const result = (): DocStyle => {
+      const st = read();
+      return untouched && sameLook(st, untouched.read) ? { ...untouched.style, name: st.name } : st;
+    };
     const fill = (st: DocStyle) => {
       shown = { ...st };
       lastBond = st.bondLength;
@@ -587,10 +595,10 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       : presetLike(o.current) ? 'preset:' + presetLike(o.current)!.style.name
       : 'file:';
     fillPick(now);
-    fill(o.current);
+    choose(o.current);
     describe();
 
-    pick.addEventListener('change', () => { fill(chosen()); describe(); said.textContent = ''; });
+    pick.addEventListener('change', () => { choose(chosen()); describe(); said.textContent = ''; });
     const bondIn = inputs.get('bondLength')!;
     bondIn.addEventListener('focus', () => { lastBond = parseFloat(bondIn.value) || shown.bondLength; });
     bondIn.addEventListener('change', () => {
@@ -615,7 +623,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     const names = (l: DocStyle[]) => l.map((s) => s.name).sort().join('\n');
     const unapplied = () => form.toggleAttribute('data-unapplied', names(own) !== names(kept));
     save.addEventListener('click', () => {
-      const st = read();
+      const st = result();
       if (!name.value.trim()) { said.textContent = 'Type a name for your style first.'; name.focus(); return; }
       const had = own.findIndex((s) => s.name === st.name);
       if (had >= 0) own[had] = st; else own.push(st);
@@ -633,7 +641,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       if (!v.startsWith('own:')) return;
       own = own.filter((s) => s.name !== v.slice(4));
       fillPick(now.startsWith('own:') && now.slice(4) === v.slice(4) ? 'file:' : now);
-      fill(chosen());
+      choose(chosen());
       describe();
       unapplied();
       said.textContent = `Removed "${v.slice(4)}" from the list. Apply deletes it; Cancel keeps it.`;
@@ -651,7 +659,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       e.preventDefault();
       // (applied: nothing left to apply)
       form.removeAttribute('data-unapplied');
-      done({ style: read(), how: keepLook.checked ? 'new-only' : 'restyle', forNew: forNew.checked, own });
+      done({ style: result(), how: keepLook.checked ? 'new-only' : 'restyle', forNew: forNew.checked, own });
     });
     cancel.addEventListener('click', () => done(null));
     d.addEventListener('close', () => done(null));

@@ -71,6 +71,8 @@ export interface Tab {
   v3000?: boolean;
   /** Opened from a Ketcher file named .json (ChemDoodle's extension too), so saved back to it as Ketcher. */
   ketJson?: boolean;
+  /** A Word file (.docx) opened under an RTF or OpenDocument name: Save asks for a file, a .docx first, and never turns the original into a format that keeps less. */
+  wordInside?: boolean;
   /** The view was a slide or page fitted to the window: fit it again on coming back (the window may have changed size). */
   fitted?: boolean;
   /** Sheets and documents: the selection and scroll, kept while another tab shows. */
@@ -217,7 +219,7 @@ export interface WorkspaceHooks {
   /** A sheet cell (or the formula bar) is being typed in, in the tab showing. */
   typingCell?(tab: Tab): boolean;
   /** A tab was closed. */
-  dropped?(tab: Tab): void;
+  dropped?(tab: Tab, heir?: Tab): void;
   /**
    * SI projects kept as one file (.chemsi): whether one has changes not saved to its file, and
    * saving it (Save, AutoSave) or saving it elsewhere (Save As). Without these, an SI project
@@ -806,7 +808,7 @@ export class Workspace {
   }
 
   /** After a save (or a change): every window of the document shows what its file's tab shows. */
-  private syncWindows(main: Tab): void {
+  syncWindows(main: Tab): void {
     for (const w of this.tabs) {
       if (w.windowOf !== main) continue;
       w.dirty = main.dirty;
@@ -1332,6 +1334,7 @@ export class Workspace {
     const spare = at.behind ? null : this.spare();
     const t = this.makeTab('document', name, ref);
     t.document = new DocFile(doc);
+    if ([RTF.extension, ODT.extension].includes(extensionOf(file)) && zipHas(bytes, '[Content_Types].xml')) t.wordInside = true;
     this.place(t, at);
     if (spare) this.dropUntouched(spare);
     this.hooks.flash(`Opened ${name}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
@@ -1406,6 +1409,8 @@ export class Workspace {
         if (old.ketJson) t.ketJson = true;
         if (old.v3000) t.v3000 = true;
       }
+      // (nor does an earlier version kept as .docx: Save still doesn't turn the Word file into RTF or OpenDocument)
+      if (old.wordInside && extensionOf(file) === DOCX.extension) t.wordInside = true;
       // in the split screen in the old tab's place (a canvas beside a document or sheet comes back in beside it)
       const sp = this.split;
       if (sp && (sp.left === old || sp.right === old)) {
@@ -1493,7 +1498,8 @@ export class Workspace {
       this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
-    if (this.handOver(tab)) { this.drop(tab); return true; }
+    const heir = this.handOver(tab);
+    if (heir) { this.drop(tab, heir); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
@@ -1516,8 +1522,8 @@ export class Workspace {
     return true;
   }
 
-  /** Take a tab away (without asking). The last tab is replaced by a new drawing. */
-  private drop(tab: Tab): void {
+  /** Take a tab away (without asking). The last tab is replaced by a new drawing. `heir`: the window that has taken over its file. */
+  private drop(tab: Tab, heir?: Tab): void {
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
     this.discardedTabs.delete(tab);
@@ -1540,7 +1546,7 @@ export class Workspace {
     }
     this.tabs.splice(this.tabs.indexOf(tab), 1);
     tab.deck?.detach();
-    this.hooks.dropped?.(tab);
+    this.hooks.dropped?.(tab, heir);
     this.hooks.changed();
   }
 
@@ -1687,6 +1693,7 @@ export class Workspace {
   savesInPlace(tab: Tab): boolean {
     // a drawing from Word goes back into Word
     if (tab.ref.kind === 'embedded') return tab.mode === 'drawing';
+    if (tab.wordInside) return false;
     const ext = extensionOf(tab.name);
     return canSaveInPlace(tab.ref) && SAVE_TYPES[tab.mode].some((t) => t.extension === ext);
   }
@@ -1846,7 +1853,7 @@ export class Workspace {
       workbook = answer === 'save-as';
       asked = true;
     }
-    const first = (workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
+    const first = (tab.wordInside ? DOCX : workbook ? (tab.book!.macros ? XLSM : XLSX) : types.find((t) => t.extension === (ext === 'sd' ? SDF.extension : ext))) ?? (tab.book?.macros ? XLSM : types[0]);
     const target = await saveFileDialog(withExtension(tab.name, first.extension), [first, ...types.filter((t) => t !== first)]).catch(async (e) => { await showError(String(e)); return null; });
     if (!target) return this.tellUnsaved(said);
     const more = (await this.hooks.beforeSaveAs?.(tab, target.name)) ?? [];
@@ -1988,6 +1995,7 @@ export class Workspace {
     // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
     // another .json name, written as ChemDoodle JSON, is saved as that again)
     if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
+    delete tab.wordInside;
     tab.savedAt = Date.now();
     tab.savedHow = how;
     tab.stamp = await stampOf(ref);
@@ -2037,7 +2045,7 @@ export class Workspace {
       const outside = onDisk && relativeTo(folder, (t.ref as { path: string }).path) === (t.ref as { path: string }).path;
       if (!onDisk || (opts.copyIn && outside)) {
         // into the workspace folder, under a name no other file there has
-        const ext = copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
+        const ext = t.wordInside ? DOCX.extension : copyExtension(t.mode, t.name, !!t.book?.macros, t.book?.sheets.length ?? 1, !!t.book && (valuesFileLoses(t.book.sheet, extensionOf(t.name)) || formattedByHand(t.book)));
         let name = freeName(safeFileName(withExtension(t.name, ext)), taken);
         while (await pathExists(joinPath(folder, name))) { taken.add(name); name = freeName(name, taken); }
         taken.add(name);

@@ -53,6 +53,19 @@ export interface LiveDrawing {
   cdxml: string;
   /** The front tab only: the selected structures as SMILES. */
   selected: string[];
+  /** What the SMILES can't say of the selected structures (structuresSmiles). */
+  selectedNote?: string;
+}
+
+/**
+ * The open tab with a name (else the same name without the spaces round it, or in other letter
+ * cases); of several, the one in front (`front`), else the first. No name at all: the one in front.
+ */
+export function tabNamed<T extends { name: string }>(name: string, tabs: readonly T[], front: T | undefined): T | undefined {
+  const pick = (is: (t: T) => boolean) => (front && is(front) ? front : tabs.find(is));
+  const want = name.trim();
+  if (!want) return front;
+  return pick((t) => t.name === name) ?? pick((t) => t.name.trim() === want) ?? pick((t) => t.name.trim().toLowerCase() === want.toLowerCase());
 }
 
 /**
@@ -63,7 +76,7 @@ export interface LiveDrawing {
 export function siTabProblem(which: unknown, tabs: LiveTab[]): string | null {
   const front = tabs.find((t) => t.front);
   const named = typeof which === 'number' ? tabs.find((t) => t.index === which)
-    : typeof which === 'string' && which.trim() ? tabs.find((t) => t.name === which.trim()) ?? tabs.find((t) => t.name.toLowerCase() === which.trim().toLowerCase())
+    : typeof which === 'string' ? tabNamed(which, tabs, front)
     : front;
   if (!named) return `No tab ${typeof which === 'number' ? `number ${which}` : `named "${String(which)}"`} is open. Open tabs: ${tabs.map((t) => `${t.index}. ${t.name}`).join('; ')}.`;
   if (named.kind !== 'SI Project') return `${named === front ? 'The tab in front' : 'The tab'}, "${named.name}", is a ${named.kind}, not an SI Project${named === front ? ': ask the person to bring the SI Project to the front' : ''}. Nothing was saved.`;

@@ -1599,7 +1599,7 @@ export class StylePanel {
       const split = document.createElement('button');
       split.type = 'button';
       split.textContent = 'Split into Single Bonds';
-      split.title = 'Replace the hapto bond with an ordinary bond from the metal to each atom (σ bonds, or a κ chelate)';
+      split.title = 'Replace the hapto bond with a bond from the metal to each atom. The ligand keeps its hydrogens; an alkene is drawn as a metallacyclopropane.';
       split.addEventListener('click', () => this.edit('Split Hapto Bond', () => { splitHapto(this.doc, b.id); }));
       row.append(split);
       this.body.appendChild(row);

@@ -4,6 +4,7 @@
 // one history. Each handle is kept here (the page's own storage, IndexedDB, as recent-handles.ts
 // keeps the recent files) under an id of its own, and found again with the browser's isSameEntry.
 
+import { idbOpener } from '../idb-open';
 import type { FileHandle } from '../io/files';
 
 type Handle = FileHandle & { isSameEntry?(other: FileHandle): Promise<boolean> };
@@ -17,14 +18,7 @@ export interface HandleStore {
 /** The page's own storage, or null where the browser has none. */
 function idbStore(): HandleStore | null {
   if (typeof indexedDB === 'undefined') return null;
-  let db: Promise<IDBDatabase> | null = null;
-  const open = () => (db ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const r = indexedDB.open('chemweave-version-handles', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('handles');
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => { db = null; reject(r.error ?? new Error('The version handles store could not be opened.')); };
-    r.onblocked = () => { db = null; reject(new Error('The version handles store is in use by another tab.')); };
-  }));
+  const open = idbOpener('chemweave-version-handles', 1, 'The version handles store', (r) => { r.result.createObjectStore('handles'); });
   const req = <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => open().then((d) => new Promise<T>((resolve, reject) => {
     const r = f(d.transaction('handles', mode).objectStore('handles'));
     r.onsuccess = () => resolve(r.result);

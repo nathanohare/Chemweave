@@ -5,6 +5,7 @@
 import type { Doc } from '../model';
 import { documentColours } from '../colours';
 import { paletteRows } from './palette-ui';
+import { popTop } from './popup-host';
 import { safeColor } from '../render/css-string';
 
 export interface ColourPickerOptions {
@@ -107,7 +108,7 @@ function openPalette(btn: HTMLElement, doc: Doc, value: string | undefined, on: 
   const r = btn.getBoundingClientRect();
   const w = pop.offsetWidth;
   pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
-  pop.style.top = `${r.bottom + 4}px`;
+  pop.style.top = `${popTop(r, pop.offsetHeight)}px`;
   open = pop;
   owner = btn;
   (grid.querySelector('[aria-pressed="true"]') as HTMLElement | null ?? autoBtn).focus();

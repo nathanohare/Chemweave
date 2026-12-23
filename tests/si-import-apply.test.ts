@@ -143,6 +143,16 @@ const wordPlan = (): I.ImportPlan => {
 };
 
 describe('Import SI: a Word SI with sections, figures, tables and references', () => {
+  it('puts a figure in when its caption holds a line separator (coordinators #1546)', async () => {
+    const plan = wordPlan();
+    const s = plan.sections.find((x) => /!figure\{/.test(x.text ?? ''))!;
+    s.text = s.text!.replace(/(!figure\{\w+\}[^\n]*)/, '$1 one\u2028two');
+    const { p } = await newProject();
+    const res = await A.applyPlan(p, plan, 'Invented SI.docx');
+    expect(res.figures).toBe(1);
+    expect(JSON.stringify(Object.values(await p.ownerFigures(p.top[0])))).toContain('one\u2028two');
+  });
+
   it('goes into a new project', async () => {
     const plan = wordPlan();
     const { p, j } = await newProject();

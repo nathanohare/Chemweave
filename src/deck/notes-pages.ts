@@ -4,6 +4,7 @@
 // the masters as PowerPoint's own notes master and handout master parts.
 
 import type { Master, NotesHF, SlideSize } from './deck';
+import { xmlChars } from '../io/xml';
 import { dateText, notesFooterShown, notesHeaderShown, safeDateFormat } from './deck';
 import { widePieces } from '../text/layout';
 
@@ -15,6 +16,18 @@ export interface HandoutSetup { perPage: 1 | 2 | 3 | 4 | 6 | 9; landscape?: bool
 
 export const HANDOUT_COUNTS = [1, 2, 3, 4, 6, 9] as const;
 export const defaultHandout = (): HandoutSetup => ({ perPage: 3, frame: true });
+
+/** A Handout Master as a file or saved session has it, made safe: a number of slides there is a layout for (none, or 0, would never get through the slides). */
+export function handoutSetup(raw: unknown): HandoutSetup {
+  const d = defaultHandout();
+  if (!raw || typeof raw !== 'object') return d;
+  const h = raw as Partial<HandoutSetup>;
+  return {
+    perPage: HANDOUT_COUNTS.includes(h.perPage as HandoutSetup['perPage']) ? h.perPage! : d.perPage,
+    ...(h.landscape === true ? { landscape: true } : {}),
+    ...(typeof h.frame === 'boolean' ? { frame: h.frame } : {}),
+  };
+}
 
 /** A notes page: 7.5 × 10 inches (PowerPoint's notes size), turned for landscape. */
 export function notesPageSize(setup?: NotesPageSetup): SlideSize {
@@ -85,7 +98,7 @@ export function pageTexts(hf: NotesHF | undefined, page: number, now = new Date(
   };
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+const esc = (s: string) => xmlChars(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
 /** The header, date, footer and number as SVG text in a page's frame. */
 export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = 'Arial'): string {
@@ -93,21 +106,51 @@ export function frameSvg(f: PageFrame, t: ReturnType<typeof pageTexts>, font = '
   return text(t.header, f.header, false) + text(t.date, f.date, true) + text(t.footer, f.footer, false) + text(t.number, f.number, true);
 }
 
+let characters: Intl.Segmenter | null | undefined;
+
+/**
+ * How much of `w` fits in `width`, in UTF-16 units: all of it, or up to the end of a character as it is read (never half
+ * a surrogate pair or a letter without its accents), at least the first however narrow the width.
+ */
+function fitting(w: string, width: number, size: number, measure: (s: string, size: number) => number): number {
+  const fits = (n: number) => !(measure(w.slice(0, n), size) > width);
+  // (doubled, then halved, so only about a line's worth is measured however long the piece is)
+  let lo = 0, hi = 1;
+  while (hi < w.length && fits(hi)) { lo = hi; hi *= 2; }
+  if (hi >= w.length) { hi = w.length; if (fits(hi)) return hi; }
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fits(mid)) lo = mid; else hi = mid; }
+  if (characters === undefined) characters = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const head = w.slice(0, lo + 64);
+  let end = 0;
+  // (looked at one by one, only as far as the line goes)
+  for (const g of characters ? characters.segment(head) : head) {
+    const c = typeof g === 'string' ? g : g.segment;
+    if (end && end + c.length > lo) break;
+    end += c.length;
+  }
+  return end;
+}
+
 /**
  * The notes as lines of text in the notes box, wrapped to its width (`measure` gives a text's
- * width at a size). Lines past the bottom are left off.
+ * width at a size). Lines past the bottom are left off, and nothing is worked out for them.
  */
 export function notesLines(text: string, box: Box, size: number, measure: (s: string, size: number) => number): { text: string; y: number }[] {
   const out: { text: string; y: number }[] = [];
   const lead = size * 1.25;
   let y = box.y + size;
+  const full = () => y > box.y + box.h;
   for (const para of text.split('\n')) {
+    if (full()) break;
     const words = para.split(/(\s+)/).flatMap(widePieces);
     let line = '';
-    const push = () => { if (y <= box.y + box.h) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
+    const push = () => { if (!full()) out.push({ text: line.trimEnd(), y }); y += lead; line = ''; };
     if (!para.trim()) { push(); continue; }
-    for (const w of words) {
+    for (let w of words) {
+      if (full()) return out;
       if (line && measure(line + w, size) > box.w && w.trim()) push();
+      // a piece wider than the box (Chinese or Japanese, a long web address) is broken between characters
+      if (!line && w.trim()) for (let n = fitting(w, box.w, size, measure); n < w.length && !full(); n = fitting(w, box.w, size, measure)) { line = w.slice(0, n); w = w.slice(n); push(); }
       line += line || w.trim() ? w : '';
     }
     if (line) push();
@@ -260,7 +303,8 @@ export function commentPagesSvg(page: { w: number; h: number }, slideNo: number,
   const lines: PrintedLine[] = [];
   const add = (note: { author: string; date: string; text: string }, x: number) => {
     const when = note.date && !Number.isNaN(Date.parse(note.date)) ? new Date(note.date).toLocaleString() : note.date;
-    lines.push({ text: [note.author || 'Unknown author', when].filter(Boolean).join(', '), x, bold: true });
+    // (bold is wider than it is measured, by up to about a tenth)
+    for (const text of wrapped([note.author || 'Unknown author', when].filter(Boolean).join(', '), (page.w - m - x) * 0.9, size, measure)) lines.push({ text, x, bold: true });
     for (const text of wrapped(note.text, page.w - m - x, size, measure)) lines.push({ text, x, bold: false });
   };
   comments.forEach((c, i) => {

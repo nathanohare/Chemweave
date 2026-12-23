@@ -3,6 +3,7 @@
 // line's level is how far in it is (tabs at its start in the outline's text).
 
 import type { Caption, Doc, ParaStyle, TextRun } from '../model';
+import { withoutHidden } from '../live/visible';
 import { fieldOf, movedText, normalizeRuns, plainText, retextRuns, styleOf } from '../richtext';
 import { carriedPara } from '../text/paragraphs';
 
@@ -26,6 +27,9 @@ export function slideOutline(doc: Doc): SlideOutline {
   // an empty body is no lines (not one empty line)
   return { title: t ? plain(t).replace(/\n/g, ' ') : null, body: body && body.length === 1 && !body[0].text ? [] : body };
 }
+
+/** The outline as it prints: without text boxes hidden in the Selection Pane, which no other printout shows either. */
+export const printedOutline = (doc: Doc): SlideOutline => slideOutline(withoutHidden(doc));
 
 /** Body lines as the outline's text: one a line, a tab in for each level. */
 export const outlineText = (lines: OutlineLine[]): string => lines.map((l) => '\t'.repeat(l.level) + l.text).join('\n');
