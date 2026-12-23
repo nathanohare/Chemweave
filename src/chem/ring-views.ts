@@ -18,6 +18,7 @@ import { Doc, outsideValence, type Bond, type BondDisplay } from '../model';
 import type { Vec } from '../geom';
 import { templateById } from './templates';
 import { ringBonds, ringsThroughBond } from './aromatic';
+import { haworthDepths, haworthFaces, type HaworthFaces } from './haworth';
 import { mayHaveStereo, stereoAnchor, stereoSense, possibleStereocentres } from './stereo';
 import { apply, centroid, cross3 as cross, faceTold, facingNormal, fitTurn, mostlyPlane, offPlane, sheetWidth, type M3 } from './perspective';
 
@@ -1084,7 +1085,9 @@ export function flatCentre(doc: Doc, id: number): { n: V3; hand: number } | null
  * keeps its drawing.
  */
 export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
-  let out = standInPass(doc, atoms, new Map());
+  const rings = haworthFaces(doc, atoms), sugars = rings.length ? haworthWedges(doc, atoms, rings) : null;
+  // (with a Haworth ring, the rest is read from a copy that has its wedges)
+  let out = sugars ? joined(sugars, standInPass(laidOut(doc, atoms, sugars), atoms, new Map(), rings.map((h) => h.ring))) : standInPass(doc, atoms, new Map());
   // a centre drawn flat on a chair's or a cage's side chain and seen nearly from its edge: its wedge
   // can't be read there, so it is not known (openSheet does this for whole sheets)
   for (const id of atoms) {
@@ -1100,12 +1103,124 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
   return out;
 }
 
+/** A copy of the structures these atoms are in, with a layout applied. */
+function laidOut(doc: Doc, atoms: Set<number>, lay: RingLayout): Doc {
+  const copy = new Doc();
+  copy.style = { ...doc.style };
+  const keep = new Set<number>();
+  for (const id of atoms) if (doc.atoms.has(id) && !keep.has(id)) for (const x of doc.fragmentOf(id)) keep.add(x);
+  copy.bulk(() => {
+    for (const id of keep) { const a = doc.atoms.get(id)!; copy.addAtom(a.x, a.y, a.z, structuredClone(a)); }
+    for (const b of doc.bonds.values()) if (keep.has(b.a1) && keep.has(b.a2)) copy.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    applyLayout(copy, lay);
+  });
+  return copy;
+}
+
+/** A layout with what a later pass found put on it. */
+function joined(out: RingLayout, more: RingLayout | null): RingLayout {
+  if (!more) return out;
+  for (const [k, v] of more.moves) out.moves.set(k, v);
+  for (const [k, v] of more.bonds) out.bonds.set(k, v);
+  if (more.unread) out.unread = new Set([...(out.unread ?? []), ...more.unread]);
+  if (more.opened) out.opened = new Set([...(out.opened ?? []), ...more.opened]);
+  return out;
+}
+
+/**
+ * Haworth projections as the engine is shown them (haworthFaces): every atom where it is drawn, the
+ * heavy edge plain, and each stereocentre given a wedge or hash that says there what its group's
+ * side of the ring says.
+ */
+function haworthWedges(doc: Doc, atoms: Set<number>, rings: readonly HaworthFaces[]): RingLayout {
+  const out: RingLayout = { moves: new Map(), bonds: new Map() };
+  for (const h of rings) for (const id of h.edge) { const b = doc.bonds.get(id)!; out.bonds.set(id, { display: 'solid', a1: b.a1, a2: b.a2 }); }
+  const real = new Set<number>();
+  for (const h of rings) for (const id of h.centres.keys()) if (!real.has(id)) for (const x of possibleStereocentres(doc, doc.fragmentOf(id))) real.add(x);
+  const edge = new Set(rings.flatMap((h) => [...h.edge]));
+  const choices: { c: number; opts: { bond: Bond; to: number; sign: number }[] }[] = [];
+  for (const h of rings) for (const [c, ways] of h.centres) {
+    if (!real.has(c)) continue;
+    const nbrs = [...ways.keys()].map((bid) => doc.bonds.get(bid)!);
+    if (!centreBonds(nbrs)) continue;
+    // (a wedge of a group's own that starts at its first atom describes that atom, not this one)
+    const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
+    const want = Math.sign(handed(nbrs.map((x) => ways.get(x.id)!)));
+    if (!want) continue;
+    const here = doc.atoms.get(c)!;
+    const flat = nbrs.map((x) => { const q = doc.atoms.get(other(x))!, dx = q.x - here.x, dy = q.y - here.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; });
+    const opts: { bond: Bond; to: number; sign: number; size: number; between: boolean }[] = [];
+    nbrs.forEach((x, k) => {
+      if (x.order !== 1 || (x.display !== 'solid' && !edge.has(x.id)) || !atoms.has(other(x))) return;
+      const seen = handed(flat.map((v, j) => [v[0], v[1], j === k ? 1 : 0]));
+      if (Math.abs(seen) >= 0.05) opts.push({ bond: x, to: other(x), sign: Math.sign(seen) === want ? 1 : -1, size: Math.abs(seen), between: flat.length === 3 && inBetween(flat, k) });
+    });
+    // (the middle one of three bonds on one side of the atom last: programs differ on what a wedge there says, IUPAC 2006 ST-1.1.10)
+    opts.sort((p, q) => Number(p.between) - Number(q.between) || clearest(p, q));
+    if (opts.length) choices.push({ c, opts });
+  }
+  for (const [bid, w] of placeWedges(choices)) out.bonds.set(bid, w);
+  return out;
+}
+
+/**
+ * A copy of a structure with Haworth rings to turn in 3-D: the heavy edges plain, each stereocentre with a wedge, and
+ * (`solid`) every atom as near the reader as the projection puts it. `hs`: where the ring's undrawn hydrogens are, across from
+ * the groups. Null where it has no Haworth ring.
+ */
+export function haworthToTurn(doc: Doc, ids: readonly number[], solid: boolean): { doc: Doc; edge: Set<number>; hs: Map<number, V3> } | null {
+  const atoms = new Set(ids), rings = haworthFaces(doc, atoms);
+  if (!rings.length) return null;
+  const copy = laidOut(doc, atoms, haworthWedges(doc, atoms, rings));
+  if (solid) copy.bulk(() => {
+    for (const [id, depth] of haworthDepths(doc, rings, atoms)) copy.updateAtom(id, { depth });
+    for (const h of rings) for (const c of h.centres.keys()) standOff(copy, h.ring, c);
+  });
+  const hs = new Map<number, V3>(), L = doc.style.bondLength || 14.4;
+  for (const h of rings) for (const c of h.centres.keys()) {
+    const a = copy.atoms.get(c)!, way = h.free.get(c)![0];
+    if (way) hs.set(c, [a.x + way.x * L, a.y + way.y * L, a.depth ?? 0]);
+  }
+  return { doc: copy, edge: new Set(rings.flatMap((h) => [...h.edge])), hs };
+}
+
+/**
+ * A Haworth ring atom whose one group leans so far out that its bonds lie nearly in a plane (a furanose's C4 CH₂OH):
+ * the group is moved toward or away from the reader until they stand apart as a stereocentre's do, its side of the ring kept.
+ */
+function standOff(doc: Doc, ring: readonly number[], c: number): void {
+  const first = doc.neighbors(c).filter((a) => !ring.includes(a.id)), hand = depthHand(doc, c), L = doc.style.bondLength || 14.4;
+  if (first.length !== 1 || !hand || !flatCentre(doc, c)) return;
+  const group = [first[0].id];
+  for (const id of group) for (const a of doc.neighbors(id)) if (a.id !== c && !group.includes(a.id)) group.push(a.id);
+  // (a group that comes back to the ring, an acetal's: its first atom only)
+  if (group.some((id) => ring.includes(id))) group.length = 1;
+  const was = group.map((id) => doc.atoms.get(id)!.depth ?? 0);
+  for (const by of [0.3, -0.3, 0.6, -0.6, 0.9, -0.9]) {
+    group.forEach((id, k) => doc.updateAtom(id, { depth: was[k] + by * L }));
+    if (depthHand(doc, c) === hand && !flatCentre(doc, c)) return;
+  }
+  group.forEach((id, k) => doc.updateAtom(id, { depth: was[k] }));
+}
+
+/** Handedness and clearness of three or four neighbors' directions, by the measure drawnHand takes. */
+function handed(v: number[][]): number {
+  const [p, q, r, s] = v as V3[];
+  return v.length === 3 ? det3(p, q, r) : v.length === 4 ? det3(sub3(q, p), sub3(r, p), sub3(s, p)) : 0;
+}
+
+/** Whether three bonds are all on one side of their atom, the `k`th between the other two. */
+function inBetween(v: number[][], k: number): boolean {
+  const [p, q] = v.filter((_, j) => j !== k), m = v[k], x = (a: number[], b: number[]) => a[0] * b[1] - a[1] * b[0];
+  return x(p, m) * x(m, q) > 0 && x(p, m) * x(p, q) > 0;
+}
+
 /**
  * One pass of `flatStandIn`. `asDrawn` holds, by ring (its atoms sorted), the faces of a ring that an
  * earlier pass's redrawing moves, read where it is drawn and kept by the page's faces; null where
- * it wasn't read as a chair or boat there.
+ * it wasn't read as a chair or boat there. `read`: rings read already (Haworth projections).
  */
-function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face> | null>): RingLayout | null {
+function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<number, Face> | null>, read: readonly number[][] = []): RingLayout | null {
   // (which way round the ring's atoms go on the page: a face read for one order of the ring is
   // the other face for the other order)
   const pageTurn = (vr: ViewRing) => Math.sign(normalOf(vr.ring.map((id): V3 => { const a = doc.atoms.get(id)!; return [a.x, a.y, 0]; }))[2]) || 1;
@@ -1157,7 +1272,7 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
   let later = false;
   // shaped rings that can't be redrawn flat (fused or bridged, as a decalin drawn as two chairs)
   const kept: number[][] = [];
-  const done = new Set<string>();
+  const done = new Set(read.map((r) => [...r].sort((x, y) => x - y).join(',')));
   const looked = new Set<number>();
   for (const id of atoms) {
     if (flat.has(id)) continue;
@@ -1220,21 +1335,7 @@ function standInPass(doc: Doc, atoms: Set<number>, asDrawn: Map<string, Map<numb
   if (out && later) {
     // the rings left: read from a copy with the first rings flat already (each pass flattens at
     // least one ring, so this ends)
-    const copy = new Doc();
-    copy.style = { ...doc.style };
-    const keep = new Set<number>();
-    for (const id of atoms) if (doc.atoms.has(id) && !keep.has(id)) for (const x of doc.fragmentOf(id)) keep.add(x);
-    copy.bulk(() => {
-      for (const id of keep) { const a = doc.atoms.get(id)!; copy.addAtom(a.x, a.y, a.z, structuredClone(a)); }
-      for (const b of doc.bonds.values()) if (keep.has(b.a1) && keep.has(b.a2)) copy.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
-      applyLayout(copy, out!);
-    });
-    const more = standInPass(copy, atoms, asDrawn);
-    if (more) {
-      for (const [k, v] of more.moves) out.moves.set(k, v);
-      for (const [k, v] of more.bonds) out.bonds.set(k, v);
-      if (more.unread) out.unread = new Set([...(out.unread ?? []), ...more.unread]);
-    }
+    out = joined(out, standInPass(laidOut(doc, atoms, out), atoms, asDrawn, read));
   }
   return out;
 }

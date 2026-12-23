@@ -41,36 +41,55 @@ function edgeLine(doc: Doc, edge: readonly [number, number]): { x: number; y: nu
   return l < 1e-9 ? null : { x: (e.x - s.x) / l, y: (e.y - s.y) / l };
 }
 
+/**
+ * The side of the front edge's line `u` that a group's bond stands on: +1 across it (a quarter turn
+ * from `u`), −1 the other way, 0 where it is no Haworth projection's group: leaning too far to
+ * tell, or drawn other than plain. (A wavy bond, an anomer not said, shows no face to keep, so it
+ * may be turned as a plain one is.)
+ */
+function sideOf(doc: Doc, at: number, bid: number, u: { x: number; y: number }): 1 | -1 | 0 {
+  const b = doc.bonds.get(bid)!;
+  if (b.display !== 'solid' && b.display !== 'wavy') return 0;
+  const o = doc.atoms.get(at)!, f = doc.atoms.get(b.a1 === at ? b.a2 : b.a1)!;
+  const vx = f.x - o.x, vy = f.y - o.y, across = vy * u.x - vx * u.y;
+  const lean = Math.atan2(Math.abs(vx * u.x + vy * u.y), Math.abs(across)) * 180 / Math.PI;
+  return lean <= GROUP_LEAN && across ? (across > 0 ? 1 : -1) : 0;
+}
+
 /** The first atoms of a group: those bonded to its ring atom. */
 function firstAtoms(doc: Doc, g: HaworthRing['groups'][number]): number[] {
   return g.atoms.filter((id) => g.bonds.some((bid) => { const b = doc.bonds.get(bid)!; return (b.a1 === g.at && b.a2 === id) || (b.a2 === g.at && b.a1 === id); }));
 }
 
-/**
- * The Haworth rings among `atoms`: rings of five to seven atoms drawn flat (no depth or 3-D place
- * on any ring atom), every ring bond a plain single bond or a bold one, two or more of them bold in
- * one unbroken run (the front edge; tapered, a wedge at either end of the bold run with its wide end
- * on it, counts as bold), drawn flattened (FLAT) as a ring seen edge-on, each group
- * joined to it by a plain or wavy bond (no wedge or hash: a ring drawn flat with its stereo shown by wedges
- * and two ring bonds set bold is not a Haworth ring) and leaning no more than GROUP_LEAN from
- * straight up or down off the front edge. A group joined to a ring carbon by a double bond is no
- * group of the turn: the mirror flips it as any group. A ring whose groups reach another ring (a
- * fused ring, or a glycosidic link to the next sugar) is left out: turning its groups round would
- * move the other ring too, so it is flipped as any ring is (mirrorRule, its bold edge turned hashed).
- */
-export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[] {
-  const inside = [...doc.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2)).map((b) => b.id);
-  if (!inside.some((id) => doc.bonds.get(id)!.display === 'bold')) return [];
-  const cands: { ring: number[]; bonds: number[]; bold: Set<number>; edge: [number, number] }[] = [];
-  for (const ring of ringsAmong(doc, inside, 7)) {
+/** A flattened ring with a heavy edge, before its groups are looked at. */
+interface HaworthCandidate { ring: number[]; bonds: number[]; bold: Set<number>; edge: [number, number] }
+
+/** How far a Haworth ring's atoms are put off its plane in turn when it is turned in 3-D, as a share of its width: too little to see. */
+const PUCKER = 0.015;
+
+/** How a Haworth ring's heavy edge is drawn: in front of the page, bold; behind it, hashed, as a mirror image that is the same molecule draws it (mirrorRule). */
+const FRONT = { heavy: 'bold', taper: 'wedge' } as const, BACK = { heavy: 'hash', taper: 'hashWedge' } as const;
+
+/** The rings among `atoms` drawn as haworthRings says, whatever hangs off them. */
+function haworthCandidates(doc: Doc, atoms: ReadonlySet<number>, look: typeof FRONT | typeof BACK = FRONT): HaworthCandidate[] {
+  const { heavy, taper } = look;
+  // (only the bonds of these atoms are looked at, and rings only through the heavy ones: most structures have none)
+  const start = new Set<number>();
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.display === heavy && atoms.has(b.a1) && atoms.has(b.a2)) start.add(bid);
+  }
+  if (start.size < 1) return [];
+  const cands: HaworthCandidate[] = [];
+  for (const ring of ringsAmong(doc, start, 7)) {
     if (ring.length < 5 || !ring.every((id) => atoms.has(id))) continue;
     if (ring.some((id) => { const a = doc.atoms.get(id)!; return a.depth !== undefined || a.xyz !== undefined || a.hDot !== undefined; })) continue;
     const bonds = ringBonds(doc, ring);
     if (bonds.length !== ring.length) continue;
-    if (!bonds.every((id) => { const b = doc.bonds.get(id)!; return b.order === 1 && (b.display === 'solid' || b.display === 'bold' || b.display === 'wedge'); })) continue;
-    const bold = new Set(bonds.filter((id) => doc.bonds.get(id)!.display === 'bold'));
+    if (!bonds.every((id) => { const b = doc.bonds.get(id)!; return b.order === 1 && (b.display === 'solid' || b.display === heavy || b.display === taper); })) continue;
+    const bold = new Set(bonds.filter((id) => doc.bonds.get(id)!.display === heavy));
     // (and the wedge at each end of a tapered front edge, its wide end on the bold bond)
-    const tapers = bonds.map((_, k) => k).filter((k) => doc.bonds.get(bonds[k])!.display === 'wedge');
+    const tapers = bonds.map((_, k) => k).filter((k) => doc.bonds.get(bonds[k])!.display === taper);
     if (tapers.length) {
       const n = bonds.length;
       // (bonds[k] joins ring[k] and ring[k + 1]; a wedge runs from its narrow end a1 to its wide end a2)
@@ -100,6 +119,23 @@ export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[
     if (width < 1e-9 || (Math.max(...across) - Math.min(...across)) / width > FLAT) continue;
     cands.push({ ring, bonds, bold, edge });
   }
+  return cands;
+}
+
+/**
+ * The Haworth rings among `atoms`: rings of five to seven atoms drawn flat (no depth or 3-D place
+ * on any ring atom), every ring bond a plain single bond or a bold one, two or more of them bold in
+ * one unbroken run (the front edge; tapered, a wedge at either end of the bold run with its wide end
+ * on it, counts as bold), drawn flattened (FLAT) as a ring seen edge-on, each group
+ * joined to it by a plain or wavy bond (no wedge or hash: a ring drawn flat with its stereo shown by wedges
+ * and two ring bonds set bold is not a Haworth ring) and leaning no more than GROUP_LEAN from
+ * straight up or down off the front edge. A group joined to a ring carbon by a double bond is no
+ * group of the turn: the mirror flips it as any group. A ring whose groups reach another ring (a
+ * fused ring, or a glycosidic link to the next sugar) is left out: turning its groups round would
+ * move the other ring too, so it is flipped as any ring is (mirrorRule, its bold edge turned hashed).
+ */
+export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[] {
+  const cands = haworthCandidates(doc, atoms);
   const inHaworth = new Map<number, number>();
   for (const [k, c] of cands.entries()) for (const id of c.ring) inHaworth.set(id, inHaworth.has(id) ? -1 : k);
   const out: HaworthRing[] = [];
@@ -140,15 +176,9 @@ export function haworthRings(doc: Doc, atoms: ReadonlySet<number>): HaworthRing[
     // (each group joined by a plain bond, standing up or down off the front edge)
     const u = edgeLine(doc, edge)!;
     const upright = groups.every((g) => {
-      const at = doc.atoms.get(g.at)!;
       return firstAtoms(doc, g).every((id) => {
         const bid = (doc.adj.get(g.at) ?? []).find((x) => { const b = doc.bonds.get(x)!; return b.a1 === id || b.a2 === id; });
-        // (a wavy bond, an anomer not said, shows no face to keep, so it may be turned as a plain one is)
-        if (bid === undefined || (doc.bonds.get(bid)!.display !== 'solid' && doc.bonds.get(bid)!.display !== 'wavy')) return false;
-        const f = doc.atoms.get(id)!;
-        const vx = f.x - at.x, vy = f.y - at.y;
-        const lean = Math.atan2(Math.abs(vx * u.x + vy * u.y), Math.abs(vy * u.x - vx * u.y)) * 180 / Math.PI;
-        return lean <= GROUP_LEAN;
+        return bid !== undefined && sideOf(doc, g.at, bid, u) !== 0;
       });
     });
     if (!upright) continue;
@@ -249,3 +279,112 @@ function withXyz(a: { xyz?: [number, number, number] }, f: (x: number, y: number
   const q = f(a.xyz[0], a.xyz[1]);
   return { xyz: [q.x, q.y, a.xyz[2]] };
 }
+
+/** What a Haworth ring shows of its atoms' configuration. */
+export interface HaworthFaces {
+  ring: number[];
+  /** The bonds of its heavy edge: perspective, no wedges. */
+  edge: Set<number>;
+  /**
+   * For each ring atom with groups whose faces are told: where its neighbors lie from it, by bond
+   * (x and y on the page, z toward the reader), the ring at right angles to the page and its
+   * groups straight above and below it.
+   */
+  centres: Map<number, Map<number, [number, number, number]>>;
+  /** For each ring atom, the ways on the page (unit vectors) above and below the ring where nothing stands yet: where its hydrogens go (2-Carb-5.4). */
+  free: Map<number, { x: number; y: number }[]>;
+  /** How near the reader each ring atom is, the ring opened out to its full depth (the front edge the nearest). */
+  depth: Map<number, number>;
+}
+
+/**
+ * The Haworth projections among `atoms`, read as IUPAC says: the thick edge only marks the side
+ * of the ring nearer the reader, and a group's configuration is whether it stands above or below
+ * the ring (2-Carb-5.4, https://iupac.qmul.ac.uk/2carb/05.html; Graphical Representation of
+ * Stereochemical Configuration, ST-1.9, Pure Appl. Chem. 2006, 78, 1897). Only rings drawn as
+ * strictly as haworthRings asks, with no corner turned in (a flat ring seen edge-on has none; a
+ * chair has). Rings linked to other rings are read too (a disaccharide, an acetal or a cyclic
+ * phosphate across two hydroxys): nothing is moved. A heavy edge hashed is behind the page: Flip, Preserve
+ * Stereochemistry draws a ring it can't turn round so.
+ */
+export function haworthFaces(doc: Doc, atoms: ReadonlySet<number>): HaworthFaces[] {
+  const out: HaworthFaces[] = [];
+  const all = [FRONT, BACK].flatMap((look) => haworthCandidates(doc, atoms, look).map((c) => ({ ...c, near: look === FRONT ? 1 : -1 })));
+  const uses = new Map<number, number>();
+  for (const c of all) for (const id of c.ring) uses.set(id, (uses.get(id) ?? 0) + 1);
+  for (const { ring, bonds, bold, edge, near } of all) {
+    // (two sharing an atom are a ring system, not two sugars)
+    if (ring.some((id) => uses.get(id) !== 1)) continue;
+    const n = ring.length, own = new Set(ring), at = ring.map((id) => doc.atoms.get(id)!);
+    const turns = at.map((p, k) => {
+      const q = at[(k + 1) % n], r = at[(k + 2) % n];
+      return Math.sign((q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x));
+    });
+    if (!turns.every((t) => t === turns[0])) continue;
+    const u = edgeLine(doc, edge)!;
+    const along = (p: { x: number; y: number }) => p.x * u.x + p.y * u.y, across = (p: { x: number; y: number }) => p.y * u.x - p.x * u.y;
+    const mean = (ids: number[]) => ids.reduce((t, id) => t + across(doc.atoms.get(id)!), 0) / ids.length;
+    // the side of the page the heavy edge is on, and how much the ring is flattened: opened out, its depth
+    const heavy = [...new Set([...bold].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
+    const front = Math.sign(mean(heavy) - mean(ring)) * near;
+    if (!front) continue;
+    const span = (f: (p: { x: number; y: number }) => number) => { const v = at.map(f); return Math.max(...v) - Math.min(...v); };
+    const open = span(along) / span(across);
+    const centres: HaworthFaces['centres'] = new Map(), free: HaworthFaces['free'] = new Map();
+    let clear = true;
+    for (let k = 0; k < n && clear; k++) {
+      const id = ring[k], a = at[k], ways = new Map<number, [number, number, number]>();
+      const taken = new Set<number>();
+      let told = true;
+      for (const bid of doc.adj.get(id) ?? []) {
+        const b = doc.bonds.get(bid)!, to = b.a1 === id ? b.a2 : b.a1, q = doc.atoms.get(to)!;
+        if (bonds.includes(bid)) {
+          const d = { x: q.x - a.x, y: q.y - a.y }, t = along(d), z = across(d) * front * open, l = Math.hypot(t, z) || 1;
+          ways.set(bid, [(t * u.x) / l, (t * u.y) / l, z / l]);
+          continue;
+        }
+        // (a bond across the ring; a carbon with a double bond off it, as haworthRings leaves it)
+        if (own.has(to)) { clear = false; break; }
+        if (b.order !== 1 && a.z === 6) { told = false; taken.add(1).add(-1); continue; }
+        const side = sideOf(doc, id, bid, u);
+        // (a wedge of its own: the ring's stereo is drawn as on a flat ring. A plain bond drawn level, as some draw
+        // a glycosidic link, says no side, and the ring's other atoms say theirs)
+        if (!side && b.display !== 'solid' && b.display !== 'wavy') { clear = false; break; }
+        if (!side) { told = false; taken.add(1).add(-1); continue; }
+        taken.add(side);
+        if (b.display === 'wavy') { told = false; continue; }
+        ways.set(bid, [-u.y * side, u.x * side, 0]);
+      }
+      // (two groups drawn on one side: neither face is told)
+      const groups = [...ways.keys()].filter((bid) => !bonds.includes(bid)).map((bid) => ways.get(bid)!);
+      if (groups.length === 2 && groups[0][0] * groups[1][0] + groups[0][1] * groups[1][1] > 0) told = false;
+      free.set(id, [1, -1].filter((side) => !taken.has(side)).map((side) => ({ x: -u.y * side, y: u.x * side })));
+      if (told && (groups.length === 1 || groups.length === 2)) centres.set(id, ways);
+    }
+    const middle = mean(ring), depth = new Map(ring.map((id, k) => [id, (across(at[k]) - middle) * front * open + (k % 2 ? PUCKER : -PUCKER) * span(along)]));
+    if (clear) out.push({ ring, edge: bold, centres, free, depth });
+  }
+  return out;
+}
+
+/**
+ * How near the reader each atom of these structures is, its Haworth rings standing at right angles to the page (haworthFaces):
+ * each group as near as the ring atom it is on, a second ring linked by it (a disaccharide's) moved to where the link is.
+ * The rings are puckered a hair, as real ones are: one lying in a plane to the last digit is a flat drawing turned (sheetOf).
+ */
+export function haworthDepths(doc: Doc, rings: readonly HaworthFaces[], atoms: ReadonlySet<number>): Map<number, number> {
+  const out = new Map<number, number>(), ringOf = new Map(rings.flatMap((h) => h.ring.map((id) => [id, h] as const)));
+  for (const h of rings) {
+    const queue: number[] = [];
+    const put = (id: number, z: number) => {
+      const r = ringOf.get(id);
+      for (const x of r ? r.ring : [id]) if (!out.has(x)) { out.set(x, r ? r.depth.get(x)! - r.depth.get(id)! + z : z); queue.push(x); }
+    };
+    if (!out.has(h.ring[0])) put(h.ring[0], h.depth.get(h.ring[0])!);
+    for (let k = 0; k < queue.length; k++) for (const n of doc.neighbors(queue[k])) if (atoms.has(n.id) && !out.has(n.id)) put(n.id, out.get(queue[k])!);
+  }
+  return out;
+}
+
+/** The heavy edges among `atoms` read as perspective (haworthFaces), as a mirror image that is the same molecule turns them over. */
+export const haworthEdges = (doc: Doc, atoms: ReadonlySet<number>): Set<number> => new Set(haworthFaces(doc, atoms).flatMap((h) => [...h.edge]));

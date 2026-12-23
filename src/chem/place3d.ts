@@ -162,6 +162,15 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
     }
     choices.set(c, list.sort((p, q) => q.score - p.score));
   }
+  // whether a centre's hydrogen must be drawn toward the reader to read as its three other bonds really lie: with the
+  // hydrogen in front, they go round it on the page the way they do seen from its side (null: they can't say)
+  const hydrogenToward = (c: number): boolean | null => {
+    const p = P(c), o = doc.neighbors(c).map((a) => { const q = P(a.id); return [q[0] - p[0], q[1] - p[1], q[2] - p[2]]; });
+    if (o.length !== 3) return null;
+    const real = det(o[0], o[1], o[2]);
+    const angle = o.map((x) => Math.atan2(x[1], x[0])), from = (k: number) => (angle[k] - angle[0] + 4 * Math.PI) % (2 * Math.PI);
+    return Math.abs(real) < 1e-3 * L ** 3 ? null : (from(1) < from(2)) !== real > 0;
+  };
   // the centres with fewest good bonds choose first, so crowded ring fusions all get one
   let unshown = 0;
   for (const c of [...centres].sort((p, q) => choices.get(p)!.length - choices.get(q)!.length)) {
@@ -172,7 +181,7 @@ export function redrawWedges(doc: Doc, centres: Set<number>, at: Set<number>, hy
       if (!h) { unshown++; continue; }
       const [hx, hy, depth] = h;
       const atom = doc.addAtom(hx, hy, 1, { depth, xyz: [hx, hy, -depth] });
-      doc.addBond(c, atom.id, 1, depth >= P(c)[2] ? 'wedge' : 'hashWedge');
+      doc.addBond(c, atom.id, 1, hydrogenToward(c) ?? depth >= P(c)[2] ? 'wedge' : 'hashWedge');
       continue;
     }
     taken.add(best.id);

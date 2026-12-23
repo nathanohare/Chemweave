@@ -6,6 +6,7 @@ import { angleOf, DEG, dot, fromAngle, normAngle, sub } from '../geom';
 import { implicitHydrogens } from './elements';
 import { bondLength, lookFrom, MERGE_FRACTION, sproutDir } from './chemgeom';
 import { det3, type V3 } from './perspective';
+import { haworthFaces } from './haworth';
 import { sheetOf } from './ring-views';
 import { stereoAnchor, stereoSense } from './stereo';
 
@@ -27,6 +28,9 @@ interface HydrogenBond { way: Vec; look: BondDisplay }
 export function stereoHydrogens(doc: Doc, id: number): HydrogenBond[] {
   const a = doc.atoms.get(id)!;
   if (a.hDot || doc.degree(id) !== 3) return [];
+  // (a Haworth ring's goes straight up or down, across the ring from the group there, plain)
+  const f = doc.fragmentOf(id), ring = haworthFaces(doc, f).find((h) => h.free.has(id));
+  if (ring) return ring.free.get(id)!.map((way) => ({ way, look: 'solid' }));
   const bonds = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!).map((b) => {
     const sense = stereoAnchor(doc, b) === id ? stereoSense(b) : null, look = sense === 'up' ? 1 : sense === 'down' ? -1 : 0;
     return { look, t: normAngle(angleOf(sub(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, a))) };
@@ -232,6 +236,12 @@ function clearPlace(doc: Doc, id: number, L: number): { x: number; y: number; de
   return best;
 }
 
+/** A hydrogen's place in a given way: a bond length off, or nearer where another atom is there. */
+function roomAlong(doc: Doc, a: Atom, way: Vec, L: number): { x: number; y: number; depth?: number } {
+  const at = (l: number) => ({ x: a.x + l * way.x, y: a.y + l * way.y }), far = at(L);
+  return [...doc.atomsNear(far, 1.5 * MERGE_FRACTION * L)].some((o) => o.id !== a.id && !o.multi) ? at(0.65 * L) : far;
+}
+
 /** The same on a drawing turned in 3-D: in its own plane (unit normal `n`), in the widest gap between the atom's bonds. */
 function inSheet(doc: Doc, id: number, n: V3, L: number): { x: number; y: number; depth: number } {
   const a = doc.atoms.get(id)!;
@@ -312,7 +322,10 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     }
     return tilts.get(id)!;
   };
-  for (const id of [...ids]) {
+  const all = [...ids];
+  // (a Haworth ring's hydrogens stand above or below it, where its groups leave room: anywhere else it is no Haworth projection)
+  const sugar = new Map(haworthFaces(doc, new Set(all.flatMap((id) => [...(doc.atoms.has(id) ? doc.fragmentOf(id) : [])]))).flatMap((h) => [...h.free]));
+  for (const id of all) {
     const a = doc.atoms.get(id);
     if (!a || a.z === 1 || a.attach || a.multi || a.label) continue;
     const n = implicitHydrogens(a.z, doc.valenceSum(id), a.charge);
@@ -326,10 +339,11 @@ export function addExplicitHydrogens(doc: Doc, ids: Iterable<number>): number {
     // (two wedges of one kind: no plain bond to the hydrogen says what they said, so it has its own)
     const wedged = [...(doc.adj.get(id) ?? [])].filter((b) => stereoAnchor(doc, doc.bonds.get(b)!) === id).length;
     const kept = n === 1 && !n3 && wedged > 1 ? stereoHydrogens(doc, id)[0] : undefined;
+    const ways = sugar.get(id);
     for (let i = 0; i < n; i++) {
-      const at = n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
+      const at = ways?.[i] ? roomAlong(doc, a, ways[i], L) : n3 ? inSheet(doc, id, n3, L) : kept ? { x: a.x + L * kept.way.x, y: a.y + L * kept.way.y, depth: undefined } : clearPlace(doc, id, L);
       const h = doc.addAtom(at.x, at.y, 1, { ...style.atom, ...(at.depth === undefined ? {} : { depth: at.depth, xyz: [at.x, at.y, -at.depth] as [number, number, number] }) });
-      doc.addBond(id, h.id, 1, kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
+      doc.addBond(id, h.id, 1, ways?.[i] ? 'solid' : kept?.look ?? (i === 0 ? look : 'solid'), style.bond);
       added++;
     }
     if (n && a.hDot) doc.updateAtom(id, { hDot: undefined });

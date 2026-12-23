@@ -1,0 +1,3 @@
+Fixed: Canvas: Haworth sugars and nucleotides get the right configuration in SMILES, names, R/S labels, the Analysis panel and saved files. The bold front edge was read as wedges, so glucose and galactose could come out as the same compound. The drawing doesn't change.
+Fixed: Canvas: Turn in 3-D keeps a Haworth sugar the same compound, and gives its stereocenters wedges as the ring turns.
+Fixed: Canvas: a hydrogen drawn to show a crowded stereocenter after a turn in 3-D now always gives that center the right configuration.
