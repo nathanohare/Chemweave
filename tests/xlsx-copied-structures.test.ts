@@ -85,6 +85,15 @@ const copy = (f: Files, [from, a]: [number, string], [to, b]: [number, string], 
 const clear = (f: Files, sheet: number, at: string) => { edit(f, sheetFile(sheet), (t) => t.replace(cellOf(t, at)!, '')); edit(f, drawingFile(sheet), (t) => t.replace(anchors(t)[0], '')); };
 /** The file as an earlier version saved it, with no prints of the pictures. */
 const earlier = (f: Files) => edit(f, 'customXml/item1.xml', (t) => t.replace(/,(&quot;|")pic\1:\1[^"&]*\1/g, ''));
+/** Changes the saved structures of the first sheet, in order, in the file's own part. */
+const inModel = (f: Files, change: (c: { structure: Contents }, n: number) => void) => edit(f, 'customXml/item1.xml', (t) => {
+  const doc = new DOMParser().parseFromString(t, 'text/xml'), root = doc.documentElement;
+  const holder = [root, ...Array.from(root.getElementsByTagName('*'))].find((e) => /^\s*\{/.test(e.textContent ?? '') && !e.children.length)!;
+  const model = JSON.parse(holder.textContent!);
+  model.sheets[0].cells.filter((c: { structure?: unknown }) => c.structure).forEach(change);
+  holder.textContent = JSON.stringify(model);
+  return new XMLSerializer().serializeToString(doc);
+});
 const open = async (f: Files) => {
   const { book: wb, warnings } = await readXlsx(zipSync(f));
   return {
@@ -252,24 +261,27 @@ describe('a structure copied in Excel without its picture', () => {
     const f = await book([[ether(R1, R2), ether(R1, R2)]]);
     copy(f, [1, 'A3'], [1, 'C3'], false);
     // (each label attached to any of two atoms of the chain: in the file's own part, the second with the labels the other way round)
-    edit(f, 'customXml/item1.xml', (t) => {
-      const doc = new DOMParser().parseFromString(t, 'text/xml'), root = doc.documentElement;
-      const holder = [root, ...Array.from(root.getElementsByTagName('*'))].find((e) => /^\s*\{/.test(e.textContent ?? '') && !e.children.length)!;
-      const model = JSON.parse(holder.textContent!);
-      model.sheets[0].cells.filter((c: { structure?: unknown }) => c.structure).forEach((c: { structure: Contents }, n: number) => {
-        const a = c.structure.atoms;
-        c.structure.bonds = c.structure.bonds.slice(1, 2);
-        a[2].z = 6;
-        a[0].multi = [a[1 + (kinds ? 0 : n)].id];
-        a[3].multi = [a[2 - (kinds ? 0 : n)].id];
-        if (!kinds || n) a[0].variable = true;
-      });
-      holder.textContent = JSON.stringify(model);
-      return new XMLSerializer().serializeToString(doc);
+    inModel(f, (c, n) => {
+      const a = c.structure.atoms;
+      c.structure.bonds = c.structure.bonds.slice(1, 2);
+      a[2].z = 6;
+      a[0].multi = [a[1 + (kinds ? 0 : n)].id];
+      a[3].multi = [a[2 - (kinds ? 0 : n)].id];
+      if (!kinds || n) a[0].variable = true;
     });
     const got = await open(f);
     expect(got.at(1, 2, 2)).toMatch(/^text .*\*/);
     expect(got.said).toEqual(unsureAt('Sheet1!C3'));
+  });
+  it('shows the SMILES where another has its two centers in one racemic group, whatever the groups are numbered', async () => {
+    const two = () => molecule([R1, {}, {}, R2, { label: 'R3', at: [20, 40] }, { label: 'R4', at: [40, -30] }], [1, 1, 1], [[1, 4, 1], [2, 5, 1]]);
+    for (const [first, second, told] of [[[1, 1], [1, 2], false], [[1, 2], [2, 1], true], [[1, 1], [3, 3], true]] as const) {
+      const f = await book([[two(), two()]]);
+      copy(f, [1, 'A3'], [1, 'C3'], false);
+      inModel(f, (c, n) => { [1, 2].forEach((i) => { c.structure.atoms[i].enhStereo = { type: 'and', group: (n ? second : first)[i - 1] }; }); });
+      const got = await open(f);
+      expect([!!got.cell(1, 2, 2)?.structure, ...got.said]).toEqual(told ? [true] : [false, ...unsureAt('Sheet1!C3')]);
+    }
   });
   it('is not taken for another whose own cell was cleared', async () => {
     const f = await book([[ether(R1, R2), ether(R2, R1)]]);

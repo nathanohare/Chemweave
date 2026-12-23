@@ -2074,6 +2074,10 @@ function labelsIn(c: ModelCell): string {
       const [p, q, r] = v[3] ? v.slice(0, 3).map((x) => x.map((c, n) => c - v[3][n])) : v;
       more[i].push(sign(p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])));
     });
+    // (and/or groups by the atoms in each: their numbers are only names)
+    const groups = new Map<string, number[]>();
+    atoms.forEach((a, i) => { if (a.enhStereo && a.enhStereo.type !== 'abs') { const k = `${a.enhStereo.type}${a.enhStereo.group ?? 1}`; const l = groups.get(k); if (l) l.push(i); else groups.set(k, [i]); } });
+    for (const [k, l] of groups) { const all = bytesHash(new TextEncoder().encode(l.map((i) => marks[i]).sort().join())); for (const i of l) more[i].push(`${k.slice(0, 2)}${l.length} ${all}`); }
     // (where the drawing doesn't say a side, or an attachment is to any of several atoms, only the same drawing is the same)
     if (more.some((x) => x.includes('?')) || atoms.some((a) => a.multi || a.variable || a.ringOf)) {
       // (where its atoms are from their middle, so the same drawing elsewhere on its page is the same; off the halves, which rounding may take either way)
@@ -2825,6 +2829,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const byImage = (name: string, image: string, wrote: string): ModelCell | null => {
     if (!images) {
       images = new Map();
+      // (the column a structure was saved in, where Excel moved it with columns put in or taken out)
+      const movers = new Map<number, Mover>();
+      const home = (si: number, el: Element, cell: string) => {
+        const ms = savedSheets[si], c = structuresOn(ms).get(cell)?.c;
+        if (!ms || c === undefined) return undefined;
+        if (!movers.has(si)) movers.set(si, moverOf(el, ms));
+        return movers.get(si)!.col(c);
+      };
       sheetEls.forEach((el, si) => {
         const path = rels.get(rAttr(el, 'id') ?? '')?.target, drawing = path ? [...pkg.rels(path).values()].find((r) => r.type === RELS.drawing)?.target : undefined;
         const doc = drawing ? pkg.xml(drawing) : null;
@@ -2835,7 +2847,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           const bySheet = images!.get(p.name) ?? new Map<number, { all: Set<string>; own: boolean }>(), had = bySheet.get(si) ?? { all: new Set<string>(), own: false };
           // (a sort keeps a picture in its column: one of the sheet's own is there, and one only elsewhere may have been cut from another sheet)
           const from = kid(p.anchor, 'from');
-          had.own ||= !!from && anchorPos(from).col === structuresOn(savedSheets[si]).get(p.name)?.c;
+          had.own ||= !!from && anchorPos(from).col === home(si, el, p.name);
           had.all.add(target);
           images!.set(p.name, bySheet.set(si, had));
         }
