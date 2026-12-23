@@ -16,6 +16,8 @@ export type PaperName = 'letter' | 'a4' | 'legal' | 'a3' | 'a5' | 'tabloid';
 
 export interface PageSetup {
   paper?: PaperName;
+  /** Excel's number of a paper from a file that isn't one of SHEET_PAPERS: saved back while `paper` isn't set (pages print here on the usual paper). */
+  paperCode?: number;
   orientation?: 'portrait' | 'landscape';
   margins?: Margins;
   /** Percentage, 10 to 400 (unset: 100), used when not fitting to pages. */
@@ -37,6 +39,8 @@ export interface PageSetup {
   firstHeader?: HeaderFooter;
   firstFooter?: HeaderFooter;
   differentFirst?: boolean;
+  /** Even pages' own header and footer from an Excel file, as its text: saved back (every page prints the others' here). */
+  even?: { header?: string; footer?: string };
   /** The number of the first page (unset: 1). */
   firstPage?: number;
   centerH?: boolean;
@@ -200,7 +204,7 @@ const sum = (lo: number, hi: number, size: (i: number) => number) => {
  * Split the blocks to print into pages. `used` is the sheet's used range (printed when there is
  * no print area); null when the sheet is empty.
  */
-export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | null, defaultPaper: PaperName = 'letter'): Pagination {
+export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | null, defaultPaper: PaperName = 'letter', /** Refuse (throw) rather than list more pages than this: a print area can be a million rows by thousands of columns. */ most = Infinity): Pagination {
   const paper = paperSize(ps, defaultPaper);
   const m = ps?.margins ?? DEFAULT_MARGINS;
   const inner = { x: m.left * 72, y: m.top * 72, w: Math.max(36, paper.w - (m.left + m.right) * 72), h: Math.max(36, paper.h - (m.top + m.bottom) * 72) };
@@ -248,6 +252,8 @@ export function paginate(ps: PageSetup | null, sizes: SheetSizes, used: Range | 
     }
   }
 
+  const count = blocks.reduce((n, b) => n + b.rowStarts.length * b.colStarts.length, 0);
+  if (count > most) throw new Error(`the print area is ${count.toLocaleString('en-US')} pages. Set a smaller one.`);
   const pages: PrintPage[] = [];
   for (const { R, rowStarts, colStarts } of blocks) {
     const rowSpans = rowStarts.map((s, i) => [s, (rowStarts[i + 1] ?? R.r2 + 1) - 1] as [number, number]);

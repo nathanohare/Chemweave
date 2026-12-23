@@ -9,7 +9,7 @@
 // what the program added is refused.
 
 import { escapeMarkupLines, isObjectLine, markerLength, parseMarkup, plainWithPlaces, startsMarker } from './markup';
-import { editableSrc, parseSrc, type SourceSpan } from './source-map';
+import { captionSrc, editableSrc, parseSrc, type SourceSpan } from './source-map';
 // (a name's printed characters and its italic asterisks, as nameRuns reads them: the stereo asterisk of
 // (1R*) prints, also beside typed italics; coordinators #1162, from #1125)
 import { isStereoStar, nameItalicStars, namePlainWithPlaces, typedItalics } from './chem-names';
@@ -260,10 +260,10 @@ function lineUpMiddle(a: string, b: string): { map: number[]; gaveUp: [number, n
  * is the stretch of `printed` that was too different from the stored text to be lined up, and
  * `hidden` the figures' and tables' lines that print nothing of the field.
  */
-function lineUpStored(raw: string, printed: string, markup: Markup): { map: number[]; gaveUp: [number, number] | null; hidden: StoredLine[] } {
+function lineUpStored(raw: string, printed: string, markup: Markup, kept?: KeptCaptions): { map: number[]; gaveUp: [number, number] | null; hidden: StoredLine[] } {
   if (!markup) return { ...lineUpMiddle(raw, printed), hidden: [] };
   const all = markup === 'name' ? namePlainWithPlaces(raw) : withoutLinks(raw, plainWithPlaces(raw));
-  const hidden = markup === 'name' ? [] : hiddenObjects(raw, printed);
+  const hidden = markup === 'name' ? [] : hiddenObjects(raw, printed, kept);
   const { plain, at } = hidden.length ? withoutLines(all, hidden, raw.length) : all;
   const { map, gaveUp } = lineUpMiddle(plain, printed);
   return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp, hidden };
@@ -291,6 +291,22 @@ interface StoredLine { start: number; end: number; /** which line of the text it
 /** What a stored line prints as text of its own: its markers taken out, and a mention or citation, whose label the program writes. */
 const ownText = (line: string): string => parseMarkup(line)[0].runs.map((r) => (r.ref ? '' : r.text)).join('');
 
+/** Whether a figure or table (by its id) printed the caption kept with it, not the words on its line in the text. */
+export type KeptCaptions = (kind: 'figure' | 'table', id: string) => boolean;
+
+/** Whether an object's line is one whose figure or table printed its own caption. */
+function keptByObject(line: string, kept: KeptCaptions): boolean {
+  const p = parseMarkup(line)[0];
+  return p.figure ? kept('figure', p.figure) : p.table ? kept('table', p.table) : false;
+}
+
+/** The captions a source's text has kept with its figures and tables, from the ones the compiled SI printed (compile-doc.ts ownCaptions). */
+export function keptCaptionsOf(src: string, own: ReadonlySet<string> | undefined): KeptCaptions | undefined {
+  const p = own?.size ? parseSrc(src) : null;
+  const owner = p?.owner === 's' && p.field === 'content' ? p.id : p?.owner === 'f' && p.field === 'general' ? 'general' : null;
+  return owner === null ? undefined : (kind, id) => own!.has(captionSrc(owner, kind, id));
+}
+
 /** A text's letters and digits, for telling whether a stored line is a printed paragraph. */
 const lettersOf = (s: string): string => s.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
 
@@ -298,24 +314,27 @@ const lettersOf = (s: string): string => s.normalize('NFKC').replace(/[^\p{L}\p{
  * The figure, table and picture lines of a section's text that print none of its text: one with no
  * caption on its line, or whose caption is kept with the figure itself (object-captions.ts), so the
  * words left on the line print nowhere. What is typed beside one must not be lined up with it.
+ * `kept` says which figures and tables printed a caption kept with them, where the SI was compiled
+ * here: two lines that read the same can't be told apart by what is printed.
  */
-export function hiddenObjects(raw: string, printed: string): StoredLine[] {
+export function hiddenObjects(raw: string, printed: string, kept?: KeptCaptions): StoredLine[] {
   if (!raw.includes('!')) return [];
-  const objects: (StoredLine & { text: string })[] = [], order: { text: string; object: boolean }[] = [];
+  const objects: (StoredLine & { text: string; own: boolean })[] = [], order: { text: string; object: boolean }[] = [];
   let start = 0, others = 0;
   for (const [i, line] of raw.split('\n').entries()) {
     const object = isObjectLine(line), text = ownText(line).trim();
-    if (object) objects.push({ start, end: start + line.length, line: i, text });
+    const own = object && !!text && !!kept && keptByObject(line, kept);
+    if (object) objects.push({ start, end: start + line.length, line: i, text, own });
     else if (text) others++;
-    if (text) order.push({ text, object });
+    if (text && !own) order.push({ text, object });
     start += line.length + 1;
   }
-  const captioned = objects.filter((o) => o.text).length;
+  const captioned = objects.filter((o) => o.text && !o.own).length;
   if (!objects.length) return [];
   const paras = printed.split('\n').filter((p) => p.trim());
   // (as many printed paragraphs as lines with text of their own tell it without reading them)
   if (!captioned || paras.length === others) return objects;
-  if (paras.length === others + captioned) return objects.filter((o) => !o.text);
+  if (paras.length === others + captioned) return objects.filter((o) => !o.text || o.own);
   // (each text's printed paragraphs, in order: the next one after the last found, without reading them all for each line)
   const shown = new Map<string, number[]>();
   paras.forEach((p, i) => { const l = lettersOf(p), at = shown.get(l); if (at) at.push(i); else shown.set(l, [i]); });
@@ -331,7 +350,7 @@ export function hiddenObjects(raw: string, printed: string): StoredLine[] {
     if (line.object) found.push(k < at.length);
   }
   let k = 0;
-  return objects.filter((o) => !(o.text && found[k++]));
+  return objects.filter((o) => !(o.text && !o.own && found[k++]));
 }
 
 /** `plainWithPlaces` without the given lines, each with the line break after it (the last of the text: the one before it). */
@@ -396,10 +415,10 @@ export function printedOf(text: string, spans: readonly SourceSpan[], src: strin
  * The stored value after the printed text [pa, pb) of a field (whose stored value is `raw` and
  * printed text is `printed`) is replaced with `typed`; null when the change is to characters the
  * program added (they aren't in the stored value). `afterLabel`: typing at a place just after a mention's
- * or citation's label, whose link in the stored text it goes after.
+ * or citation's label, whose link in the stored text it goes after. `ownKept`: see `kept` of hiddenObjects.
  */
-export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup, afterLabel = false): string | null {
-  const { map, gaveUp } = lineUpStored(raw, printed, markup);
+export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup, afterLabel = false, ownKept?: KeptCaptions): string | null {
+  const { map, gaveUp } = lineUpStored(raw, printed, markup, ownKept);
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
   // (a place in text that is mostly rewritten is not known: refused, rather than put somewhere near it)
@@ -876,9 +895,9 @@ function deletionOf(marked: string, now: string, took: TakenOut): { pa: number; 
  * The stored value after its printed text went from `before` to `now` (printedOf's `marked`, or its
  * `printed` where there is only that): each change put in on its own (null: one touches words the
  * program writes). `took`: what was deleted, when the change is that alone; of two paragraphs that read
- * the same, the texts don't say which.
+ * the same, the texts don't say which. `kept`: see hiddenObjects.
  */
-export function applyPrintedChange(raw: string, markedBefore: string, markedNow: string, markup: Markup, took?: TakenOut | null): string | null {
+export function applyPrintedChange(raw: string, markedBefore: string, markedNow: string, markup: Markup, took?: TakenOut | null, kept?: KeptCaptions): string | null {
   const before = unlabelled(markedBefore), now = unlabelled(markedNow);
   // (a label that starts or ends the field has nothing of the field's on its other side: only the stored text says it is there)
   if (markup && markup !== 'name') {
@@ -918,7 +937,7 @@ export function applyPrintedChange(raw: string, markedBefore: string, markedNow:
       while (pa - k > least && before[pa - k - 1] === before[pb - k - 1] && !wasEnd(pa - k - 1)) k++;
       if (wasEnd(pa - k - 1) && wasEnd(pb - k - 1)) { pa -= k; pb -= k; }
     }
-    const next = applyToRaw(out, printed, pa, pb, typed, markup, h.afterLabel);
+    const next = applyToRaw(out, printed, pa, pb, typed, markup, h.afterLabel, kept);
     if (next === null) return null;
     out = next;
     printed = printed.slice(0, pa) + typed + printed.slice(pb);
